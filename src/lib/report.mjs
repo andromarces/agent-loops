@@ -1004,29 +1004,42 @@ function takeSubitems(lines, start, marker) {
   return { text: parts.join(", "), masked: masked.join(", "), end: i };
 }
 
+/** True when `line` starts with exactly `column` ASCII spaces and then a non-whitespace character. */
+function startsAtColumn(line, column) {
+  return new RegExp(`^ {${column}}\\S`).test(line);
+}
+
 /**
  * The last line used by the continuation lines after the item at `from`: the indented lines
  * directly below it, and then one blank or whitespace-only line followed by an indented
- * continuation line (issue #2078). Each line joins the part it continues with a space.
+ * continuation line at the item's text column `column` (issue #2078). Each line joins the part it
+ * continues with a space. `foldedBlank` is true when the fold consumed a blank line. A blank line
+ * never folds into an item that reads as a Verdict line, so a hidden rejection stays visible.
  * @param {string[]} lines
  * @param {number} from
  * @param {string[]} continuation
  * @param {string[]} maskedParts
- * @returns {number}
+ * @param {number} column the text column of the item, which is its marker length
+ * @param {boolean} allowBlank true when the item itself is no Verdict line
+ * @returns {{ end: number, foldedBlank: boolean }}
  */
-function takeContinuations(lines, from, continuation, maskedParts) {
+function takeContinuations(lines, from, continuation, maskedParts, column, allowBlank) {
   let i = from;
   let afterBlank = false;
+  let foldedBlank = false;
   while (i + 1 < lines.length) {
     if (isContinuationLine(lines[i + 1])) {
       i++;
     } else if (
+      allowBlank &&
       !afterBlank &&
       lines[i + 1].trim() === "" &&
-      isContinuationLine(lines[i + 2] ?? "")
+      isContinuationLine(lines[i + 2] ?? "") &&
+      startsAtColumn(lines[i + 2], column)
     ) {
       i++;
       afterBlank = true;
+      foldedBlank = true;
       continue;
     } else {
       break;
@@ -1037,21 +1050,27 @@ function takeContinuations(lines, from, continuation, maskedParts) {
     // sentence reaches one check rather than two (issue #2014 review).
     maskedParts[maskedParts.length - 1] += ` ${next}`;
   }
-  return i;
+  return { end: i, foldedBlank };
 }
 
 /**
  * The items that match `pattern` and directly follow line `start`, and the last line used. Each
  * item absorbs its sub-items at every deeper level, joined with ", ". The continuation lines after
- * them join with a space, like a Markdown lazy continuation, and so does one continuation line
- * after one blank or whitespace-only line (issue #2078).
+ * them join with a space, like a Markdown lazy continuation, and so does one continuation line at
+ * the item's text column after one blank or whitespace-only line (issue #2078).
  */
 function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {}) {
   let i = start;
   const items = [];
   const masked = [];
+  let foldedBlank = false;
   while (i + 1 < lines.length && isFoldableItem(lines[i + 1], pattern)) {
     if (refuseOrderedVerdict && isOrderedVerdictItem(lines[i + 1])) {
+      break;
+    }
+    // A blank-line continuation must not fold a later item that reads as a Verdict line into the
+    // value, because the fold would hide a rejection that main kept (issue #2078 review).
+    if (foldedBlank && readsAsVerdictLine(lines[i + 1])) {
       break;
     }
     const [marker] = lines[++i].match(pattern);
@@ -1065,7 +1084,18 @@ function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {})
       i = nested.end;
     }
     const continuation = [];
-    i = takeContinuations(lines, i, continuation, maskedParts);
+    const taken = takeContinuations(
+      lines,
+      i,
+      continuation,
+      maskedParts,
+      marker.length,
+      !readsAsVerdictLine(lines[i]),
+    );
+    i = taken.end;
+    if (taken.foldedBlank) {
+      foldedBlank = true;
+    }
     items.push([parts.join(", "), ...continuation].join(" "));
     masked.push(maskedParts.join(", "));
   }

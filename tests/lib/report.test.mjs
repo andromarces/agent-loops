@@ -2644,6 +2644,117 @@ test("outsideBlockReportLabels keeps a blank-line continuation in its item text"
   expect(outsideBlockReportLabels(response, parseReportBlock(response))).toEqual(["Why"]);
 });
 
+// Usefulness: verifies the issue #2078 review shape keeps main's refusal, so a blank-line
+// continuation cannot fold an ordered `Verdict: reject` item into the item value and hide the
+// rejection behind the final accept line.
+test("parseReportBlock keeps main's refusal for an ordered Verdict item after a continuation", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Verified the parser.",
+    "",
+    "  The checks passed.",
+    "1. Verdict: reject",
+    "Blockers: none",
+    "Checks: npm test",
+    "Verdict: accept",
+  ].join("\n");
+  // Main at 2f0212fb returns null, keeps the final accept verdict, and fails acceptance on Checks.
+  expect(parseReportBlock(response)).toBeNull();
+  expect(parseVerdict(response)).toBe("accept");
+  expect(acceptanceFailure(response)).toBe("checks");
+});
+
+// Usefulness: verifies the blank-line continuation keeps main's outcome for every hidden Verdict
+// shape around it: a dash item, a bold dash item, an indented ordered sub-item, an item after
+// another item, and a plain Verdict line. Main at 2f0212fb refuses each item shape and accepts the
+// plain line under the last-occurrence-wins rule.
+test("parseReportBlock keeps main's outcome for a Verdict line around a continuation", () => {
+  const header = ["Conclusion: done", "Why:", "- Verified the parser.", "", "  The checks passed."];
+  const tail = ["Blockers: none", "Checks: npm test", "Verdict: accept"];
+  const cases = [
+    ["dash item", [...header, "- Verdict: reject", ...tail], true],
+    ["bold dash item", [...header, "- **Verdict:** reject", ...tail], true],
+    ["indented ordered sub-item", [...header, "  1. Verdict: reject", ...tail], true],
+    ["item after another item", [...header, "- Another item", "1. Verdict: reject", ...tail], true],
+    [
+      "Verdict item before the continuation",
+      [
+        "Conclusion: done",
+        "Why:",
+        "- Verdict: reject",
+        "",
+        "  The checks passed.",
+        "- Another item",
+        ...tail,
+      ],
+      true,
+    ],
+    ["plain Verdict line", [...header, "Verdict: reject", ...tail], false],
+  ];
+  for (const [name, lines, reportIsNull] of cases) {
+    const response = lines.join("\n");
+    if (reportIsNull) {
+      expect(parseReportBlock(response), name).toBeNull();
+      expect(acceptanceFailure(response), name).toBe("checks");
+    } else {
+      expect(parseReportBlock(response), name).not.toBeNull();
+      expect(acceptanceFailure(response), name).toBeNull();
+    }
+    expect(parseVerdict(response), name).toBe("accept");
+  }
+});
+
+// Usefulness: verifies the issue #2078 fold stops at a top-level item, so a continuation at a
+// sub-item's text column after one blank line keeps main's null instead of parsing.
+test("parseReportBlock keeps main's null for a nested continuation after one blank line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Parent",
+    "  - First",
+    "",
+    "    Continued detail.",
+    "  - Second",
+    "Blockers: none",
+  ].join("\n");
+  // Read from main at 2f0212fb.
+  expect(parseReportBlock(response)).toBeNull();
+});
+
+// Usefulness: verifies a continuation at a sub-item's text column after one blank line is not
+// folded into the top-level item, so the report keeps main's value with the continuation dropped.
+test("parseReportBlock does not fold a continuation at a sub-item's text column", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Parent",
+    "  - First",
+    "",
+    "    Continued detail.",
+    "Blockers: none",
+  ].join("\n");
+  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Parent, First".
+  expect(parseReportBlock(response)).toMatchObject({ why: "Parent, First" });
+});
+
+// Usefulness: verifies a blank-line continuation does not fold into an item that reads as a
+// Verdict line, so the hidden rejection keeps main's value instead of gaining the continuation.
+test("parseReportBlock keeps a Verdict item's value without the continuation", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Verdict: reject",
+    "",
+    "  The checks passed.",
+    "Blockers: none",
+    "Checks: npm test",
+    "Verdict: accept",
+  ].join("\n");
+  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Verdict: reject".
+  expect(parseReportBlock(response)).toMatchObject({ why: "Verdict: reject" });
+});
+
 // Usefulness: verifies an indented `Verdict:` or report label line never folds into an item in any
 // bold, italic, code, quote, spaced, or cased form, so a reviewer reject cannot hide in a
 // continuation position and turn into an accept (issue #1082).
