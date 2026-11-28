@@ -2463,6 +2463,187 @@ test("parseReportBlock folds an indented continuation line into its list item", 
   });
 });
 
+// Usefulness: verifies the issue #2078 shape parses, with one whitespace-only line and the
+// indented continuation after it folded into its item, so the report is not lost to `raw`.
+test("parseReportBlock folds an indented continuation after one whitespace-only line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: tests pass",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- one",
+    "- two",
+    "- three:",
+    "  - first",
+    "  - second",
+    "  - third",
+    "  - fourth",
+    "  ",
+    "  continuation text",
+    "- four",
+    "- five",
+    "Deferred: none",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "one; two; three:, first, second, third, fourth continuation text; four; five",
+  });
+});
+
+// Usefulness: verifies the same fold for a blank line with no spaces, so the shape does not depend
+// on the whitespace that a worker happened to write (issue #2078).
+test("parseReportBlock folds an indented continuation after one empty line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: tests pass",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- one",
+    "- two",
+    "- three:",
+    "  - first",
+    "  - second",
+    "  - third",
+    "  - fourth",
+    "",
+    "  continuation text",
+    "- four",
+    "- five",
+    "Deferred: none",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "one; two; three:, first, second, third, fourth continuation text; four; five",
+  });
+});
+
+// Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
+// wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
+// blank before unindented prose, a blank before a dash item, two blanks before an indented line,
+// and a blank before an indented list, label, or Verdict line. The expected values were read from
+// main at 2f0212fb.
+test("parseReportBlock keeps main's behavior around a blank line in a list", () => {
+  const cases = [
+    [
+      "wrapped continuation",
+      "Conclusion: done\nWhy: first line\n  second line\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "first line",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "nested sub-items",
+      "Conclusion: done\nWhy:\n- a\n  - b\n    - c\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "a, b, c",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "inline label values",
+      "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: npm test\nNotes: n\nDeferred: d",
+      {
+        conclusion: "done",
+        why: "ok",
+        blockers: "none",
+        checks: "npm test",
+        notes: "n",
+        deferred: "d",
+      },
+    ],
+    [
+      "cross-label sequence",
+      "Conclusion: done\nBlockers: none\nChecks: npm test\nNotes: none\nDeferred: none\nWhy: ok",
+      {
+        conclusion: "done",
+        why: "ok",
+        blockers: "none",
+        checks: "npm test",
+        notes: "none",
+        deferred: "none",
+      },
+    ],
+    [
+      "blank line before unindented prose",
+      "Conclusion: done\nWhy: reason\n\nA prose paragraph.\n\nBlockers: none\nChecks: x",
+      {
+        conclusion: "done",
+        why: "reason",
+        blockers: "none",
+        checks: "x",
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "blank line before unindented prose after a list",
+      "Conclusion: done\nWhy:\n- a\n\nAn unindented paragraph.\nBlockers: none",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+    [
+      "blank line before a dash item",
+      "Conclusion: done\nWhy: x\n\n- a\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "x; a",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "two blank lines before an indented line",
+      "Conclusion: done\nWhy:\n- a\n\n\n  cont\nBlockers: none",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+    [
+      "blank line before an indented list line",
+      "Conclusion: done\nWhy:\n- a\n\n  - b\nBlockers: none",
+      null,
+    ],
+    [
+      "blank line before an indented label line",
+      "Conclusion: done\nWhy:\n- a\n\n  Notes: x\nBlockers: none",
+      null,
+    ],
+    [
+      "blank line before an indented Verdict line",
+      "Conclusion: done\nWhy:\n- a\n\n  Verdict: reject\nBlockers: none\nVerdict: accept",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+  ];
+  for (const [name, response, expected] of cases) {
+    expect(parseReportBlock(response), name).toEqual(expected);
+  }
+});
+
+// Usefulness: verifies a continuation after one blank line joins the item text that the
+// outside-block check reads, so a pointer in it still reaches the check once (issue #2078).
+test("outsideBlockReportLabels keeps a blank-line continuation in its item text", () => {
+  const response = [
+    "The test results sit above this block.",
+    "",
+    "Conclusion: done",
+    "Why:",
+    "- Checks: See the test results before",
+    "  ",
+    "  the closing block.",
+    "Blockers: none",
+    "Checks: pnpm test passed",
+  ].join("\n");
+  expect(outsideBlockReportLabels(response, parseReportBlock(response))).toEqual(["Why"]);
+});
+
 // Usefulness: verifies an indented `Verdict:` or report label line never folds into an item in any
 // bold, italic, code, quote, spaced, or cased form, so a reviewer reject cannot hide in a
 // continuation position and turn into an accept (issue #1082).

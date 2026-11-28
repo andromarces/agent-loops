@@ -1005,9 +1005,46 @@ function takeSubitems(lines, start, marker) {
 }
 
 /**
+ * The last line used by the continuation lines after the item at `from`: the indented lines
+ * directly below it, and then one blank or whitespace-only line followed by an indented
+ * continuation line (issue #2078). Each line joins the part it continues with a space.
+ * @param {string[]} lines
+ * @param {number} from
+ * @param {string[]} continuation
+ * @param {string[]} maskedParts
+ * @returns {number}
+ */
+function takeContinuations(lines, from, continuation, maskedParts) {
+  let i = from;
+  let afterBlank = false;
+  while (i + 1 < lines.length) {
+    if (isContinuationLine(lines[i + 1])) {
+      i++;
+    } else if (
+      !afterBlank &&
+      lines[i + 1].trim() === "" &&
+      isContinuationLine(lines[i + 2] ?? "")
+    ) {
+      i++;
+      afterBlank = true;
+      continue;
+    } else {
+      break;
+    }
+    const next = lines[i].trim();
+    continuation.push(next);
+    // A continuation joins the part it continues, with the space the fold uses, so a wrapped
+    // sentence reaches one check rather than two (issue #2014 review).
+    maskedParts[maskedParts.length - 1] += ` ${next}`;
+  }
+  return i;
+}
+
+/**
  * The items that match `pattern` and directly follow line `start`, and the last line used. Each
  * item absorbs its sub-items at every deeper level, joined with ", ". The continuation lines after
- * them join with a space, like a Markdown lazy continuation.
+ * them join with a space, like a Markdown lazy continuation, and so does one continuation line
+ * after one blank or whitespace-only line (issue #2078).
  */
 function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {}) {
   let i = start;
@@ -1028,13 +1065,7 @@ function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {})
       i = nested.end;
     }
     const continuation = [];
-    while (i + 1 < lines.length && isContinuationLine(lines[i + 1])) {
-      const next = lines[++i].trim();
-      continuation.push(next);
-      // A continuation joins the part it continues, with the space the fold uses, so a wrapped
-      // sentence reaches one check rather than two (issue #2014 review).
-      maskedParts[maskedParts.length - 1] += ` ${next}`;
-    }
+    i = takeContinuations(lines, i, continuation, maskedParts);
     items.push([parts.join(", "), ...continuation].join(" "));
     masked.push(maskedParts.join(", "));
   }

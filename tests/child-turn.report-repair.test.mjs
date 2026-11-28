@@ -213,6 +213,36 @@ const FALLBACK_DASH_NOTES_REPAIRED = [
   "- -",
   "Verdict: accept",
 ].join("\n");
+// The issue #2078 shape: one whitespace-only line, then an indented continuation under the last
+// sub-item. Blockers is absent, so the original block is null and one repair turn runs. The
+// repaired response keeps the shape and restates the same words.
+const BLANK_LINE_CONTINUATION = [
+  "Conclusion: done",
+  "Why: tests pass",
+  "Checks: npm test",
+  "Notes:",
+  "- one",
+  "- two:",
+  "  - first",
+  "  - second",
+  "  ",
+  "  continuation text",
+  "Deferred: none",
+].join("\n");
+const BLANK_LINE_CONTINUATION_REPAIRED = [
+  "Conclusion: done",
+  "Why: tests pass",
+  "Blockers: none",
+  "Checks: npm test",
+  "Notes:",
+  "- one",
+  "- two:",
+  "  - first",
+  "  - second",
+  "  ",
+  "  continuation text",
+  "Deferred: none",
+].join("\n");
 
 // One shared setup for the whole file. The in-memory Git answer reads top-level files at call
 // time, so the reviewer mutation case still sees its write, and no test starts a Git process.
@@ -606,6 +636,24 @@ test("a repair accepts joined wrapped lines", async () => {
   expect(agent.recorded).toHaveLength(2);
   expect(result.response).toBe(WRAPPED_WHY_REPAIRED);
   expect(result.report).toMatchObject({ why: "first line second line" });
+});
+
+// Usefulness: verifies a repair of the issue #2078 shape is accepted when both blocks hold the
+// blank-line continuation, so the repaired block recovers instead of staying raw.
+test("a repair accepts a closing block that holds the blank-line continuation", async () => {
+  const agent = scripted([BLANK_LINE_CONTINUATION, BLANK_LINE_CONTINUATION_REPAIRED]);
+  const result = await runChild({
+    agents: { fake: agent },
+    role: { kind: "fake", sessionId: null },
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+  });
+
+  expect(agent.recorded).toHaveLength(2);
+  expect(result.response).toBe(BLANK_LINE_CONTINUATION_REPAIRED);
+  expect(result.report).toMatchObject({ notes: "one; two:, first, second continuation text" });
+  expect(result.reportRepairOutcome).toBeUndefined();
 });
 
 // Usefulness: verifies requirement "a worker response in the issue shape names why the repair did
