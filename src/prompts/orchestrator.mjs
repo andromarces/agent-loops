@@ -300,6 +300,15 @@ const DECLARED_PR_DELIVERED_RULE =
   "When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
 
 /**
+ * The deferred-item rule of the finish summary. It is keyed only on the summary content, which both
+ * parents have, and it holds for every run, so `initialPrompt` states it outside the declared-PR
+ * condition. An item that the task excludes, and a live or maintainer check that the run cannot
+ * perform, stay out of `notDone` once the summary records them under `deferred`.
+ */
+const DEFERRED_NOT_NOT_DONE_RULE =
+  "An item that the summary records under `deferred` does not also go into notDone. This covers an item that the task excludes, and a live or maintainer check that the run cannot perform. When nothing else is not done, notDone is none. An in-scope item that was not done still goes into notDone.";
+
+/**
  * The rule line that `initialPrompt` emits whenever the run holds a declared PR, whatever route
  * named it: a start `--pr`, a restored declaration, or the declaration that the runtime carries
  * into a replacement session. The flag is read only here, so it changes no other prompt line.
@@ -663,6 +672,7 @@ A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse 
 
 Map the report fields into the finish summary:
 - Carry each Deferred item forward from every worker or reviewer turn. An item leaves the list when a later worker turn reports it done and a later reviewer accept covers that state; record it in changed. The items that remain at finish go into deferred.
+- ${DEFERRED_NOT_NOT_DONE_RULE}
 - A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its Checks line reports the criterion as unverified, and its Deferred line lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
 - Reviewer Notes that no later turn addressed go into notes. A refused cleanup of a tool cache in its default location is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into open. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output. A refused cleanup of that output still goes into open.
 - Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.

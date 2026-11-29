@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { progress } from "../../src/batch/loop-records.mjs";
+import { loopEntry, progress } from "../../src/batch/loop-records.mjs";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -28,4 +28,30 @@ test("a progress line redacts a secret-named environment value", () => {
   expect(stderr).toBe(
     "[agent-loop] batch: work tree kept: https://user:[redacted:AGENT_LOOP_SYNTH_TOKEN]@example.test/repo\n",
   );
+});
+
+// Usefulness: verifies the partial classification reads only `notDone`, so a non-empty `deferred`
+// cannot mark a delivered loop partial while a real `notDone` item still does (issue #2083).
+// Not redundant: no existing test pairs a non-empty `deferred` with `notDone: "none"`.
+test("a deferred item alone does not mark a delivered loop not-done", () => {
+  const loop = {
+    issue: 11,
+    status: "succeeded",
+    pr: 11,
+    pullRequestClosesIssue: true,
+    report: {
+      summary: { notDone: "none", deferred: "a live clasp push and a maintainer action" },
+    },
+  };
+
+  expect(loopEntry(loop).partial).toBeUndefined();
+
+  const gap = loopEntry({
+    ...loop,
+    report: {
+      summary: { notDone: "the migration is not applied", deferred: "a live clasp push" },
+    },
+  });
+  expect(gap.partial).toBe(true);
+  expect(gap.partialReasons).toContain("not-done");
 });

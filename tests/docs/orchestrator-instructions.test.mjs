@@ -435,6 +435,27 @@ test("finish-output places the merge-pending rule in a PR-declared section", asy
   expect(reviewOnly).not.toContain("maintainer's review and merge");
 });
 
+// Usefulness: verifies the finish-output reference keeps a deferred item out of notDone on every
+// run, not only a PR-declared one (issue #2083). Not redundant: the #2080 test covers the
+// PR-declared delivered-state rule alone.
+test("finish-output keeps a deferred item out of notDone on every run", async () => {
+  const text = await readFile(join(referenceSectionsDir, "finish-output.md"), "utf8");
+  const section = (heading) => {
+    const start = text.indexOf(heading);
+    expect(start, heading).toBeGreaterThanOrEqual(0);
+    const stop = text.indexOf("\n## ", start + heading.length);
+    return text.slice(start, stop === -1 ? undefined : stop);
+  };
+  const deferred = section("## Deferred items");
+  expectRule(deferred, /records under/i, /notDone/i);
+  expectRule(deferred, /task excludes/i, /live check/i, /cannot perform/i);
+  expectRule(deferred, /no other item is left/i, /notDone/i, /none/i);
+  expectRule(deferred, /in-scope item/i, /still goes into/i, /notDone/i);
+  // The rule applies to every run, so it sits outside the PR-declared and review-only sections.
+  expect(section("## PR-declared runs")).not.toContain("task excludes");
+  expect(section("## Completion in `review-only`")).not.toContain("task excludes");
+});
+
 // Usefulness: verifies the interactive instructions and the headless prompt state the same
 // reviewed-state parent rules (issue #217, issue #252, issue #328). The two parent paths never
 // diverge. The reviewer-Checks gate rule uses the same presence check as the gate test. A reword
