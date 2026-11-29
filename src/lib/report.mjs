@@ -536,26 +536,76 @@ function reportDetail(response, { boldLabels = true } = {}) {
 const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
 
 /**
- * The response with each named blank line left out: one blank or whitespace-only line directly
- * between a list item or sub-item line, or its existing continuation line, and an indented
- * continuation line that `isContinuationLine` accepts (issue #2078). Main's parser then reads the
- * continuation as the direct continuation it already folds. Every other line stays.
+ * The response lines with their own terminators. A removed line removes its terminator too, and
+ * every other byte stays, so a CRLF or mixed-ending report keeps every terminator main sees.
+ * @param {string} text
+ * @returns {{ content: string, terminator: string }[]}
+ */
+function splitLinesWithTerminators(text) {
+  const lines = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "\n") continue;
+    const crlf = i > start && text[i - 1] === "\r";
+    lines.push({
+      content: text.slice(start, crlf ? i - 1 : i),
+      terminator: crlf ? "\r\n" : "\n",
+    });
+    start = i + 1;
+  }
+  lines.push({ content: text.slice(start), terminator: "" });
+  return lines;
+}
+
+/**
+ * True when the item line at `at` belongs to a list that starts directly under a label line, or
+ * after one blank line. The walk skips the item's sub-items and continuations to the column-0 item
+ * that starts the list. A list under a bare heading, a prose lead, or a section is no label list.
+ * @param {string[]} lines
+ * @param {number} at
+ * @param {number} blockStart
+ * @returns {boolean}
+ */
+function listStartsUnderLabel(lines, at, blockStart) {
+  let first = at;
+  while (first >= blockStart && (isListLine(lines[first]) || isContinuationLine(lines[first]))) {
+    first--;
+  }
+  const listStart = first + 1;
+  if (listStart > at || !isFoldableItem(lines[listStart], FOLDABLE_ITEM)) return false;
+  let above = listStart - 1;
+  if (above >= blockStart && lines[above].trim() === "") above--;
+  if (above < blockStart) return false;
+  return PLAIN_LABEL_LINE.test(lines[above]) || BOLD_LABEL_LINE.test(lines[above]);
+}
+
+/**
+ * The response with each named blank line left out. A named blank line is one blank or
+ * whitespace-only line inside the closing block, after its start and before its final `Verdict:`
+ * line or end, directly between a list item, sub-item, or continuation of a list that starts under
+ * a label line and an indented continuation line that `isContinuationLine` accepts (issue #2078).
+ * Every other line, and every other terminator, stays. An unchanged text returns the original.
  * @param {string} response
  * @returns {string}
  */
 function withoutNamedBlankLines(response) {
-  const lines = response.split(/\r?\n/);
-  const kept = lines.filter((line, index) => {
-    if (line.trim() !== "" || index === 0 || index + 1 >= lines.length) {
-      return true;
-    }
-    const before = lines[index - 1];
-    return !(
-      (isListLine(before) || isContinuationLine(before)) &&
-      isContinuationLine(lines[index + 1])
-    );
-  });
-  return kept.join("\n");
+  const parts = splitLinesWithTerminators(response);
+  const contents = parts.map((part) => part.content);
+  const block = closingBlock(response, { unlabeled: true, diagnose: true });
+  if (!block) return response;
+  const start = contents.length - block.length;
+  const last = block.findLastIndex((line) => line.trim() !== "");
+  const finalVerdictAt =
+    last >= 0 && /^Verdict:/i.test(block[last]) ? start + last : contents.length;
+  const removed = new Set();
+  for (let i = start + 1; i < finalVerdictAt; i++) {
+    if (contents[i].trim() !== "") continue;
+    if (!isContinuationLine(contents[i + 1] ?? "")) continue;
+    if (!listStartsUnderLabel(contents, i - 1, start)) continue;
+    removed.add(i);
+  }
+  if (removed.size === 0) return response;
+  return parts.map((part, i) => (removed.has(i) ? "" : part.content + part.terminator)).join("");
 }
 
 /** True when the line reads as a Verdict line, a task-list checkbox included. */
@@ -788,14 +838,19 @@ export function missingRequiredReportLabels(response) {
 }
 
 /**
- * True when `response` parses only because bold report labels were normalized. A response that
- * also parses without bold labels is not bold-dependent. `parsed` is the already-read bold form.
+ * True when main's rules parse `response` only because bold report labels were normalized. A
+ * response that main also parses without bold labels is not bold-dependent, even when the retry
+ * parses it. `parsed` is the already-read report; the guard reads the original text.
  * @param {string} response
  * @param {ReturnType<typeof parseReportBlock>} [parsed]
  * @returns {boolean}
  */
 export function parsesOnlyWithBoldLabels(response, parsed = parseReportBlock(response)) {
-  return parsed !== null && parseReportBlock(response, { boldLabels: false }) === null;
+  return (
+    parsed !== null &&
+    parseReportBlockWithMain(response) !== null &&
+    parseReportBlockWithMain(response, { boldLabels: false }) === null
+  );
 }
 
 /**

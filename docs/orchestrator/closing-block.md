@@ -31,12 +31,17 @@ The run ends at the first line that is not a `- ` or `N. ` item, a sub-item, or 
 line. A blank line or unindented prose inside a list breaks it.
 
 When the block does not parse, the parser reads it again with each named blank line left out. A
-named blank line is one blank or whitespace-only line directly between a list item or sub-item line,
-or its existing continuation line, and an indented continuation line. The retry applies the same
-rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while the same lines
-without `- b` read `a`, because the first parse already succeeds. The retry never runs when any line
-reads as a `Verdict` line other than the block's own final column-0 `Verdict:` label line, whatever
-its indentation or item form, so a hidden rejection keeps the block unparseable.
+named blank line is one blank or whitespace-only line inside the block, after its start and before
+its final `Verdict:` line or end, directly between a list item, sub-item, or continuation of a list
+that starts directly under a label line (or after one blank line) and an indented continuation line.
+A blank under a bare heading, in prose, or before the block stays. The retry removes the whole line
+with its own terminator and changes no other byte, so a CRLF report keeps its line endings. It
+applies the same rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while
+the same lines without `- b` read `a`, because the first parse already succeeds. The parser reads
+the block first exactly as main does, and the multipart guard reads main's parse of the original
+text. The retry never runs when any line reads as a `Verdict` line other than the block's own final
+column-0 `Verdict:` label line, whatever its indentation or item form, so a hidden rejection keeps
+the block unparseable.
 
 Under a `Label:` line, after the label value, any number of sections follow, with one blank line
 before each. A section is a bare dash list, or a prose lead with its dash list. A run under one
@@ -110,9 +115,11 @@ block still governs over one above it.
 A `Verdict:` line inside a fenced code block supplies no verdict. A response whose only `Verdict:`
 line sits in a fence has none.
 
-A report that parses only because bold labels were normalized fails closed into `raw` when its
-OpenCode response has more than one unidentified part. The report is null in that case. A
-single-part response, and every response whose labels use only the `Label:` form or the lone `Label` form, keeps its result.
+A response whose bold labels are needed to parse fails closed into `raw` when its OpenCode
+response has more than one unidentified part. The guard reads main's bold and plain parses of the
+original text, so a retried response neither gains nor loses the refusal. The report is null in that
+case. A single-part response, and every response whose labels use only the `Label:` form or the lone
+`Label` form, keeps its result.
 
 A `- ` item or sub-item that opens with a report label name, plain or bold, for example
 `- Notes: ran` or `- **Deferred:** later`, is item text when it sits inside a run that folds under a label. The same line outside such a run, and any other decorated label,

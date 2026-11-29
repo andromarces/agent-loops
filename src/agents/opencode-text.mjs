@@ -7,7 +7,6 @@ import {
   guardVerdict,
   hasClosingBlockAttempt,
   leadingRequiredLabelStart,
-  parseReportBlock,
   parseReportBlockWithMain,
   reportHeadingName,
 } from "../lib/report.mjs";
@@ -84,14 +83,7 @@ export function joinTextParts(events) {
   dropped.delete(governing);
   const kept = messages.filter((group) => !dropped.has(group));
   const mainText = joinMessages(kept, mainJoinPart);
-  if (parseReportBlockWithMain(mainText.trim()) !== null) {
-    return mainText;
-  }
-  const splitText = joinMessages(kept);
-  if (parseReportBlockWithMain(splitText.trim()) !== null) {
-    return splitText;
-  }
-  return parseReportBlock(mainText.trim()) !== null ? mainText : splitText;
+  return parseReportBlockWithMain(mainText.trim()) === null ? joinMessages(kept) : mainText;
 }
 
 /**

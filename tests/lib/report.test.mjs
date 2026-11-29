@@ -9,6 +9,7 @@ import {
   parseVerdict,
   parsesOnlyWithBoldLabels,
   repairedReportMatches,
+  reportForResult,
 } from "../../src/lib/report.mjs";
 
 const REPORT = "Conclusion: done\nWhy: tests pass\nBlockers: none";
@@ -2527,6 +2528,43 @@ test("parseReportBlock keeps main's value for the documented empty line example"
   );
 });
 
+// Usefulness: verifies a CRLF issue shape parses with the retry, so the fold works on the same
+// line endings main sees (issue #2078 review).
+test("parseReportBlock folds a CRLF issue shape", () => {
+  const response =
+    [
+      "Conclusion: done",
+      "Why:",
+      "- Verified the parser.",
+      "",
+      "  The checks passed.",
+      "- four",
+      "- five",
+      "Blockers: none",
+      "Checks: npm test",
+    ].join("\r\n") + "\r\n";
+  expect(parseReportBlock(response)).toMatchObject({
+    why: "Verified the parser. The checks passed.; four; five",
+  });
+});
+
+// Usefulness: verifies a blank line under a bare Notes heading stays, so the retry does not turn
+// main's null into a report (issue #2078 review).
+test("parseReportBlock keeps main's null for a bare Notes heading list", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: ok",
+    "Blockers: none",
+    "Notes",
+    "- first",
+    "",
+    "  more",
+    "- second",
+  ].join("\n");
+  // Read from main at 2f0212fb.
+  expect(parseReportBlock(response)).toBeNull();
+});
+
 // Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
 // wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
 // blank before unindented prose, a blank before a dash item, two blanks before an indented line,
@@ -2655,25 +2693,27 @@ test("outsideBlockReportLabels keeps a blank-line continuation in its item text"
   expect(outsideBlockReportLabels(response, parseReportBlock(response))).toEqual(["Why"]);
 });
 
-// Usefulness: verifies the issue #2078 review shape keeps main's refusal, so a blank-line
-// continuation cannot fold an ordered `Verdict: reject` item into the item value and hide the
-// rejection behind the final accept line.
-test("parseReportBlock keeps main's refusal for an ordered Verdict item after a continuation", () => {
+// Usefulness: verifies a blank line before the closing block stays, so the retry keeps the worker's
+// two-paragraph outside-block exception (issue #2078 review).
+test("outsideBlockReportLabels keeps the exception for a retried block", () => {
   const response = [
+    "The results above are in the logs.",
+    "- a list item",
+    "",
+    "  indented prose",
     "Conclusion: done",
     "Why:",
-    "- Verified the parser.",
+    "- Checks: See the results above.",
     "",
-    "  The checks passed.",
-    "1. Verdict: reject",
+    "  The pointer continues.",
+    "- four",
+    "- five",
     "Blockers: none",
     "Checks: npm test",
-    "Verdict: accept",
   ].join("\n");
-  // Main at 2f0212fb returns null, keeps the final accept verdict, and fails acceptance on Checks.
-  expect(parseReportBlock(response)).toBeNull();
-  expect(parseVerdict(response)).toBe("accept");
-  expect(acceptanceFailure(response)).toBe("checks");
+  const report = parseReportBlock(response);
+  expect(report).not.toBeNull();
+  expect(outsideBlockReportLabels(response, report)).toEqual([]);
 });
 
 // Usefulness: verifies every Verdict-line placement around a blank-line continuation keeps main's
@@ -3668,6 +3708,14 @@ test("parsesOnlyWithBoldLabels is true only for a bold-only report", () => {
   expect(parsesOnlyWithBoldLabels(REPORT)).toBe(false);
 });
 
+// Usefulness: verifies the multipart guard reads main's plain parse on the original CRLF text, so
+// the retry cannot make a CRLF report bypass the guard (issue #2078 review).
+test("reportForResult keeps the multipart refusal for a CRLF plain report", () => {
+  const response = "Conclusion: done\r\nWhy: ok\r\nBlockers: none\r\n";
+  expect(parsesOnlyWithBoldLabels(response)).toBe(true);
+  expect(reportForResult(response, true)).toBeNull();
+});
+
 // Usefulness: verifies only the six report labels gain a bold form. A bold Verdict line stays
 // unknown and never turns the block into an accept (issue #1483).
 test("parseVerdict keeps a bold Verdict line unknown", () => {
@@ -4226,6 +4274,29 @@ test("copiedTaskReportLabels names a value copied through the blank-line retry",
   const task = ["Notes:", "- first", "", "  more", "- second"].join("\n");
   const report = parseReportBlock(response);
   expect(report).toMatchObject({ notes: "first more; second" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
+});
+
+// Usefulness: verifies a blank line under a bare Notes heading stays, so a copied Notes value is
+// still named when the Why retry runs (issue #2078 review).
+test("copiedTaskReportLabels keeps a copied Notes value across the Why retry", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes",
+    "  first paragraph",
+    "",
+    "  second paragraph",
+  ].join("\n");
+  const task = "Notes: first paragraph";
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first paragraph" });
   expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
 });
 

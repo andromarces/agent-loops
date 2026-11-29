@@ -295,6 +295,21 @@ test("opencode keeps main's heading split for a **Checks** part after a continua
   expect(acceptanceFailure(glued)).toBeNull();
 });
 
+// Usefulness: verifies the OpenCode fallback keeps main's split text when both candidates are null
+// under main's rules, so the retry does not glue `**Checks**` and lose the Checks value.
+test("opencode keeps main's split text when both candidates are null", async () => {
+  const parts = [
+    "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.\n- second",
+    "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
+  ];
+  const split = await runWithText(parts.join("\n"));
+  const glued = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
+
+  expect(glued).toBe(split);
+  expect(parseReportBlock(glued)?.checks).toBe("npm test passed");
+  expect(acceptanceFailure(glued)).toBeNull();
+});
+
 // Usefulness: verifies the lone heading rule waits for the joined text to end in a non-word
 // character, so a heading after whitespace keeps main's glue (issue #2023 decision).
 test("opencode keeps main's glue for a lone heading part after whitespace", async () => {
