@@ -421,11 +421,12 @@ test("finish-output places the merge-pending rule in a PR-declared section", asy
   const declared = section("## PR-declared runs");
   expectRule(
     declared,
-    /PR-declared run/i,
-    /open and unmerged/i,
-    /awaits only the maintainer's review and merge/i,
+    /When the declared PR is open and unmerged/i,
+    /every finish gate has passed/i,
+    /only the maintainer's review and merge remain/i,
     /delivered state/i,
   );
+  expectRule(declared, /stays out of/i, /notDone/i);
   expectRule(declared, /notDone/i, /none/i, /nothing else is not done/i);
   expectRule(declared, /pending or failing check/i, /notDone/i, /blocks the finish/i);
   expectRule(declared, /unresolved PR head compare/i, /notDone/i, /open/i);
