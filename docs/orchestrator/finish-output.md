@@ -24,6 +24,13 @@ report.
 
 Record what the run did not cover in `notDone` and `open`.
 
+## Deferred items
+
+An item that the summary records under `deferred` is not repeated in `notDone`. This covers an
+item that the task excludes, a live check that the run cannot perform, and a maintainer action.
+When no other item is left, `notDone` is `none`. An in-scope item that the run left undone still
+goes into `notDone`.
+
 ## PR-declared runs
 
 A run declares its PR with `--pr` at init or with `role declare-pr` after init. When the run's declared PR is open

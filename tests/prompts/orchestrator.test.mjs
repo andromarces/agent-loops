@@ -817,6 +817,26 @@ test("a PR-declared run keeps a merge-pending pull request out of notDone", () =
   }
 });
 
+// Usefulness: verifies every run, even one that declares no PR, maps a deferred item to deferred
+// only, so a summary whose notDone restates deferrals is not read as not done (issue #2083).
+// Not redundant: the delivered-state test covers only PR-declared runs, and this rule applies to
+// every run.
+test("a run that declares no PR maps a deferred item to deferred and not to notDone", () => {
+  for (const prompt of [
+    initialPrompt({ task: "T", maxSteps: 10 }),
+    initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+  ]) {
+    expectRule(prompt, /records under `?deferred`?/i, /does not also go into notDone/i);
+    expectRule(prompt, /task excludes/i, /live or maintainer check/i, /cannot perform/i);
+    expectRule(prompt, /nothing else is not done/i, /notDone is none/i);
+    expectRule(prompt, /in-scope item/i, /still goes into notDone/i);
+  }
+  // The delivered-state rule stays conditional, so this rule is not read as a PR-declared one.
+  expect(initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 })).not.toContain(
+    "only the maintainer's review and merge",
+  );
+});
+
 // Usefulness: verifies a run whose reviewer CLI keeps read-only network states
 // that the reviewer turn is the check read, so a codex orchestrator with a
 // networked reviewer is never told that no turn can read the checks (issue #319).
