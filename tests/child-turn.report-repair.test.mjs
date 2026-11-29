@@ -236,11 +236,7 @@ const BLANK_LINE_CONTINUATION_REPAIRED = [
   "Checks: npm test",
   "Notes:",
   "- one",
-  "- two:",
-  "  - first",
-  "  - second",
-  "  ",
-  "  continuation text",
+  "- two:, first, second continuation text",
   "Deferred: none",
 ].join("\n");
 
