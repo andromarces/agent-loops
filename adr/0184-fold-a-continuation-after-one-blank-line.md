@@ -53,11 +53,11 @@ The issue offers a parser fold or a prompt bar. The fold follows [ADR 0140](0140
 
 ### Probe
 
-- A parser check compared `parseReportBlock`, `parseVerdict`, and `acceptanceFailure` at `2f0212fb` and at the change over 433,928 sequences of up to four units, each in LF and CRLF. The prefixes cover notes, why, a bare heading with a list, and indented prose before the block. The units are dash items, sub-items, indented continuations, whitespace-only and blank lines, prose, indented list and label lines, and dash, ordered, bold, checkbox, indented, and plain Verdict lines.
-- 324 sequences differ, all the issue shape: 324 new parses and 324 new acceptances. No main report changes, no main report is lost, no verdict changes, and no change is outside the issue shape.
-- The guard inputs match main, including a CRLF plain report with no blank lines. The CRLF issue shape differs only as the intended new parse.
-- An OpenCode join check compared 12 lone-heading part pairs. 8 keep main's result exactly, and 4 retry the candidate main selects, with no selection mismatch, no new result outside the issue shape, no main report change, and no verdict change.
-- Explicit multi-gap cases check two gaps in one list, two labels with gaps, CRLF variants, the bare heading, the before-block prose, a bold gap, and the hidden-Verdict placements. Every difference is the issue shape, and no change is outside it.
+- A parser check compared `parseReportBlock`, `parseVerdict`, and `acceptanceFailure` at `2f0212fb` and at the change over 559,240 sequences of up to four units, each in LF and CRLF. The prefixes cover notes, why, a bare heading with a list, and indented prose before the block. The units are dash items, sub-items, indented continuations, whitespace-only and blank lines, prose, indented list and label lines, and dash, ordered, bold, checkbox, indented, and plain Verdict lines.
+- 600 sequences differ, all the issue shape: 600 new parses and 600 new acceptances. No main report changes, no main report is lost, no verdict changes, and no main acceptance changes.
+- Explicit multi-gap cases check two gaps in one list, two labels with gaps, a bold gap, and the hidden-Verdict placements. Every difference is the issue shape, and no change is outside it.
+- The guard inputs keep main's report outcome, including the CRLF plain report with no blank lines and the bold gap unidentified input. A bold gap report now fails closed.
+- An OpenCode selection check compared 40 part pairs with bold and plain labels, identified and unidentified parts, and gap, no-gap, and multi-gap inputs. 12 stream-guard errors matched, 0 selection mismatches, 16 keep main's result exactly, 12 retry the candidate main selects, and 0 changes are outside the issue shape.
 - The copied-label check fires for identical values from `- first\n\n  more\n- second`, and the repair test's repaired block parses to null at main and matches on the retry. The hard-coded tests read the expected values from main at `2f0212fb`.
 
 ## Alternatives
