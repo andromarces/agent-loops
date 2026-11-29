@@ -565,6 +565,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   const block = [
     "- This run declares PR #42. Finish it through --require-ci 42 for that same PR.",
     "- The runtime refuses a finish that has no gate, a gate for another PR, or unresolvedCompare. A gate for another PR is not read. A matching gate still applies its own conditions. One refusal names every condition that failed.",
+    "- The run's declared PR is open and unmerged and awaits only the maintainer's review and merge, and that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.",
     "- At start, the runtime read the required-check sources of PR #42 once. It refused a run whose repository rulesets were unreadable, for example a private Free-plan repository. The gate refuses every finish of such a run.",
     "- The recovery is to omit --pr and pass --compare-head 42 to the headless command. That command compares the PR head without reading a required-check source. The other recovery is to finish with unresolvedCompare.",
     "- A read that failed for another reason, such as a transport failure, warned and let the run start. The gate can still refuse at finish.",
@@ -763,31 +764,34 @@ test("the pending-check wait point does not put a pending check in a finish summ
   }
 });
 
-// Usefulness: verifies a PR-declared headless prompt states that an open, unmerged pull request
-// that awaits only the maintainer's review and merge is the delivered state and stays out of
-// notDone (issue #2080). The prompt is built for a declared, gated run, so only this copy carries
-// the rule; the pending-check and unresolved-compare rules stay as they were.
-test("a PR-declared headless prompt keeps a merge-pending pull request out of notDone", () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    pr: 42,
-    requireCi: 42,
-  });
-  expectRule(
-    prompt,
-    /PR work/i,
-    /open and unmerged/i,
-    /maintainer's review and merge/i,
-    /delivered state/i,
-  );
-  expectRule(prompt, /notDone/i, /does not go/i);
-  expectRule(prompt, /notDone/i, /none/i, /nothing else is not done/i);
-  // The new rule keeps the pending-check and unresolved-compare destinations as they were.
-  expectRule(prompt, /pending or failing check/i, /notDone/i, /blocks the finish/i);
-  expect(prompt).toContain(
-    "When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved compare under notDone and open in the finish summary.",
-  );
+// Usefulness: verifies the delivered-state rule appears only for a PR-declared run, in the start declaration and the runtime declaration note, and keeps the pending-check and unresolved-compare destinations (issue #2080).
+test("a PR-declared run keeps a merge-pending pull request out of notDone", () => {
+  const worker = { role: "worker", status: "ok", response: "opened PR #42" };
+  const declaredRuns = [
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, pr: 42, requireCi: 42 }),
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, pr: 42, continued: true }),
+    resultPrompt({ result: worker, stepsUsed: 1, maxSteps: 5, declaredPr: 42 }),
+  ];
+  for (const prompt of declaredRuns) {
+    expectRule(
+      prompt,
+      /declared PR/i,
+      /open and unmerged/i,
+      /awaits only the maintainer's review and merge/i,
+      /delivered state/i,
+    );
+    expectRule(prompt, /notDone/i, /none/i, /nothing else is not done/i);
+    expectRule(prompt, /pending or failing check/i, /notDone/i, /blocks the finish/i);
+    expectRule(prompt, /unresolved PR head compare/i, /notDone/i, /open/i);
+  }
+  const undeclaredRuns = [
+    initialPrompt({ task: "Implement feature X", maxSteps: 10 }),
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, compareHead: 42 }),
+    resultPrompt({ result: worker, stepsUsed: 1, maxSteps: 5, undeclaredPr: 42 }),
+  ];
+  for (const prompt of undeclaredRuns) {
+    expect(prompt).not.toContain("awaits only the maintainer's review and merge");
+  }
 });
 
 // Usefulness: verifies a run whose reviewer CLI keeps read-only network states

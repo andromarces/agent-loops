@@ -290,6 +290,14 @@ const NO_REQUIRED_CHECK_CLAUSE =
 
 // A PR that the runtime declared after a worker turn gets its read sentence from `declaredPrNote`.
 /**
+ * The finish rule of a PR-declared run: the open, unmerged declared PR that awaits only the
+ * maintainer's review and merge is the delivered state. The start declaration and the runtime
+ * declaration note both use this one text, so the two copies cannot drift.
+ */
+const DECLARED_PR_DELIVERED_RULE =
+  "The run's declared PR is open and unmerged and awaits only the maintainer's review and merge, and that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
+
+/**
  * The `--pr` declaration rule. It is one line on purpose: the prompt must not
  * predict which reasons a refusal names, because the runtime collects every
  * applicable condition. A per-case line either claims a sole reason, which is
@@ -306,7 +314,8 @@ function prDeclarationBlock(pr, startRead) {
 - A read that failed for another reason, such as a transport failure, warned and let the run start. The gate can still refuse at finish.`
     : "";
   return `\n- This run declares PR #${pr}. Finish it through --require-ci ${pr} for that same PR.
-- The runtime refuses a finish that has no gate, a gate for another PR, or unresolvedCompare. A gate for another PR is not read. A matching gate still applies its own conditions. One refusal names every condition that failed.${start}`;
+- The runtime refuses a finish that has no gate, a gate for another PR, or unresolvedCompare. A gate for another PR is not read. A matching gate still applies its own conditions. One refusal names every condition that failed.
+- ${DECLARED_PR_DELIVERED_RULE}${start}`;
 }
 
 // What the runtime holds a finish to when it compares the PR head and reads no required-check source.
@@ -588,7 +597,6 @@ A child error result carries \`"refusal": "provider-safety"\` when a provider sa
 A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request. For PR work, name the PR branch in the worker prompt: the worker commits its change on that branch and pushes it, so the PR head equals the reviewed head. The worker pushes only with \`git push -u origin <branch>\`, which names the refspec, and never with a plain \`git push\`. Under \`push.default=matching\`, a plain \`git push\` also pushes every other local branch that has a remote branch of the same name, such as the default branch. The run supplies the PR number, and the head commit comes from that PR. In a headless run, the task names the PR number. After each push, when the branch has an open PR, the worker updates the PR body in place so that it describes the pushed head. It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE} Apply these parent rules:
 - Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.
 - Require reviewed.clean: true for PR work.
-- For PR work whose pull request is open and unmerged and awaits only the maintainer's review and merge, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.
 - When a PR resolves its issue only in part, read the commit messages of the PR branch before finish. A closing keyword in one, such as \`Closes #N\`, closes the issue at merge, even after the PR body says \`Refs\`. Dispatch a worker to remove it.
 - For PR work that must close an issue, read \`closingIssuesReferences\` on the PR before finish. A missing issue gets a worker turn before the final reviewer turn.
   - When the PR base is not the default branch, skip that read. Record under \`open\` that the issue needs a manual close after the merge or a Development-panel link.
@@ -664,7 +672,9 @@ A read that failed for another reason, such as a transport failure, warned and s
 
 The runtime also gates the finish on PR #${pr}, as --require-ci ${pr} does. It refuses a finish until the PR head is the reviewed commit. It requires a clean reviewed tree. The PR cannot be behind its base or hold a merge conflict. The PR cannot be blocked. Every required check must pass.
 
-A finish with "unresolvedCompare": true is refused. The gate resolves that compare. Dispatch the reviewer on the current state before you finish, and wait for a pending required check through another reviewer turn.`;
+A finish with "unresolvedCompare": true is refused. The gate resolves that compare. Dispatch the reviewer on the current state before you finish, and wait for a pending required check through another reviewer turn.
+
+${DECLARED_PR_DELIVERED_RULE}`;
 }
 
 /**

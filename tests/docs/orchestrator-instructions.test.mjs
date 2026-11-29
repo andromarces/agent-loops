@@ -409,17 +409,29 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
-// Usefulness: verifies the finish-output reference states that an open, unmerged pull request
-// that awaits only the maintainer's review and merge is the delivered state and stays out of
-// notDone (issue #2080). The section is read alone, so reverting this copy fails this test and no
-// other, and no other test covers the notDone rule of this file.
-test("finish-output keeps a merge-pending pull request out of notDone", async () => {
-  const text = await readSectionText("finish-output.md");
-  expectRule(text, /PR work/i, /open and unmerged/i, /maintainer's review and merge/i);
-  expectRule(text, /delivered state/i);
-  expectRule(text, /notDone/i, /stays out/i);
-  expectRule(text, /notDone/i, /none/i, /nothing else is not done/i);
-  expectRule(text, /pending or failing check/i, /notDone/i);
+// Usefulness: verifies the finish-output reference places the delivered-state rule in a PR-declared section and keeps it out of the review-only section (issue #2080).
+test("finish-output places the merge-pending rule in a PR-declared section", async () => {
+  const text = await readFile(join(referenceSectionsDir, "finish-output.md"), "utf8");
+  const section = (heading) => {
+    const start = text.indexOf(heading);
+    expect(start, heading).toBeGreaterThanOrEqual(0);
+    const stop = text.indexOf("\n## ", start + heading.length);
+    return text.slice(start, stop === -1 ? undefined : stop);
+  };
+  const declared = section("## PR-declared runs");
+  expectRule(
+    declared,
+    /PR-declared run/i,
+    /open and unmerged/i,
+    /awaits only the maintainer's review and merge/i,
+    /delivered state/i,
+  );
+  expectRule(declared, /notDone/i, /none/i, /nothing else is not done/i);
+  expectRule(declared, /pending or failing check/i, /notDone/i, /blocks the finish/i);
+  expectRule(declared, /unresolved PR head compare/i, /notDone/i, /open/i);
+  const reviewOnly = section("## Completion in `review-only`");
+  expect(reviewOnly).not.toContain("delivered state");
+  expect(reviewOnly).not.toContain("maintainer's review and merge");
 });
 
 // Usefulness: verifies the interactive instructions and the headless prompt state the same

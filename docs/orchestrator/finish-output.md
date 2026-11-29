@@ -24,11 +24,14 @@ report.
 
 Record what the run did not cover in `notDone` and `open`.
 
-PR work whose pull request is open and unmerged and awaits only the maintainer's review and merge has
-reached its delivered state. That state stays out of `notDone`: when nothing else is not done,
-`notDone` is `none`. The pending-check and unresolved-compare rules keep their destinations: a pending
-or failing check still goes into `notDone` or blocks the finish, and an unresolved PR head compare
-still goes under `notDone` and `open`.
+## PR-declared runs
+
+A PR-declared run declares its pull request with `--pr` or receives it from the runtime after a worker
+turn, and its open and unmerged pull request that awaits only the maintainer's review and merge is its
+delivered state. That state stays out of `notDone`: when nothing else is not done, `notDone` is `none`.
+The pending-check and unresolved-compare rules keep their destinations: a pending or failing check still
+goes into `notDone` or blocks the finish, and an unresolved PR head compare still goes under `notDone`
+and `open`.
 
 ## Summary shape
 
