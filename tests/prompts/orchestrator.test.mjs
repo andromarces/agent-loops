@@ -763,6 +763,33 @@ test("the pending-check wait point does not put a pending check in a finish summ
   }
 });
 
+// Usefulness: verifies a PR-declared headless prompt states that an open, unmerged pull request
+// that awaits only the maintainer's review and merge is the delivered state and stays out of
+// notDone (issue #2080). The prompt is built for a declared, gated run, so only this copy carries
+// the rule; the pending-check and unresolved-compare rules stay as they were.
+test("a PR-declared headless prompt keeps a merge-pending pull request out of notDone", () => {
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    pr: 42,
+    requireCi: 42,
+  });
+  expectRule(
+    prompt,
+    /PR work/i,
+    /open and unmerged/i,
+    /maintainer's review and merge/i,
+    /delivered state/i,
+  );
+  expectRule(prompt, /notDone/i, /does not go/i);
+  expectRule(prompt, /notDone/i, /none/i, /nothing else is not done/i);
+  // The new rule keeps the pending-check and unresolved-compare destinations as they were.
+  expectRule(prompt, /pending or failing check/i, /notDone/i, /blocks the finish/i);
+  expect(prompt).toContain(
+    "When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved compare under notDone and open in the finish summary.",
+  );
+});
+
 // Usefulness: verifies a run whose reviewer CLI keeps read-only network states
 // that the reviewer turn is the check read, so a codex orchestrator with a
 // networked reviewer is never told that no turn can read the checks (issue #319).

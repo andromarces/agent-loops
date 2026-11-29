@@ -409,6 +409,19 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
+// Usefulness: verifies the finish-output reference states that an open, unmerged pull request
+// that awaits only the maintainer's review and merge is the delivered state and stays out of
+// notDone (issue #2080). The section is read alone, so reverting this copy fails this test and no
+// other, and no other test covers the notDone rule of this file.
+test("finish-output keeps a merge-pending pull request out of notDone", async () => {
+  const text = await readSectionText("finish-output.md");
+  expectRule(text, /PR work/i, /open and unmerged/i, /maintainer's review and merge/i);
+  expectRule(text, /delivered state/i);
+  expectRule(text, /notDone/i, /stays out/i);
+  expectRule(text, /notDone/i, /none/i, /nothing else is not done/i);
+  expectRule(text, /pending or failing check/i, /notDone/i);
+});
+
 // Usefulness: verifies the interactive instructions and the headless prompt state the same
 // reviewed-state parent rules (issue #217, issue #252, issue #328). The two parent paths never
 // diverge. The reviewer-Checks gate rule uses the same presence check as the gate test. A reword
