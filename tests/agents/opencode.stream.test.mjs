@@ -10,6 +10,7 @@ import {
   parseReportBlock,
   parseVerdict,
   parsesOnlyWithBoldLabels,
+  reportForResult,
 } from "../../src/lib/report.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
@@ -308,6 +309,21 @@ test("opencode keeps main's split text when both candidates are null", async () 
   expect(glued).toBe(split);
   expect(parseReportBlock(glued)?.checks).toBe("npm test passed");
   expect(acceptanceFailure(glued)).toBeNull();
+});
+
+// Usefulness: verifies the retry sits under the bold-label and multipart guards, so a gapped bold
+// report split across unidentified parts keeps main's refusal (issue #2078 review).
+test("opencode keeps the bold-label guard for a gapped unidentified report", async () => {
+  const { response, state } = await runWithState(
+    textEvent(
+      "**Conclusion:** done\n**Why:**\n- Verified the parser.\n\n  The checks passed.\n- another item\n**Blockers:** none\n",
+    ),
+    textEvent("Checks: npm test\nVerdict: accept"),
+  );
+
+  expect(state.multiPartUnidentified).toBe(true);
+  expect(parsesOnlyWithBoldLabels(response)).toBe(true);
+  expect(reportForResult(response, true)).toBeNull();
 });
 
 // Usefulness: verifies the lone heading rule waits for the joined text to end in a non-word

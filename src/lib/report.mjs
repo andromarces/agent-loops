@@ -559,32 +559,42 @@ function splitLinesWithTerminators(text) {
 
 /**
  * True when the item line at `at` belongs to a list that starts directly under a label line, or
- * after one blank line. The walk skips the item's sub-items and continuations to the column-0 item
- * that starts the list. A list under a bare heading, a prose lead, or a section is no label list.
+ * after one blank line. The walk skips the item's sub-items, continuations, and the blanks already
+ * removed in this pass to the column-0 item that starts the list. A list under a bare heading, a
+ * prose lead, or a section is no label list.
  * @param {string[]} lines
  * @param {number} at
  * @param {number} blockStart
+ * @param {Set<number>} removed the blank line indexes removed so far in this pass
  * @returns {boolean}
  */
-function listStartsUnderLabel(lines, at, blockStart) {
+function listStartsUnderLabel(lines, at, blockStart, removed) {
   let first = at;
-  while (first >= blockStart && (isListLine(lines[first]) || isContinuationLine(lines[first]))) {
+  while (first >= blockStart) {
+    if (removed.has(first)) {
+      first--;
+      continue;
+    }
+    if (!isListLine(lines[first]) && !isContinuationLine(lines[first])) break;
     first--;
   }
-  const listStart = first + 1;
+  let listStart = first + 1;
+  while (listStart <= at && removed.has(listStart)) listStart++;
   if (listStart > at || !isFoldableItem(lines[listStart], FOLDABLE_ITEM)) return false;
   let above = listStart - 1;
+  while (above >= blockStart && removed.has(above)) above--;
   if (above >= blockStart && lines[above].trim() === "") above--;
   if (above < blockStart) return false;
   return PLAIN_LABEL_LINE.test(lines[above]) || BOLD_LABEL_LINE.test(lines[above]);
 }
 
 /**
- * The response with each named blank line left out. A named blank line is one blank or
+ * The response with every named blank line left out in one pass. A named blank line is one blank or
  * whitespace-only line inside the closing block, after its start and before its final `Verdict:`
  * line or end, directly between a list item, sub-item, or continuation of a list that starts under
  * a label line and an indented continuation line that `isContinuationLine` accepts (issue #2078).
- * Every other line, and every other terminator, stays. An unchanged text returns the original.
+ * A later blank may cross an earlier removed one to reach the list start. Every other line, and
+ * every other terminator, stays. An unchanged text returns the original.
  * @param {string} response
  * @returns {string}
  */
@@ -601,7 +611,7 @@ function withoutNamedBlankLines(response) {
   for (let i = start + 1; i < finalVerdictAt; i++) {
     if (contents[i].trim() !== "") continue;
     if (!isContinuationLine(contents[i + 1] ?? "")) continue;
-    if (!listStartsUnderLabel(contents, i - 1, start)) continue;
+    if (!listStartsUnderLabel(contents, i - 1, start, removed)) continue;
     removed.add(i);
   }
   if (removed.size === 0) return response;
@@ -838,19 +848,15 @@ export function missingRequiredReportLabels(response) {
 }
 
 /**
- * True when main's rules parse `response` only because bold report labels were normalized. A
- * response that main also parses without bold labels is not bold-dependent, even when the retry
- * parses it. `parsed` is the already-read report; the guard reads the original text.
+ * True when `response` parses only because bold report labels were normalized. The plain check
+ * uses the same retried inner parse, so the bold-label guard sits around the retry. `parsed` is the
+ * already-read bold form.
  * @param {string} response
  * @param {ReturnType<typeof parseReportBlock>} [parsed]
  * @returns {boolean}
  */
 export function parsesOnlyWithBoldLabels(response, parsed = parseReportBlock(response)) {
-  return (
-    parsed !== null &&
-    parseReportBlockWithMain(response) !== null &&
-    parseReportBlockWithMain(response, { boldLabels: false }) === null
-  );
+  return parsed !== null && parseReportBlock(response, { boldLabels: false }) === null;
 }
 
 /**

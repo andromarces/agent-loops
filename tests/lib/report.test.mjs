@@ -2565,6 +2565,52 @@ test("parseReportBlock keeps main's null for a bare Notes heading list", () => {
   expect(parseReportBlock(response)).toBeNull();
 });
 
+// Usefulness: verifies one retry removes every scoped blank line in one list, so both
+// continuations reach the parser (issue #2078 review).
+test("parseReportBlock folds two gaps in one list", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: ok",
+    "Blockers: none",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+    "",
+    "  extra",
+    "- third",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "first more; second extra; third",
+  });
+});
+
+// Usefulness: verifies one retry removes gaps under two labels, including a second gap in the
+// first label's list (issue #2078 review).
+test("parseReportBlock folds gaps under two labels", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- a",
+    "",
+    "  more",
+    "- b",
+    "",
+    "  extra",
+    "Blockers: none",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    why: "a more; b extra",
+    notes: "first more; second",
+  });
+});
+
 // Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
 // wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
 // blank before unindented prose, a blank before a dash item, two blanks before an indented line,
