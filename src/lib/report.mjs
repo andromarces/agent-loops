@@ -796,7 +796,9 @@ const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
  * task keeps its values whatever heading form a response uses. A fenced task line supplies no
  * value. A task value of `none` or `n/a` names no label, because a correct report can hold it.
  * The detection is a heuristic: an exact match names the label, and a value under another label
- * stays out.
+ * stays out. When the report comes from the retry, each task label value is read both with main's
+ * parse and with the retry parse, and a copy names the label when the report value equals either.
+ * A report from main uses main's task value only, so the check keeps main's behavior there.
  * @param {ReturnType<typeof parseReportBlock>} report
  * @param {string | null | undefined} task
  * @param {string} [response] the response whose parse produced `report`; the task uses the same
@@ -807,23 +809,32 @@ export function copiedTaskReportLabels(report, task, response) {
   if (!report || typeof task !== "string") {
     return [];
   }
-  const retried = typeof response === "string" && chosenReport(response).retried;
-  const taskValues = new Map(
-    (
-      foldedReportBlock(retried ? withoutNamedBlankLines(task) : task, {
-        diagnose: true,
-        legacyBoldHeadings: true,
-      })?.labels ?? []
-    ).map(({ key, value }) => [key, value]),
-  );
+  const taskValues = (text) =>
+    new Map(
+      (
+        foldedReportBlock(text, {
+          diagnose: true,
+          legacyBoldHeadings: true,
+        })?.labels ?? []
+      ).map(({ key, value }) => [key, value]),
+    );
+  const { retried } = typeof response === "string" ? chosenReport(response) : { retried: false };
+  const mainTaskValues = taskValues(task);
+  const retryTaskValues = retried ? taskValues(withoutNamedBlankLines(task)) : null;
   return REPORT_LABELS.filter(([key]) => {
     const value = report[key];
-    const taskValue = taskValues.get(key);
-    if (typeof value !== "string" || typeof taskValue !== "string") {
+    if (typeof value !== "string") {
       return false;
     }
     const copied = value.trim();
-    return copied !== "" && !NON_SPECIFIC_VALUE.test(copied) && copied === taskValue.trim();
+    if (copied === "" || NON_SPECIFIC_VALUE.test(copied)) {
+      return false;
+    }
+    const matches = (values) => {
+      const taskValue = values.get(key);
+      return typeof taskValue === "string" && copied === taskValue.trim();
+    };
+    return matches(mainTaskValues) || (retryTaskValues !== null && matches(retryTaskValues));
   }).map(([, label]) => label);
 }
 

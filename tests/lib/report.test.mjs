@@ -4323,6 +4323,26 @@ test("copiedTaskReportLabels names a value copied through the blank-line retry",
   expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
 });
 
+// Usefulness: verifies a task with the issue shape still names an unchanged copy in a retried
+// report, so main's copy detection is not missed (issue #2078 review).
+test("copiedTaskReportLabels keeps a copy when the task has the issue shape", () => {
+  const task = ["Notes:", "- first", "", "  more"].join("\n");
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes: first",
+  ].join("\n");
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
+});
+
 // Usefulness: verifies a blank line under a bare Notes heading stays, so a copied Notes value is
 // still named when the Why retry runs (issue #2078 review).
 test("copiedTaskReportLabels keeps a copied Notes value across the Why retry", () => {

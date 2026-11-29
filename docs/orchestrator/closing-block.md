@@ -39,8 +39,8 @@ under a bare heading, in prose, or before the block stays. The retry removes eac
 own terminator and changes no other byte, so a CRLF report keeps its line endings. It applies the
 same rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while
 the same lines without `- b` read `a`, because the first parse already succeeds. The parser reads
-the block first exactly as main does, and the multipart guard reads main's parse of the original
-text. The retry never runs when any line reads as a `Verdict` line other than the block's own final
+the block first exactly as main does. The retry never runs when any line reads as a `Verdict` line
+other than the block's own final
 column-0 `Verdict:` label line, whatever its indentation or item form, so a hidden rejection keeps
 the block unparseable.
 
