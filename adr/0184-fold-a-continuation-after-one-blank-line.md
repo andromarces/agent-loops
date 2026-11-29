@@ -16,43 +16,50 @@ A probe at `2f0212fb` returned null for the issue shape. It returned a report th
 
 The reviews of the change found the same class twice: a blank-line continuation could hide a later `Verdict: reject` line, so a report that failed acceptance at `2f0212fb` was accepted. Item-local guards reset per list section, skipped nested dash items, and checked only the last sub-item. A continuation at a sub-item's text column also ran where main keeps a different result.
 
+The third review found four more gaps. The null-only retry changed the OpenCode join selection: a `**Checks**` part that main's plain join left null fell back to the heading split, and the retry made the plain join parse and absorbed the Checks into `Why`. The retry also accepted reports that main refused for other reasons, such as a `Verdict: accept` line before `Checks:` or a checkbox item `- [x] **Verdict:** reject`. The copied-label check folded the task and the report through different folds, so identical values from `- first\n\n  more\n- second` did not compare equal. The docs claimed `- a\n  \n  more` reads `a more`, while main's first parse wins and reads `a`.
+
 The issue offers a parser fold or a prompt bar. The fold follows [ADR 0140](0140-fold-every-closing-block-list-level.md) and [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md), which keep the report that the worker already wrote. The rule below is structural: main's rules decide first, and the fold runs only on a null main parse when no hidden Verdict line exists.
 
 ## Decision
 
-1. **Parse with main's rules first.** Run the parser with the blank-line continuation fold off, exactly as main does. A non-null report returns unchanged, so every input main parses keeps its report and its refusal or acceptance.
-2. **Retry once with the fold only on a null main parse.** One blank or whitespace-only line directly before an indented continuation line at the text column of a column-0 `- ` or `N. ` item folds that line into the item with a space, as a direct continuation does (issue #1082). A continuation at a sub-item's text column keeps main's result. Only a null main parse reaches the retry. `takeContinuations` and `chosenReport` in `src/lib/report.mjs` read it.
-3. **Refuse the retry when any other Verdict line exists.** When any line reads as a Verdict line (any indentation, dash, ordered, bold, or plain form) other than the closing block's own final column-0 `Verdict:` label line, return the main null. The check is structural over the whole response, so no item-local guard can reset per section or skip a nested item. `hasHiddenVerdictLine` reads it.
-4. **Keep the outside-block, copied-label, per-label, and raw-line fallback on the chosen parse.** The fold builds one text per label with each dash item's own lead left out, and the continuation joins the masked part it continues. The checks read that text once, with no string replacement and no spelling match. Each diagnostic uses the fold setting that produced the returned parse, and main's setting for a null.
-5. **Apply the two-step once.** The shared parse in `src/lib/report.mjs` serves the dispatch envelope, interactive `role finish --require-accept`, and headless `runLoop` with `requireAccept` true.
-6. **Keep the prompt text.** The worker preamble and the repair prompt are unchanged, because the fold keeps the report that the worker already wrote.
-7. **State the rule in the docs.** `docs/orchestrator/closing-block.md` states the main-first parse, the item's text column, and the hidden-Verdict refusal.
+1. **Parse with main's rules first.** Run the parser on the response exactly as main does. A non-null report returns unchanged, so every input main parses keeps its report and its refusal or acceptance.
+2. **Retry once only on a null main parse, on the same line array with each named blank line left out.** A named blank line is one blank or whitespace-only line directly between a list item or sub-item line, or its existing continuation line, and an indented continuation line that `isContinuationLine` accepts. Every other line stays, and main's parser runs unchanged, so Verdict order, checkbox and bold hidden-Verdict refusals, sections, `hasDroppedList`, and outside-block masking all apply to the retried lines. The result equals main's existing issue #1082 continuation. Leaving whole lines out of the line array is the only change; no string replacement or spelling match runs. `withoutNamedBlankLines` and `chosenReport` in `src/lib/report.mjs` read it.
+3. **Refuse the retry when any other Verdict line exists.** When any line reads as a Verdict line (any indentation, dash, ordered, bold, plain, or task-list checkbox form) other than the closing block's own final column-0 `Verdict:` label line, return the main null. A `Verdict:` line before a later line, such as `Checks:`, is not the final line and counts. The check is structural over the whole response, so no item-local guard can reset per section or skip a nested item. `hasHiddenVerdictLine` reads it.
+4. **Try main's rules for every join candidate first.** The OpenCode join and split selection tests every candidate with `parseReportBlockWithMain` in main's order, and calls the retry only when every candidate is null under main's rules. Main's selected text is kept whenever main made one. `joinTextParts` in `src/agents/opencode-text.mjs` reads it.
+5. **Fold both sides of a comparison through the same retry.** The copied-label check parses the task text with the retry mode of the response that produced the report, and the repair match folds the original with the retry mode of the repaired response. Identical values then compare equal.
+6. **Keep the outside-block, per-label, and raw-line diagnostics on the chosen parse.** The parser builds one text per label with each dash item's own lead left out, and the continuation joins the masked part it continues. The checks read that text once, with no string replacement and no spelling match. Each diagnostic uses the retry mode that produced the returned parse, and main's mode for a null.
+7. **Apply the two-step once.** The shared parse in `src/lib/report.mjs` serves the dispatch envelope, interactive `role finish --require-accept`, and headless `runLoop` with `requireAccept` true.
+8. **Keep the prompt text.** The worker preamble and the repair prompt are unchanged, because the retry keeps the report that the worker already wrote.
+9. **State the rule in the docs.** `docs/orchestrator/closing-block.md` states the main-first parse, the named blank-line retry, and the hidden-Verdict refusal.
 
 ## Consequences
 
 - The issue #2078 shape parses, and the continuation stays in the item that it continues.
 - Every input main parses keeps its report exactly, because main's rules run first.
-- A new parse and acceptance happen only for a null main parse with no hidden Verdict line and the named continuation.
-- A repair that restates the continuation content in a canonical block matches the original response, so the repair is accepted instead of `mismatched`.
-- A hidden Verdict line before or after the continuation, at any indentation or item form, keeps main's null, so a rejection cannot disappear behind the block's final accept verdict.
-- A continuation at a sub-item's text column keeps main's result.
-- Two blank lines, a continuation at another column, an indented list line, an indented label or `Verdict` line, a dash item, and unindented prose keep main's result.
+- A new parse and acceptance happen only for a null main parse with no hidden Verdict line and at least one named blank line.
+- The OpenCode join keeps main's heading split whenever main's plain join or split parses.
+- The copied-label guard compares identical task and report values through the same retry, and the repair test fails on main and passes on the retry.
+- A hidden Verdict line before or after the continuation, at any indentation, item, or task-list checkbox form, keeps main's null. So does a Verdict line before a later line such as `Checks:`.
+- Two blank lines, a non-named blank line, an indented list line, an indented label or `Verdict` line, and unindented prose keep main's result.
 - A block whose only defect is this blank line no longer needs a repair turn.
+- The docs state the actual `a` output for the example where the first parse wins.
 
 ### Probe
 
-- A differential check compared `parseReportBlock`, `parseVerdict`, and `acceptanceFailure` at `2f0212fb` and at the change over 692,402 sequences of up to four units. The units are dash items, sub-items, a deep sub-item, an indented continuation at the item's text column and at a deeper column, a whitespace-only line, a blank line, an unindented prose line, an indented list line, an indented label line, dash, ordered, bold, nested dash, nested ordered, indented, and plain `Verdict: reject` lines, a plain `Verdict: accept` line, and a bold line.
-- 36 sequences differ, all the issue shape: 36 new parses and 36 new acceptances, and none holds a hidden Verdict line.
-- No main report changes, no main report is lost, no verdict changes, no hidden Verdict line yields a new parse, and no new parse is outside the named continuation. The hard-coded tests read the expected values from main at `2f0212fb`.
+- A parser check compared `parseReportBlock`, `parseVerdict`, and `acceptanceFailure` at `2f0212fb` and at the change over 950,510 sequences of up to four units. The units are dash items, sub-items, a deep sub-item, indented continuations at several columns, a whitespace-only line, a blank line, an unindented prose line, an indented list line, an indented label line, dash, ordered, bold, nested dash, nested ordered, indented, plain, and checkbox `Verdict` lines, a plain `Verdict: accept` line, and a bold line.
+- 72 sequences differ, all the issue shape: 72 new parses and 72 new acceptances, and none holds a hidden Verdict line. No main report changes, no main report is lost, no verdict changes, no hidden Verdict line yields a new parse, no new parse is outside the named continuation, and no main acceptance changes.
+- An OpenCode join check compared 25 part pairs. 19 keep main's result exactly. 6 retry a plain join where main had no parse, with no new acceptance, no main report change, and no verdict change.
+- The copied-label check fires for identical values from `- first\n\n  more\n- second`, and the repair test's repaired block parses to null at main and matches on the retry. The hard-coded tests read the expected values from main at `2f0212fb`.
 
 ## Alternatives
 
-1. **Bar the blank line in the worker prompt.** Not taken. The issue's other branch, and the fold keeps the report that the worker already wrote.
+1. **Bar the blank line in the worker prompt.** Not taken. The issue's other branch, and the retry keeps the report that the worker already wrote.
 2. **Guard each Verdict item in the fold.** Not taken. The second review found that item-local guards reset per list section, skip nested dash items, and check only the last sub-item. The hidden-Verdict refusal over the whole response is structural.
 3. **Fold first and compare with main.** Not taken. Main's rules run first now, so every input main parses keeps its report by construction.
-4. **Fold two or more blank lines too.** Not taken. The issue names one blank line, and the wider fold changes the two-blank-line refusal.
-5. **Fold a blank line before an indented list or label line.** Not taken. An indented list stays a dropped list, and an indented label line stays a refusal, as before.
-6. **Fold a continuation at a sub-item's text column too.** Not taken. The issue shape needs only the item's text column, and main's result at a deeper column stays.
+4. **Keep the retry inside the fold.** Not taken. Main's full rule set must read the retried lines, so whole named blank lines are left out of the line array and main's parser runs again. This covers the Verdict order, checkbox, and section refusals without a hand-written fold.
+5. **Fold two or more blank lines too.** Not taken. The issue names one blank line, and the wider retry changes the two-blank-line refusal.
+6. **Fold a blank line before an indented list or label line.** Not taken. An indented list stays a dropped list, and an indented label line stays a refusal, as before.
+7. **Try the retry before main's join candidates.** Not taken. Main's choice is kept whenever main made one, so the OpenCode heading split still wins.
 
 ## Authors
 
@@ -72,7 +79,9 @@ Andro Marces
 - [ADR 0137: Name a report value copied from the init task](0137-name-a-report-value-copied-from-the-init-task.md)
 - [ADR 0139: Name no outside-block label without outside text](0139-name-no-outside-block-label-without-outside-text.md)
 - Implementation:
-  - Fold: `takeContinuations`, `takeItems`, `hasHiddenVerdictLine`, and `chosenReport` in `src/lib/report.mjs`
+  - Parse: `withoutNamedBlankLines`, `hasHiddenVerdictLine`, `chosenReport`, and `parseReportBlockWithMain` in `src/lib/report.mjs`
+  - Join: `joinTextParts` in `src/agents/opencode-text.mjs`
+  - Comparisons: `copiedTaskReportLabels` and `repairedReportMatches` in `src/lib/report.mjs`
   - Docs: `docs/orchestrator/closing-block.md`
-  - Tests: `tests/lib/report.test.mjs` and `tests/child-turn.report-repair.test.mjs`
+  - Tests: `tests/lib/report.test.mjs`, `tests/agents/opencode.stream.test.mjs`, and `tests/child-turn.report-repair.test.mjs`
 - [ADR Index](README.md)

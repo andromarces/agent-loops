@@ -463,17 +463,12 @@ function boldNarrationProseLine(lines, from) {
  * diagnosis share this step. A label is present exactly when the parser's label scan reads a value
  * for it.
  * @param {string} response
- * @param {{ boldLabels?: boolean, legacyBoldHeadings?: boolean, diagnose?: boolean, blankContinuation?: boolean }} [options]
+ * @param {{ boldLabels?: boolean, legacyBoldHeadings?: boolean, diagnose?: boolean }} [options]
  * @returns {{ block: string[], lines: string[] | null, labels: Array<{ key: string, label: string, optional: boolean, value: string | null }>, masked: Map<string, string> } | null}
  */
 function foldedReportBlock(
   response,
-  {
-    boldLabels = true,
-    legacyBoldHeadings = false,
-    diagnose = false,
-    blankContinuation = false,
-  } = {},
+  { boldLabels = true, legacyBoldHeadings = false, diagnose = false } = {},
 ) {
   const block = closingBlock(response, {
     unlabeled: true,
@@ -484,7 +479,7 @@ function foldedReportBlock(
   if (!block) {
     return null;
   }
-  const folded = foldEmptyLabelLists(block, { blankContinuation });
+  const folded = foldEmptyLabelLists(block);
   const lines = folded?.lines ?? null;
   const labels = REPORT_LABELS.map(([key, label, optional]) => {
     const value = lastLabeled(lines ?? block, label)?.value ?? "";
@@ -496,11 +491,11 @@ function foldedReportBlock(
 /**
  * The closing block of `response` as report values, or null when the block does not parse.
  * @param {string} response
- * @param {{ boldLabels?: boolean, blankContinuation?: boolean }} [options]
+ * @param {{ boldLabels?: boolean }} [options]
  * @returns {{ report: object } | null}
  */
-function reportDetail(response, { boldLabels = true, blankContinuation = false } = {}) {
-  const shared = foldedReportBlock(response, { boldLabels, blankContinuation });
+function reportDetail(response, { boldLabels = true } = {}) {
+  const shared = foldedReportBlock(response, { boldLabels });
   if (!shared) {
     return null;
   }
@@ -536,43 +531,88 @@ function reportDetail(response, { boldLabels = true, blankContinuation = false }
   return { report };
 }
 
+// A task-list checkbox item, for example `- [x] `. The Verdict check stops on the `x` letter, so
+// the hidden-Verdict check reads the text after the checkbox.
+const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
+
+/**
+ * The response with each named blank line left out: one blank or whitespace-only line directly
+ * between a list item or sub-item line, or its existing continuation line, and an indented
+ * continuation line that `isContinuationLine` accepts (issue #2078). Main's parser then reads the
+ * continuation as the direct continuation it already folds. Every other line stays.
+ * @param {string} response
+ * @returns {string}
+ */
+function withoutNamedBlankLines(response) {
+  const lines = response.split(/\r?\n/);
+  const kept = lines.filter((line, index) => {
+    if (line.trim() !== "" || index === 0 || index + 1 >= lines.length) {
+      return true;
+    }
+    const before = lines[index - 1];
+    return !(
+      (isListLine(before) || isContinuationLine(before)) &&
+      isContinuationLine(lines[index + 1])
+    );
+  });
+  return kept.join("\n");
+}
+
+/** True when the line reads as a Verdict line, a task-list checkbox included. */
+function readsAsHiddenVerdictLine(line) {
+  const checkbox = line.match(CHECKBOX_ITEM);
+  return readsAsVerdictLine(checkbox ? line.slice(checkbox[0].length) : line);
+}
+
 /**
  * True when `response` holds a line that reads as a Verdict line other than the closing block's
- * own final column-0 `Verdict:` label line. The blank-line continuation fold must not hide such a
- * line, because a hidden rejection would then disappear behind the block's final accept verdict.
+ * own final column-0 `Verdict:` label line. The blank-line retry must not hide such a line, because
+ * a hidden rejection would then disappear behind the block's final accept verdict. A `Verdict:`
+ * line before a later line, such as `Checks:`, is not the block's final line and counts.
  * @param {string} response
  * @returns {boolean}
  */
 function hasHiddenVerdictLine(response) {
   const block = closingBlock(response, { unlabeled: true });
-  const own = block ? lastLabeled(block, "Verdict") : null;
   const lines = response.split(/\r?\n/);
-  const ownAt = own ? lines.length - block.length + own.index : -1;
-  return lines.some((line, index) => index !== ownAt && readsAsVerdictLine(line));
+  const last = block ? block.findLastIndex((line) => line.trim() !== "") : -1;
+  const ownAt =
+    last >= 0 && /^Verdict:/i.test(block[last]) ? lines.length - block.length + last : -1;
+  return lines.some((line, index) => index !== ownAt && readsAsHiddenVerdictLine(line));
 }
 
 /**
- * The report of `response` and the fold setting that produced it. Main's rules run first with the
- * blank-line continuation fold off, so every input main parses keeps its report unchanged. Only a
- * null main parse retries with the fold on, and only when no line reads as a Verdict line other
- * than the closing block's own final column-0 `Verdict:` label line. A null result keeps the main
- * setting, so every diagnostic reads main's raw-line state.
+ * The report of `response` and whether the blank-line retry produced it. Main's rules run first
+ * unchanged, so every input main parses keeps its report. Only a null main parse retries on the
+ * same lines with each named blank line left out, and only when no hidden Verdict line exists. A
+ * null result keeps the main setting, so every diagnostic reads main's line array.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
- * @returns {{ report: object | null, blankContinuation: boolean }}
+ * @returns {{ report: object | null, retried: boolean }}
  */
 function chosenReport(response, { boldLabels = true } = {}) {
   const main = reportDetail(response, { boldLabels });
   if (main) {
-    return { report: main.report, blankContinuation: false };
+    return { report: main.report, retried: false };
   }
-  if (hasHiddenVerdictLine(response)) {
-    return { report: null, blankContinuation: false };
+  const retriedResponse = withoutNamedBlankLines(response);
+  if (retriedResponse === response || hasHiddenVerdictLine(response)) {
+    return { report: null, retried: false };
   }
-  const folded = reportDetail(response, { boldLabels, blankContinuation: true });
-  return folded
-    ? { report: folded.report, blankContinuation: true }
-    : { report: null, blankContinuation: false };
+  const retried = reportDetail(retriedResponse, { boldLabels });
+  return retried ? { report: retried.report, retried: true } : { report: null, retried: false };
+}
+
+/**
+ * The report of `response` under main's rules alone, without the null-only blank-line retry. A
+ * caller that chooses between candidate texts calls this for every candidate first, so main's
+ * choice is kept whenever main made one.
+ * @param {string} response
+ * @param {{ boldLabels?: boolean }} [options]
+ * @returns {ReturnType<typeof parseReportBlock>}
+ */
+export function parseReportBlockWithMain(response, { boldLabels = true } = {}) {
+  return reportDetail(response, { boldLabels })?.report ?? null;
 }
 
 /**
@@ -585,8 +625,9 @@ function chosenReport(response, { boldLabels = true } = {}) {
  * pair, or hidden or decorated label is unparseable, except a dash list under plain prose or a
  * whole-line bold heading.
  * Main's rules run first, and a non-null report returns unchanged. Only a null main parse retries
- * with the blank-line continuation fold, and only at an item's text column after one blank or
- * whitespace-only line, and only when no line other than the block's own final column-0
+ * on the same lines with each named blank line left out: one blank or whitespace-only line directly
+ * between a list item or sub-item line, or its existing continuation line, and an indented
+ * continuation line. The retry runs only when no line other than the block's own final column-0
  * `Verdict:` label line reads as a Verdict line. Otherwise the main null returns.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
@@ -663,8 +704,9 @@ export function outsideBlockReportLabels(response, report, { exception = true } 
   if (!report) {
     return [];
   }
-  const { blankContinuation } = chosenReport(response);
-  const folded = foldedReportBlock(response, { blankContinuation });
+  const { retried } = chosenReport(response);
+  const text = retried ? withoutNamedBlankLines(response) : response;
+  const folded = foldedReportBlock(text);
   const block = folded?.block ?? null;
   const masked = folded?.masked ?? new Map();
   const labels = REPORT_LABELS.filter(([key]) =>
@@ -673,7 +715,7 @@ export function outsideBlockReportLabels(response, report, { exception = true } 
   if (labels.length === 0) {
     return [];
   }
-  const before = textBeforeBlock(response, block);
+  const before = textBeforeBlock(text, block);
   if (before.trim() === "") {
     return [];
   }
@@ -697,18 +739,20 @@ const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
  * stays out.
  * @param {ReturnType<typeof parseReportBlock>} report
  * @param {string | null | undefined} task
+ * @param {string} [response] the response whose parse produced `report`; the task uses the same
+ * blank-line retry
  * @returns {string[]}
  */
-export function copiedTaskReportLabels(report, task) {
+export function copiedTaskReportLabels(report, task, response) {
   if (!report || typeof task !== "string") {
     return [];
   }
+  const retried = typeof response === "string" && chosenReport(response).retried;
   const taskValues = new Map(
     (
-      foldedReportBlock(task, {
+      foldedReportBlock(retried ? withoutNamedBlankLines(task) : task, {
         diagnose: true,
         legacyBoldHeadings: true,
-        blankContinuation: false,
       })?.labels ?? []
     ).map(({ key, value }) => [key, value]),
   );
@@ -731,8 +775,10 @@ export function copiedTaskReportLabels(report, task) {
  * @returns {string[]}
  */
 export function missingRequiredReportLabels(response) {
-  const { blankContinuation } = chosenReport(response);
-  const shared = foldedReportBlock(response, { diagnose: true, blankContinuation });
+  const { retried } = chosenReport(response);
+  const shared = foldedReportBlock(retried ? withoutNamedBlankLines(response) : response, {
+    diagnose: true,
+  });
   if (!shared) {
     return [];
   }
@@ -797,11 +843,14 @@ function withoutListMarker(line) {
  * a list the parser drops still counts by its words. `perLabel` is true only when the parser
  * returns per-label values; a failed fold reads the raw block and keeps the inherited comparison.
  * @param {string} response
+ * @param {{ retried?: boolean }} [options] `retried` folds the original with the same blank-line
+ * retry as the repaired response
  * @returns {{ sections: Map<string, string[]>, named: Set<string>, holds: Set<string>, perLabel: boolean } | null}
  */
-function originalLabelTokens(response) {
-  const { blankContinuation } = chosenReport(response);
-  const shared = foldedReportBlock(response, { diagnose: true, blankContinuation });
+function originalLabelTokens(response, { retried = false } = {}) {
+  const shared = foldedReportBlock(retried ? withoutNamedBlankLines(response) : response, {
+    diagnose: true,
+  });
   if (!shared) {
     return null;
   }
@@ -875,7 +924,9 @@ export function repairedReportMatches(
   if (!report) {
     return false;
   }
-  const original = originalLabelTokens(response);
+  const original = originalLabelTokens(response, {
+    retried: chosenReport(repairedResponse).retried,
+  });
   if (original === null) {
     return false;
   }
@@ -1059,44 +1110,19 @@ function takeSubitems(lines, start, marker) {
   return { text: parts.join(", "), masked: masked.join(", "), end: i };
 }
 
-/** True when `line` starts with exactly `column` ASCII spaces and then a non-whitespace character. */
-function startsAtColumn(line, column) {
-  return new RegExp(`^ {${column}}\\S`).test(line);
-}
-
 /**
  * The last line used by the continuation lines after the item at `from`: the indented lines
- * directly below it, and then, when `blankContinuation` holds, one blank or whitespace-only line
- * followed by an indented continuation line at the item's text column `column` (issue #2078). Each
- * line joins the part it continues with a space.
+ * directly below it. Each line joins the part it continues with a space.
  * @param {string[]} lines
  * @param {number} from
  * @param {string[]} continuation
  * @param {string[]} maskedParts
- * @param {number} column the text column of the item, which is its marker length
- * @param {boolean} blankContinuation true only for the one retry after main's rules return null
  * @returns {number}
  */
-function takeContinuations(lines, from, continuation, maskedParts, column, blankContinuation) {
+function takeContinuations(lines, from, continuation, maskedParts) {
   let i = from;
-  let afterBlank = false;
-  while (i + 1 < lines.length) {
-    if (isContinuationLine(lines[i + 1])) {
-      i++;
-    } else if (
-      blankContinuation &&
-      !afterBlank &&
-      lines[i + 1].trim() === "" &&
-      isContinuationLine(lines[i + 2] ?? "") &&
-      startsAtColumn(lines[i + 2], column)
-    ) {
-      i++;
-      afterBlank = true;
-      continue;
-    } else {
-      break;
-    }
-    const next = lines[i].trim();
+  while (i + 1 < lines.length && isContinuationLine(lines[i + 1])) {
+    const next = lines[++i].trim();
     continuation.push(next);
     // A continuation joins the part it continues, with the space the fold uses, so a wrapped
     // sentence reaches one check rather than two (issue #2014 review).
@@ -1108,16 +1134,9 @@ function takeContinuations(lines, from, continuation, maskedParts, column, blank
 /**
  * The items that match `pattern` and directly follow line `start`, and the last line used. Each
  * item absorbs its sub-items at every deeper level, joined with ", ". The continuation lines after
- * them join with a space, like a Markdown lazy continuation, and so does one continuation line at
- * the item's text column after one blank or whitespace-only line when `blankContinuation` holds
- * (issue #2078).
+ * them join with a space, like a Markdown lazy continuation.
  */
-function takeItems(
-  lines,
-  start,
-  pattern,
-  { refuseOrderedVerdict = false, blankContinuation = false } = {},
-) {
+function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {}) {
   let i = start;
   const items = [];
   const masked = [];
@@ -1136,7 +1155,7 @@ function takeItems(
       i = nested.end;
     }
     const continuation = [];
-    i = takeContinuations(lines, i, continuation, maskedParts, marker.length, blankContinuation);
+    i = takeContinuations(lines, i, continuation, maskedParts);
     items.push([parts.join(", "), ...continuation].join(" "));
     masked.push(maskedParts.join(", "));
   }
@@ -1336,11 +1355,9 @@ function proseSections(out, from) {
  * from the folded value, so it is no copy of the value. A continuation line stays in the item text
  * it continues.
  * @param {string[]} lines
- * @param {{ blankContinuation?: boolean }} [options] `blankContinuation` is true only for the one
- * retry after main's rules return null
  * @returns {{ lines: string[], masked: Map<string, string> } | null}
  */
-function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
+function foldEmptyLabelLists(lines) {
   const out = [];
   const folded = [];
   // Labels that took a section fold, labels past the general rule, and labels that broke it.
@@ -1371,13 +1388,7 @@ function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
       if (inlineKey !== null) {
         masked.set(inlineKey, line.slice(line.indexOf(":") + 1).trim());
       }
-      let {
-        items,
-        masked: itemMasked,
-        end,
-      } = takeItems(lines, i, FOLDABLE_ITEM, {
-        blankContinuation,
-      });
+      let { items, masked: itemMasked, end } = takeItems(lines, i, FOLDABLE_ITEM);
       if (items.length === 0 && lines[i + 1]?.trim() === "") {
         // One blank line then a dash or ordered run under the same label folds too.
         // Two blank lines and every other list shape stay for hasDroppedList.
@@ -1388,13 +1399,12 @@ function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
           end,
         } = takeItems(lines, i + 1, FOLDABLE_ITEM, {
           refuseOrderedVerdict: true,
-          blankContinuation,
         }));
       }
       let extra = false;
       // Any number of bare dash sections, each after exactly one blank line (issue #2005).
       while (items.length > 0 && lines[end + 1]?.trim() === "") {
-        const next = takeItems(lines, end + 1, HEADING_ITEM, { blankContinuation });
+        const next = takeItems(lines, end + 1, HEADING_ITEM);
         if (next.items.length === 0) {
           break;
         }
@@ -1421,13 +1431,7 @@ function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
     ) {
       const at = out.findLastIndex((entry) => entry.trim() !== "");
       const oneBlankBefore = i >= 2 && lines[i - 1]?.trim() === "" && lines[i - 2]?.trim() !== "";
-      let {
-        items,
-        masked: itemMasked,
-        end,
-      } = takeItems(lines, i, HEADING_ITEM, {
-        blankContinuation,
-      });
+      let { items, masked: itemMasked, end } = takeItems(lines, i, HEADING_ITEM);
       let foldedAfterBlank = false;
       if (
         items.length === 0 &&
@@ -1438,11 +1442,7 @@ function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
       ) {
         // Exactly one blank line before the prose and one before its dash list folds (issue #2005).
         // The fold consumes both blanks, so a later section needs its own blank line.
-        ({
-          items,
-          masked: itemMasked,
-          end,
-        } = takeItems(lines, i + 1, HEADING_ITEM, { blankContinuation }));
+        ({ items, masked: itemMasked, end } = takeItems(lines, i + 1, HEADING_ITEM));
         foldedAfterBlank = items.length > 0;
       }
       // A prose section above this line, with no list, folds together with it into the label that
@@ -1513,13 +1513,7 @@ function foldEmptyLabelLists(lines, { blankContinuation = false } = {}) {
       // A bare dash section after a preceding section, with exactly one blank line before it.
       const at = out.findLastIndex((entry) => entry.trim() !== "");
       if (at >= 0 && PLAIN_LABEL_LINE.test(out[at]) && !nonCanonical.has(at)) {
-        const {
-          items,
-          masked: itemMasked,
-          end,
-        } = takeItems(lines, i - 1, HEADING_ITEM, {
-          blankContinuation,
-        });
+        const { items, masked: itemMasked, end } = takeItems(lines, i - 1, HEADING_ITEM);
         if (items.length > 0) {
           folded.push({ label: out[at].slice(0, out[at].indexOf(":")), index: at });
           sectioned.add(at);

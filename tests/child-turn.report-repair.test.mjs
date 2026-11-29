@@ -214,8 +214,9 @@ const FALLBACK_DASH_NOTES_REPAIRED = [
   "Verdict: accept",
 ].join("\n");
 // The issue #2078 shape: one whitespace-only line, then an indented continuation under the last
-// sub-item. Blockers is absent, so the original block is null and one repair turn runs. The
-// repaired response keeps the shape and restates the same words.
+// sub-item, then two more items. Blockers is absent, so the original block is null and one repair
+// turn runs. The repaired response keeps the shape, adds Blockers, and restates the same words. On
+// main the repaired block also parses to null, so this test fails on main and passes on the retry.
 const BLANK_LINE_CONTINUATION = [
   "Conclusion: done",
   "Why: tests pass",
@@ -227,6 +228,8 @@ const BLANK_LINE_CONTINUATION = [
   "  - second",
   "  ",
   "  continuation text",
+  "- four",
+  "- five",
   "Deferred: none",
 ].join("\n");
 const BLANK_LINE_CONTINUATION_REPAIRED = [
@@ -236,7 +239,13 @@ const BLANK_LINE_CONTINUATION_REPAIRED = [
   "Checks: npm test",
   "Notes:",
   "- one",
-  "- two:, first, second continuation text",
+  "- two:",
+  "  - first",
+  "  - second",
+  "  ",
+  "  continuation text",
+  "- four",
+  "- five",
   "Deferred: none",
 ].join("\n");
 
@@ -648,7 +657,9 @@ test("a repair accepts a closing block that holds the blank-line continuation", 
 
   expect(agent.recorded).toHaveLength(2);
   expect(result.response).toBe(BLANK_LINE_CONTINUATION_REPAIRED);
-  expect(result.report).toMatchObject({ notes: "one; two:, first, second continuation text" });
+  expect(result.report).toMatchObject({
+    notes: "one; two:, first, second continuation text; four; five",
+  });
   expect(result.reportRepairOutcome).toBeUndefined();
 });
 

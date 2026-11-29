@@ -8,6 +8,7 @@ import {
   hasClosingBlockAttempt,
   leadingRequiredLabelStart,
   parseReportBlock,
+  parseReportBlockWithMain,
   reportHeadingName,
 } from "../lib/report.mjs";
 import { isNonEmptyString } from "./shared.mjs";
@@ -36,7 +37,9 @@ const ERROR_TEXT_LIMIT = 4000;
  * own line. That join is returned unchanged when its trimmed form gives a report. Otherwise a
  * part whose first line is a lone report heading starts its own line when the text so far ends in
  * a non-whitespace character and a later unfenced line of that part opens a report label, plain
- * or bold.
+ * or bold. Every candidate is tested with main's rules first, in main's order, so main's choice is
+ * kept whenever main made one; the null-only blank-line retry runs only when every candidate is
+ * null under main's rules.
  * The last message that holds a closing block attempt governs alone: earlier
  * attempt-holding messages drop, messages without an attempt stay. The split guard reads the
  * plain join, so its result never changes.
@@ -81,7 +84,14 @@ export function joinTextParts(events) {
   dropped.delete(governing);
   const kept = messages.filter((group) => !dropped.has(group));
   const mainText = joinMessages(kept, mainJoinPart);
-  return parseReportBlock(mainText.trim()) === null ? joinMessages(kept) : mainText;
+  if (parseReportBlockWithMain(mainText.trim()) !== null) {
+    return mainText;
+  }
+  const splitText = joinMessages(kept);
+  if (parseReportBlockWithMain(splitText.trim()) !== null) {
+    return splitText;
+  }
+  return parseReportBlock(mainText.trim()) !== null ? mainText : splitText;
 }
 
 /**

@@ -2517,6 +2517,16 @@ test("parseReportBlock folds an indented continuation after one empty line", () 
   });
 });
 
+// Usefulness: verifies the documented empty line example reads as main reads it, so the docs state
+// the actual output (`a`, not `a more`) when main's parse wins (issue #2078 review).
+test("parseReportBlock keeps main's value for the documented empty line example", () => {
+  expect(parseReportBlock("Conclusion: done\nWhy:\n- a\n  \n  more\nBlockers: none")).toMatchObject(
+    {
+      why: "a",
+    },
+  );
+});
+
 // Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
 // wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
 // blank before unindented prose, a blank before a dash item, two blanks before an indented line,
@@ -2667,7 +2677,7 @@ test("parseReportBlock keeps main's refusal for an ordered Verdict item after a 
 });
 
 // Usefulness: verifies every Verdict-line placement around a blank-line continuation keeps main's
-// outcome, so the fold cannot hide a rejection in any section, item, or sub-item.
+// outcome, so the fold cannot hide a rejection in any section, item, sub-item, or before Checks.
 test("parseReportBlock keeps main's outcome for every Verdict placement", () => {
   const header = ["Conclusion: done", "Why:", "- Verified the parser.", "", "  The checks passed."];
   const tail = ["Blockers: none", "Checks: npm test", "Verdict: accept"];
@@ -2697,6 +2707,11 @@ test("parseReportBlock keeps main's outcome for every Verdict placement", () => 
       true,
     ],
     [
+      "checkbox Verdict item after the continuation",
+      [...header, "- [x] **Verdict:** reject", ...tail],
+      true,
+    ],
+    [
       "dash item before the continuation",
       [...before, "- Verdict: reject", "", "  The checks passed.", "- Another item", ...tail],
       true,
@@ -2716,6 +2731,20 @@ test("parseReportBlock keeps main's outcome for every Verdict placement", () => 
         "  The checks passed.",
         "- Another item",
         ...tail,
+      ],
+      true,
+    ],
+    [
+      "Verdict line before Checks after the continuation",
+      [
+        ...before,
+        "- item",
+        "",
+        "  continuation",
+        "- second",
+        "Blockers: none",
+        "Verdict: accept",
+        "Checks: npm test",
       ],
       true,
     ],
@@ -2748,67 +2777,6 @@ test("parseReportBlock keeps main's outcome for every Verdict placement", () => 
     }
     expect(parseVerdict(response), name).toBe("accept");
   }
-});
-
-// Usefulness: verifies the issue #2078 review shape with a blank line before a dash Verdict item
-// keeps main's refusal, so a later list section cannot hide the rejection behind the final accept.
-test("parseReportBlock keeps main's refusal for a dash Verdict item after a blank-line section", () => {
-  const response = [
-    "Conclusion: done",
-    "Why:",
-    "- Verified the parser.",
-    "",
-    "  The checks passed.",
-    "",
-    "- Verdict: reject",
-    "Blockers: none",
-    "Checks: npm test",
-    "Verdict: accept",
-  ].join("\n");
-  // Main at 2f0212fb returns null, keeps the final accept verdict, and fails acceptance on Checks.
-  expect(parseReportBlock(response)).toBeNull();
-  expect(parseVerdict(response)).toBe("accept");
-  expect(acceptanceFailure(response)).toBe("checks");
-});
-
-// Usefulness: verifies the issue #2078 review shape with a nested dash Verdict sub-item keeps
-// main's refusal, so an item below the continuation cannot hide the rejection.
-test("parseReportBlock keeps main's refusal for a nested dash Verdict sub-item", () => {
-  const response = [
-    "Conclusion: done",
-    "Why:",
-    "- Verified the parser.",
-    "",
-    "  The checks passed.",
-    "- Reviewed the logs.",
-    "  - Verdict: reject",
-    "Blockers: none",
-    "Checks: npm test",
-    "Verdict: accept",
-  ].join("\n");
-  // Main at 2f0212fb returns null and fails acceptance on Checks.
-  expect(parseReportBlock(response)).toBeNull();
-  expect(acceptanceFailure(response)).toBe("checks");
-});
-
-// Usefulness: verifies the issue #2078 review shape with a Verdict item and ordinary sub-item
-// before the continuation keeps main's refusal, so an earlier item cannot hide the rejection.
-test("parseReportBlock keeps main's refusal for a Verdict item before the continuation", () => {
-  const response = [
-    "Conclusion: done",
-    "Why:",
-    "- Verdict: reject",
-    "  - Ordinary sub-item.",
-    "",
-    "  The checks passed.",
-    "- Another item",
-    "Blockers: none",
-    "Checks: npm test",
-    "Verdict: accept",
-  ].join("\n");
-  // Main at 2f0212fb returns null and fails acceptance on Checks.
-  expect(parseReportBlock(response)).toBeNull();
-  expect(acceptanceFailure(response)).toBe("checks");
 });
 
 // Usefulness: verifies the issue #2078 fold stops at a top-level item, so a continuation at a
@@ -4234,6 +4202,31 @@ test("copiedTaskReportLabels names each label copied from the init task", () => 
     "Why",
     "Checks",
   ]);
+});
+
+// Usefulness: verifies the copied-label check folds the task and the report through the same retry,
+// so identical values from one blank-line continuation compare equal (issue #2078 review).
+test("copiedTaskReportLabels names a value copied through the blank-line retry", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+    "Deferred: none",
+  ].join("\n");
+  const task = ["Notes:", "- first", "", "  more", "- second"].join("\n");
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first more; second" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
 });
 
 // Usefulness: verifies a partial task block supplies each label value it holds, so a copied

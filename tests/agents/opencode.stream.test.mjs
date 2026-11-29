@@ -280,6 +280,21 @@ test("opencode starts a bold lone heading part on its own line", async () => {
   });
 });
 
+// Usefulness: verifies a `**Checks**` part glued to a continuation keeps main's heading split and
+// acceptance, so the retry cannot absorb the Checks line into the Why value (issue #2078 review).
+test("opencode keeps main's heading split for a **Checks** part after a continuation", async () => {
+  const parts = [
+    "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.",
+    "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
+  ];
+  const split = await runWithText(parts.join("\n"));
+  const glued = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
+
+  expect(glued).toBe(split);
+  expect(parseReportBlock(glued)?.checks).toBe("npm test passed");
+  expect(acceptanceFailure(glued)).toBeNull();
+});
+
 // Usefulness: verifies the lone heading rule waits for the joined text to end in a non-word
 // character, so a heading after whitespace keeps main's glue (issue #2023 decision).
 test("opencode keeps main's glue for a lone heading part after whitespace", async () => {

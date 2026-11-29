@@ -25,15 +25,18 @@ read `a, b, c`. A sub-item under `1. a` takes three spaces, so `1. a` and
 
 An ordered sub-item at the parent text column folds the same way. So `- a`, two spaces then `1. b`, and two spaces then `2. c` read `a, b, c`. A sub-item marker need not match the parent item or its sibling sub-items. An ordered sub-item that opens with a report label name or `Verdict` line stays unparseable.
 
-An indented non-list line (ASCII spaces or tabs, then text) directly after an item or its sub-items folds into that item with a space, so `- a`, `  - b`, and `  more` read `a, b more`. One blank or whitespace-only line, then an indented non-list line at the item's text column, folds the same way, so `- a`, a line of two spaces, and `  more` read `a more`. The parser reads the block first without this fold, and a non-null report keeps that result. A continuation at a sub-item's text column keeps main's result. An indented line never folds when it reads as a label line: after NFKC normalization, it skips every leading character that is no letter or digit and one optional number, then holds a report label name or `Verdict`, any case, optional whitespace, and a character that is no letter, digit, or whitespace. Any colon variant (`:`, `：`, `∶`), any other separator, and any count or kind of markup around the name then refuse (`**Verdict:** x`, `Verdict***: x`, `1 Verdict: x`, and `> Verdict： x` after two spaces are examples), so the items after it stay unparseable lists. A label word that a letter follows (`Notes about x`), or whitespace and then a letter (`Why this matters:`), is prose and folds. An indented list line there is no continuation and stays unparseable.
+An indented non-list line (ASCII spaces or tabs, then text) directly after an item or its sub-items folds into that item with a space, so `- a`, `  - b`, and `  more` read `a, b more`. An indented line never folds when it reads as a label line: after NFKC normalization, it skips every leading character that is no letter or digit and one optional number, then holds a report label name or `Verdict`, any case, optional whitespace, and a character that is no letter, digit, or whitespace. Any colon variant (`:`, `：`, `∶`), any other separator, and any count or kind of markup around the name then refuse (`**Verdict:** x`, `Verdict***: x`, `1 Verdict: x`, and `> Verdict： x` after two spaces are examples), so the items after it stay unparseable lists. A label word that a letter follows (`Notes about x`), or whitespace and then a letter (`Why this matters:`), is prose and folds. An indented list line there is no continuation and stays unparseable.
 
 The run ends at the first line that is not a `- ` or `N. ` item, a sub-item, or an indented continuation
-line. One blank or whitespace-only line directly before an indented continuation line at the item's
-text column keeps the run when the parser reaches the retry, and joins that continuation the same
-way. A blank line with no such continuation line after it, or unindented prose inside a list, breaks
-it. The retry never runs when any line reads as a `Verdict` line other than the block's own final
-column-0 `Verdict:` label line, so a hidden rejection keeps the block unparseable, whatever its
-indentation or item form.
+line. A blank line or unindented prose inside a list breaks it.
+
+When the block does not parse, the parser reads it again with each named blank line left out. A
+named blank line is one blank or whitespace-only line directly between a list item or sub-item line,
+or its existing continuation line, and an indented continuation line. The retry applies the same
+rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while the same lines
+without `- b` read `a`, because the first parse already succeeds. The retry never runs when any line
+reads as a `Verdict` line other than the block's own final column-0 `Verdict:` label line, whatever
+its indentation or item form, so a hidden rejection keeps the block unparseable.
 
 Under a `Label:` line, after the label value, any number of sections follow, with one blank line
 before each. A section is a bare dash list, or a prose lead with its dash list. A run under one
