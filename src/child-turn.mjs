@@ -580,7 +580,7 @@ export async function runChild(options) {
     // A parsed report names each label whose value equals the value of the same label in the init
     // task. The task reaches every turn as its own input, so a later turn of the conversation keeps
     // the comparison.
-    const copiedTaskLabels = copiedTaskReportLabels(report, task);
+    const copiedTaskLabels = copiedTaskReportLabels(report, task, response);
     if (copiedTaskLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,

@@ -531,6 +531,150 @@ function reportDetail(response, { boldLabels = true } = {}) {
   return { report };
 }
 
+// A task-list checkbox item, for example `- [x] `. The Verdict check stops on the `x` letter, so
+// the hidden-Verdict check reads the text after the checkbox.
+const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
+
+/**
+ * The response lines with their own terminators. A removed line removes its terminator too, and
+ * every other byte stays, so a CRLF or mixed-ending report keeps every terminator main sees.
+ * @param {string} text
+ * @returns {{ content: string, terminator: string }[]}
+ */
+function splitLinesWithTerminators(text) {
+  const lines = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "\n") continue;
+    const crlf = i > start && text[i - 1] === "\r";
+    lines.push({
+      content: text.slice(start, crlf ? i - 1 : i),
+      terminator: crlf ? "\r\n" : "\n",
+    });
+    start = i + 1;
+  }
+  lines.push({ content: text.slice(start), terminator: "" });
+  return lines;
+}
+
+/**
+ * True when the item line at `at` belongs to a list that starts directly under a label line, or
+ * after one blank line. The walk skips the item's sub-items, continuations, and the blanks already
+ * removed in this pass to the column-0 item that starts the list. A list under a bare heading, a
+ * prose lead, or a section is no label list.
+ * @param {string[]} lines
+ * @param {number} at
+ * @param {number} blockStart
+ * @param {Set<number>} removed the blank line indexes removed so far in this pass
+ * @returns {boolean}
+ */
+function listStartsUnderLabel(lines, at, blockStart, removed) {
+  let first = at;
+  while (first >= blockStart) {
+    if (removed.has(first)) {
+      first--;
+      continue;
+    }
+    if (!isListLine(lines[first]) && !isContinuationLine(lines[first])) break;
+    first--;
+  }
+  let listStart = first + 1;
+  while (listStart <= at && removed.has(listStart)) listStart++;
+  if (listStart > at || !isFoldableItem(lines[listStart], FOLDABLE_ITEM)) return false;
+  let above = listStart - 1;
+  while (above >= blockStart && removed.has(above)) above--;
+  if (above >= blockStart && lines[above].trim() === "") above--;
+  if (above < blockStart) return false;
+  return PLAIN_LABEL_LINE.test(lines[above]) || BOLD_LABEL_LINE.test(lines[above]);
+}
+
+/**
+ * The response with every named blank line left out in one pass. A named blank line is one blank or
+ * whitespace-only line inside the closing block, after its start and before its final `Verdict:`
+ * line or end, directly between a list item, sub-item, or continuation of a list that starts under
+ * a label line and an indented continuation line that `isContinuationLine` accepts (issue #2078).
+ * A later blank may cross an earlier removed one to reach the list start. Every other line, and
+ * every other terminator, stays. An unchanged text returns the original.
+ * @param {string} response
+ * @returns {string}
+ */
+function withoutNamedBlankLines(response) {
+  const parts = splitLinesWithTerminators(response);
+  const contents = parts.map((part) => part.content);
+  const block = closingBlock(response, { unlabeled: true, diagnose: true });
+  if (!block) return response;
+  const start = contents.length - block.length;
+  const last = block.findLastIndex((line) => line.trim() !== "");
+  const finalVerdictAt =
+    last >= 0 && /^Verdict:/i.test(block[last]) ? start + last : contents.length;
+  const removed = new Set();
+  for (let i = start + 1; i < finalVerdictAt; i++) {
+    if (contents[i].trim() !== "") continue;
+    if (!isContinuationLine(contents[i + 1] ?? "")) continue;
+    if (!listStartsUnderLabel(contents, i - 1, start, removed)) continue;
+    removed.add(i);
+  }
+  if (removed.size === 0) return response;
+  return parts.map((part, i) => (removed.has(i) ? "" : part.content + part.terminator)).join("");
+}
+
+/** True when the line reads as a Verdict line, a task-list checkbox included. */
+function readsAsHiddenVerdictLine(line) {
+  const checkbox = line.match(CHECKBOX_ITEM);
+  return readsAsVerdictLine(checkbox ? line.slice(checkbox[0].length) : line);
+}
+
+/**
+ * True when `response` holds a line that reads as a Verdict line other than the closing block's
+ * own final column-0 `Verdict:` label line. The blank-line retry must not hide such a line, because
+ * a hidden rejection would then disappear behind the block's final accept verdict. A `Verdict:`
+ * line before a later line, such as `Checks:`, is not the block's final line and counts.
+ * @param {string} response
+ * @returns {boolean}
+ */
+function hasHiddenVerdictLine(response) {
+  const block = closingBlock(response, { unlabeled: true });
+  const lines = response.split(/\r?\n/);
+  const last = block ? block.findLastIndex((line) => line.trim() !== "") : -1;
+  const ownAt =
+    last >= 0 && /^Verdict:/i.test(block[last]) ? lines.length - block.length + last : -1;
+  return lines.some((line, index) => index !== ownAt && readsAsHiddenVerdictLine(line));
+}
+
+/**
+ * The report of `response` and whether the blank-line retry produced it. Main's rules run first
+ * unchanged, so every input main parses keeps its report. Only a null main parse retries on the
+ * same lines with each named blank line left out, and only when no hidden Verdict line exists. A
+ * null result keeps the main setting, so every diagnostic reads main's line array.
+ * @param {string} response
+ * @param {{ boldLabels?: boolean }} [options]
+ * @returns {{ report: object | null, retried: boolean }}
+ */
+function chosenReport(response, { boldLabels = true } = {}) {
+  const main = reportDetail(response, { boldLabels });
+  if (main) {
+    return { report: main.report, retried: false };
+  }
+  const retriedResponse = withoutNamedBlankLines(response);
+  if (retriedResponse === response || hasHiddenVerdictLine(response)) {
+    return { report: null, retried: false };
+  }
+  const retried = reportDetail(retriedResponse, { boldLabels });
+  return retried ? { report: retried.report, retried: true } : { report: null, retried: false };
+}
+
+/**
+ * The report of `response` under main's rules alone, without the null-only blank-line retry. A
+ * caller that chooses between candidate texts calls this for every candidate first, so main's
+ * choice is kept whenever main made one.
+ * @param {string} response
+ * @param {{ boldLabels?: boolean }} [options]
+ * @returns {ReturnType<typeof parseReportBlock>}
+ */
+export function parseReportBlockWithMain(response, { boldLabels = true } = {}) {
+  return reportDetail(response, { boldLabels })?.report ?? null;
+}
+
 /**
  * Extracts the closing block as `{ conclusion, why, blockers, checks, notes, deferred }`, or null when
  * the block does not parse. Each label is matched case-insensitively at line start inside the block
@@ -540,12 +684,17 @@ function reportDetail(response, { boldLabels = true } = {}) {
  * folds a `- ` or `N. ` sub-item at its parent text column with ", ". Any other list line, table
  * pair, or hidden or decorated label is unparseable, except a dash list under plain prose or a
  * whole-line bold heading.
+ * Main's rules run first, and a non-null report returns unchanged. Only a null main parse retries
+ * on the same lines with each named blank line left out: one blank or whitespace-only line directly
+ * between a list item or sub-item line, or its existing continuation line, and an indented
+ * continuation line. The retry runs only when no line other than the block's own final column-0
+ * `Verdict:` label line reads as a Verdict line. Otherwise the main null returns.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {{ conclusion: string, why: string, blockers: string, checks: string | null, notes: string | null, deferred: string | null } | null}
  */
 export function parseReportBlock(response, { boldLabels = true } = {}) {
-  return reportDetail(response, { boldLabels })?.report ?? null;
+  return chosenReport(response, { boldLabels }).report;
 }
 
 // A pointer to earlier response text, anchored to a short pattern list. A noun phrase counts only
@@ -615,7 +764,9 @@ export function outsideBlockReportLabels(response, report, { exception = true } 
   if (!report) {
     return [];
   }
-  const folded = foldedReportBlock(response);
+  const { retried } = chosenReport(response);
+  const text = retried ? withoutNamedBlankLines(response) : response;
+  const folded = foldedReportBlock(text);
   const block = folded?.block ?? null;
   const masked = folded?.masked ?? new Map();
   const labels = REPORT_LABELS.filter(([key]) =>
@@ -624,7 +775,7 @@ export function outsideBlockReportLabels(response, report, { exception = true } 
   if (labels.length === 0) {
     return [];
   }
-  const before = textBeforeBlock(response, block);
+  const before = textBeforeBlock(text, block);
   if (before.trim() === "") {
     return [];
   }
@@ -645,28 +796,45 @@ const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
  * task keeps its values whatever heading form a response uses. A fenced task line supplies no
  * value. A task value of `none` or `n/a` names no label, because a correct report can hold it.
  * The detection is a heuristic: an exact match names the label, and a value under another label
- * stays out.
+ * stays out. When the report comes from the retry, each task label value is read both with main's
+ * parse and with the retry parse, and a copy names the label when the report value equals either.
+ * A report from main uses main's task value only, so the check keeps main's behavior there.
  * @param {ReturnType<typeof parseReportBlock>} report
  * @param {string | null | undefined} task
+ * @param {string} [response] the response whose parse produced `report`; the task uses the same
+ * blank-line retry
  * @returns {string[]}
  */
-export function copiedTaskReportLabels(report, task) {
+export function copiedTaskReportLabels(report, task, response) {
   if (!report || typeof task !== "string") {
     return [];
   }
-  const taskValues = new Map(
-    (foldedReportBlock(task, { diagnose: true, legacyBoldHeadings: true })?.labels ?? []).map(
-      ({ key, value }) => [key, value],
-    ),
-  );
+  const taskValues = (text) =>
+    new Map(
+      (
+        foldedReportBlock(text, {
+          diagnose: true,
+          legacyBoldHeadings: true,
+        })?.labels ?? []
+      ).map(({ key, value }) => [key, value]),
+    );
+  const { retried } = typeof response === "string" ? chosenReport(response) : { retried: false };
+  const mainTaskValues = taskValues(task);
+  const retryTaskValues = retried ? taskValues(withoutNamedBlankLines(task)) : null;
   return REPORT_LABELS.filter(([key]) => {
     const value = report[key];
-    const taskValue = taskValues.get(key);
-    if (typeof value !== "string" || typeof taskValue !== "string") {
+    if (typeof value !== "string") {
       return false;
     }
     const copied = value.trim();
-    return copied !== "" && !NON_SPECIFIC_VALUE.test(copied) && copied === taskValue.trim();
+    if (copied === "" || NON_SPECIFIC_VALUE.test(copied)) {
+      return false;
+    }
+    const matches = (values) => {
+      const taskValue = values.get(key);
+      return typeof taskValue === "string" && copied === taskValue.trim();
+    };
+    return matches(mainTaskValues) || (retryTaskValues !== null && matches(retryTaskValues));
   }).map(([, label]) => label);
 }
 
@@ -678,7 +846,10 @@ export function copiedTaskReportLabels(report, task) {
  * @returns {string[]}
  */
 export function missingRequiredReportLabels(response) {
-  const shared = foldedReportBlock(response, { diagnose: true });
+  const { retried } = chosenReport(response);
+  const shared = foldedReportBlock(retried ? withoutNamedBlankLines(response) : response, {
+    diagnose: true,
+  });
   if (!shared) {
     return [];
   }
@@ -688,8 +859,9 @@ export function missingRequiredReportLabels(response) {
 }
 
 /**
- * True when `response` parses only because bold report labels were normalized. A response that
- * also parses without bold labels is not bold-dependent. `parsed` is the already-read bold form.
+ * True when `response` parses only because bold report labels were normalized. The plain check
+ * uses the same retried inner parse, so the bold-label guard sits around the retry. `parsed` is the
+ * already-read bold form.
  * @param {string} response
  * @param {ReturnType<typeof parseReportBlock>} [parsed]
  * @returns {boolean}
@@ -743,10 +915,14 @@ function withoutListMarker(line) {
  * a list the parser drops still counts by its words. `perLabel` is true only when the parser
  * returns per-label values; a failed fold reads the raw block and keeps the inherited comparison.
  * @param {string} response
+ * @param {{ retried?: boolean }} [options] `retried` folds the original with the same blank-line
+ * retry as the repaired response
  * @returns {{ sections: Map<string, string[]>, named: Set<string>, holds: Set<string>, perLabel: boolean } | null}
  */
-function originalLabelTokens(response) {
-  const shared = foldedReportBlock(response, { diagnose: true });
+function originalLabelTokens(response, { retried = false } = {}) {
+  const shared = foldedReportBlock(retried ? withoutNamedBlankLines(response) : response, {
+    diagnose: true,
+  });
   if (!shared) {
     return null;
   }
@@ -820,7 +996,9 @@ export function repairedReportMatches(
   if (!report) {
     return false;
   }
-  const original = originalLabelTokens(response);
+  const original = originalLabelTokens(response, {
+    retried: chosenReport(repairedResponse).retried,
+  });
   if (original === null) {
     return false;
   }
@@ -1005,6 +1183,27 @@ function takeSubitems(lines, start, marker) {
 }
 
 /**
+ * The last line used by the continuation lines after the item at `from`: the indented lines
+ * directly below it. Each line joins the part it continues with a space.
+ * @param {string[]} lines
+ * @param {number} from
+ * @param {string[]} continuation
+ * @param {string[]} maskedParts
+ * @returns {number}
+ */
+function takeContinuations(lines, from, continuation, maskedParts) {
+  let i = from;
+  while (i + 1 < lines.length && isContinuationLine(lines[i + 1])) {
+    const next = lines[++i].trim();
+    continuation.push(next);
+    // A continuation joins the part it continues, with the space the fold uses, so a wrapped
+    // sentence reaches one check rather than two (issue #2014 review).
+    maskedParts[maskedParts.length - 1] += ` ${next}`;
+  }
+  return i;
+}
+
+/**
  * The items that match `pattern` and directly follow line `start`, and the last line used. Each
  * item absorbs its sub-items at every deeper level, joined with ", ". The continuation lines after
  * them join with a space, like a Markdown lazy continuation.
@@ -1028,13 +1227,7 @@ function takeItems(lines, start, pattern, { refuseOrderedVerdict = false } = {})
       i = nested.end;
     }
     const continuation = [];
-    while (i + 1 < lines.length && isContinuationLine(lines[i + 1])) {
-      const next = lines[++i].trim();
-      continuation.push(next);
-      // A continuation joins the part it continues, with the space the fold uses, so a wrapped
-      // sentence reaches one check rather than two (issue #2014 review).
-      maskedParts[maskedParts.length - 1] += ` ${next}`;
-    }
+    i = takeContinuations(lines, i, continuation, maskedParts);
     items.push([parts.join(", "), ...continuation].join(" "));
     masked.push(maskedParts.join(", "));
   }

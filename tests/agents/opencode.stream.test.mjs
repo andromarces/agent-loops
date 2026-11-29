@@ -10,6 +10,7 @@ import {
   parseReportBlock,
   parseVerdict,
   parsesOnlyWithBoldLabels,
+  reportForResult,
 } from "../../src/lib/report.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
@@ -278,6 +279,51 @@ test("opencode starts a bold lone heading part on its own line", async () => {
     notes: null,
     deferred: null,
   });
+});
+
+// Usefulness: verifies a `**Checks**` part glued to a continuation keeps main's heading split and
+// acceptance, so the retry cannot absorb the Checks line into the Why value (issue #2078 review).
+test("opencode keeps main's heading split for a **Checks** part after a continuation", async () => {
+  const parts = [
+    "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.",
+    "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
+  ];
+  const split = await runWithText(parts.join("\n"));
+  const glued = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
+
+  expect(glued).toBe(split);
+  expect(parseReportBlock(glued)?.checks).toBe("npm test passed");
+  expect(acceptanceFailure(glued)).toBeNull();
+});
+
+// Usefulness: verifies the OpenCode fallback keeps main's split text when both candidates are null
+// under main's rules, so the retry does not glue `**Checks**` and lose the Checks value.
+test("opencode keeps main's split text when both candidates are null", async () => {
+  const parts = [
+    "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.\n- second",
+    "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
+  ];
+  const split = await runWithText(parts.join("\n"));
+  const glued = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
+
+  expect(glued).toBe(split);
+  expect(parseReportBlock(glued)?.checks).toBe("npm test passed");
+  expect(acceptanceFailure(glued)).toBeNull();
+});
+
+// Usefulness: verifies the retry sits under the bold-label and multipart guards, so a gapped bold
+// report split across unidentified parts keeps main's refusal (issue #2078 review).
+test("opencode keeps the bold-label guard for a gapped unidentified report", async () => {
+  const { response, state } = await runWithState(
+    textEvent(
+      "**Conclusion:** done\n**Why:**\n- Verified the parser.\n\n  The checks passed.\n- another item\n**Blockers:** none\n",
+    ),
+    textEvent("Checks: npm test\nVerdict: accept"),
+  );
+
+  expect(state.multiPartUnidentified).toBe(true);
+  expect(parsesOnlyWithBoldLabels(response)).toBe(true);
+  expect(reportForResult(response, true)).toBeNull();
 });
 
 // Usefulness: verifies the lone heading rule waits for the joined text to end in a non-word

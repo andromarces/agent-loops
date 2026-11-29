@@ -9,6 +9,7 @@ import {
   parseVerdict,
   parsesOnlyWithBoldLabels,
   repairedReportMatches,
+  reportForResult,
 } from "../../src/lib/report.mjs";
 
 const REPORT = "Conclusion: done\nWhy: tests pass\nBlockers: none";
@@ -2463,6 +2464,457 @@ test("parseReportBlock folds an indented continuation line into its list item", 
   });
 });
 
+// Usefulness: verifies the issue #2078 shape parses, with one whitespace-only line and the
+// indented continuation after it folded into its item, so the report is not lost to `raw`.
+test("parseReportBlock folds an indented continuation after one whitespace-only line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: tests pass",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- one",
+    "- two",
+    "- three:",
+    "  - first",
+    "  - second",
+    "  - third",
+    "  - fourth",
+    "  ",
+    "  continuation text",
+    "- four",
+    "- five",
+    "Deferred: none",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "one; two; three:, first, second, third, fourth continuation text; four; five",
+  });
+});
+
+// Usefulness: verifies the same fold for a blank line with no spaces, so the shape does not depend
+// on the whitespace that a worker happened to write (issue #2078).
+test("parseReportBlock folds an indented continuation after one empty line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: tests pass",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- one",
+    "- two",
+    "- three:",
+    "  - first",
+    "  - second",
+    "  - third",
+    "  - fourth",
+    "",
+    "  continuation text",
+    "- four",
+    "- five",
+    "Deferred: none",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "one; two; three:, first, second, third, fourth continuation text; four; five",
+  });
+});
+
+// Usefulness: verifies the documented empty line example reads as main reads it, so the docs state
+// the actual output (`a`, not `a more`) when main's parse wins (issue #2078 review).
+test("parseReportBlock keeps main's value for the documented empty line example", () => {
+  expect(parseReportBlock("Conclusion: done\nWhy:\n- a\n  \n  more\nBlockers: none")).toMatchObject(
+    {
+      why: "a",
+    },
+  );
+});
+
+// Usefulness: verifies a CRLF issue shape parses with the retry, so the fold works on the same
+// line endings main sees (issue #2078 review).
+test("parseReportBlock folds a CRLF issue shape", () => {
+  const response =
+    [
+      "Conclusion: done",
+      "Why:",
+      "- Verified the parser.",
+      "",
+      "  The checks passed.",
+      "- four",
+      "- five",
+      "Blockers: none",
+      "Checks: npm test",
+    ].join("\r\n") + "\r\n";
+  expect(parseReportBlock(response)).toMatchObject({
+    why: "Verified the parser. The checks passed.; four; five",
+  });
+});
+
+// Usefulness: verifies a blank line under a bare Notes heading stays, so the retry does not turn
+// main's null into a report (issue #2078 review).
+test("parseReportBlock keeps main's null for a bare Notes heading list", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: ok",
+    "Blockers: none",
+    "Notes",
+    "- first",
+    "",
+    "  more",
+    "- second",
+  ].join("\n");
+  // Read from main at 2f0212fb.
+  expect(parseReportBlock(response)).toBeNull();
+});
+
+// Usefulness: verifies one retry removes every scoped blank line in one list, so both
+// continuations reach the parser (issue #2078 review).
+test("parseReportBlock folds two gaps in one list", () => {
+  const response = [
+    "Conclusion: done",
+    "Why: ok",
+    "Blockers: none",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+    "",
+    "  extra",
+    "- third",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    notes: "first more; second extra; third",
+  });
+});
+
+// Usefulness: verifies one retry removes gaps under two labels, including a second gap in the
+// first label's list (issue #2078 review).
+test("parseReportBlock folds gaps under two labels", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- a",
+    "",
+    "  more",
+    "- b",
+    "",
+    "  extra",
+    "Blockers: none",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+  ].join("\n");
+  expect(parseReportBlock(response)).toMatchObject({
+    why: "a more; b extra",
+    notes: "first more; second",
+  });
+});
+
+// Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
+// wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
+// blank before unindented prose, a blank before a dash item, two blanks before an indented line,
+// and a blank before an indented list, label, or Verdict line. The expected values were read from
+// main at 2f0212fb.
+test("parseReportBlock keeps main's behavior around a blank line in a list", () => {
+  const cases = [
+    [
+      "wrapped continuation",
+      "Conclusion: done\nWhy: first line\n  second line\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "first line",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "nested sub-items",
+      "Conclusion: done\nWhy:\n- a\n  - b\n    - c\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "a, b, c",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "inline label values",
+      "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: npm test\nNotes: n\nDeferred: d",
+      {
+        conclusion: "done",
+        why: "ok",
+        blockers: "none",
+        checks: "npm test",
+        notes: "n",
+        deferred: "d",
+      },
+    ],
+    [
+      "cross-label sequence",
+      "Conclusion: done\nBlockers: none\nChecks: npm test\nNotes: none\nDeferred: none\nWhy: ok",
+      {
+        conclusion: "done",
+        why: "ok",
+        blockers: "none",
+        checks: "npm test",
+        notes: "none",
+        deferred: "none",
+      },
+    ],
+    [
+      "blank line before unindented prose",
+      "Conclusion: done\nWhy: reason\n\nA prose paragraph.\n\nBlockers: none\nChecks: x",
+      {
+        conclusion: "done",
+        why: "reason",
+        blockers: "none",
+        checks: "x",
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "blank line before unindented prose after a list",
+      "Conclusion: done\nWhy:\n- a\n\nAn unindented paragraph.\nBlockers: none",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+    [
+      "blank line before a dash item",
+      "Conclusion: done\nWhy: x\n\n- a\nBlockers: none",
+      {
+        conclusion: "done",
+        why: "x; a",
+        blockers: "none",
+        checks: null,
+        notes: null,
+        deferred: null,
+      },
+    ],
+    [
+      "two blank lines before an indented line",
+      "Conclusion: done\nWhy:\n- a\n\n\n  cont\nBlockers: none",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+    [
+      "blank line before an indented list line",
+      "Conclusion: done\nWhy:\n- a\n\n  - b\nBlockers: none",
+      null,
+    ],
+    [
+      "blank line before an indented label line",
+      "Conclusion: done\nWhy:\n- a\n\n  Notes: x\nBlockers: none",
+      null,
+    ],
+    [
+      "blank line before an indented Verdict line",
+      "Conclusion: done\nWhy:\n- a\n\n  Verdict: reject\nBlockers: none\nVerdict: accept",
+      { conclusion: "done", why: "a", blockers: "none", checks: null, notes: null, deferred: null },
+    ],
+  ];
+  for (const [name, response, expected] of cases) {
+    expect(parseReportBlock(response), name).toEqual(expected);
+  }
+});
+
+// Usefulness: verifies a continuation after one blank line joins the item text that the
+// outside-block check reads, so a pointer in it still reaches the check once (issue #2078).
+test("outsideBlockReportLabels keeps a blank-line continuation in its item text", () => {
+  const response = [
+    "The test results sit above this block.",
+    "",
+    "Conclusion: done",
+    "Why:",
+    "- Checks: See the test results before",
+    "  ",
+    "  the closing block.",
+    "- another item",
+    "Blockers: none",
+    "Checks: pnpm test passed",
+  ].join("\n");
+  expect(outsideBlockReportLabels(response, parseReportBlock(response))).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a blank line before the closing block stays, so the retry keeps the worker's
+// two-paragraph outside-block exception (issue #2078 review).
+test("outsideBlockReportLabels keeps the exception for a retried block", () => {
+  const response = [
+    "The results above are in the logs.",
+    "- a list item",
+    "",
+    "  indented prose",
+    "Conclusion: done",
+    "Why:",
+    "- Checks: See the results above.",
+    "",
+    "  The pointer continues.",
+    "- four",
+    "- five",
+    "Blockers: none",
+    "Checks: npm test",
+  ].join("\n");
+  const report = parseReportBlock(response);
+  expect(report).not.toBeNull();
+  expect(outsideBlockReportLabels(response, report)).toEqual([]);
+});
+
+// Usefulness: verifies every Verdict-line placement around a blank-line continuation keeps main's
+// outcome, so the fold cannot hide a rejection in any section, item, sub-item, or before Checks.
+test("parseReportBlock keeps main's outcome for every Verdict placement", () => {
+  const header = ["Conclusion: done", "Why:", "- Verified the parser.", "", "  The checks passed."];
+  const tail = ["Blockers: none", "Checks: npm test", "Verdict: accept"];
+  const before = ["Conclusion: done", "Why:"];
+  const cases = [
+    ["dash item after the continuation", [...header, "", "- Verdict: reject", ...tail], true],
+    ["ordered item after the continuation", [...header, "", "1. Verdict: reject", ...tail], true],
+    ["dash item directly after the continuation", [...header, "- Verdict: reject", ...tail], true],
+    [
+      "ordered item directly after the continuation",
+      [...header, "1. Verdict: reject", ...tail],
+      true,
+    ],
+    [
+      "nested dash sub-item after the continuation",
+      [...header, "- Reviewed the logs.", "  - Verdict: reject", ...tail],
+      true,
+    ],
+    [
+      "nested ordered sub-item after the continuation",
+      [...header, "- Reviewed the logs.", "  1. Verdict: reject", ...tail],
+      true,
+    ],
+    [
+      "bold dash item after the continuation",
+      [...header, "", "- **Verdict:** reject", ...tail],
+      true,
+    ],
+    [
+      "checkbox Verdict item after the continuation",
+      [...header, "- [x] **Verdict:** reject", ...tail],
+      true,
+    ],
+    [
+      "dash item before the continuation",
+      [...before, "- Verdict: reject", "", "  The checks passed.", "- Another item", ...tail],
+      true,
+    ],
+    [
+      "ordered item before the continuation",
+      [...before, "1. Verdict: reject", "", "  The checks passed.", "- Another item", ...tail],
+      true,
+    ],
+    [
+      "Verdict item with a sub-item before the continuation",
+      [
+        ...before,
+        "- Verdict: reject",
+        "  - Ordinary sub-item.",
+        "",
+        "  The checks passed.",
+        "- Another item",
+        ...tail,
+      ],
+      true,
+    ],
+    [
+      "Verdict line before Checks after the continuation",
+      [
+        ...before,
+        "- item",
+        "",
+        "  continuation",
+        "- second",
+        "Blockers: none",
+        "Verdict: accept",
+        "Checks: npm test",
+      ],
+      true,
+    ],
+    ["plain Verdict line after the continuation", [...header, "Verdict: reject", ...tail], false],
+    [
+      "Verdict item in another label section",
+      [
+        "Conclusion: done",
+        "Why:",
+        "- Verified the parser.",
+        "",
+        "  The checks passed.",
+        "Blockers: none",
+        "Checks: npm test",
+        "Notes:",
+        "- Verdict: reject",
+        "Verdict: accept",
+      ],
+      false,
+    ],
+  ];
+  for (const [name, lines, reportIsNull] of cases) {
+    const response = lines.join("\n");
+    if (reportIsNull) {
+      expect(parseReportBlock(response), name).toBeNull();
+      expect(acceptanceFailure(response), name).toBe("checks");
+    } else {
+      expect(parseReportBlock(response), name).not.toBeNull();
+      expect(acceptanceFailure(response), name).toBeNull();
+    }
+    expect(parseVerdict(response), name).toBe("accept");
+  }
+});
+
+// Usefulness: verifies the issue #2078 fold stops at a top-level item, so a continuation at a
+// sub-item's text column after one blank line keeps main's null instead of parsing.
+test("parseReportBlock keeps main's null for a nested continuation after one blank line", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Parent",
+    "  - First",
+    "",
+    "    Continued detail.",
+    "  - Second",
+    "Blockers: none",
+  ].join("\n");
+  // Read from main at 2f0212fb.
+  expect(parseReportBlock(response)).toBeNull();
+});
+
+// Usefulness: verifies a continuation at a sub-item's text column after one blank line is not
+// folded into the top-level item, so the report keeps main's value with the continuation dropped.
+test("parseReportBlock does not fold a continuation at a sub-item's text column", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Parent",
+    "  - First",
+    "",
+    "    Continued detail.",
+    "Blockers: none",
+  ].join("\n");
+  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Parent, First".
+  expect(parseReportBlock(response)).toMatchObject({ why: "Parent, First" });
+});
+
+// Usefulness: verifies a blank-line continuation does not fold into an item that reads as a
+// Verdict line, so the hidden rejection keeps main's value instead of gaining the continuation.
+test("parseReportBlock keeps a Verdict item's value without the continuation", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- Verdict: reject",
+    "",
+    "  The checks passed.",
+    "Blockers: none",
+    "Checks: npm test",
+    "Verdict: accept",
+  ].join("\n");
+  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Verdict: reject".
+  expect(parseReportBlock(response)).toMatchObject({ why: "Verdict: reject" });
+});
+
 // Usefulness: verifies an indented `Verdict:` or report label line never folds into an item in any
 // bold, italic, code, quote, spaced, or cased form, so a reviewer reject cannot hide in a
 // continuation position and turn into an accept (issue #1082).
@@ -3302,6 +3754,14 @@ test("parsesOnlyWithBoldLabels is true only for a bold-only report", () => {
   expect(parsesOnlyWithBoldLabels(REPORT)).toBe(false);
 });
 
+// Usefulness: verifies the multipart guard reads main's plain parse on the original CRLF text, so
+// the retry cannot make a CRLF report bypass the guard (issue #2078 review).
+test("reportForResult keeps the multipart refusal for a CRLF plain report", () => {
+  const response = "Conclusion: done\r\nWhy: ok\r\nBlockers: none\r\n";
+  expect(parsesOnlyWithBoldLabels(response)).toBe(true);
+  expect(reportForResult(response, true)).toBeNull();
+});
+
 // Usefulness: verifies only the six report labels gain a bold form. A bold Verdict line stays
 // unknown and never turns the block into an accept (issue #1483).
 test("parseVerdict keeps a bold Verdict line unknown", () => {
@@ -3836,6 +4296,74 @@ test("copiedTaskReportLabels names each label copied from the init task", () => 
     "Why",
     "Checks",
   ]);
+});
+
+// Usefulness: verifies the copied-label check folds the task and the report through the same retry,
+// so identical values from one blank-line continuation compare equal (issue #2078 review).
+test("copiedTaskReportLabels names a value copied through the blank-line retry", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes:",
+    "- first",
+    "",
+    "  more",
+    "- second",
+    "Deferred: none",
+  ].join("\n");
+  const task = ["Notes:", "- first", "", "  more", "- second"].join("\n");
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first more; second" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
+});
+
+// Usefulness: verifies a task with the issue shape still names an unchanged copy in a retried
+// report, so main's copy detection is not missed (issue #2078 review).
+test("copiedTaskReportLabels keeps a copy when the task has the issue shape", () => {
+  const task = ["Notes:", "- first", "", "  more"].join("\n");
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes: first",
+  ].join("\n");
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
+});
+
+// Usefulness: verifies a blank line under a bare Notes heading stays, so a copied Notes value is
+// still named when the Why retry runs (issue #2078 review).
+test("copiedTaskReportLabels keeps a copied Notes value across the Why retry", () => {
+  const response = [
+    "Conclusion: done",
+    "Why:",
+    "- item",
+    "",
+    "  continuation",
+    "- extra",
+    "Blockers: none",
+    "Checks: npm test",
+    "Notes",
+    "  first paragraph",
+    "",
+    "  second paragraph",
+  ].join("\n");
+  const task = "Notes: first paragraph";
+  const report = parseReportBlock(response);
+  expect(report).toMatchObject({ notes: "first paragraph" });
+  expect(copiedTaskReportLabels(report, task, response)).toEqual(["Notes"]);
 });
 
 // Usefulness: verifies a partial task block supplies each label value it holds, so a copied

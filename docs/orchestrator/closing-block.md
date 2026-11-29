@@ -30,6 +30,20 @@ An indented non-list line (ASCII spaces or tabs, then text) directly after an it
 The run ends at the first line that is not a `- ` or `N. ` item, a sub-item, or an indented continuation
 line. A blank line or unindented prose inside a list breaks it.
 
+When the block does not parse, the parser reads it again with every named blank line left out in
+one pass. A named blank line is one blank or whitespace-only line inside the block, after its start
+and before its final `Verdict:` line or end, directly between a list item, sub-item, or continuation
+of a list that starts directly under a label line (or after one blank line) and an indented
+continuation line. A later blank may cross an earlier removed one to reach the list start. A blank
+under a bare heading, in prose, or before the block stays. The retry removes each whole line with its
+own terminator and changes no other byte, so a CRLF report keeps its line endings. It applies the
+same rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while
+the same lines without `- b` read `a`, because the first parse already succeeds. The parser reads
+the block first exactly as main does. The retry never runs when any line reads as a `Verdict` line
+other than the block's own final
+column-0 `Verdict:` label line, whatever its indentation or item form, so a hidden rejection keeps
+the block unparseable.
+
 Under a `Label:` line, after the label value, any number of sections follow, with one blank line
 before each. A section is a bare dash list, or a prose lead with its dash list. A run under one
 label folds when a plain prose paragraph with no list is followed by a plain prose lead with its
@@ -102,9 +116,11 @@ block still governs over one above it.
 A `Verdict:` line inside a fenced code block supplies no verdict. A response whose only `Verdict:`
 line sits in a fence has none.
 
-A report that parses only because bold labels were normalized fails closed into `raw` when its
-OpenCode response has more than one unidentified part. The report is null in that case. A
-single-part response, and every response whose labels use only the `Label:` form or the lone `Label` form, keeps its result.
+A response whose bold labels are needed to parse fails closed into `raw` when its OpenCode
+response has more than one unidentified part. The guard reads the retried bold and plain parses of
+the same text, so a bold report with a named gap still fails closed. The report is null in that
+case. A single-part response, and every response whose labels use only the `Label:` form or the lone
+`Label` form, keeps its result.
 
 A `- ` item or sub-item that opens with a report label name, plain or bold, for example
 `- Notes: ran` or `- **Deferred:** later`, is item text when it sits inside a run that folds under a label. The same line outside such a run, and any other decorated label,
@@ -162,6 +178,6 @@ One documented worker exception returns no label. Exactly one label points outsi
 
 ## Report values copied from the init task
 
-A child can copy the `Init task:` label lines as plain lines at column 0. The parser cannot tell that shape from a valid block, so the report holds task values. The runtime compares each parsed report value with the value of the same label in the init task. A report value equal to an init task value of the same label adds `reportCopiedTaskLabels`. The field names each copied label, holds no response text, and gives `["Conclusion"]` as an example. A turn with no match carries no field.
+A child can copy the `Init task:` label lines as plain lines at column 0. The parser cannot tell that shape from a valid block, so the report holds task values. The runtime compares each parsed report value with the value of the same label in the init task. When the report comes from the retry, the comparison reads the task value both with main's parse and with the retry parse, and a report value equal to either counts as a copy. A report value equal to an init task value of the same label adds `reportCopiedTaskLabels`. The field names each copied label, holds no response text, and gives `["Conclusion"]` as an example. A turn with no match carries no field.
 
 Dispatch one turn of the same role that asks for the copied result, restated inside the closing block. The task supplies no comparison value for a line inside a fence, an empty value, or a value of `none` or `n/a`. A correct report can hold `none`, so the field leaves it out. The comparison reads the same label only, and a value under another label stays out. A task `Verdict:` line supplies no comparison, because `accept` is a normal reviewer answer. The field is a heuristic: an exact match costs one restatement turn.
