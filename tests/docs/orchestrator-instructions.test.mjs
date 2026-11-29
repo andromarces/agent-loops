@@ -447,7 +447,7 @@ test("finish-output keeps a deferred item out of notDone on every run", async ()
     return text.slice(start, stop === -1 ? undefined : stop);
   };
   const deferred = section("## Deferred items");
-  expectRule(deferred, /records under/i, /notDone/i);
+  expectRule(deferred, /records under/i, /is not repeated in `?notDone`?/i);
   expectRule(deferred, /task excludes/i, /live check/i, /cannot perform/i);
   expectRule(deferred, /no other item is left/i, /notDone/i, /none/i);
   expectRule(deferred, /in-scope item/i, /still goes into/i, /notDone/i);
