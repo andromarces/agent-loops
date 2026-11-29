@@ -27,12 +27,12 @@ Record what the run did not cover in `notDone` and `open`.
 ## PR-declared runs
 
 A run declares its PR with `--pr`, restores the declared PR on a continuation, or declares it with
-`role declare-pr` or the runtime's declaration after a worker turn. When the declared PR is open and
-unmerged and every finish gate has passed, so that only the maintainer's review and merge remain, that
-state is the delivered state of the run. That state stays out of `notDone`: when nothing else is not
-done, `notDone` is `none`. The pending-check and unresolved-compare rules keep their destinations: a
-pending or failing check still goes into `notDone` or blocks the finish, and an unresolved PR head
-compare still goes under `notDone` and `open`.
+`role declare-pr` or the runtime's declaration after a worker turn. When the run's declared PR is open
+and unmerged and only the maintainer's review and merge remain, that state is the delivered state of
+the run. That state stays out of `notDone`: when nothing else is not done, `notDone` is `none`.
+The pending-check and unresolved-compare rules keep their destinations: a pending or failing check
+still goes into `notDone` or blocks the finish, and an unresolved PR head compare still goes under
+`notDone` and `open`.
 
 ## Summary shape
 

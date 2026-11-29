@@ -226,6 +226,36 @@ test("a replaced orchestrator conversation after a runtime declaration carries t
   expect(orch.recorded[3].prompt).toContain("only the maintainer's review and merge");
 });
 
+// Usefulness: verifies an agy replacement-session prompt adds only the delivered-state rule, so a runtime declaration never newly permits a direct wait-checks run (issue #2080).
+test("an agy replacement after a runtime declaration adds only the delivered-state rule", async () => {
+  const replaced = (state) => {
+    state.sessionId = "replacement";
+    state.conversationReplaced = true;
+    return JSON.stringify({ action: "abort", reason: "decided without the instructions" });
+  };
+  const abort = JSON.stringify({ action: "abort", reason: "stop" });
+  const run = (prs) =>
+    runWorkerPrRun({
+      gh: declareGh(prs),
+      orchReplies: [work, review, replaced, abort],
+      orchestratorKind: "agy",
+    });
+  const declared = await run([MATCH]);
+  const control = await run([]);
+  const instructionsOf = (prompt) => prompt.split("\n\nThe conversation restarted")[0];
+  const declaredPrompt = declared.orch.recorded[3].prompt;
+  const declaredInstructions = instructionsOf(declaredPrompt);
+  const ruleLine = declaredInstructions
+    .split("\n")
+    .find((line) => line.startsWith("- When the run's declared PR"));
+  expect(ruleLine).toBeDefined();
+  expect(declaredInstructions.replace(`${ruleLine}\n`, "")).toBe(
+    instructionsOf(control.orch.recorded[3].prompt),
+  );
+  expect(declaredPrompt).not.toContain("you may read the pull request check status yourself");
+  expect(declaredPrompt).not.toContain("--pr 42 --timeout");
+});
+
 // Usefulness: verifies the runtime declares at most one PR per run, so a later worker turn that
 // opens or moves another PR cannot change the declared one.
 test("a declared PR is read once and never changes", async () => {

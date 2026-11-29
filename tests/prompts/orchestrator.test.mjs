@@ -570,7 +570,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
     "- A read that failed for another reason, such as a transport failure, warned and let the run start. The gate can still refuse at finish.",
   ].join("\n");
   const rule =
-    "- When the declared PR is open and unmerged, every finish gate has passed, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
+    "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
   const supplied =
     " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer Checks line.";
   const advisory = " The advisory status read above reports to the reviewer and never enforces.";
@@ -776,7 +776,7 @@ test("a PR-declared run keeps a merge-pending pull request out of notDone", () =
       requireCi: 42,
       continued: true,
       gateRestored: true,
-      declaredPr: 42,
+      declaredPrRule: true,
     }),
     "runtime declaration": resultPrompt({
       result: worker,
@@ -788,11 +788,11 @@ test("a PR-declared run keeps a merge-pending pull request out of notDone", () =
   for (const prompt of Object.values(declaredRuns)) {
     expectRule(
       prompt,
-      /When the declared PR is open and unmerged/i,
-      /every finish gate has passed/i,
+      /When the run's declared PR is open and unmerged/i,
       /only the maintainer's review and merge remain/i,
       /delivered state/i,
     );
+    expect(prompt).not.toContain("every finish gate has passed");
     expectRule(
       prompt,
       /does not go into notDone/i,

@@ -245,6 +245,10 @@ export async function runLoop(options) {
   // none. A PR that the runtime resolved is not an operator input and no child chose it, so the
   // gate applies to it (ADR 0045).
   let gatedPr = requireCi ?? continuedPr;
+  // The prompt inputs stay as the run started, so a rebuilt replacement-session prompt changes no
+  // line except the delivered-state rule. Only `declaredPr` changes when the runtime declares a PR.
+  const promptPr = declaredPr;
+  const promptRequireCi = gatedPr;
   // The event is written for every continuation of a declared run, whatever flags it passes. A
   // flag can only name the declared PR, and a later continuation of this transcript reads the
   // declaration from the event.
@@ -258,16 +262,16 @@ export async function runLoop(options) {
   const assignedHook = onSessionAssigned && ((roleName) => (id) => onSessionAssigned(roleName, id));
 
   // Rebuilt for a replacement orchestrator conversation, so a declaration that the runtime made
-  // after a worker turn reaches the new session. `pr` is the start or restored input, and
-  // `declaredPr` is the PR that the run holds by any route.
+  // after a worker turn reaches the new session. The start inputs are held fixed; `declaredPrRule`
+  // is the fact that a PR is declared by any route, and `initialPrompt` reads it only for the rule.
   const buildInstructions = () =>
     initialPrompt({
       task,
       maxSteps,
       requireAccept,
-      pr: pr ?? restoredPr,
-      declaredPr: declaredPr ?? continuedPr,
-      requireCi: gatedPr,
+      pr: promptPr,
+      declaredPrRule: declaredPr !== null || continuedPr !== null,
+      requireCi: promptRequireCi,
       compareHead,
       testCmd: testCmdText !== null,
       reviewerSandbox: sandboxMode,
