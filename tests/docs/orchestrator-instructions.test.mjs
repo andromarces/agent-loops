@@ -409,6 +409,32 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
+// Usefulness: verifies the finish-output reference places the delivered-state rule in a PR-declared section and keeps it out of the review-only section (issue #2080).
+test("finish-output places the merge-pending rule in a PR-declared section", async () => {
+  const text = await readFile(join(referenceSectionsDir, "finish-output.md"), "utf8");
+  const section = (heading) => {
+    const start = text.indexOf(heading);
+    expect(start, heading).toBeGreaterThanOrEqual(0);
+    const stop = text.indexOf("\n## ", start + heading.length);
+    return text.slice(start, stop === -1 ? undefined : stop);
+  };
+  const declared = section("## PR-declared runs");
+  expectRule(
+    declared,
+    /When the run's declared PR is open and unmerged/i,
+    /only the maintainer's review and merge remain/i,
+    /delivered state/i,
+  );
+  expect(declared).not.toContain("every finish gate has passed");
+  expectRule(declared, /stays out of/i, /notDone/i);
+  expectRule(declared, /notDone/i, /none/i, /nothing else is not done/i);
+  expectRule(declared, /pending or failing check/i, /notDone/i, /blocks the finish/i);
+  expectRule(declared, /unresolved PR head compare/i, /notDone/i, /open/i);
+  const reviewOnly = section("## Completion in `review-only`");
+  expect(reviewOnly).not.toContain("delivered state");
+  expect(reviewOnly).not.toContain("maintainer's review and merge");
+});
+
 // Usefulness: verifies the interactive instructions and the headless prompt state the same
 // reviewed-state parent rules (issue #217, issue #252, issue #328). The two parent paths never
 // diverge. The reviewer-Checks gate rule uses the same presence check as the gate test. A reword

@@ -290,6 +290,27 @@ const NO_REQUIRED_CHECK_CLAUSE =
 
 // A PR that the runtime declared after a worker turn gets its read sentence from `declaredPrNote`.
 /**
+ * The delivered-state rule of a declared PR. It is conditional on facts the parent holds: the run's
+ * declared PR is open and unmerged, and only the maintainer's review and merge remain. It does not
+ * name a finish gate result, which the parent cannot see before it submits `finish`. `initialPrompt`
+ * states it for every route that holds a declared PR, and `declaredPrNote` states it on the turn
+ * that declares the PR. Both use this one text, so the copies cannot drift.
+ */
+const DECLARED_PR_DELIVERED_RULE =
+  "When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
+
+/**
+ * The rule line that `initialPrompt` emits whenever the run holds a declared PR, whatever route
+ * named it: a start `--pr`, a restored declaration, or the declaration that the runtime carries
+ * into a replacement session. The flag is read only here, so it changes no other prompt line.
+ * Empty without a declared PR, so an undeclared or compare-head run states no such rule.
+ */
+function declaredPrFinishBlock(declaredPrRule) {
+  if (!declaredPrRule) return "";
+  return `\n- ${DECLARED_PR_DELIVERED_RULE}`;
+}
+
+/**
  * The `--pr` declaration rule. It is one line on purpose: the prompt must not
  * predict which reasons a refusal names, because the runtime collects every
  * applicable condition. A per-case line either claims a sole reason, which is
@@ -512,6 +533,7 @@ export function initialPrompt({
   maxSteps,
   requireAccept = false,
   pr = null,
+  declaredPrRule = false,
   requireCi = null,
   compareHead = null,
   testCmd = false,
@@ -574,7 +596,7 @@ Completion:
 - Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns Verdict: accept on that state.
 - When no worker turn has run, the task is review-only: finish after the reviewer report, whatever the verdict, and record the verdict in verified.
 - Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. A worker turn after the review resets the reviewed state, so that order avoids an extra reviewer step.
-- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns Verdict: accept." : ""}${prDeclarationBlock(pr, startRead)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${testCmdBlock(testCmd)}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
+- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns Verdict: accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${testCmdBlock(testCmd)}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
 Each child turn ends with a closing report block. In the block, conclusion, why, and blockers are required; checks, notes, and deferred are optional, and the block stays valid when the child omits them.
 
 A worker or reviewer report whose label points outside the closing block adds \`reportOutsideBlockLabels\`. Dispatch one turn of the same role that asks for the named result inside the closing block.
@@ -663,7 +685,9 @@ A read that failed for another reason, such as a transport failure, warned and s
 
 The runtime also gates the finish on PR #${pr}, as --require-ci ${pr} does. It refuses a finish until the PR head is the reviewed commit. It requires a clean reviewed tree. The PR cannot be behind its base or hold a merge conflict. The PR cannot be blocked. Every required check must pass.
 
-A finish with "unresolvedCompare": true is refused. The gate resolves that compare. Dispatch the reviewer on the current state before you finish, and wait for a pending required check through another reviewer turn.`;
+A finish with "unresolvedCompare": true is refused. The gate resolves that compare. Dispatch the reviewer on the current state before you finish, and wait for a pending required check through another reviewer turn.
+
+${DECLARED_PR_DELIVERED_RULE}`;
 }
 
 /**

@@ -569,14 +569,16 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
     "- The recovery is to omit --pr and pass --compare-head 42 to the headless command. That command compares the PR head without reading a required-check source. The other recovery is to finish with unresolvedCompare.",
     "- A read that failed for another reason, such as a transport failure, warned and let the run start. The gate can still refuse at finish.",
   ].join("\n");
+  const rule =
+    "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
   const supplied =
     " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer Checks line.";
   const advisory = " The advisory status read above reports to the reviewer and never enforces.";
 
   const noGate = initialPrompt({ task: "T", maxSteps: 10 });
   const withPr = initialPrompt({ task: "T", maxSteps: 10, pr: 42 });
-  expect(withPr).toContain(`\n${block}\n`);
-  expect(withPr.replace(`\n${block}`, "")).toBe(noGate);
+  expect(withPr).toContain(`\n${block}\n${rule}\n`);
+  expect(withPr.replace(`\n${block}\n${rule}`, "")).toBe(noGate);
 
   const gated = initialPrompt({ task: "T", maxSteps: 10, requireCi: 42 });
   const withPrAndGate = initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 });
@@ -598,7 +600,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   expect(gated).toContain(advisory);
   // The existing gate line is still what follows, naming the declared PR.
   expect(withPrAndGate).toContain(
-    `${block}\n- This run enforces the PR gate (--require-ci 42): the runtime resolves the PR head from the run's PR number and refuses a finish until the PR head is the reviewed commit`,
+    `${block}\n${rule}\n- This run enforces the PR gate (--require-ci 42): the runtime resolves the PR head from the run's PR number and refuses a finish until the PR head is the reviewed commit`,
   );
 });
 
@@ -760,6 +762,58 @@ test("the pending-check wait point does not put a pending check in a finish summ
       .find((entry) => /finish/i.test(entry) && /pending/i.test(entry) && /wait/i.test(entry));
     expect(line, kind).toMatch(/abort/i);
     expect(line, kind).not.toMatch(/notDone/);
+  }
+});
+
+// Usefulness: verifies the conditional delivered-state rule appears on every PR-declared route and stays out of undeclared and compare-head runs (issue #2080).
+test("a PR-declared run keeps a merge-pending pull request out of notDone", () => {
+  const worker = { role: "worker", status: "ok", response: "opened PR #42" };
+  const declaredRuns = {
+    "start --pr": initialPrompt({ task: "T", maxSteps: 10, pr: 42, requireCi: 42 }),
+    "restored continuation": initialPrompt({
+      task: "T",
+      maxSteps: 10,
+      requireCi: 42,
+      continued: true,
+      gateRestored: true,
+      declaredPrRule: true,
+    }),
+    "runtime declaration": resultPrompt({
+      result: worker,
+      stepsUsed: 1,
+      maxSteps: 5,
+      declaredPr: 42,
+    }),
+  };
+  for (const prompt of Object.values(declaredRuns)) {
+    expectRule(
+      prompt,
+      /When the run's declared PR is open and unmerged/i,
+      /only the maintainer's review and merge remain/i,
+      /delivered state/i,
+    );
+    expect(prompt).not.toContain("every finish gate has passed");
+    expectRule(
+      prompt,
+      /does not go into notDone/i,
+      /notDone is none when nothing else is not done/i,
+    );
+    expectRule(prompt, /pending or failing check/i, /notDone/i, /blocks the finish/i);
+    expectRule(prompt, /unresolved PR head compare/i, /notDone/i, /open/i);
+  }
+  const undeclaredRuns = {
+    "no PR": initialPrompt({ task: "T", maxSteps: 10 }),
+    "compare-head only": initialPrompt({ task: "T", maxSteps: 10, compareHead: 42 }),
+    "require-ci only": initialPrompt({ task: "T", maxSteps: 10, requireCi: 42 }),
+    "undeclared result": resultPrompt({
+      result: worker,
+      stepsUsed: 1,
+      maxSteps: 5,
+      undeclaredPr: 42,
+    }),
+  };
+  for (const [name, prompt] of Object.entries(undeclaredRuns)) {
+    expect(prompt, name).not.toContain("only the maintainer's review and merge");
   }
 });
 

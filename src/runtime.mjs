@@ -245,6 +245,10 @@ export async function runLoop(options) {
   // none. A PR that the runtime resolved is not an operator input and no child chose it, so the
   // gate applies to it (ADR 0045).
   let gatedPr = requireCi ?? continuedPr;
+  // The prompt inputs stay as the run started, so a rebuilt replacement-session prompt changes no
+  // line except the delivered-state rule. Only `declaredPr` changes when the runtime declares a PR.
+  const promptPr = declaredPr;
+  const promptRequireCi = gatedPr;
   // The event is written for every continuation of a declared run, whatever flags it passes. A
   // flag can only name the declared PR, and a later continuation of this transcript reads the
   // declaration from the event.
@@ -257,29 +261,35 @@ export async function runLoop(options) {
   // turn leaves it. The role state is not touched here: the adapter owns it.
   const assignedHook = onSessionAssigned && ((roleName) => (id) => onSessionAssigned(roleName, id));
 
-  const instructions = initialPrompt({
-    task,
-    maxSteps,
-    requireAccept,
-    pr: declaredPr,
-    requireCi: gatedPr,
-    compareHead,
-    testCmd: testCmdText !== null,
-    reviewerSandbox: sandboxMode,
-    mode,
-    continued,
-    startRead: readAtStart,
-    gateRestored: restoredGate !== null,
-    timeout,
-    cwd,
-    orchestratorKind: orchestrator?.kind ?? null,
-    reviewerKind: reviewer?.kind ?? null,
-  });
+  // Rebuilt for a replacement orchestrator conversation, so a declaration that the runtime made
+  // after a worker turn reaches the new session. The start inputs are held fixed; `declaredPrRule`
+  // is the fact that a PR is declared by any route, and `initialPrompt` reads it only for the rule.
+  const buildInstructions = () =>
+    initialPrompt({
+      task,
+      maxSteps,
+      requireAccept,
+      pr: promptPr,
+      declaredPrRule: declaredPr !== null || continuedPr !== null,
+      requireCi: promptRequireCi,
+      compareHead,
+      testCmd: testCmdText !== null,
+      reviewerSandbox: sandboxMode,
+      mode,
+      continued,
+      startRead: readAtStart,
+      gateRestored: restoredGate !== null,
+      timeout,
+      cwd,
+      orchestratorKind: orchestrator?.kind ?? null,
+      reviewerKind: reviewer?.kind ?? null,
+    });
+  const instructions = buildInstructions();
 
   const orchAdapter = createOrchestratorAdapter({
     agents,
     cwd,
-    instructions,
+    buildInstructions,
     assignedHook,
     onEvent,
     getStepsUsed: () => stepsUsed,
@@ -462,13 +472,16 @@ export async function runLoop(options) {
 function createOrchestratorAdapter({
   agents,
   cwd,
-  instructions,
+  buildInstructions,
   assignedHook,
   onEvent,
   getStepsUsed,
 }) {
   return {
     async run(state, p, opts) {
+      // Rebuilt each turn, so a runtime declaration made after a worker turn is in the
+      // instructions that a replacement conversation receives.
+      const instructions = buildInstructions();
       const call = (text) => {
         const resumedUnconfirmed = state.sessionId !== null && state.sessionUnconfirmed === true;
         return withMutationCheck(
