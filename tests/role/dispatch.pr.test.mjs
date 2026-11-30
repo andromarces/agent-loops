@@ -1,7 +1,9 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { execa } from "execa";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import { runGh } from "../../src/lib/checks/gh-api.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   cleanup,
   dispatchArgv,
@@ -60,10 +62,11 @@ test("a worker turn carries the open PR of its branch", async () => {
   });
 
   expect(result.exitCode).toBe(0);
-  expect(result.payload.workTree.pr).toEqual({ number: 1755, head: HEAD });
+  expect(result.payload.workTree.pr).toEqual({ number: 1755, head: HEAD, repo: "owner/repo" });
   expect((await readRepoState(repo)).lastResult.workTree.pr).toEqual({
     number: 1755,
     head: HEAD,
+    repo: "owner/repo",
   });
   const listCall = gh.calls.find((call) => call.args[0] === "pr");
   expect(listCall.args.slice(0, 5)).toEqual(["pr", "list", "--repo", "owner/repo", "--head"]);
@@ -138,9 +141,9 @@ test("a cancel during the PR read keeps the turn evidence and exits 130", async 
   expect(state.lastResult.sharedGitChanged).toContain("user.name");
 });
 
-// Usefulness: verifies #2090 on the interactive path: a reviewer prompt after a worker opens a PR
-// names it, carries the title and body check, and the run declares no PR.
-test("a reviewer prompt names the PR that the last worker turn opened without declaring it", async () => {
+// Usefulness: verifies #2090 on the interactive path: a reviewer prompt after a worker turn reads
+// an open PR. The prompt names it, carries the title and body check, and the run declares no PR.
+test("a reviewer prompt names the open PR of the worker envelope without declaring it", async () => {
   const repo = await newRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
@@ -158,7 +161,10 @@ test("a reviewer prompt names the PR that the last worker turn opened without de
   });
 
   expect(result.exitCode).toBe(0);
-  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR 1755.");
+  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR owner/repo#1755.");
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Pass --repo owner/repo to each gh pr read for it.",
+  );
   expect(reviewer.recorded[0].prompt).toContain(
     "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
   );
@@ -169,7 +175,7 @@ test("a reviewer prompt names the PR that the last worker turn opened without de
 });
 
 // Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
-test("two reviewer prompts after one worker turn both name the worker's PR", async () => {
+test("two reviewer prompts after one worker turn both name the envelope PR", async () => {
   const repo = await newRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
@@ -191,9 +197,39 @@ test("two reviewer prompts after one worker turn both name the worker's PR", asy
 
   expect(reviewer.recorded).toHaveLength(2);
   for (const turn of reviewer.recorded) {
-    expect(turn.prompt).toContain("This prompt names PR 1755.");
+    expect(turn.prompt).toContain("This prompt names PR owner/repo#1755.");
     expect(turn.prompt).toContain("pull request body");
   }
+  expect((await readRepoState(repo)).pr).toBeNull();
+});
+
+// Usefulness: verifies #2090: a state without workerPr falls back to the last worker result.
+test("a state saved before workerPr falls back to the last worker result", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  const paths = statePaths({ cwd: repo });
+  const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
+  delete state.workerPr;
+  // A state written before the repository field carries no repo.
+  delete state.lastResult.workTree.pr.repo;
+  await writeFile(paths.stateFile, JSON.stringify(state));
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR 1755.");
+  expect(reviewer.recorded[0].prompt).toContain("pull request body");
   expect((await readRepoState(repo)).pr).toBeNull();
 });
 

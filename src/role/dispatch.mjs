@@ -72,8 +72,8 @@ function initialState(args) {
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
-    // The open PR of the branch that the latest worker turn read, for a reviewer prompt when the
-    // run declares none. It survives later reviewer turns.
+    // The open PR of the branch that the latest worker turn read, with its repository, for a
+    // reviewer prompt when the run declares none. It survives later reviewer turns.
     workerPr: null,
     copyLocalFiles: !args.noCopyLocalFiles,
     // Operator paths that join the copy, kept so the run records what it asked for.
@@ -322,9 +322,9 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
-      // The open PR of the branch that a worker envelope reads reaches a reviewer turn as prompt PR
-      // work. It outlives the reviewer turns that replace `lastResult`. It declares nothing:
-      // `state.pr` and the finish gates stay unchanged (ADR 0185).
+      // The open PR of the branch that a worker envelope reads, with its repository, reaches a
+      // reviewer turn as prompt PR work. It outlives the reviewer turns that replace `lastResult`.
+      // It declares nothing: `state.pr` and the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       // The copied local paths that the turn window hashes. An absent list reads no source.
@@ -472,21 +472,31 @@ function isFirstRoleTurn(state, roleName) {
 
 /**
  * The open PR of the run branch that the last `ok` worker turn read, for a reviewer prompt when the
- * run declares none. The value survives later reviewer turns. It is prompt PR work only, so no
- * finish gate reads it (ADR 0185).
+ * run declares none. A state without `workerPr` falls back to its last worker result. The value
+ * survives later reviewer turns. It is prompt PR work only, so no finish gate reads it (ADR 0185).
  */
 function reviewerPrOf(state, roleName) {
   if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
     return null;
   }
-  const pr = state.workerPr;
-  return Number.isSafeInteger(pr) && pr > 0 ? pr : null;
+  if (state.workerPr !== undefined) {
+    return workerPrOf({ workTree: { pr: state.workerPr } });
+  }
+  return state.lastResult?.role === "worker" && state.lastResult.status === "ok"
+    ? workerPrOf(state.lastResult)
+    : null;
 }
 
-// The open PR of the branch that a worker envelope reports, or null. Only a positive integer counts.
+// The open PR of the branch that a worker envelope reports, or null. A legacy number has no
+// repository.
 function workerPrOf(result) {
-  const pr = result.workTree?.pr?.number;
-  return Number.isSafeInteger(pr) && pr > 0 ? pr : null;
+  const stored = result?.workTree?.pr;
+  const number = typeof stored === "number" ? stored : stored?.number;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return null;
+  }
+  const repo = typeof stored?.repo === "string" && stored.repo !== "" ? stored.repo : null;
+  return { number, repo };
 }
 
 /**

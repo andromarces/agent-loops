@@ -177,6 +177,17 @@ test("reviewer prompt names the PR in the rule condition when it supplies no che
   expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
 });
 
+// Usefulness: verifies #2090: a prompt names the PR repository and the gh repo flag.
+// The reviewer then reads that repository even when GH_REPO names another one.
+test("reviewer prompt names the PR repository and the gh repo flag", () => {
+  const prompt = reviewerPrompt({
+    prompt: "address issue 2090",
+    pr: { number: 2090, repo: "owner/repo" },
+  });
+  expect(prompt).toContain("This prompt names PR owner/repo#2090.");
+  expect(prompt).toContain("Pass --repo owner/repo to each gh pr read for it.");
+});
+
 const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/i.test(text);
 
 // The fixed review scope as rendered, from the scope header to the closing

@@ -115,15 +115,11 @@ export async function runProbeTurn({
 /** @typedef {import("./lib/evidence/turn-evidence.mjs").TurnEvidence} TurnEvidence */
 
 /**
- * Run one worker or reviewer turn with the same guards as the headless loop:
- * role prompt wrapping, read-only mutation check for the reviewer, timeout,
- * and cancel propagation. Returns `{ role, status, response }` on success and
- * `{ role, status: "error", error }` on a handled failure. Throws on fatal
- * errors: detected mutation, snapshot failure, or cancel.
- * A reviewer result also carries `reviewed`, the runtime-owned identity of the work tree the
- * reviewer saw.
- * It also carries `prChecks`, the required-check status that the runtime read for `pr`, which is
- * the declared PR or `--require-ci`.
+ * Run one worker or reviewer turn with the same guards as the headless loop.
+ * Returns `{ role, status, response }` on success and `{ role, status: "error", error }` on a
+ * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
+ * A reviewer result also carries `reviewed`, the work tree identity the runtime saw, and
+ * `prChecks` when `pr` is set.
  * `reviewerPr` names the PR that the prompt treats as PR work when the run declares none, and a
  * null value falls back to `pr`.
  * @param {object} options
@@ -185,6 +181,7 @@ export async function runChild(options) {
     onEvent = () => {},
   } = options;
 
+  // The guards are role prompt wrapping, a read-only reviewer, timeout, and cancel propagation.
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;

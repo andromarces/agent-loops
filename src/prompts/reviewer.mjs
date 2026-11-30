@@ -49,9 +49,23 @@ const prCondition = (pr) =>
 const prBodyCheckRule = (condition) =>
   `${condition}, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
 
-// Names the pull request when the runtime knows its number but supplies no status for it. The
-// title and body check reads a PR the task prompt need not name, so the prompt names the number.
-const namedPrLine = (pr) => `This prompt names PR ${pr}.`;
+// The number and repository of a named PR. A bare number keeps the older shape, which has no
+// repository.
+const prOf = (pr) => {
+  const number = typeof pr === "number" ? pr : pr?.number;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return null;
+  }
+  const repo = typeof pr?.repo === "string" && pr.repo !== "" ? pr.repo : null;
+  return { number, repo };
+};
+
+// Names the pull request when the runtime knows its number but supplies no status for it. A known
+// repository joins the number, and the prompt tells the reviewer which `--repo` to pass.
+const namedPrLine = ({ number, repo }) =>
+  repo === null
+    ? `This prompt names PR ${number}.`
+    : `This prompt names PR ${repo}#${number}. Pass --repo ${repo} to each gh pr read for it.`;
 
 // Fixed review scope every reviewer turn carries, so a parent prompt that
 // restates the spec does not hide a weakened guard or contract.
@@ -246,8 +260,9 @@ export function reviewerPrompt({
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
-  const prWork = pr !== null || prChecks !== null;
-  const namedPr = pr !== null && prChecks === null ? namedPrLine(pr) : null;
+  const named = prOf(pr);
+  const prWork = named !== null || prChecks !== null;
+  const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
   const sandbox =
     sandboxMode === null
@@ -265,7 +280,7 @@ ${processRule}
 ${secretFileRule}
 ${testSlotRule()}
 
-${reviewerRules(noReadableChecks, prWork, pr, namedPr)}${supplied}${tests}${sandbox}
+${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
 ${reviewerReportBlock}
 

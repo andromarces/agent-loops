@@ -38,7 +38,7 @@ test("one open PR yields its number, head, and repository", async () => {
   });
   const result = await read(gh);
 
-  expect(result).toEqual({ number: 7, head: HEAD });
+  expect(result).toEqual({ number: 7, head: HEAD, repo: "owner/repo" });
   const listCall = gh.calls.find((call) => call.args[0] === "pr");
   expect(listCall.args.slice(0, 5)).toEqual(["pr", "list", "--repo", "owner/repo", "--head"]);
   for (const call of gh.calls) {

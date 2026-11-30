@@ -482,7 +482,8 @@ test("a reviewer prompt names the undeclared PR that the worker opened and check
     expect(events.some((e) => e.type === "pr-declared")).toBe(false);
     expect(events.filter((e) => e.type === "pr-undeclared")).toHaveLength(1);
     const prompt = rev.recorded[0].prompt;
-    expect(prompt).toContain("This prompt names PR 42.");
+    expect(prompt).toContain("This prompt names PR owner/repo#42.");
+    expect(prompt).toContain("Pass --repo owner/repo to each gh pr read for it.");
     expect(prompt).toContain(
       "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
     );

@@ -37,7 +37,7 @@ function withoutGhRepo(gh) {
  * null with no warn, so the dispatch decides the turn outcome. No failure throws.
  * @param {{ cwd: string, gh?: Function, signal?: AbortSignal | null, timeoutMs?: number,
  *   git?: Function }} options
- * @returns {Promise<{ number: number, head: string } | null>}
+ * @returns {Promise<{ number: number, head: string, repo: string } | null>}
  */
 export async function readWorkTreePr({
   cwd,
@@ -76,7 +76,7 @@ export async function readWorkTreePr({
     }
     if (read.list.length !== 1) return null;
     const [entry] = read.list;
-    return { number: entry.number, head: entry.headRefOid.toLowerCase() };
+    return { number: entry.number, head: entry.headRefOid.toLowerCase(), repo: slug };
   } catch (err) {
     if (signal?.aborted || err?.isCanceled) return null;
     warnFailure(readableErrorText(err));

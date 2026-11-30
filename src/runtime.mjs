@@ -397,9 +397,10 @@ export async function runLoop(options) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
-        // A known PR that the run does not declare still reaches the reviewer prompt as PR work, so
-        // the title and body check renders (ADR 0185). A `--compare-head` PR is known at start, and
-        // a refused worker PR names another. The status read and the finish gates use their own inputs.
+        // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
+        // title and body check then renders (ADR 0185). A `--compare-head` PR is known at start,
+        // and a refused worker PR names another. The status read and the finish gates use their
+        // own inputs.
         reviewerPr: reviewerPromptPr ?? compareHead,
         // The command text comes from the `--test-cmd` run input only (ADR 0017).
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
@@ -447,7 +448,7 @@ export async function runLoop(options) {
         // An earlier undeclared PR stays the compare target when a later turn names none. The
         // compare reads the PR state, so a PR that is closed or merged refuses the finish.
         undeclaredPr = newlyUndeclared = resolved.undeclaredPr;
-        reviewerPromptPr = resolved.undeclaredPr;
+        reviewerPromptPr = { number: resolved.undeclaredPr, repo: resolved.repo };
         onEvent({ type: "pr-undeclared", pr: undeclaredPr, stepsUsed });
       } else if (result.status === "ok") {
         // A worker turn that reads no PR, or whose read fails, leaves a run with no prompt PR.
@@ -571,14 +572,14 @@ function createOrchestratorAdapter({
 /**
  * Resolves the PR that a worker turn opened, for a run with no PR input (ADR 0043). The head
  * compared is the work tree head that the runtime read after the turn, never a child report.
- * Returns `pr`, the PR number or null when the run stays undeclared, and `undeclaredPr`, the PR that
- * the runtime refused to declare because its required-check sources are unreadable, or null.
- * That PR gets the head compare at finish. A refusal to name one PR is logged as a
- * warning, except for no PR at all, which is the usual state of a task with no PR.
- * @returns {Promise<{ pr: number | null, undeclaredPr: number | null }>}
+ * Returns `pr`, the PR number or null when the run stays undeclared, and `undeclaredPr`, the PR
+ * refused for an unreadable source, or null. That PR gets the head compare at finish, and `repo`
+ * is the `owner/repo` the resolver read. A refusal to name one PR is logged as a warning. The
+ * exception is no PR at all, which is the usual state of a task with no PR.
+ * @returns {Promise<{ pr: number | null, undeclaredPr: number | null, repo: string | null }>}
  */
 async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
-  if (result.status !== "ok") return { pr: null, undeclaredPr: null };
+  if (result.status !== "ok") return { pr: null, undeclaredPr: null, repo: null };
   const resolved = await resolveWorkerPr({
     cwd,
     head: result.workTree?.head ?? null,
@@ -604,13 +605,17 @@ async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
     },
   });
   if (resolved.pr === null) {
-    if (resolved.quiet) return { pr: null, undeclaredPr: null };
+    if (resolved.quiet) return { pr: null, undeclaredPr: null, repo: null };
     // A trusted reason names no untrusted text, so the recovery stays whole.
     (resolved.trusted ? logWarnFull : logWarn)(
       `no PR declared after the worker turn: ${resolved.reason}`,
     );
-    return { pr: null, undeclaredPr: resolved.undeclaredPr ?? null };
+    return {
+      pr: null,
+      undeclaredPr: resolved.undeclaredPr ?? null,
+      repo: resolved.repo ?? null,
+    };
   }
   logInfo(`runtime declared PR ${resolved.pr} after the worker turn`);
-  return { pr: resolved.pr, undeclaredPr: null };
+  return { pr: resolved.pr, undeclaredPr: null, repo: resolved.repo ?? null };
 }
