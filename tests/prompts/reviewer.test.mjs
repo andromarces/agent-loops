@@ -142,8 +142,16 @@ test("reviewer prompt checks the PR body against the reviewed head for PR work",
     "When the task names a pull request, check that each claim in the pull request body matches the reviewed head.",
   );
   expect(prompt).toContain(PR_BODY_SCOPE);
-  expect(prompt).toContain("Report a claim that the reviewed head contradicts as a blocker.");
+  expect(prompt).toContain(
+    "Report a claim in the body or the title that the reviewed head contradicts as a blocker.",
+  );
   expect(prompt).toContain("A wording or style finding goes in `Notes`.");
+});
+
+// Usefulness: verifies #2088: the title check reports a stale title as a blocker, so review cannot accept it.
+test("reviewer prompt checks the PR title against the reviewed head for PR work", () => {
+  const prompt = reviewerPrompt({ prompt: "review the change", pr: 2088 });
+  expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
 });
 
 // Usefulness: verifies the body-accuracy rule stays out of a turn that names no PR, so a review-only

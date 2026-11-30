@@ -216,7 +216,8 @@ name the PR branch in the worker prompt: the worker commits and pushes there,
 and the reviewed head is that head. The run supplies the PR number, and the head commit comes from that PR.
 
 After each push, when the branch has an open PR, the worker
-updates the PR body in place so that it describes the pushed head. It adds no
+updates the PR body in place so that it describes the pushed head. It updates
+the PR title in place so that it describes the same head. It adds no
 revision log to the body or to a comment. The body describes only the committed
 or published repository state and names no untracked file, local-only change,
 local probe, or machine-specific path.
