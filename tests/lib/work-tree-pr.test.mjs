@@ -11,7 +11,7 @@ function ghDouble({ entries = [], listStdout, repoStatus = 0, repoStderr = "" } 
     calls.push({ args, options });
     if (args[0] === "repo" && args[1] === "view") {
       return repoStatus === 0
-        ? { status: 0, stdout: "owner/repo\n", stderr: "" }
+        ? { status: 0, stdout: "owner/repo https://github.com/owner/repo\n", stderr: "" }
         : { status: repoStatus, stdout: "", stderr: repoStderr };
     }
     if (args[0] === "pr" && args[1] === "list") {
@@ -38,9 +38,15 @@ test("one open PR yields its number, head, and repository", async () => {
   });
   const result = await read(gh);
 
-  expect(result).toEqual({ number: 7, head: HEAD, repo: "owner/repo" });
+  expect(result).toEqual({ number: 7, head: HEAD, repo: "github.com/owner/repo" });
   const listCall = gh.calls.find((call) => call.args[0] === "pr");
-  expect(listCall.args.slice(0, 5)).toEqual(["pr", "list", "--repo", "owner/repo", "--head"]);
+  expect(listCall.args.slice(0, 5)).toEqual([
+    "pr",
+    "list",
+    "--repo",
+    "github.com/owner/repo",
+    "--head",
+  ]);
   for (const call of gh.calls) {
     expect(call.options.dropEnv).toContain("GH_REPO");
   }

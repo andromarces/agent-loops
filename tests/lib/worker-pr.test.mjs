@@ -82,7 +82,7 @@ test("an SSH host alias that resolves to github.com declares the PR", async () =
     ssh,
   });
 
-  expect(result).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(result).toEqual({ pr: 42, repo: "github.com/owner/repo" });
   expect(ssh.calls).toEqual([
     ["-G", "-l", "git", "github-work"],
     ["-G", "-l", "git", "github-work"],
@@ -110,7 +110,7 @@ test("the remote user reaches the ssh read", async () => {
     ssh,
   });
 
-  expect(result).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(result).toEqual({ pr: 42, repo: "github.com/owner/repo" });
   expect(calls).toEqual([
     ["-G", "-l", "git", "github-work"],
     ["-G", "-l", "git", "github-work"],
@@ -139,7 +139,7 @@ test("a percent-encoded ssh URL user decodes before the ssh read", async () => {
     ssh,
   });
 
-  expect(result).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(result).toEqual({ pr: 42, repo: "github.com/owner/repo" });
   expect(calls).toEqual([
     ["-G", "-l", "git", "github-work"],
     ["-G", "-l", "git", "github-work"],
@@ -195,7 +195,7 @@ test("an SSH host alias that resolves to ssh.github.com declares the PR", async 
     ssh: sshDouble("host github-port\nhostname ssh.github.com\nuser git\n"),
   });
 
-  expect(result).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(result).toEqual({ pr: 42, repo: "github.com/owner/repo" });
 });
 
 // Usefulness: verifies acceptance 1, since the literal ssh.github.com URL on port 443 declares the github.com PR.
@@ -209,7 +209,7 @@ test("a literal ssh URL for ssh.github.com on port 443 declares the PR", async (
     ssh: sshDouble("host ssh.github.com\nhostname ssh.github.com\nuser git\n"),
   });
 
-  expect(result).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(result).toEqual({ pr: 42, repo: "github.com/owner/repo" });
 });
 
 // Usefulness: verifies acceptance 2, since a host that merely resembles ssh.github.com keeps its own identity.

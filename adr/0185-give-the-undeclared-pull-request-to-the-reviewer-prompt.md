@@ -21,7 +21,7 @@ The worker envelope already carries the number of the open PR as `workTree.pr`. 
 3. **Headless source.** On the loop path, the number follows the PR of the latest worker turn. The runtime records the refused PR as `pr-undeclared` (#1987). It keeps the host of its repository identity read, and a turn that reads no PR clears the prompt value. The finish compare keeps `undeclaredPr`.
 4. **Compare-head source.** A `--compare-head <pr>` run gives that number to the reviewer prompt as PR work. It declares nothing and reads no required-check status.
 5. **No declaration.** The run keeps `pr: null`. The `declare-pr` refusal, the `--pr` init refusal, and the finish gates are unchanged. The runtime `prChecks` read still follows the declared PR or `--require-ci`.
-6. **Name the number, the repository, and the condition.** A prompt with a PR and no supplied status names the number in its own rule sentence. The rule condition reads "When the task or this prompt names a pull request". Both PR rules then hold when the task names only an issue. A known repository joins the number, with its host when it is not github.com, and the prompt gives the `--repo` value. A value without a repository names the bare number.
+6. **Name the number, the repository, and the condition.** A prompt with a PR and no supplied status names the number in its own rule sentence. The rule condition reads "When the task or this prompt names a pull request". Both PR rules then hold when the task names only an issue. A known repository joins the number as `host/owner/repo#n`, with the host the PR was read from. The prompt gives the `--repo` value. A value with no host keeps its current rendering, and a value without a repository names the bare number.
 7. **No PR, no check.** A run with no PR passes no number, so `prWork` stays false and the title and body check does not render.
 
 ## Consequences
@@ -29,7 +29,7 @@ The worker envelope already carries the number of the open PR as `workTree.pr`. 
 - A reviewer prompt for a loop whose worker opens an undeclared PR carries the title and body check.
 - The required-check read in the prompt renders for that turn, and the reviewer reads the checks itself because no status is supplied.
 - The PR number and repository survive later reviewer turns, and a later worker turn that reads no PR clears them.
-- When the repository is known, the prompt tells the reviewer which repository to read, apart from an inherited `GH_REPO`.
+- When the repository is known, the prompt names `host/owner/repo` and tells the reviewer which repository to read, apart from an inherited `GH_REPO`.
 - A run with no PR keeps the prompt it had before this change.
 - Every finish gate and the declaration refusal keep their behavior.
 

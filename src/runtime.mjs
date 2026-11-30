@@ -574,7 +574,7 @@ function createOrchestratorAdapter({
  * compared is the work tree head that the runtime read after the turn, never a child report.
  * Returns `pr`, the PR number or null when the run stays undeclared, and `undeclaredPr`, the PR
  * refused for an unreadable source, or null. That PR gets the head compare at finish, and `repo`
- * is the `owner/repo` the resolver read. A refusal to name one PR is logged as a warning. The
+ * is the `host/owner/repo` the resolver read. A refusal to name one PR is logged as a warning. The
  * exception is no PR at all, which is the usual state of a task with no PR.
  * @returns {Promise<{ pr: number | null, undeclaredPr: number | null, repo: string | null }>}
  */

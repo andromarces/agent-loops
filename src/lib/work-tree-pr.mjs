@@ -1,9 +1,9 @@
 // Reads the open pull request of the checked-out branch of a work tree for a worker envelope.
 // A detached head, no match, several matches, a cross-repository match, or a failed read yields null.
-import { repoSlug } from "./checks/ci-required-sources.mjs";
 import { oneLine, readableErrorText } from "./error-message.mjs";
 import {
   DEFAULT_READ_TIMEOUT_MS,
+  ghFailureText,
   isPrListEntry,
   readOpenBranchPrs,
   runGh,
@@ -28,6 +28,20 @@ function warnFailure(reason) {
 function withoutGhRepo(gh) {
   return (args, cwd, options = {}) =>
     gh(args, cwd, { ...options, dropEnv: [...(options.dropEnv ?? []), "GH_REPO"] });
+}
+
+// The repository and host of the work tree, from the one `gh repo view` read. The host keeps the
+// `--repo` read on the host that named the PR, including an Enterprise host.
+async function repoWithHost(call, cwd) {
+  const { status, stdout, stderr } = await call(
+    ["repo", "view", "--json", "nameWithOwner,url", "-q", '.nameWithOwner + " " + .url'],
+    cwd,
+  );
+  const [slug, url] = stdout.trim().split(/\s+/);
+  if (status !== 0 || !slug || !url) {
+    throw new Error(`gh repo view failed: ${ghFailureText({ status, stderr })}`);
+  }
+  return { slug, host: new URL(url).host };
 }
 
 /**
@@ -59,13 +73,15 @@ export async function readWorkTreePr({
   if (branch === "") return null;
   try {
     const call = boundedCall(withoutGhRepo(gh), timeoutMs, signal);
-    // The slug read names the work tree repository, and the list read is pinned to it.
-    const slug = await repoSlug(call, cwd);
+    // The repository read names the work tree repository and its host. The list read is pinned to
+    // the full `[HOST/]OWNER/REPO` form.
+    const { slug, host } = await repoWithHost(call, cwd);
     if (signal?.aborted) return null;
+    const repo = `${host}/${slug}`;
     const read = await readOpenBranchPrs({
       branch,
       read: (args) => call(args, cwd),
-      repo: slug,
+      repo,
       fields: FIELDS,
       isEntry,
     });
@@ -76,7 +92,7 @@ export async function readWorkTreePr({
     }
     if (read.list.length !== 1) return null;
     const [entry] = read.list;
-    return { number: entry.number, head: entry.headRefOid.toLowerCase(), repo: slug };
+    return { number: entry.number, head: entry.headRefOid.toLowerCase(), repo };
   } catch (err) {
     if (signal?.aborted || err?.isCanceled) return null;
     warnFailure(readableErrorText(err));

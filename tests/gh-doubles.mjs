@@ -41,6 +41,16 @@ export const prChecksArgs = (pr) => ["pr", "checks", String(pr), "--required", "
 /** The exact argument elements of the gate's `gh repo view` read. */
 export const REPO_VIEW_ARGS = ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"];
 
+/** The exact argument elements of the worker work-tree `gh repo view` read. */
+export const WORK_TREE_REPO_VIEW_ARGS = [
+  "repo",
+  "view",
+  "--json",
+  "nameWithOwner,url",
+  "-q",
+  '.nameWithOwner + " " + .url',
+];
+
 /** The exact argument elements of a `gh api` read of `endpoint` with `flags`. */
 export const apiArgs = (endpoint, flags = []) => ["api", endpoint, ...flags];
 
@@ -150,6 +160,9 @@ export function prGateGh(
     }
     if (equalsArgs(args, REPO_VIEW_ARGS)) {
       return { status: 0, stdout: "owner/repo", stderr: "" };
+    }
+    if (equalsArgs(args, WORK_TREE_REPO_VIEW_ARGS)) {
+      return { status: 0, stdout: "owner/repo https://github.com/owner/repo", stderr: "" };
     }
     if (equalsArgs(args, prChecksArgs(42))) {
       return json([]);

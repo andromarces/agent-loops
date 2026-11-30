@@ -25,12 +25,17 @@ const test = createBarrierTest();
 afterEach(cleanup);
 
 /** A `gh` double that answers the repository and PR list reads of the worker envelope. */
-function prListGh({ entries = [], status = 0, stdout } = {}) {
+function prListGh({
+  entries = [],
+  status = 0,
+  stdout,
+  repoUrl = "https://github.com/owner/repo",
+} = {}) {
   const calls = [];
   const gh = async (args, cwd, options = {}) => {
     calls.push({ args, options });
     if (args[0] === "repo" && args[1] === "view") {
-      return { status: 0, stdout: "owner/repo\n", stderr: "" };
+      return { status: 0, stdout: `owner/repo ${repoUrl}\n`, stderr: "" };
     }
     if (args[0] === "pr" && args[1] === "list") {
       return {
@@ -62,14 +67,24 @@ test("a worker turn carries the open PR of its branch", async () => {
   });
 
   expect(result.exitCode).toBe(0);
-  expect(result.payload.workTree.pr).toEqual({ number: 1755, head: HEAD, repo: "owner/repo" });
+  expect(result.payload.workTree.pr).toEqual({
+    number: 1755,
+    head: HEAD,
+    repo: "github.com/owner/repo",
+  });
   expect((await readRepoState(repo)).lastResult.workTree.pr).toEqual({
     number: 1755,
     head: HEAD,
-    repo: "owner/repo",
+    repo: "github.com/owner/repo",
   });
   const listCall = gh.calls.find((call) => call.args[0] === "pr");
-  expect(listCall.args.slice(0, 5)).toEqual(["pr", "list", "--repo", "owner/repo", "--head"]);
+  expect(listCall.args.slice(0, 5)).toEqual([
+    "pr",
+    "list",
+    "--repo",
+    "github.com/owner/repo",
+    "--head",
+  ]);
   expect(listCall.args.slice(6, 8)).toEqual(["--state", "open"]);
   expect(listCall.args).toContain("number,headRefOid,isCrossRepository");
 });
@@ -161,9 +176,9 @@ test("a reviewer prompt names the open PR of the worker envelope without declari
   });
 
   expect(result.exitCode).toBe(0);
-  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR owner/repo#1755.");
+  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
   expect(reviewer.recorded[0].prompt).toContain(
-    "Pass --repo owner/repo to each gh pr read for it.",
+    "Pass --repo github.com/owner/repo to each gh pr read for it.",
   );
   expect(reviewer.recorded[0].prompt).toContain(
     "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
@@ -172,6 +187,36 @@ test("a reviewer prompt names the open PR of the worker envelope without declari
     "Check the pull request title against the reviewed head the same way.",
   );
   expect((await readRepoState(repo)).pr).toBeNull();
+});
+
+// Usefulness: verifies #2090: a role-path PR on an Enterprise host names that host.
+test("a reviewer prompt names an Enterprise repository with its host", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({
+      entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }],
+      repoUrl: "https://ghe.example.com/owner/repo",
+    }),
+  });
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain(
+    "This prompt names PR ghe.example.com/owner/repo#1755.",
+  );
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Pass --repo ghe.example.com/owner/repo to each gh pr read for it.",
+  );
 });
 
 // Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
@@ -197,7 +242,7 @@ test("two reviewer prompts after one worker turn both name the envelope PR", asy
 
   expect(reviewer.recorded).toHaveLength(2);
   for (const turn of reviewer.recorded) {
-    expect(turn.prompt).toContain("This prompt names PR owner/repo#1755.");
+    expect(turn.prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
     expect(turn.prompt).toContain("pull request body");
   }
   expect((await readRepoState(repo)).pr).toBeNull();
