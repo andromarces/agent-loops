@@ -553,7 +553,7 @@ test("first worker turn names /tmp as the literal system temporary path", () => 
 test("first worker turn tells the worker to update the PR body after a push", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Add no revision log to the body or to a comment.",
+    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.",
   );
 });
 
@@ -575,7 +575,7 @@ test("worker turns bar local-only details from the PR body", () => {
 test("later worker turns carry the PR body update rule", () => {
   const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Add no revision log to the body or to a comment.",
+    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.",
   );
 });
 

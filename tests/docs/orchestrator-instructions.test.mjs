@@ -1914,6 +1914,12 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ).toEqual([]);
 });
 
+// Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.
+test("the headless prompt updates the PR title after a push", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, pr: 42 });
+  expect(prompt).toContain("It updates the PR title in place so that it describes the same head.");
+});
+
 // Usefulness: verifies the reviewer-sandbox reference states the write prohibition, so a reader
 // never learns a literal `/tmp` path is allowed.
 test("the reviewer-sandbox reference bars a literal system temporary path", async () => {

@@ -20,7 +20,7 @@ import {
 const commitLinkRule =
   "Link an issue only in the pull request body or the Development panel. Never put a closing keyword, such as `Closes`, `Fixes`, or `Resolves`, in a commit message.";
 
-const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
+const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
 
 // A closing keyword inside a code span records no link, so the body must be read back.
 const closingIssuesRule =

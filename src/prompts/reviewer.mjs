@@ -39,7 +39,7 @@ const NO_READABLE_CHECKS_RULE =
 // A false claim in the body outlives an accepted note, because the orchestrator does not forward an
 // accepted note to the worker. The check reads the claims, not the style, and it keeps the body
 // scope that the worker prompt applies.
-const PR_BODY_CHECK_RULE = `When the task names a pull request, check that each claim in the pull request body matches the reviewed head. ${PR_BODY_SCOPE} Report a claim that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
+const PR_BODY_CHECK_RULE = `When the task names a pull request, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
 
 // Fixed review scope every reviewer turn carries, so a parent prompt that
 // restates the spec does not hide a weakened guard or contract.
