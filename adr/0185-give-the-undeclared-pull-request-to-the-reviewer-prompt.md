@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2090](https://github.com/andromarces/agent-loops/issues/2090)
+- [PR #2091: Give an undeclared pull request to the reviewer prompt as PR work](https://github.com/andromarces/agent-loops/pull/2091)
 - [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
 - Related: #1987, #2088
 - Implementation: `reviewerPr` in `src/child-turn.mjs`, `namedPrLine` in `src/prompts/reviewer.mjs`, `reviewerPrOf` in `src/role/dispatch.mjs`, and `reviewerPr` in `src/runtime.mjs`
