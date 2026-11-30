@@ -148,7 +148,7 @@ test("reviewer prompt checks the PR body against the reviewed head for PR work",
   expect(prompt).toContain("A wording or style finding goes in `Notes`.");
 });
 
-// Usefulness: verifies #2088: the title check reports a stale title as a blocker, so review cannot accept it.
+// Usefulness: verifies #2088: the reviewer prompt states the title check against the reviewed head, which the body sentence does not.
 test("reviewer prompt checks the PR title against the reviewed head for PR work", () => {
   const prompt = reviewerPrompt({ prompt: "review the change", pr: 2088 });
   expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");

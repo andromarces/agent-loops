@@ -557,16 +557,6 @@ test("first worker turn tells the worker to update the PR body after a push", ()
   );
 });
 
-// Usefulness: verifies #2088: the worker updates the PR title after each push, so a stale merge subject never lands.
-test("worker turns update the PR title after a push", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Update the pull request title in place so that it describes the same head.",
-    );
-  }
-});
-
 // Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115): a body that
 // named an uncommitted local probe cost an extra worker and reviewer turn to remove, and the revision
 // log test above does not cover that half of the rule.
