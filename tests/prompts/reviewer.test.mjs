@@ -188,6 +188,16 @@ test("reviewer prompt names the PR repository and the gh repo flag", () => {
   expect(prompt).toContain("Pass --repo owner/repo to each gh pr read for it.");
 });
 
+// Usefulness: verifies #2090: the prompt names an Enterprise PR with its host.
+test("reviewer prompt names an Enterprise PR with its host", () => {
+  const prompt = reviewerPrompt({
+    prompt: "address issue 2090",
+    pr: { number: 2090, repo: "ghe.example.com/owner/repo" },
+  });
+  expect(prompt).toContain("This prompt names PR ghe.example.com/owner/repo#2090.");
+  expect(prompt).toContain("Pass --repo ghe.example.com/owner/repo to each gh pr read for it.");
+});
+
 const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/i.test(text);
 
 // The fixed review scope as rendered, from the scope header to the closing

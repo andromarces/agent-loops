@@ -250,6 +250,6 @@ test("a GitHub Enterprise host keeps its own identity", async () => {
     ssh,
   });
 
-  expect(own).toEqual({ pr: 42, repo: "owner/repo" });
+  expect(own).toEqual({ pr: 42, repo: "ghe.example.com/owner/repo" });
   expect(github).toEqual({ pr: null, reason: REASON });
 });

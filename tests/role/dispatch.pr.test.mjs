@@ -203,8 +203,8 @@ test("two reviewer prompts after one worker turn both name the envelope PR", asy
   expect((await readRepoState(repo)).pr).toBeNull();
 });
 
-// Usefulness: verifies #2090: a state without workerPr falls back to the last worker result.
-test("a state saved before workerPr falls back to the last worker result", async () => {
+// Usefulness: verifies #2090: a state without workerPr recovers the last worker result and saves it.
+test("a state saved before workerPr recovers the last worker result for later reviews", async () => {
   const repo = await newRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
@@ -218,19 +218,27 @@ test("a state saved before workerPr falls back to the last worker result", async
   delete state.lastResult.workTree.pr.repo;
   await writeFile(paths.stateFile, JSON.stringify(state));
   const reviewer = recordingAdapter([]);
+  const noGh = async () => {
+    throw new Error("the reviewer turn read GitHub");
+  };
 
-  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
-    agents: { fake1: recordingAdapter([]), fake2: reviewer },
-    stdin: stdinPrompt,
-    gh: async () => {
-      throw new Error("the reviewer turn read GitHub");
-    },
-  });
+  for (let turn = 0; turn < 2; turn += 1) {
+    const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+      agents: { fake1: recordingAdapter([]), fake2: reviewer },
+      stdin: stdinPrompt,
+      gh: noGh,
+    });
+    expect(result.exitCode).toBe(0);
+  }
 
-  expect(result.exitCode).toBe(0);
-  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR 1755.");
-  expect(reviewer.recorded[0].prompt).toContain("pull request body");
-  expect((await readRepoState(repo)).pr).toBeNull();
+  expect(reviewer.recorded).toHaveLength(2);
+  for (const turn of reviewer.recorded) {
+    expect(turn.prompt).toContain("This prompt names PR 1755.");
+    expect(turn.prompt).toContain("pull request body");
+  }
+  const saved = await readRepoState(repo);
+  expect(saved.workerPr).toEqual({ number: 1755, repo: null });
+  expect(saved.pr).toBeNull();
 });
 
 // Usefulness: verifies #2090: a later worker turn that reads no PR clears the prompt PR.

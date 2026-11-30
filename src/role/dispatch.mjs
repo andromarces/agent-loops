@@ -472,8 +472,9 @@ function isFirstRoleTurn(state, roleName) {
 
 /**
  * The open PR of the run branch that the last `ok` worker turn read, for a reviewer prompt when the
- * run declares none. A state without `workerPr` falls back to its last worker result. The value
- * survives later reviewer turns. It is prompt PR work only, so no finish gate reads it (ADR 0185).
+ * run declares none. A state without `workerPr` falls back to its last worker result and saves the
+ * recovered value to `workerPr`. The value survives later reviewer turns. It is prompt PR work
+ * only, so no finish gate reads it (ADR 0185).
  */
 function reviewerPrOf(state, roleName) {
   if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
@@ -482,9 +483,12 @@ function reviewerPrOf(state, roleName) {
   if (state.workerPr !== undefined) {
     return workerPrOf({ workTree: { pr: state.workerPr } });
   }
-  return state.lastResult?.role === "worker" && state.lastResult.status === "ok"
-    ? workerPrOf(state.lastResult)
-    : null;
+  const recovered =
+    state.lastResult?.role === "worker" && state.lastResult.status === "ok"
+      ? workerPrOf(state.lastResult)
+      : null;
+  state.workerPr = recovered;
+  return recovered;
 }
 
 // The open PR of the branch that a worker envelope reports, or null. A legacy number has no

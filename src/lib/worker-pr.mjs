@@ -222,7 +222,8 @@ export async function resolveWorkerPr({
     if (after.branch !== branch || after.repo !== runRepo || after.head !== head) {
       return { pr: null, reason: "the branch, remote, or head changed during the PR read" };
     }
-    const repo = runRepo.split("/").slice(1).join("/");
+    // `gh --repo` takes `[HOST/]OWNER/REPO`. Drop the host only for github.com.
+    const repo = runRepo.startsWith("github.com/") ? runRepo.slice("github.com/".length) : runRepo;
     if (refusal) {
       return { pr: null, reason: refusal, trusted: true, undeclaredPr: entry.number, repo };
     }

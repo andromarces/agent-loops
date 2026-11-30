@@ -39,12 +39,13 @@ repository state. It names no untracked file, local-only change, local probe, or
 machine-specific path. A claim in the body or the title that the reviewed head
 contradicts is a blocker. A wording or style finding goes in `Notes`.
 
-A worker can open a PR that the run does not declare. One case is a repository
-whose required-check sources are unreadable (#1987). The reviewer prompt names
-the PR number in its own sentence, so both rules hold when the task names only
-an issue. The prompt names the repository too and gives the `--repo` value for
-its `gh pr` reads. The run declares nothing, and a `--compare-head` run names
-its PR too
+A worker can open a PR that the run does not declare, for example on a
+repository whose required-check sources are unreadable (#1987). The reviewer
+prompt names the PR number in its own sentence, so both rules hold when the task
+names only an issue. When the repository is known, the prompt names it and gives
+the `--repo` value for its `gh pr` reads. A value without a repository names the
+bare number. The run declares nothing, and a `--compare-head` run names its PR
+too
 ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
 The `--pr` refusal and every finish gate keep their behavior.
 
