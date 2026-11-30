@@ -72,6 +72,9 @@ function initialState(args) {
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
+    // The open PR of the branch that the latest worker turn read, for a reviewer prompt when the
+    // run declares none. It survives later reviewer turns.
+    workerPr: null,
     copyLocalFiles: !args.noCopyLocalFiles,
     // Operator paths that join the copy, kept so the run records what it asked for.
     ...(args.copyLocalPaths.length > 0 ? { copyLocalPaths: normalizedLocalPaths(args) } : {}),
@@ -319,9 +322,9 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
-      // A PR that a worker turn opened stays in its envelope as `workTree.pr`. A reviewer turn
-      // gets that number as prompt PR work when the run declares none, so the title and body check
-      // renders. It declares nothing: `state.pr` and the finish gates stay unchanged (ADR 0185).
+      // The open PR of the branch that a worker envelope reads reaches a reviewer turn as prompt PR
+      // work. It outlives the reviewer turns that replace `lastResult`. It declares nothing:
+      // `state.pr` and the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       // The copied local paths that the turn window hashes. An absent list reads no source.
@@ -427,6 +430,12 @@ async function dispatchLocked(
     refundModelRefusalStep(state, roleName);
   }
 
+  // A worker turn reads the open PR of the branch into its envelope. Keep that number for a later
+  // reviewer turn, and drop the earlier value when the turn reads another PR or none.
+  if (roleName === "worker" && result.status === "ok") {
+    state.workerPr = workerPrOf(result);
+  }
+
   await recordResult(state, roleName, role, result, {
     lifecycle: "active",
     stateFile: paths.stateFile,
@@ -462,19 +471,21 @@ function isFirstRoleTurn(state, roleName) {
 }
 
 /**
- * The pull request that the last worker turn opened, when the next turn is a reviewer's and the run
- * declares none. It is prompt PR work only, so the run keeps no declaration and no finish gate
- * reads it (ADR 0185).
+ * The open PR of the run branch that the last `ok` worker turn read, for a reviewer prompt when the
+ * run declares none. The value survives later reviewer turns. It is prompt PR work only, so no
+ * finish gate reads it (ADR 0185).
  */
 function reviewerPrOf(state, roleName) {
   if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
     return null;
   }
-  const last = state.lastResult;
-  if (last?.role !== "worker" || last.status !== "ok") {
-    return null;
-  }
-  const pr = last.workTree?.pr?.number;
+  const pr = state.workerPr;
+  return Number.isSafeInteger(pr) && pr > 0 ? pr : null;
+}
+
+// The open PR of the branch that a worker envelope reports, or null. Only a positive integer counts.
+function workerPrOf(result) {
+  const pr = result.workTree?.pr?.number;
   return Number.isSafeInteger(pr) && pr > 0 ? pr : null;
 }
 

@@ -120,37 +120,12 @@ export async function runProbeTurn({
  * and cancel propagation. Returns `{ role, status, response }` on success and
  * `{ role, status: "error", error }` on a handled failure. Throws on fatal
  * errors: detected mutation, snapshot failure, or cancel.
- * A reviewer result also carries `reviewed` and `prChecks`. `reviewed` is the runtime-owned
- * identity of the work tree the reviewer saw. `prChecks` is the required-check status the
- * runtime read for a declared PR. `reviewerPr` is the pull request number that the reviewer
- * prompt treats as PR work, when the run declares none. A null value falls back to `pr`.
- * The evidence fields listed in `lib/evidence/turn-evidence.mjs` join a result. A fatal error carries them
- * through `carryTurnEvidence` and `failedTurnEvidence`.
- * `reviewerSandbox` (`none`, `read-only`, or `workspace-write`) passes the reviewer-only `sandbox`
- * input to a reviewer turn and adds the matching prompt line; no other role receives it, and null
- * passes none (ADR 0019, ADR 0038).
- * `localFilesCopied` names the copied local paths whose sources the turn window hashes before and
- * after the child call. An absent or empty list reads no source.
- * A reviewer turn gets one scratch folder, named in its prompt, that the runtime removes after the
- * post-turn snapshot on every outcome. A failed removal only warns.
- * `task` is the init task of the run. A first turn of the role, or a rerun as a first turn, shows it under
- * its own label, and a later turn does not repeat it. `role.taskSentTo` records the session id of the
- * conversation that a turn carrying the task ran in. A reviewer turn that a CLI runs in a replacement
- * conversation without the task is followed by a task-only reviewer turn in the same call.
- * `onSessionAssigned(id)` is awaited by the Claude adapter, which pre-assigns a session id, before
- * its CLI starts, and with `null` when the CLI rejected that id. Other adapters never call it. A
- * dispatcher uses it to persist the id ahead of a crash.
- * `onTurnTmpdir(record)` is awaited after the private temporary directory of the turn exists and
- * before its CLI starts, for an adapter of any kind (ADR 0068). A dispatcher uses
- * it to persist the record, so a later call can remove the directory of a dispatch that died
- * mid-turn. A failed `onTurnTmpdir` fails the turn before the CLI starts.
- * `onTurnChild(pid)` is called once the CLI has started, so the dispatcher can
- * record which process the directory belongs to. A rejection warns and never changes the turn.
- * A successful string response whose report parses to null takes one repair turn in the same
- * session, which asks for the closing block alone and runs inside the charged step.
- * A reviewer repair takes its own mutation check. A lost or replaced session, a failed repair, and
- * a repair that still parses to null leave the original response and its evidence, with a null
- * report.
+ * A reviewer result also carries `reviewed`, the runtime-owned identity of the work tree the
+ * reviewer saw.
+ * It also carries `prChecks`, the required-check status that the runtime read for `pr`, which is
+ * the declared PR or `--require-ci`.
+ * `reviewerPr` names the PR that the prompt treats as PR work when the run declares none, and a
+ * null value falls back to `pr`.
  * @param {object} options
  * @returns {Promise<
  *   { role: string, status: "ok", response: string, report: object | null, reportMissingLabels?: string[],
@@ -167,19 +142,36 @@ export async function runChild(options) {
     role,
     roleName,
     prompt,
+    // The init task of the run. A first turn of the role, or a rerun as a first turn, shows it
+    // under its own label. A later turn does not repeat it.
     task = null,
     cwd,
     timeout,
     signal,
     stepsUsed = 0,
+    // The declared PR or `--require-ci`. The runtime reads its required-check status.
     pr = null,
+    // The PR number the reviewer prompt names as PR work when the run declares none. A null value
+    // falls back to `pr`.
     reviewerPr = null,
     testCmd = null,
+    // The reviewer-only sandbox mode ("none", "read-only", or "workspace-write"). No other role
+    // receives it, and null passes none (ADR 0019, ADR 0038).
     reviewerSandbox = null,
     requiredCheckSourceUnreadable = false,
+    // The copied local paths whose sources the turn window hashes before and after the child call.
+    // An absent or empty list reads no source.
     localFilesCopied = [],
+    // Awaited by the Claude adapter, which pre-assigns a session id, before its CLI starts, and
+    // with `null` when the CLI rejected that id. Other adapters never call it. A dispatcher uses it
+    // to persist the id ahead of a crash.
     onSessionAssigned,
+    // Awaited after the private temporary directory of the turn exists and before its CLI starts,
+    // for an adapter of any kind (ADR 0068). A dispatcher persists the record, and a later call
+    // removes the directory of a dispatch that died mid-turn. A failed call fails the turn.
     onTurnTmpdir,
+    // Called once the CLI has started, so the dispatcher can record which process the directory
+    // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
     // the main work tree read, and tmpdirLiteralRoots to keep the host's `/tmp` out of the report.
@@ -474,7 +466,8 @@ export async function runChild(options) {
     }
     // The scratch folder is created before the baseline snapshot and removed after the post-turn
     // snapshot, whatever the turn returned. It is ignored, so neither snapshot lists it, and the
-    // removal can neither read as a mutation nor hide one.
+    // removal can neither read as a mutation nor hide one. A reviewer turn gets one folder, named
+    // in its prompt, and a failed removal only warns.
     const scratchDir = isReviewer ? await createReviewerScratch(cwd, { signal }) : null;
     let response;
     try {
@@ -606,6 +599,8 @@ export async function runChild(options) {
       ...(reviewed ? { reviewed } : {}),
       ...(workTree ? { workTree } : {}),
       ...(prChecks ? { prChecks } : {}),
+      // The evidence fields listed in `lib/evidence/turn-evidence.mjs` join a result. A fatal error
+      // carries them through `carryTurnEvidence` and `failedTurnEvidence`.
       ...pickTurnEvidence({
         sharedGitChanged,
         lockfileChanged,

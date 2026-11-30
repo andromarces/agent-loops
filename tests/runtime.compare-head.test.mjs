@@ -52,6 +52,7 @@ async function runCompare(
   gitDouble.answer = cleanRepoGit;
   const repo = await createCleanRepoDir();
   const orch = scripted(orchReplies);
+  const rev = scripted(revReplies);
   const events = [];
   try {
     const result = await runLoop({
@@ -62,11 +63,11 @@ async function runCompare(
       copyLocalFiles: false,
       gh,
       roles: gateRoles(),
-      agents: { orch, work: scripted(workReplies), rev: scripted(revReplies) },
+      agents: { orch, work: scripted(workReplies), rev },
       onEvent: (event) => events.push(event),
       ...extra,
     });
-    return { result, orch, events };
+    return { result, orch, rev, events };
   } finally {
     gitDouble.answer = null;
     await removePath(repo);
@@ -88,6 +89,17 @@ test("a headless compare-head run finishes with a verified compare on a matching
   for (const read of REQUIRED_CHECK_READS) {
     expect(calls.filter((call) => call.includes(read))).toEqual([]);
   }
+});
+
+// Usefulness: verifies #2090: a compare-head run names its PR in the reviewer prompt.
+// The title and body check then reads the PR that the compare records.
+test("a headless compare-head run names its PR and checks its title and body", async () => {
+  const { rev } = await runCompare(freePlanGh(CLEAN_REPO_HEAD));
+  const prompt = rev.recorded[0].prompt;
+  expect(prompt).toContain("This prompt names PR 42.");
+  expect(prompt).toContain(
+    "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+  );
 });
 
 // Usefulness: verifies a PR head that differs from the reviewed head refuses the finish, so a

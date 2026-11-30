@@ -24,12 +24,13 @@ does not name. GitHub reads that the rules allow stay allowed. A local process
 or loopback server that a check starts stays allowed. A check that needs such a
 contact goes in `Checks` as unverified and in `Deferred`.
 
-The required-check rule applies only when the task names a pull request. Every
-reviewer turn then reads `gh pr checks <pr> --required` for the reviewed
-head. The command reads status only and changes nothing. The `--require-ci`
-finish gate stays the enforcement point.
+The required-check rule applies when the task or the prompt names a pull request.
+A prompt that names the PR number keeps the rule in force when the task names
+only an issue. Every reviewer turn then reads `gh pr checks <pr> --required` for
+the reviewed head. The command reads status only and changes nothing. The
+`--require-ci` finish gate stays the enforcement point.
 
-A run that names a PR also gets a body check in the reviewer prompt. The reviewer
+A run or a prompt that names a PR also gets a body check in the reviewer prompt. The reviewer
 checks that each claim in the pull request body matches the reviewed head. It
 also checks the pull request title against the reviewed head the same way. The
 body scope is the worker's: it describes only the committed or published
@@ -38,11 +39,12 @@ machine-specific path. A claim in the body or the title that the reviewed head
 contradicts is a blocker. A wording or style finding goes in `Notes`.
 
 A worker can open a PR that the run does not declare. One case is a repository
-whose required-check sources are unreadable (#1987). The reviewer prompt for
-that run names the PR number, so the title and body check reads the PR that the
-worker opened. The prompt names it as a fact of the turn, and the run declares
-nothing ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
-The `--pr` refusal and every finish gate keep their behavior.
+whose required-check sources are unreadable (#1987). The reviewer prompt names
+the PR number in the rule condition, so both rules hold when the task names only
+an issue. The run declares nothing
+([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
+The `--pr` refusal and every finish gate keep their behavior. A
+`--compare-head` run names its PR the same way.
 
 ## The runtime supplies the required-check status
 
@@ -106,7 +108,7 @@ The interactive path receives `--require-ci` only at `finish`, so only `--pr`
 supplies the status there, declared at init or with `role declare-pr`
 (see [Declaring a PR run](pr-declaration.md)).
 An undeclared worker-opened PR supplies no status, so its reviewer turn reads the
-checks itself.
+checks itself. A later worker turn that reads no PR clears the prompt PR.
 
 ## The runtime supplies a test command result
 

@@ -139,7 +139,7 @@ test("reviewer prompt reports an unresolved check status instead of assuming a p
 test("reviewer prompt checks the PR body against the reviewed head for PR work", () => {
   const prompt = reviewerPrompt({ prompt: "review the change", pr: 2000 });
   expect(prompt).toContain(
-    "When the task names a pull request, check that each claim in the pull request body matches the reviewed head.",
+    "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
   );
   expect(prompt).toContain(PR_BODY_SCOPE);
   expect(prompt).toContain(
@@ -159,13 +159,21 @@ test("reviewer prompt checks the PR title against the reviewed head for PR work"
 test("reviewer prompt omits the PR body check when no PR is named", () => {
   const prompt = reviewerPrompt({ prompt: "check the tests" });
   expect(prompt).not.toContain("pull request body");
+  expect(prompt).toContain("When the task names a pull request, read the required checks");
+  expect(prompt).not.toContain("This prompt names PR");
 });
 
-// Usefulness: verifies #2090: a prompt that names a PR with no supplied status still names its
-// number, so the reviewer can tell which pull request the title and body check reads.
-test("reviewer prompt names the PR number when it supplies no check status", () => {
-  const prompt = reviewerPrompt({ prompt: "review the change", pr: 2090 });
-  expect(prompt).toContain("The pull request this turn names is PR 2090.");
+// Usefulness: verifies #2090: a prompt with a PR and no status names it in both rule conditions.
+// The reviewer then knows which pull request the title and body check reads.
+test("reviewer prompt names the PR in the rule condition when it supplies no check status", () => {
+  const prompt = reviewerPrompt({ prompt: "address issue 2090", pr: 2090 });
+  expect(prompt).toContain("This prompt names PR 2090.");
+  expect(prompt).toContain(
+    "When the task or this prompt names a pull request, read the required checks for the reviewed head",
+  );
+  expect(prompt).toContain(
+    "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+  );
   expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
 });
 

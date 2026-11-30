@@ -240,6 +240,10 @@ export async function runLoop(options) {
   // `--compare-head` does (ADR 0052). A continuation does not restore it: it takes the PR of a
   // `pr-declared` record only, so a continuation resolves it again after its own worker turn.
   let undeclaredPr = null;
+  // The PR number that a reviewer prompt names as PR work when the run declares none. It follows
+  // the PR of the latest worker turn, and a turn that reads no PR clears it. It reaches no finish
+  // gate, so the compare above stays in force.
+  let reviewerPromptPr = null;
   // The PR that the finish gate checks: `--require-ci`, or the PR that the runtime declared. A PR
   // that only `--pr` names has no gate, because that flag is a child-free run input that carries
   // none. A PR that the runtime resolved is not an operator input and no child chose it, so the
@@ -393,10 +397,10 @@ export async function runLoop(options) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
-        // A PR that the runtime refused to declare still reaches the reviewer prompt as PR work,
-        // so the title and body check renders. It declares nothing: the status read and the
-        // finish gates read `pr` above (ADR 0185).
-        reviewerPr: undeclaredPr,
+        // A known PR that the run does not declare still reaches the reviewer prompt as PR work, so
+        // the title and body check renders (ADR 0185). A `--compare-head` PR is known at start, and
+        // a refused worker PR names another. The status read and the finish gates use their own inputs.
+        reviewerPr: reviewerPromptPr ?? compareHead,
         // The command text comes from the `--test-cmd` run input only (ADR 0017).
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
         reviewerSandbox: sandboxMode,
@@ -436,13 +440,18 @@ export async function runLoop(options) {
         declaredPr = newlyDeclared;
         gatedPr = newlyDeclared;
         undeclaredPr = null;
+        reviewerPromptPr = null;
         onEvent({ type: "pr-declared", pr: declaredPr, stepsUsed });
       } else if (resolved.undeclaredPr !== null) {
         // A later worker turn can refuse another PR, and the latest one is the PR to compare.
         // An earlier undeclared PR stays the compare target when a later turn names none. The
         // compare reads the PR state, so a PR that is closed or merged refuses the finish.
         undeclaredPr = newlyUndeclared = resolved.undeclaredPr;
+        reviewerPromptPr = resolved.undeclaredPr;
         onEvent({ type: "pr-undeclared", pr: undeclaredPr, stepsUsed });
+      } else if (result.status === "ok") {
+        // A worker turn that reads no PR, or whose read fails, leaves a run with no prompt PR.
+        reviewerPromptPr = null;
       }
     }
 
