@@ -37,6 +37,13 @@ repository state and names no untracked file, local-only change, local probe, or
 machine-specific path. A claim in the body or the title that the reviewed head
 contradicts is a blocker. A wording or style finding goes in `Notes`.
 
+A worker can open a PR that the run does not declare. One case is a repository
+whose required-check sources are unreadable (#1987). The reviewer prompt for
+that run names the PR number, so the title and body check reads the PR that the
+worker opened. The prompt names it as a fact of the turn, and the run declares
+nothing ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
+The `--pr` refusal and every finish gate keep their behavior.
+
 ## The runtime supplies the required-check status
 
 A run that names its PR with `--pr <pr>`, or gates it with `--require-ci <pr>`,
@@ -98,6 +105,8 @@ The read follows the PR that the run names before its first turn: `--pr`, or
 The interactive path receives `--require-ci` only at `finish`, so only `--pr`
 supplies the status there, declared at init or with `role declare-pr`
 (see [Declaring a PR run](pr-declaration.md)).
+An undeclared worker-opened PR supplies no status, so its reviewer turn reads the
+checks itself.
 
 ## The runtime supplies a test command result
 

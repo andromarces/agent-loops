@@ -77,6 +77,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
   - The scope also bars contact with a host or service that the task does not name. GitHub reads that the rules allow stay allowed. A local process or loopback server that a check starts stays allowed (issue #1522).
   - When the task names a pull request, that prompt also carries a required-check read (issues #313 and #317).
   - When the run names a PR, that prompt also checks the pull request body and title against the reviewed head, under the worker body scope. A contradicted claim is a blocker (issue #2000).
+  - A worker-opened PR that stays undeclared also reaches the reviewer prompt, which names its number and checks its body and title (issue #2090). The run declares nothing, and every finish gate keeps its behavior ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
   - `--require-ci` still enforces that read (issues #313 and #317).
 - A run that declares `--pr` also gets a runtime-read advisory status before each reviewer turn (issues #320, #349, and #350).
 - A required check that is still pending after a wait is not a finish condition (issue #319).

@@ -319,6 +319,10 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
+      // A PR that a worker turn opened stays in its envelope as `workTree.pr`. A reviewer turn
+      // gets that number as prompt PR work when the run declares none, so the title and body check
+      // renders. It declares nothing: `state.pr` and the finish gates stay unchanged (ADR 0185).
+      reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
@@ -455,6 +459,23 @@ function isFirstRoleTurn(state, roleName) {
     Array.isArray(state.turns) &&
     !state.turns.some((turn) => turn.role === roleName)
   );
+}
+
+/**
+ * The pull request that the last worker turn opened, when the next turn is a reviewer's and the run
+ * declares none. It is prompt PR work only, so the run keeps no declaration and no finish gate
+ * reads it (ADR 0185).
+ */
+function reviewerPrOf(state, roleName) {
+  if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
+    return null;
+  }
+  const last = state.lastResult;
+  if (last?.role !== "worker" || last.status !== "ok") {
+    return null;
+  }
+  const pr = last.workTree?.pr?.number;
+  return Number.isSafeInteger(pr) && pr > 0 ? pr : null;
 }
 
 /**

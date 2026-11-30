@@ -122,7 +122,8 @@ export async function runProbeTurn({
  * errors: detected mutation, snapshot failure, or cancel.
  * A reviewer result also carries `reviewed` and `prChecks`. `reviewed` is the runtime-owned
  * identity of the work tree the reviewer saw. `prChecks` is the required-check status the
- * runtime read for a declared PR.
+ * runtime read for a declared PR. `reviewerPr` is the pull request number that the reviewer
+ * prompt treats as PR work, when the run declares none. A null value falls back to `pr`.
  * The evidence fields listed in `lib/evidence/turn-evidence.mjs` join a result. A fatal error carries them
  * through `carryTurnEvidence` and `failedTurnEvidence`.
  * `reviewerSandbox` (`none`, `read-only`, or `workspace-write`) passes the reviewer-only `sandbox`
@@ -172,6 +173,7 @@ export async function runChild(options) {
     signal,
     stepsUsed = 0,
     pr = null,
+    reviewerPr = null,
     testCmd = null,
     reviewerSandbox = null,
     requiredCheckSourceUnreadable = false,
@@ -325,7 +327,7 @@ export async function runChild(options) {
             (first, turnTask) =>
               reviewerPrompt({
                 prompt: TASK_ONLY_REVIEW,
-                pr,
+                pr: reviewerPr ?? pr,
                 sandboxMode: sandbox,
                 task: turnTask,
                 requiredCheckSourceUnreadable,
@@ -492,7 +494,7 @@ export async function runChild(options) {
               return runFn((first, turnTask) =>
                 reviewerPrompt({
                   prompt,
-                  pr,
+                  pr: reviewerPr ?? pr,
                   prChecks,
                   testRun,
                   sandboxMode: sandbox,

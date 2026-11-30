@@ -138,6 +138,33 @@ test("a cancel during the PR read keeps the turn evidence and exits 130", async 
   expect(state.lastResult.sharedGitChanged).toContain("user.name");
 });
 
+// Usefulness: verifies #2090 on the interactive path — a reviewer prompt after a worker opens a
+// PR names it and carries the title and body check, and the run declares no PR.
+test("a reviewer prompt names the PR that the last worker turn opened without declaring it", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("The pull request this turn names is PR 1755.");
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Check the pull request title against the reviewed head the same way.",
+  );
+  expect((await readRepoState(repo)).pr).toBeNull();
+});
+
 // Usefulness: verifies a reviewer turn reads no PR, so the field belongs to the worker only.
 test("a reviewer turn reads no PR", async () => {
   const repo = await newRunRepo();

@@ -467,6 +467,42 @@ test("a worker-opened PR whose required-check sources are unreadable is compared
   }
 });
 
+// Usefulness: verifies acceptance of #2090 — a reviewer prompt in a loop whose worker opens an
+// undeclared PR names that PR and carries the title and body check, and the run declares nothing.
+test("a reviewer prompt names the undeclared PR that the worker opened and checks its title and body", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { events, rev } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], freePlanGh(CLEAN_REPO_HEAD)),
+      orchReplies: [work, review, finish()],
+    });
+
+    expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+    expect(events.filter((e) => e.type === "pr-undeclared")).toHaveLength(1);
+    const prompt = rev.recorded[0].prompt;
+    expect(prompt).toContain("The pull request this turn names is PR 42.");
+    expect(prompt).toContain(
+      "check that each claim in the pull request body matches the reviewed head",
+    );
+    expect(prompt).toContain(
+      "Check the pull request title against the reviewed head the same way.",
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2090 — a reviewer prompt in a loop whose worker opens no PR
+// carries no title and body check, so the rule stays with PR work only.
+test("a reviewer prompt in a loop with no PR carries no title and body check", async () => {
+  const { rev } = await runWorkerPrRun({
+    gh: declareGh([]),
+    orchReplies: [work, review, finish({ unresolvedCompare: true })],
+  });
+
+  expect(rev.recorded[0].prompt).not.toContain("pull request body");
+});
+
 // Usefulness: verifies the result prompt of a loop whose worker opens the PR mid-run states the
 // bounded check wait that follows a pr-undeclared event, so the loop waits on the reviewed head
 // before it finishes (issue #1987).

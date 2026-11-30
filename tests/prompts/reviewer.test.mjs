@@ -161,6 +161,14 @@ test("reviewer prompt omits the PR body check when no PR is named", () => {
   expect(prompt).not.toContain("pull request body");
 });
 
+// Usefulness: verifies #2090: a prompt that names a PR with no supplied status still names its
+// number, so the reviewer can tell which pull request the title and body check reads.
+test("reviewer prompt names the PR number when it supplies no check status", () => {
+  const prompt = reviewerPrompt({ prompt: "review the change", pr: 2090 });
+  expect(prompt).toContain("The pull request this turn names is PR 2090.");
+  expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
+});
+
 const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/i.test(text);
 
 // The fixed review scope as rendered, from the scope header to the closing

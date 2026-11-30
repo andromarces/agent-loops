@@ -393,6 +393,10 @@ export async function runLoop(options) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
+        // A PR that the runtime refused to declare still reaches the reviewer prompt as PR work,
+        // so the title and body check renders. It declares nothing: the status read and the
+        // finish gates read `pr` above (ADR 0185).
+        reviewerPr: undeclaredPr,
         // The command text comes from the `--test-cmd` run input only (ADR 0017).
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
         reviewerSandbox: sandboxMode,
