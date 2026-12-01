@@ -25,6 +25,12 @@ A value flag also accepts the inline form `--flag=value`, for example
 the inline form. This applies to every flag, including `--harness` for
 `install` and `uninstall`.
 
+## Host sleep
+
+A headless run holds a system sleep assertion until the process ends. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues.
+
+On macOS, a timed-out child turn logs the part of its window that the host spent asleep, read from `pmset -g log`. Other platforms log that the asleep time is not known.
+
 ## Continue a run
 
 A headless run that ends on exit 2 (step limit) keeps its work tree, but a new invocation starts every role in a new session. `--continue-from <transcript>` resumes the earlier orchestrator, worker, and reviewer sessions instead, so each keeps its conversation history and provider prompt cache, and gives the run a new `--max-steps` budget:

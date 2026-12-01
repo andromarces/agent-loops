@@ -7,6 +7,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
+import { asleepLogLine, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportLabels,
   missingRequiredReportLabels,
@@ -133,6 +134,8 @@ export async function runProbeTurn({
  * >}
  */
 export async function runChild(options) {
+  // The turn window of the asleep read on a timeout. Its result and error text stay unchanged.
+  const turnStartedAt = Date.now();
   const {
     agents = defaultAgents,
     role,
@@ -178,6 +181,8 @@ export async function runChild(options) {
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     sharedGitReadBoundMs = SHARED_GIT_READ_BOUND_MS,
+    // A test replaces the bounded OS read of the timeout path.
+    readAsleep = readAsleepMs,
     onEvent = () => {},
   } = options;
 
@@ -638,6 +643,15 @@ export async function runChild(options) {
       errorMessage = `${roleName} timed out after ${timeout} seconds`;
     }
     logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
+    if (timedOut) {
+      let asleep = { known: false };
+      try {
+        asleep = await readAsleep({ since: turnStartedAt, until: Date.now() });
+      } catch {
+        // A failed read gives no figure and never changes the timeout result.
+      }
+      logWarn(asleepLogLine(asleep));
+    }
     // The failed turn can change the shared state before it fails. The four reads take no turn
     // signal, so a cancel never loses what they read.
     const failedEvidence = await evidence.failed();

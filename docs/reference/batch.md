@@ -30,6 +30,12 @@ The task template and a per-item `task` accept `{issue}`, `{title}`, `{branch}`,
 
 Every refusal happens before a claim, work tree, checkpoint, or child exists, and exits 2.
 
+## Host sleep
+
+`batch start` and `batch resume` hold a system sleep assertion until the command ends. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues. A headless `agent-loop` run holds the same assertion.
+
+When a child turn times out, macOS logs the part of the turn window that the host spent asleep, read from `pmset -g log`. Linux and Windows log that the asleep time is not known.
+
 ## Selection and eligibility
 
 The runtime selects no item. The skill resolves the request into explicit `--issue` numbers, an explicit `--items-file` list, or the frozen set of a finished audit with `--from-audit <audit id>`. That set is frozen at `start`. A later resume reads the same set.

@@ -1,0 +1,166 @@
+// A system sleep assertion for a batch or headless run, and the asleep part of a timed-out turn.
+// The assertion ends with this process on every platform. A host that cannot take one warns once
+// and the run continues (adr/0188-hold-a-system-sleep-assertion-during-a-batch.md).
+import { spawn as nodeSpawn } from "node:child_process";
+import { errorLine } from "./error-message.mjs";
+import { execBounded } from "./exec.mjs";
+import { logWarn } from "./log.mjs";
+
+// The OS read bound. A timeout gives no asleep figure and never changes the turn timeout.
+export const ASLEEP_READ_TIMEOUT_MS = 5000;
+// `pmset -g log` holds several megabytes on this host; the cap keeps a runaway read bounded.
+export const ASLEEP_READ_MAX_BUFFER = 16 * 1024 * 1024;
+
+// One attempt per process. A failed attempt is not retried.
+const processAssertion = { attempted: false };
+
+/**
+ * The helper that holds a sleep assertion for `pid`, or null on a platform with no helper.
+ * The macOS helper is `caffeinate -i -w <pid>`. The Linux helper is `systemd-inhibit` around a
+ * shell loop that exits when `pid` ends. The Windows helper sets `SetThreadExecutionState` and
+ * exits when the process ends.
+ */
+export function sleepAssertionCommand(platform, pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (platform === "darwin") {
+    return { command: "caffeinate", args: ["-i", "-w", String(pid)] };
+  }
+  if (platform === "linux") {
+    return {
+      command: "systemd-inhibit",
+      args: [
+        "--what=idle:sleep",
+        "--mode=block",
+        "--why=agent-loop keeps the host awake",
+        "/bin/sh",
+        "-c",
+        'while kill -0 "$1" 2>/dev/null; do sleep 1; done',
+        "sh",
+        String(pid),
+      ],
+    };
+  }
+  if (platform === "win32") {
+    const script = [
+      "Add-Type -Namespace AgentLoop -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
+      "[AgentLoop.Power]::SetThreadExecutionState(0x80000001) | Out-Null",
+      `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 5 }`,
+    ].join("\n");
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+    };
+  }
+  return null;
+}
+
+/**
+ * Holds one system sleep assertion for `pid` until that process ends. Returns the helper child, or
+ * null when the host has no helper or the helper fails to start. Logs at most one warning and never
+ * throws, so a failed assertion never fails a batch or a loop.
+ * `state` defaults to the process-wide attempt, so a later call in one process does nothing.
+ */
+export function holdSleepAssertion({
+  platform = process.platform,
+  pid = process.pid,
+  spawn = nodeSpawn,
+  state = processAssertion,
+} = {}) {
+  if (state.attempted) return null;
+  state.attempted = true;
+  const helper = sleepAssertionCommand(platform, pid);
+  if (helper === null) {
+    logWarn(`the system sleep assertion could not be held on ${platform}; the run continues`);
+    return null;
+  }
+  let warned = false;
+  const warnOnce = (reason) => {
+    if (warned) return;
+    warned = true;
+    logWarn(`the system sleep assertion could not be held: ${reason}; the run continues`);
+  };
+  let child;
+  try {
+    child = spawn(helper.command, helper.args, { stdio: "ignore", windowsHide: true });
+  } catch (err) {
+    warnOnce(errorLine(err));
+    return null;
+  }
+  if (child === null || typeof child?.once !== "function") {
+    warnOnce("the helper did not start");
+    return null;
+  }
+  const startedAt = Date.now();
+  child.once("error", (err) => warnOnce(errorLine(err)));
+  child.once("exit", (code) => {
+    // A later zero exit is the helper ending with the process. An early exit held no assertion.
+    if (code !== 0 || Date.now() - startedAt < 1000) {
+      warnOnce(`the helper exited with code ${code}`);
+    }
+  });
+  child.unref?.();
+  return child;
+}
+
+// One `pmset -g log` event line: its local timestamp with offset, then Sleep, DarkWake, or Wake.
+// `Wake Requests` is a request list, not a wake event.
+const PMSET_EVENT =
+  /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}) (Sleep|DarkWake|Wake)\s+(?!Requests\b)/;
+
+/** The milliseconds of [`since`, `until`] inside the sleep intervals of `pmset -g log` text. */
+export function asleepMsFromPmsetLog(text, since, until) {
+  const overlap = (start, end) => Math.max(0, Math.min(end, until) - Math.max(start, since));
+  let asleepMs = 0;
+  let sleepStart = null;
+  for (const line of String(text).split("\n")) {
+    const match = PMSET_EVENT.exec(line);
+    if (match === null) continue;
+    const time = Date.parse(match[1]);
+    if (!Number.isFinite(time)) continue;
+    if (match[2] === "Sleep") {
+      sleepStart = sleepStart === null ? time : Math.min(sleepStart, time);
+      continue;
+    }
+    if (sleepStart !== null) {
+      asleepMs += overlap(sleepStart, time);
+      sleepStart = null;
+    }
+  }
+  if (sleepStart !== null) asleepMs += overlap(sleepStart, until);
+  return Math.round(asleepMs);
+}
+
+/**
+ * Reads the asleep part of [`since`, `until`] from the OS. Returns `{ known: true, asleepMs }` on
+ * macOS, and `{ known: false }` on another platform or when the bounded read fails.
+ * The bounded `pmset -g log` read supplies the only proven source on this host.
+ */
+export async function readAsleepMs({
+  since,
+  until = Date.now(),
+  platform = process.platform,
+  run = execBounded,
+} = {}) {
+  if (platform !== "darwin") return { known: false };
+  let result;
+  try {
+    result = await run("pmset", ["-g", "log"], {
+      timeoutMs: ASLEEP_READ_TIMEOUT_MS,
+      maxBuffer: ASLEEP_READ_MAX_BUFFER,
+    });
+  } catch {
+    return { known: false };
+  }
+  if (result?.timedOut || result?.exitCode !== 0 || typeof result?.stdout !== "string") {
+    return { known: false };
+  }
+  return { known: true, asleepMs: asleepMsFromPmsetLog(result.stdout, since, until) };
+}
+
+/** The warning line of a timed-out turn: the asleep figure, or that the host cannot give one. */
+export function asleepLogLine({ known, asleepMs } = {}) {
+  if (known === true && Number.isFinite(asleepMs)) {
+    return `the host spent ${Math.round(asleepMs / 1000)} seconds asleep during the timed-out turn`;
+  }
+  return "the host sleep time during the timed-out turn is not known";
+}

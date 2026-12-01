@@ -142,3 +142,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0183 — [Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) — accepted
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — accepted
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
+- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — accepted
