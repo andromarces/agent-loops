@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092, 0097, and 0098 are unused. Numbers 0102, 0103, and 0111 to 0113 are also unused. No ADR uses them, and no number is renumbered, so existing links hold.
+Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092, 0097, and 0098 are unused. Numbers 0102, 0103, 0111 to 0113, and 0187 are also unused. No ADR uses them, and no number is renumbered, so existing links hold.
 
 - 0001 — [Hybrid orchestrator with deterministic runtime](0001-hybrid-orchestrator-runtime.md) — superseded — Superseded by [ADR 0019](0019-opt-in-workspace-write-sandbox-for-the-codex-reviewer.md).
 - 0002 — [Harness-neutral orchestrator instructions with thin entry points](0002-harness-neutral-orchestrator-instructions.md) — accepted
@@ -44,7 +44,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0040 — [Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md) — partially-superseded — Partially superseded by [ADR 0044](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md).
 - 0041 — [Declare the run PR after init with `role declare-pr`](0041-declare-the-run-pr-after-init-with-declare-pr.md) — partially-superseded — Partially superseded by [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md). Partially superseded by [ADR 0122](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md).
 - 0042 — [Remove the reviewer scratch folder in the runtime](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md) — accepted
-- 0043 — [Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) — partially-superseded — Partially superseded by [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md). Partially superseded by [ADR 0129](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md).
+- 0043 — [Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) — partially-superseded — Partially superseded by [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md). Partially superseded by [ADR 0129](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md). Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md).
 - 0044 — [Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md) — partially-superseded — Partially superseded by [ADR 0099](0099-let-a-targeted-run-include-tests-that-read-a-changed-non-module-file-by-path.md). Partially superseded by [ADR 0138](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md).
 - 0045 — [Gate the finish of a headless run on the PR that its runtime declares](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md) — accepted
 - 0046 — [Default the test slot count to one](0046-default-the-test-slot-count-to-one.md) — accepted
@@ -53,7 +53,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0049 — [Pin the machine-wide roots for every child turn](0049-pin-the-machine-wide-roots-for-every-child-turn.md) — accepted
 - 0050 — [Let an operator add ignored paths to the local-file copy](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md) — accepted
 - 0051 — [Record a verified PR-head compare without the required-check gate](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md) — partially-superseded — Partially superseded by [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md).
-- 0052 — [Verify the PR head in a headless run without the required-check gate](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md) — partially-superseded — Partially superseded by [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md).
+- 0052 — [Verify the PR head in a headless run without the required-check gate](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md) — partially-superseded — Partially superseded by [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md). Partially superseded by [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md).
 - 0053 — [Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) — accepted
 - 0058 — [Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md) — partially-superseded — Partially superseded by [ADR 0063](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md).
 - 0063 — [Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md) — accepted
@@ -142,4 +142,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0183 — [Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) — accepted
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — accepted
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
+- 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
 - 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — accepted

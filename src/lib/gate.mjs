@@ -207,16 +207,16 @@ export function undeclaredPrFromTranscript(earlier) {
  * Refuses a `--continue-from` flag that changes or conflicts with the declared PR. The declared PR
  * is an init field of the continued run. A `--pr` or `--require-ci` for another PR is refused, as a
  * changed init field is. A flag for the same PR is accepted. The `review-only` mode refuses a
- * declared PR, as it refuses `--pr` at init. `--compare-head` is refused for any PR, because a
- * declared PR ends through its `--require-ci` gate.
+ * declared PR, as it refuses `--pr` at init. `--compare-head` for another PR is refused, and a
+ * same-PR compare defers to the runtime's gate read (ADR 0186).
  * @param {number | null} declaredPr from `declaredPrFromTranscript`
  * @param {{ pr: number | null, requireCi: number | null, mode: string | null, compareHead?: number | null }} options
  */
 export function refuseDeclaredPrConflict(declaredPr, { pr, requireCi, mode, compareHead = null }) {
   if (declaredPr === null) return;
-  if (compareHead !== null) {
+  if (compareHead !== null && compareHead !== declaredPr) {
     throw new Error(
-      `--compare-head cannot be combined with a continuation of PR ${declaredPr}, which the earlier run declared: that run ends through its --require-ci gate.`,
+      `--compare-head ${compareHead} cannot be combined with a continuation of PR ${declaredPr}, which the earlier run declared: pass --compare-head ${declaredPr}, or omit the flag.`,
     );
   }
   for (const [flag, value] of [

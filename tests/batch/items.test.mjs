@@ -1,7 +1,25 @@
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+// The store write that records an attempt holds until the test cancels, so the window is exact.
+const attemptsProbe = vi.hoisted(() => ({ onAttempts: null }));
+vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    updateLoop: async (runsRoot, batchId, issue, patch, options) => {
+      if (attemptsProbe.onAttempts) {
+        const sample = typeof patch === "function" ? patch({}) : patch;
+        if (sample?.attempts !== undefined && sample?.status === undefined)
+          await attemptsProbe.onAttempts();
+      }
+      return real.updateLoop(runsRoot, batchId, issue, patch, options);
+    },
+  };
+});
+
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -282,9 +300,36 @@ function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
   return { spawn, calls };
 }
 
-function mixedGh({ prHead = "a".repeat(40), prState = "OPEN", afterFreeze = null } = {}) {
+// The exact reply a private Free-plan repository writes on its required-check endpoints.
+const FREE_PLAN_403 =
+  "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
+
+function mixedGh({
+  prHead = "a".repeat(40),
+  prState = "OPEN",
+  afterFreeze = null,
+  rulesetsUnreadable = false,
+} = {}) {
   let prReads = 0;
   return async (args) => {
+    if (
+      rulesetsUnreadable &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          headRefOid: prHead,
+          baseRefName: "main",
+          mergeStateStatus: "CLEAN",
+          potentialMergeCommit: null,
+          state: prState,
+        }),
+        stderr: "",
+      };
+    }
     if (args[0] === "pr" && args[1] === "view") {
       if (args.includes("number"))
         return {
@@ -342,7 +387,18 @@ function mixedGh({ prHead = "a".repeat(40), prState = "OPEN", afterFreeze = null
       return { status: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" };
     }
     if (args[0] === "repo" && args[1] === "view") {
+      if (args.includes(".nameWithOwner")) {
+        return { status: 0, stdout: "o/r", stderr: "" };
+      }
       return { status: 0, stdout: JSON.stringify({ nameWithOwner: "o/r" }), stderr: "" };
+    }
+    if (
+      rulesetsUnreadable &&
+      args[0] === "api" &&
+      typeof args[1] === "string" &&
+      (args[1].includes("/rules/branches/") || /\/branches\/[^/]+\/protection$/.test(args[1]))
+    ) {
+      return { status: 1, stdout: "", stderr: FREE_PLAN_403 };
     }
     return { status: 1, stdout: "", stderr: `unexpected ${args.join(" ")}` };
   };
@@ -432,6 +488,126 @@ test("a mixed batch runs an issue work-first and a pull request review-first", a
     expect(prCall.args[prCall.args.indexOf("--pr") + 1]).toBe("7");
     expect(prCall.args[prCall.args.indexOf("--require-ci") + 1]).toBe("7");
   } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2101 — a work-mode PR item compares the head when the rulesets read is refused.
+test.each(["work-first", "review-first"])(
+  "a %s pull request item compares the head when the rulesets read is refused",
+  async (mode) => {
+    const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+    const items = [{ kind: "pr", number: 7, key: "pr-7", mode, task: null }];
+    const child = childDouble({ events: [{ type: "head-compare", pr: 7 }] });
+    try {
+      const { exitCode, summary } = await runBatch({
+        prepared: preparedWith(items),
+        runsRoot,
+        gh: mixedGh({ rulesetsUnreadable: true }),
+        deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+      });
+      expect(exitCode).toBe(0);
+      expect(child.calls).toHaveLength(1);
+      const args = child.calls[0].args;
+      expect(args).not.toContain("--pr");
+      expect(args).not.toContain("--require-ci");
+      expect(args[args.indexOf("--compare-head") + 1]).toBe("7");
+      expect(summary.loops[0]).toMatchObject({ status: "succeeded", pr: 7 });
+    } finally {
+      await removePath(runsRoot);
+    }
+  },
+);
+
+// Usefulness: #2101 — a cancel during the pre-read starts no child, and the resume launches.
+test("a cancel during the rulesets pre-read starts no child and resumes normally", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  const base = mixedGh();
+  let began;
+  const begun = new Promise((resolve) => (began = resolve));
+  const gh = (args, cwd, options) => {
+    if (args[0] === "api" && typeof args[1] === "string" && args[1].includes("/rules/branches/")) {
+      began();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () => resolve({ status: 1, stdout: "", stderr: "gh was canceled" }),
+          { once: true },
+        );
+      });
+    }
+    return base(args, cwd, options);
+  };
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await begun;
+    controller.abort();
+    await run;
+    expect(child.calls).toHaveLength(0);
+
+    const resumeChild = childDouble({ events: [{ type: "head-compare", pr: 7 }] });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh({ rulesetsUnreadable: true }),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumeChild.calls).toHaveLength(1);
+    expect(resumed.summary.loops[0].status).toBe("succeeded");
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2101 — a cancel during the attempt write starts no child, as origin/main does.
+test("a cancel during the attempt write starts no child", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const child = childDouble();
+  const controller = new AbortController();
+  let held = false;
+  attemptsProbe.onAttempts = async () => {
+    if (held) return;
+    held = true;
+    controller.abort();
+  };
+  try {
+    const run = runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await run;
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    attemptsProbe.onAttempts = null;
     await removePath(runsRoot);
   }
 });

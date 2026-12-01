@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md). ADR 0053 applies the compare to the worker-opened PR that the runtime left undeclared (#1111), so decision 6 (scope) and alternative 1 no longer apply. Decisions 1 to 5 remain in force.
 
+Partially superseded by [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md). ADR 0186 replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. A compare of that same PR replaces the declaration only on a `rulesets-unreadable` result. A compare of another PR is still refused. Decisions 1, 2, 4, and 5 remain in force.
+
 Partially supersedes [ADR 0051: Record a verified PR-head compare without the required-check gate](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md). This ADR replaces decision 5 (interactive only) and alternative 3 (add a headless flag, deferred). Decisions 1 to 4 of ADR 0051 hold.
 
 ## Date
@@ -47,6 +49,7 @@ Andro Marces
 - [Pull request #1110](https://github.com/andromarces/agent-loops/pull/1110)
 - Supersedes (partially): [ADR 0051](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md)
 - Superseded by (partially): [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
+- Superseded by (partially): [ADR 0186](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md)
 - Related: #301, #1092, #1097, [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md), [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md)
 - Implementation: `--compare-head` in `src/cli.mjs`, `headCompareGate` in `src/finish-gate.mjs`, `checkPrHead` in `src/lib/checks/ci-gate.mjs`; documented in `docs/orchestrator-instructions.md`, `docs/orchestrator/pr-declaration.md`, and `docs/reference/usage.md`
 - [ADR Index](README.md)

@@ -3,11 +3,12 @@ import { throwIfCanceled } from "./agents/shared.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
 import {
   COMPARE_HEAD_INPUT_REFUSAL,
+  readableCompareRefusal,
   REVIEW_ONLY_WORKER_REFUSAL,
   unreadableGateRefusal,
 } from "./lib/gate-refusal.mjs";
 import { errorLine, readProp } from "./lib/error-message.mjs";
-import { unreadableGateReason } from "./lib/checks/ci-gate.mjs";
+import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { evaluateFinish } from "./finish-gate.mjs";
 import { copyLocalFiles as copyIntoWorkTree } from "./lib/local-files.mjs";
@@ -144,16 +145,34 @@ export async function runLoop(options) {
   // Only the Codex adapter applies a mode, so any other reviewer has none.
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
-  const continuedPr = continued ? earlierPr : null;
+  const earlierDeclaredPr = continued ? earlierPr : null;
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
-  refuseDeclaredPrConflict(continuedPr, { pr, requireCi, mode, compareHead });
+  refuseDeclaredPrConflict(earlierDeclaredPr, { pr, requireCi, mode, compareHead });
   // The compare is for a run with no declared PR, because a declared PR ends through its gate. The
   // CLI refuses the flags first, and this check holds for any other caller.
   if (compareHead !== null && (pr !== null || requireCi !== null)) {
     throw new Error(COMPARE_HEAD_INPUT_REFUSAL);
   }
+
+  // Only a `rulesets-unreadable` result of the gate read lets the compare replace the declaration
+  // (ADR 0186). Any other result, a failed or timed-out read included, refuses the compare at init.
+  // A cancel ends the run.
+  const compareDeclared = compareHead !== null && earlierDeclaredPr !== null;
+  if (compareDeclared) {
+    const unreadable = await unreadableGateReason({
+      pr: compareHead,
+      cwd,
+      gh,
+      timeoutMs: readTimeoutMs,
+      signal,
+    });
+    if (unreadable?.code !== RULESETS_UNREADABLE_CODE) {
+      throw new Error(readableCompareRefusal(compareHead));
+    }
+  }
+  const continuedPr = compareDeclared ? null : earlierDeclaredPr;
 
   // A declared PR whose required-check sources the gate cannot read could only end through `abort`,
   // so the start refuses it before any child spawn. A continued run that restored its PR
@@ -169,7 +188,7 @@ export async function runLoop(options) {
       signal,
     });
     if (unreadable) {
-      throw new Error(unreadableGateRefusal(`--pr ${pr}`, unreadable));
+      throw new Error(unreadableGateRefusal(`--pr ${pr}`, unreadable.message));
     }
   }
 
@@ -253,10 +272,9 @@ export async function runLoop(options) {
   // line except the delivered-state rule. Only `declaredPr` changes when the runtime declares a PR.
   const promptPr = declaredPr;
   const promptRequireCi = gatedPr;
-  // The event is written for every continuation of a declared run, whatever flags it passes. A
-  // flag can only name the declared PR, and a later continuation of this transcript reads the
-  // declaration from the event.
-  if (continued && earlierPr !== null) {
+  // The event is written for every continuation of a declared run, except one that replaces the
+  // declaration with its own compare. A later continuation reads the declaration from the event.
+  if (continued && earlierPr !== null && compareHead === null) {
     logInfo(`runtime kept PR ${earlierPr}, which the earlier run declared`);
     onEvent({ type: "pr-declared", pr: earlierPr, stepsUsed: 0, restored: true });
   }
@@ -600,7 +618,7 @@ async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
         signal,
       });
       return unreadable
-        ? `PR ${pr} is not declared, because ${unreadable}, so the --require-ci gate would refuse every finish. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
+        ? `PR ${pr} is not declared, because the repository rulesets cannot be read. The gate cannot tell which required checks the base branch requires, so the --require-ci gate refuses every finish of a declared run. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
         : null;
     },
   });

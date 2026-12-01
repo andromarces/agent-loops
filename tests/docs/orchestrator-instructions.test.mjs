@@ -9,7 +9,9 @@ import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
+  expectNoNegatedByteCountCompare,
   expectNoNegation,
+  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   clauses,
@@ -1793,13 +1795,52 @@ test("the shared-artifact rule covers a sequential identifier that concurrent ru
   expect(core).toContain("](orchestrator/shared-tracking-artifacts.md)");
 });
 
-// Usefulness: verifies the shared-artifact rule covers two workers that edit one issue body at once,
-// so the parent puts the read-write-read rule in each worker prompt and states its limit (#1360).
-// The creation and sequential-identifier tests do not reach a concurrent body edit.
+/** The Markdown headings outside fenced code, with the line index and level. */
+function markdownHeadings(lines) {
+  const headings = [];
+  let fence = null;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const fenceMatch = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1];
+      continue;
+    }
+    const atx = /^(#{1,2})[ \t]+\S/.exec(line);
+    if (atx) {
+      headings.push({ index, level: atx[1].length });
+      continue;
+    }
+    const underline = /^[ \t]*([=-])\1*[ \t]*$/.exec(lines[index + 1] ?? "");
+    const isText = /^[ \t]*\S/.test(line) && !/^[ \t]*(?:[-*+]\s|\d+\.\s|#|>)/.test(line);
+    if (underline && isText) {
+      headings.push({ index, level: underline[1] === "=" ? 1 : 2 });
+    }
+  }
+  return headings;
+}
+
+// Usefulness: verifies the shared-artifact section states the concurrent body edit rule and its race limit (#1360).
 test("the shared-artifact rule covers concurrent edits of one issue body", async () => {
-  const section = (
-    await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
-  ).replace(/\s+/g, " ");
+  const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
+  const lines = text.split("\n");
+  const headings = markdownHeadings(lines);
+  const target = headings.find(
+    (heading) =>
+      heading.level === 2 &&
+      /^## Concurrent edits of one issue body[ \t]*$/.test(lines[heading.index]),
+  );
+  expect(target, "the shared tracking file has no concurrent body edit section").toBeDefined();
+  const next = headings.find(
+    (heading) => heading.index > target.index && heading.level <= target.level,
+  );
+  const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /read the body right before the write/i);
   expectRule(section, /straight to a file with stderr discarded/i);
@@ -1817,10 +1858,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
   expectRule(section, BYTE_COUNT_TIMING_CLAUSE);
+  expectNoOptionalByteCountCompare(section);
   expect(section).not.toContain("2>&1");
   expect(section).not.toContain("-q .body");
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
-  expectNoNegation(section, /compares the byte count/i);
+  expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
   expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(section, /narrows the race/i, /does not remove it/i);
