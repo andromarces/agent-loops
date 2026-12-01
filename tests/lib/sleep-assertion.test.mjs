@@ -149,6 +149,14 @@ test("a failed pmset read gives no asleep figure", async () => {
   expect(result).toEqual({ known: false });
   expect(options.timeoutMs).toBeGreaterThan(0);
   expect(options.maxBuffer).toBeGreaterThan(0);
+  expect(
+    await readAsleepMs({
+      platform: "darwin",
+      since: 0,
+      until: 1000,
+      run: async () => ({ exitCode: 0, isMaxBuffer: true, stdout: "" }),
+    }),
+  ).toEqual({ known: false });
 });
 
 // Usefulness: checks a platform with no proven source reports no figure and reads nothing.

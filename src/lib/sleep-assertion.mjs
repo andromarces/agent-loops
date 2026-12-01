@@ -151,7 +151,12 @@ export async function readAsleepMs({
   } catch {
     return { known: false };
   }
-  if (result?.timedOut || result?.exitCode !== 0 || typeof result?.stdout !== "string") {
+  if (
+    result?.timedOut ||
+    result?.isMaxBuffer ||
+    result?.exitCode !== 0 ||
+    typeof result?.stdout !== "string"
+  ) {
     return { known: false };
   }
   return { known: true, asleepMs: asleepMsFromPmsetLog(result.stdout, since, until) };
