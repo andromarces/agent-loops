@@ -178,11 +178,11 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   - The runtime declares no worker-opened PR in such a run.
 - The flag is refused at start with `--pr`, `--require-ci`, and `--mode review-only`.
   A continuation of another declared PR refuses it before any transcript write or turn. A
-  continuation of the same declared PR takes the compare only when the required-check
-  sources are unreadable (ADR 0186). A readable source refuses that compare at init, and
-  the continuation keeps its declared gate. A finish that also sets `unresolvedCompare`
-  is refused before any GitHub read. Omitting the flag on a continuation disables the
-  runtime compare and leaves the marker path.
+  continuation of the same declared PR takes the compare only when the repository rulesets
+  read is unreadable, whatever classic branch protection returns (ADR 0186). A readable
+  rulesets read refuses that compare at init, and the continuation keeps its declared gate.
+  A finish that also sets `unresolvedCompare` is refused before any GitHub read. Omitting
+  the flag on a continuation disables the runtime compare and leaves the marker path.
 - A PR that the worker opens on such a repository needs no flag (#1111). The runtime
   refuses to declare it, records it in a `pr-undeclared` event with `pr` and
   `stepsUsed`, and applies the same compare at finish with no operator choice: a
@@ -218,12 +218,12 @@ exit `4`. The command refuses the flag with `--pr`, `--require-ci`, and
 before any GitHub read.
 
 A continuation of another declared PR refuses the flag before any transcript write. A
-continuation of the same declared PR takes the compare only when the required-check
-sources are unreadable (ADR 0186). A readable source refuses that compare at init, and
-the continuation keeps its declared gate. The transcript records the flag, but a
-continuation does not restore it: each invocation selects `--compare-head` again, as
-it selects `--require-ci`. Omitting it on a continuation disables the runtime compare
-and leaves the marker path.
+continuation of the same declared PR takes the compare only when the repository rulesets
+read is unreadable, whatever classic branch protection returns (ADR 0186). A readable
+rulesets read refuses that compare at init, and the continuation keeps its declared gate.
+The transcript records the flag, but a continuation does not restore it: each invocation
+selects `--compare-head` again, as it selects `--require-ci`. Omitting it on a
+continuation disables the runtime compare and leaves the marker path.
 
 A worker-opened PR is never declared in such a run, because the flag names the PR at
 start. A run without the flag needs none for a PR that the worker opens (#1111, ADR
@@ -279,7 +279,7 @@ An `unresolved-compare` event records a `finish` whose action set `"unresolvedCo
 
 A `head-compare` event records a finish that the `--compare-head <pr>` input verified: the PR is open, its head equals the reviewed commit, and the reviewed tree is clean. It carries `pr` and `stepsUsed` and follows the finish `action` event. The runtime reads the PR head with one PR read and reads no required-check source, so the event claims no check result. The same finish exits `0`, distinct from the exit `4` of `unresolvedCompare`.
 
-The input is refused with `--pr`, `--require-ci`, and `--mode review-only` before the run starts. A finish that also sets `unresolvedCompare` is refused before any GitHub read. A continuation refuses it for another declared PR, and takes it for the same PR only when the sources are unreadable (ADR 0186). A readable source refuses that compare at init, so the continuation keeps its declared gate. The transcript records the input in `options.compareHead`, but a continuation does not restore it. Each invocation selects it again, and omitting it on a continuation disables the runtime compare (#1104).
+The input is refused with `--pr`, `--require-ci`, and `--mode review-only` before the run starts. A finish that also sets `unresolvedCompare` is refused before any GitHub read. A continuation refuses it for another declared PR, and takes it for the same PR only when the rulesets read is unreadable (ADR 0186). A readable rulesets read refuses that compare at init, so the continuation keeps its declared gate. The transcript records the input in `options.compareHead`, but a continuation does not restore it. Each invocation selects it again, and omitting it on a continuation disables the runtime compare (#1104).
 
 A `pr-undeclared` event records the PR that a worker turn opened and the runtime refused to declare, because the required-check sources are unreadable (#1111). It carries `pr` and `stepsUsed`. The runtime applies the `head-compare` check of that PR at finish, and the event is not a declaration: a continuation restores no PR from it.
 

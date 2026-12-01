@@ -276,7 +276,7 @@ test("a headless compare-head run continues its own declared PR and finishes wit
   ).toEqual([]);
 });
 
-// Usefulness: #2101 — a readable continuation keeps its gate, so a failing required check refuses the compare.
+// Usefulness: #2101 — a readable rulesets read keeps its gate, so a failing required check refuses.
 test("a headless compare-head run refuses a same-PR continuation when the rulesets are readable", async () => {
   const failing = [{ ...PASSING_RUN, conclusion: "failure" }];
   await expect(

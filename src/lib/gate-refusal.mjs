@@ -64,13 +64,13 @@ export const COMPARE_HEAD_INPUT_REFUSAL =
   "--compare-head cannot be combined with --pr or --require-ci: a run that declares or gates a PR ends through the --require-ci gate, which resolves the PR head and reads the required checks, so pass one of them";
 
 /**
- * The refusal of a same-PR compare on a continuation whose required-check sources are readable.
+ * The refusal of a same-PR compare on a continuation whose rulesets read is readable.
  * Such a run must end through the gate that the declaration names.
  * @param {number} pr
  * @returns {string}
  */
 export function readableCompareRefusal(pr) {
-  return `--compare-head ${pr} cannot replace PR ${pr}, which the earlier run declared: the required-check sources are readable, so the run ends through its --require-ci ${pr} gate.`;
+  return `--compare-head ${pr} cannot replace PR ${pr}, which the earlier run declared: the rulesets read is readable, so the run ends through its --require-ci ${pr} gate.`;
 }
 
 /**

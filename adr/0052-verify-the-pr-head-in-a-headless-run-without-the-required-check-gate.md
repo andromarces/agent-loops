@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md). ADR 0053 applies the compare to the worker-opened PR that the runtime left undeclared (#1111), so decision 6 (scope) and alternative 1 no longer apply. Decisions 1 to 5 remain in force.
 
-Partially superseded by [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md). ADR 0186 replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. A compare of that same PR replaces the declaration. A compare of another PR is still refused. Decisions 1, 2, 4, and 5 remain in force.
+Partially superseded by [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md). ADR 0186 replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. A compare of that same PR replaces the declaration when the rulesets read is unreadable, whatever classic branch protection returns. A compare of another PR is still refused. Decisions 1, 2, 4, and 5 remain in force.
 
 Partially supersedes [ADR 0051: Record a verified PR-head compare without the required-check gate](0051-record-a-verified-pr-head-compare-without-the-required-check-gate.md). This ADR replaces decision 5 (interactive only) and alternative 3 (add a headless flag, deferred). Decisions 1 to 4 of ADR 0051 hold.
 
