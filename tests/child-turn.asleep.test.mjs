@@ -147,6 +147,7 @@ test("a cancel during a hung asleep read ends the child turn as a cancel", async
       },
     );
     await started;
+    const abortedAt = Date.now();
     controller.abort();
     const stillPending = Symbol("still-pending");
     await Promise.race([
@@ -155,7 +156,7 @@ test("a cancel during a hung asleep read ends the child turn as a cancel", async
     ]);
     expect(settled).not.toBeNull();
     expect(settled.rejected).toBeDefined();
-    expect(Date.now() - startedAt).toBeLessThan(4000);
+    expect(Date.now() - abortedAt).toBeLessThan(4000);
     expect(readSignal).toBe(controller.signal);
     expect(settled.rejected).toMatchObject({ isCanceled: true });
     expect(failedTurnEvidence(settled.rejected).lockfileChanged).toEqual(["pnpm-lock.yaml"]);
