@@ -12,9 +12,10 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 ## Concurrent edits of one issue body
 
 - When two workers of concurrent runs can edit the same issue body, tell each worker to read the body right before the write. Read it straight to a file with stderr discarded.
-- Read the body with `gh issue view <n> --json body --template "{{.body}}" > <file>`.
+- In bash or sh, read the body with `gh issue view <n> --json body --template "{{.body}}" > <file> 2>/dev/null`.
+- In cmd, read it with `gh issue view <n> --json body --template {{.body}} > <file> 2>nul`.
+- In PowerShell, run the cmd read through `cmd /c "gh issue view <n> --json body --template {{.body}} > <file> 2>nul"`.
 - Use `gh pr view <pr>` in place of `gh issue view <n>` for a pull request.
-- In bash or sh append `2>/dev/null`. In cmd append `2>nul`. In PowerShell run the cmd read through `cmd /c "<read> > <file> 2>nul"`.
 - The worker changes only the target lines, then writes the body from that file with `gh issue edit <n> --body-file <file>`.
 - The worker reads the body again to a second file the same way.
 - The worker compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.

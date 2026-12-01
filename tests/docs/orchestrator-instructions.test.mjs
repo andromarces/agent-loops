@@ -1802,14 +1802,19 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /read the body right before the write/i);
   expectRule(section, /straight to a file with stderr discarded/i);
   expectRule(section, /--body-file <file>/i);
-  expect(section).toContain('`gh issue view <n> --json body --template "{{.body}}" > <file>`');
-  expect(section).toContain("`2>/dev/null`");
-  expect(section).toContain("`2>nul`");
-  expect(section).toContain('`cmd /c "<read> > <file> 2>nul"`');
+  expect(section).toContain(
+    '`gh issue view <n> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+  );
+  expect(section).toContain("`gh issue view <n> --json body --template {{.body}} > <file> 2>nul`");
+  expect(section).toContain(
+    '`cmd /c "gh issue view <n> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(section).toContain("`gh pr view <pr>` in place of `gh issue view <n>`");
   expect(section).toContain("`gh issue edit <n> --body-file <file>`");
   expect(section).toContain("`wc -c < <file>`");
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
+  expect(section).toContain("before it reports success");
   expect(section).not.toContain("2>&1");
   expect(section).not.toContain("-q .body");
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);

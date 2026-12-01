@@ -1030,14 +1030,20 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   const end = prompt.indexOf("The worker restores any item");
   const rule = start >= 0 && end > start ? prompt.slice(start, end) : "";
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
-  expect(rule).toContain('`gh pr view <pr> --json body --template "{{.body}}" > <file>`');
-  expect(rule).toContain("`2>/dev/null`");
-  expect(rule).toContain("`2>nul`");
-  expect(rule).toContain('`cmd /c "<read> > <file> 2>nul"`');
+  expect(rule).toContain(
+    '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+  );
+  expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
+  expect(rule).toContain(
+    '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
   expect(rule).toContain("`--body-file <file>`");
   expect(rule).toContain("`wc -c < <file>`");
   expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(rule).toContain("`(Get-Item <file>).Length`");
+  expect(rule).toContain("read the body again to a second file");
+  expect(rule).toContain("before it reports success");
   expect(rule).not.toContain("2>&1");
   expect(rule).not.toContain("-q .body");
   expectRule(prompt, /shared issue/i, /right before the write/i);
