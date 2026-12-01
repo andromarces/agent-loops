@@ -521,7 +521,7 @@ test("the tracking rule applies when the task names the tracker and a review nam
   ];
   // A plain negation of the override reads the same, so any of these forms passes.
   const neverOverrides = [
-    /earlier judgment/i,
+    /worker's earlier judgment/i,
     /no item is needed/i,
     /\b(?:never|does not|no longer) overrides?\b/i,
     /later reviewer report/i,
@@ -533,11 +533,12 @@ test("the tracking rule applies when the task names the tracker and a review nam
     /dispatch one worker turn/i,
     /before the final reviewer turn/i,
   ];
+  // The conditional word, the joined outcomes, and the notDone record stay in one clause.
   const notDone = [
-    /still undone at finish/i,
+    /when the tracking edit is still undone at finish/i,
     /(?:record|note) the missing edit/i,
     /notDone/i,
-    /unrun item itself under deferred/i,
+    /and keep the unrun item itself under deferred/i,
   ];
   const clauseChecks = {
     namesTracker: (text) => {
@@ -586,6 +587,11 @@ test("the tracking rule applies when the task names the tracker and a review nam
       "neverOverrides",
     ],
     [
+      "the override actor changed to reviewer",
+      rules.replace(/worker's earlier judgment/i, "reviewer's earlier judgment"),
+      "neverOverrides",
+    ],
+    [
       "the condition inverted with unless",
       rules.replace(
         /\bwhen the task (?:requires|needs) a deferred or unverified item/i,
@@ -608,7 +614,23 @@ test("the tracking rule applies when the task names the tracker and a review nam
     ],
     [
       "notDone moved out of the fallback clause",
-      rules.replace(/(?<=(?:record|note) the missing edit under )notDone/i, "the record"),
+      rules.replace(/(?<=(?:record|note) the missing edit[^.]{0,40})notDone/i, "the record"),
+      "notDone",
+    ],
+    [
+      "the fallback condition inverted with unless",
+      rules.replace(
+        /when the tracking edit is still undone at finish/i,
+        "Unless the tracking edit is still undone at finish",
+      ),
+      "notDone",
+    ],
+    [
+      "the fallback outcomes joined with or",
+      rules.replace(
+        /and keep the unrun item itself under deferred/i,
+        "or keep the unrun item itself under deferred",
+      ),
       "notDone",
     ],
     [
