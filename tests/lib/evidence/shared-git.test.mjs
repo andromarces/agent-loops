@@ -292,6 +292,10 @@ async function gitConfig(args, options = {}) {
   );
 }
 
+// Milliseconds that one diagnostic rerun waits before it ends the git child. The bound keeps a
+// hanging `git config` from holding the case to the test timeout.
+const DIAGNOSTIC_RERUN_TIMEOUT_MS = 3000;
+
 // Reruns one recorded `git config` call with a trace file, and prints the exit code, the stderr,
 // and the trace. The rerun is diagnostic only, so the failing read keeps its own error.
 async function printGitConfigDiagnostics(call) {
@@ -304,7 +308,18 @@ async function printGitConfigDiagnostics(call) {
     cwd: call.cwd,
     env,
     reject: false,
+    timeout: DIAGNOSTIC_RERUN_TIMEOUT_MS,
+    // After the timeout, SIGKILL ends a child that ignored SIGTERM.
+    forceKillAfterDelay: 1000,
+    // Ends the `git.cmd` wrapper and its node child on Windows, and the process group on POSIX.
+    killDescendants: true,
   });
+  if (result.timedOut) {
+    console.log(
+      `shared Git read diagnostics: git config ${call.args.slice(1).join(" ")} timed out after ${DIAGNOSTIC_RERUN_TIMEOUT_MS} ms`,
+    );
+    return;
+  }
   const trace = await readFile(traceFile, "utf8").catch(() => "");
   const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
   console.log(
@@ -1101,6 +1116,30 @@ test("a diagnostic rerun keeps a config value in stdout out of the log", async (
   expect(printed).toContain("recorded exit: 128");
   expect(printed).not.toContain(value);
 });
+
+// Usefulness: verifies a hanging diagnostic rerun ends at its bound and keeps the read error (issue #2115), which no other case covers.
+// Process: the diagnostic rerun spawns the hanging git double, and this case ends it.
+test("a hanging diagnostic rerun ends at its bound and keeps the read error", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  await withGitHangingAfter(1, async ({ env }) => {
+    configExit.code = 128;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const started = performance.now();
+    let printed;
+    try {
+      await expect(readSharedGit(linked, { env })).rejects.toThrow(
+        /git config failed \(exit 128\)/,
+      );
+      printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+    } finally {
+      log.mockRestore();
+    }
+    const elapsed = performance.now() - started;
+    expect(printed).toContain("git config -z --list --show-scope");
+    expect(printed).toContain("timed out after 3000 ms");
+    expect(elapsed).toBeLessThan(10_000);
+  });
+}, 15_000);
 
 // Usefulness: verifies a stopped read reruns no git config call, so a killed call cannot hang it.
 test("a stopped read reruns no git config call", async () => {
