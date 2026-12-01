@@ -35,8 +35,8 @@ import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
   clauses,
+  expectNoNegatedByteCountCompare,
   expectNoNegation,
-  expectNoNegationInEveryClause,
   expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
@@ -1057,7 +1057,7 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(rule, /read/i, /file/i, /stderr/i);
   expectRule(rule, /write/i, /--body-file <file>/i);
   expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
-  expectNoNegationInEveryClause(rule, /compares? the byte count/i);
+  expectNoNegatedByteCountCompare(rule);
   expectRule(rule, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(rule, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });

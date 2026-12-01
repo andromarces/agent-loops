@@ -30,15 +30,6 @@ export function expectNoNegation(text, term) {
   expect(clause, `a negation inverts ${term}`).not.toMatch(NEGATION);
 }
 
-/** Asserts every clause that carries `term` holds no negation, so a later inverted copy fails. */
-export function expectNoNegationInEveryClause(text, term) {
-  const matching = clauses(text).filter((value) => term.test(value));
-  expect(matching.length, `no clause carries ${term}`).toBeGreaterThan(0);
-  for (const clause of matching) {
-    expect(clause, `a negation inverts ${term}`).not.toMatch(NEGATION);
-  }
-}
-
 // The read-back clause reads the body to a second file. A read from the second file fails.
 export const READ_BACK_CLAUSE =
   /(?:(?:rereads?|re-reads?) the body|reads? the body (?:back|again))\b[^.;]{0,40}?\b(?:to|into) a second file/i;
@@ -52,8 +43,15 @@ const SUCCESS_REPORT = String.raw`(?:reports?|reporting)\s+success`;
 const OPTIONAL_COMPARE = /\b(?:if needed|if necessary|when needed|where needed|optionally)\b/i;
 const BYTE_COUNT = new RegExp(BYTE_COUNT_COMPARE, "i");
 
-/** The sentences of a text, split after terminal punctuation. */
-const sentencesOfText = (text) => text.split(/(?<=[.!?])\s+/);
+// A period inside a code span or an abbreviation does not end a sentence.
+const MASKED_PERIOD = "\u0000";
+const maskSentencePeriods = (text) =>
+  text
+    .replace(/`[^`]*`/g, (span) => span.replaceAll(".", MASKED_PERIOD))
+    .replace(/\b(e\.g|i\.e)\./gi, (abbr) => abbr.replaceAll(".", MASKED_PERIOD));
+
+/** The sentences of a text, with code spans and the abbreviations e.g. and i.e. kept whole. */
+const sentencesOfText = (text) => maskSentencePeriods(text).split(/(?<=[.!?])\s+/);
 
 /** Asserts no sentence that carries a byte-count compare holds an optional form. */
 export function expectNoOptionalByteCountCompare(text) {
@@ -61,6 +59,22 @@ export function expectNoOptionalByteCountCompare(text) {
   expect(compared.length, "no sentence carries the byte-count compare").toBeGreaterThan(0);
   for (const sentence of compared) {
     expect(sentence, "a conditional or optional byte-count compare").not.toMatch(OPTIONAL_COMPARE);
+  }
+}
+
+// A negation before the compare verb governs it. A negation after the verb governs another action.
+const NEGATED_COMPARE = new RegExp(
+  String.raw`\b(?:never|not|without|skips?)\b(?:\s+\S+){0,6}\s+${BYTE_COUNT_COMPARE}`,
+  "i",
+);
+
+/** Asserts no sentence negates its byte-count compare verb. */
+export function expectNoNegatedByteCountCompare(text) {
+  const sentences = sentencesOfText(text);
+  const compared = sentences.filter((sentence) => BYTE_COUNT.test(sentence));
+  expect(compared.length, "no sentence carries the byte-count compare").toBeGreaterThan(0);
+  for (const sentence of sentences) {
+    expect(sentence, "a negation governs the byte-count compare").not.toMatch(NEGATED_COMPARE);
   }
 }
 
