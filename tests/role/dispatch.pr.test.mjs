@@ -1,7 +1,9 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { execa } from "execa";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import { runGh } from "../../src/lib/checks/gh-api.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   cleanup,
   dispatchArgv,
@@ -23,12 +25,17 @@ const test = createBarrierTest();
 afterEach(cleanup);
 
 /** A `gh` double that answers the repository and PR list reads of the worker envelope. */
-function prListGh({ entries = [], status = 0, stdout } = {}) {
+function prListGh({
+  entries = [],
+  status = 0,
+  stdout,
+  repoUrl = "https://github.com/owner/repo",
+} = {}) {
   const calls = [];
   const gh = async (args, cwd, options = {}) => {
     calls.push({ args, options });
     if (args[0] === "repo" && args[1] === "view") {
-      return { status: 0, stdout: "owner/repo\n", stderr: "" };
+      return { status: 0, stdout: `owner/repo ${repoUrl}\n`, stderr: "" };
     }
     if (args[0] === "pr" && args[1] === "list") {
       return {
@@ -60,13 +67,24 @@ test("a worker turn carries the open PR of its branch", async () => {
   });
 
   expect(result.exitCode).toBe(0);
-  expect(result.payload.workTree.pr).toEqual({ number: 1755, head: HEAD });
+  expect(result.payload.workTree.pr).toEqual({
+    number: 1755,
+    head: HEAD,
+    repo: "github.com/owner/repo",
+  });
   expect((await readRepoState(repo)).lastResult.workTree.pr).toEqual({
     number: 1755,
     head: HEAD,
+    repo: "github.com/owner/repo",
   });
   const listCall = gh.calls.find((call) => call.args[0] === "pr");
-  expect(listCall.args.slice(0, 5)).toEqual(["pr", "list", "--repo", "owner/repo", "--head"]);
+  expect(listCall.args.slice(0, 5)).toEqual([
+    "pr",
+    "list",
+    "--repo",
+    "github.com/owner/repo",
+    "--head",
+  ]);
   expect(listCall.args.slice(6, 8)).toEqual(["--state", "open"]);
   expect(listCall.args).toContain("number,headRefOid,isCrossRepository");
 });
@@ -136,6 +154,164 @@ test("a cancel during the PR read keeps the turn evidence and exits 130", async 
   const state = await readRepoState(repo);
   expect(state.lifecycle).toBe("interrupted");
   expect(state.lastResult.sharedGitChanged).toContain("user.name");
+});
+
+// Usefulness: verifies #2090 on the interactive path: a reviewer prompt after a worker turn reads
+// an open PR. The prompt names it, carries the title and body check, and the run declares no PR.
+test("a reviewer prompt names the open PR of the worker envelope without declaring it", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Pass --repo github.com/owner/repo to each gh pr read for it.",
+  );
+  expect(reviewer.recorded[0].prompt).toContain(
+    "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+  );
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Check the pull request title against the reviewed head the same way.",
+  );
+  expect((await readRepoState(repo)).pr).toBeNull();
+});
+
+// Usefulness: verifies #2090: a role-path PR on an Enterprise host names that host.
+test("a reviewer prompt names an Enterprise repository with its host", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({
+      entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }],
+      repoUrl: "https://ghe.example.com/owner/repo",
+    }),
+  });
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain(
+    "This prompt names PR ghe.example.com/owner/repo#1755.",
+  );
+  expect(reviewer.recorded[0].prompt).toContain(
+    "Pass --repo ghe.example.com/owner/repo to each gh pr read for it.",
+  );
+});
+
+// Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
+test("two reviewer prompts after one worker turn both name the envelope PR", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  const reviewer = recordingAdapter([]);
+  const noGh = async () => {
+    throw new Error("the reviewer turn read GitHub");
+  };
+  for (let turn = 0; turn < 2; turn += 1) {
+    const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+      agents: { fake1: recordingAdapter([]), fake2: reviewer },
+      stdin: stdinPrompt,
+      gh: noGh,
+    });
+    expect(result.exitCode).toBe(0);
+  }
+
+  expect(reviewer.recorded).toHaveLength(2);
+  for (const turn of reviewer.recorded) {
+    expect(turn.prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
+    expect(turn.prompt).toContain("pull request body");
+  }
+  expect((await readRepoState(repo)).pr).toBeNull();
+});
+
+// Usefulness: verifies #2090: a state without workerPr recovers the last worker result and saves it.
+test("a state saved before workerPr recovers the last worker result for later reviews", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  const paths = statePaths({ cwd: repo });
+  const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
+  delete state.workerPr;
+  // A state written before the repository field carries no repo.
+  delete state.lastResult.workTree.pr.repo;
+  await writeFile(paths.stateFile, JSON.stringify(state));
+  const reviewer = recordingAdapter([]);
+  const noGh = async () => {
+    throw new Error("the reviewer turn read GitHub");
+  };
+
+  for (let turn = 0; turn < 2; turn += 1) {
+    const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+      agents: { fake1: recordingAdapter([]), fake2: reviewer },
+      stdin: stdinPrompt,
+      gh: noGh,
+    });
+    expect(result.exitCode).toBe(0);
+  }
+
+  expect(reviewer.recorded).toHaveLength(2);
+  for (const turn of reviewer.recorded) {
+    expect(turn.prompt).toContain("This prompt names PR 1755.");
+    expect(turn.prompt).toContain("pull request body");
+  }
+  const saved = await readRepoState(repo);
+  expect(saved.workerPr).toEqual({ number: 1755, repo: null });
+  expect(saved.pr).toBeNull();
+});
+
+// Usefulness: verifies #2090: a later worker turn that reads no PR clears the prompt PR.
+test("a worker turn with no open PR clears the PR of the next reviewer prompt", async () => {
+  const repo = await newRunRepo();
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }] }),
+  });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents: agents(),
+    stdin: stdinPrompt,
+    gh: prListGh({ entries: [] }),
+  });
+  const reviewer = recordingAdapter([]);
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+    gh: async () => {
+      throw new Error("the reviewer turn read GitHub");
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).not.toContain("This prompt names PR");
+  expect(reviewer.recorded[0].prompt).not.toContain("pull request body");
 });
 
 // Usefulness: verifies a reviewer turn reads no PR, so the field belongs to the worker only.

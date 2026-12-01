@@ -72,6 +72,9 @@ function initialState(args) {
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
+    // The open PR of the branch that the latest worker turn read, with its repository, for a
+    // reviewer prompt when the run declares none. It survives later reviewer turns.
+    workerPr: null,
     copyLocalFiles: !args.noCopyLocalFiles,
     // Operator paths that join the copy, kept so the run records what it asked for.
     ...(args.copyLocalPaths.length > 0 ? { copyLocalPaths: normalizedLocalPaths(args) } : {}),
@@ -319,6 +322,10 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
+      // The open PR of the branch that a worker envelope reads, with its repository, reaches a
+      // reviewer turn as prompt PR work. It outlives the reviewer turns that replace `lastResult`.
+      // It declares nothing: `state.pr` and the finish gates stay unchanged (ADR 0185).
+      reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
@@ -423,6 +430,12 @@ async function dispatchLocked(
     refundModelRefusalStep(state, roleName);
   }
 
+  // A worker turn reads the open PR of the branch into its envelope. Keep that number for a later
+  // reviewer turn, and drop the earlier value when the turn reads another PR or none.
+  if (roleName === "worker" && result.status === "ok") {
+    state.workerPr = workerPrOf(result);
+  }
+
   await recordResult(state, roleName, role, result, {
     lifecycle: "active",
     stateFile: paths.stateFile,
@@ -455,6 +468,39 @@ function isFirstRoleTurn(state, roleName) {
     Array.isArray(state.turns) &&
     !state.turns.some((turn) => turn.role === roleName)
   );
+}
+
+/**
+ * The open PR of the run branch that the last `ok` worker turn read, for a reviewer prompt when the
+ * run declares none. A state without `workerPr` falls back to its last worker result and saves the
+ * recovered value to `workerPr`. The value survives later reviewer turns. It is prompt PR work
+ * only, so no finish gate reads it (ADR 0185).
+ */
+function reviewerPrOf(state, roleName) {
+  if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
+    return null;
+  }
+  if (state.workerPr !== undefined) {
+    return workerPrOf({ workTree: { pr: state.workerPr } });
+  }
+  const recovered =
+    state.lastResult?.role === "worker" && state.lastResult.status === "ok"
+      ? workerPrOf(state.lastResult)
+      : null;
+  state.workerPr = recovered;
+  return recovered;
+}
+
+// The open PR of the branch that a worker envelope reports, or null. A legacy number has no
+// repository.
+function workerPrOf(result) {
+  const stored = result?.workTree?.pr;
+  const number = typeof stored === "number" ? stored : stored?.number;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return null;
+  }
+  const repo = typeof stored?.repo === "string" && stored.repo !== "" ? stored.repo : null;
+  return { number, repo };
 }
 
 /**

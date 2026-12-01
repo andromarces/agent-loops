@@ -160,7 +160,7 @@ const isListEntry = (entry) =>
  * A detached branch, an unreadable remote, a failed or malformed reply, no match, several matches,
  * or a moving head leaves the run undeclared.
  * @param {{ cwd: string, head: string | null, gh?: Function, ssh?: Function, signal?: AbortSignal, timeoutMs?: number, confirm?: (pr: number) => Promise<string | null> }} options
- * @returns {Promise<{ pr: number } | { pr: null, reason: string, quiet?: true, trusted?: true, undeclaredPr?: number }>}
+ * @returns {Promise<{ pr: number, repo: string } | { pr: null, reason: string, quiet?: true, trusted?: true, undeclaredPr?: number, repo?: string }>}
  */
 export async function resolveWorkerPr({
   cwd,
@@ -222,8 +222,12 @@ export async function resolveWorkerPr({
     if (after.branch !== branch || after.repo !== runRepo || after.head !== head) {
       return { pr: null, reason: "the branch, remote, or head changed during the PR read" };
     }
-    if (refusal) return { pr: null, reason: refusal, trusted: true, undeclaredPr: entry.number };
-    return { pr: entry.number };
+    // `gh --repo` takes `[HOST/]OWNER/REPO`, so the full form pins the host the PR was read from.
+    const repo = runRepo;
+    if (refusal) {
+      return { pr: null, reason: refusal, trusted: true, undeclaredPr: entry.number, repo };
+    }
+    return { pr: entry.number, repo };
   } catch (err) {
     return { pr: null, reason: `the PR read failed: ${readableErrorText(err)}` };
   }

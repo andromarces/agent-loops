@@ -100,6 +100,7 @@ async function runWorkerPrRun({
   preReadHead = null,
   orchestratorKind = "orch",
   extra = {},
+  workReplies = ["worker opened the PR", "worker again"],
 }) {
   gitState.head = CLEAN_REPO_HEAD;
   gitState.branch = CLEAN_REPO_BRANCH;
@@ -122,7 +123,7 @@ async function runWorkerPrRun({
       roles,
       agents: {
         [orchestratorKind]: orch,
-        work: scripted(["worker opened the PR", "worker again"]),
+        work: scripted(workReplies),
         rev,
       },
       onEvent: (event) => events.push(event),
@@ -135,6 +136,7 @@ async function runWorkerPrRun({
   }
 }
 
+const WORKER_OPENED = "Conclusion: the PR is open.\nWhy: the worker pushed.\nBlockers: none";
 const work = JSON.stringify({ action: "run_worker", prompt: "work" });
 const review = JSON.stringify({ action: "run_reviewer", prompt: "review" });
 const finish = (extra = {}) => JSON.stringify({ action: "finish", summary: SUMMARY, ...extra });
@@ -462,6 +464,68 @@ test("a worker-opened PR whose required-check sources are unreadable is compared
     expect(text).toContain("warn: no PR declared after the worker turn");
     expect(text).toContain("repository rulesets could not be read");
     expect(text).toContain("head compare");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2090: a reviewer prompt for an undeclared PR names it.
+// The title and body check then renders, and the run declares nothing.
+test("a reviewer prompt names the undeclared PR that the worker opened and checks its title and body", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { events, rev } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], freePlanGh(CLEAN_REPO_HEAD)),
+      orchReplies: [work, review, finish()],
+    });
+
+    expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+    expect(events.filter((e) => e.type === "pr-undeclared")).toHaveLength(1);
+    const prompt = rev.recorded[0].prompt;
+    expect(prompt).toContain("This prompt names PR github.com/owner/repo#42.");
+    expect(prompt).toContain("Pass --repo github.com/owner/repo to each gh pr read for it.");
+    expect(prompt).toContain(
+      "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+    );
+    expect(prompt).toContain(
+      "Check the pull request title against the reviewed head the same way.",
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2090: a reviewer prompt in a loop with no PR carries no check.
+test("a reviewer prompt in a loop with no PR carries no title and body check", async () => {
+  const { rev } = await runWorkerPrRun({
+    gh: declareGh([]),
+    orchReplies: [work, review, finish({ unresolvedCompare: true })],
+  });
+
+  expect(rev.recorded[0].prompt).not.toContain("pull request body");
+  expect(rev.recorded[0].prompt).not.toContain("This prompt names PR");
+});
+
+// Usefulness: verifies #2090: a later worker turn with a failed or empty PR read clears the prompt PR.
+test.each([
+  ["a failed read", () => ({ status: 1, stdout: "", stderr: "gh: read failed" })],
+  ["an empty read", () => ({ status: 0, stdout: "[]", stderr: "" })],
+])("a later worker turn with %s leaves the reviewer prompt without a PR", async (_name, reply) => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let lists = 0;
+    const list = () => {
+      lists += 1;
+      return lists === 1 ? { status: 0, stdout: JSON.stringify([MATCH]), stderr: "" } : reply();
+    };
+    const { rev } = await runWorkerPrRun({
+      gh: declareGh(list, [], [PASSING_RUN], freePlanGh(CLEAN_REPO_HEAD)),
+      orchReplies: [work, work, review, finish()],
+      workReplies: [WORKER_OPENED, WORKER_OPENED],
+    });
+
+    expect(rev.recorded[0].prompt).not.toContain("This prompt names PR");
+    expect(rev.recorded[0].prompt).not.toContain("pull request body");
   } finally {
     warn.mockRestore();
   }

@@ -36,14 +36,42 @@ Verdict: accept or reject. One word, nothing else on the line.`;
 const NO_READABLE_CHECKS_RULE =
   "When no readable required-check status covers the reviewed head, an accept needs more than a targeted test run. Run a full test suite through the test slot wrapper, or read every check on the reviewed head. A targeted test run alone does not support an accept. Report CI that is pending in Checks.";
 
+// The task prompt can name only an issue. A prompt that names the PR number keeps both PR rules in
+// force, so each rule condition names the prompt too.
+const prCondition = (pr) =>
+  pr === null
+    ? "When the task names a pull request"
+    : "When the task or this prompt names a pull request";
+
 // A false claim in the body outlives an accepted note, because the orchestrator does not forward an
 // accepted note to the worker. The check reads the claims, not the style, and it keeps the body
 // scope that the worker prompt applies.
-const PR_BODY_CHECK_RULE = `When the task names a pull request, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
+const prBodyCheckRule = (condition) =>
+  `${condition}, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
+
+// The number and repository of a named PR. A bare number keeps the older shape, which has no
+// repository.
+const prOf = (pr) => {
+  const number = typeof pr === "number" ? pr : pr?.number;
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    return null;
+  }
+  const repo = typeof pr?.repo === "string" && pr.repo !== "" ? pr.repo : null;
+  return { number, repo };
+};
+
+// Names the pull request when the runtime knows its number but supplies no status for it. A known
+// repository joins the number, and the prompt tells the reviewer which `--repo` to pass.
+const namedPrLine = ({ number, repo }) =>
+  repo === null
+    ? `This prompt names PR ${number}.`
+    : `This prompt names PR ${repo}#${number}. Pass --repo ${repo} to each gh pr read for it.`;
 
 // Fixed review scope every reviewer turn carries, so a parent prompt that
 // restates the spec does not hide a weakened guard or contract.
-const reviewerRules = (noReadableChecks, prWork) => `Review scope, in addition to the task below:
+const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
+  const condition = prCondition(pr);
+  return `Review scope, in addition to the task below:
 - Trace each changed input, flag, or code path through the existing validators and guards that consume it.
 - Report a change that weakens an existing guard or documented contract as a blocker, unless the task explicitly approves that change.
 - Explicit approval names the guard or the contract. A general requirement that weakens a guard as a side effect is not approval.
@@ -53,12 +81,13 @@ const reviewerRules = (noReadableChecks, prWork) => `Review scope, in addition t
 - A criterion that needs a check this turn cannot run, such as a live run against a production service, a device, or a manual step, goes in Checks as unverified and in Deferred. It is a blocker only when the task states that the check must pass in this run.
 - ${unnamedHostRule()}
 - ${liveDataRule}
-${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- When the task names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.
+${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
   - Report a failing required check as a blocker. Exit code 8 means a check is pending: report it in Checks, not as a blocker.
   - Exit code 1 covers a failing check, a repository with no required check, and a read error. Report a blocker only when the output lists a failing required check. Report any other exit 1 as unresolved in Checks.
   - The command omits a check that has not started, so a read pass covers only the listed checks.
   - The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.
-  - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${PR_BODY_CHECK_RULE}` : ""}`;
+  - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${prBodyCheckRule(condition)}` : ""}`;
+};
 
 // The status a declared-PR run read for the PR head, as two lines inside the
 // required-check group. These lines replace the group's own read for this turn
@@ -231,7 +260,9 @@ export function reviewerPrompt({
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
-  const prWork = pr !== null || prChecks !== null;
+  const named = prOf(pr);
+  const prWork = named !== null || prChecks !== null;
+  const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
   const sandbox =
     sandboxMode === null
@@ -249,7 +280,7 @@ ${processRule}
 ${secretFileRule}
 ${testSlotRule()}
 
-${reviewerRules(noReadableChecks, prWork)}${supplied}${tests}${sandbox}
+${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
 ${reviewerReportBlock}
 
