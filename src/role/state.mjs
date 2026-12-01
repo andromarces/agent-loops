@@ -52,7 +52,7 @@ function assertStateMaxSteps(state) {
 export async function refuseUnreadableGate(label, { pr, cwd, gh, signal }) {
   const reason = await unreadableGateReason({ pr, cwd, gh, signal });
   if (reason) {
-    throw new RoleError(unreadableGateRefusal(label, reason, ROLE_UNREADABLE_FINISH));
+    throw new RoleError(unreadableGateRefusal(label, reason.message, ROLE_UNREADABLE_FINISH));
   }
 }
 

@@ -282,9 +282,36 @@ function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
   return { spawn, calls };
 }
 
-function mixedGh({ prHead = "a".repeat(40), prState = "OPEN", afterFreeze = null } = {}) {
+// The exact reply a private Free-plan repository writes on its required-check endpoints.
+const FREE_PLAN_403 =
+  "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
+
+function mixedGh({
+  prHead = "a".repeat(40),
+  prState = "OPEN",
+  afterFreeze = null,
+  rulesetsUnreadable = false,
+} = {}) {
   let prReads = 0;
   return async (args) => {
+    if (
+      rulesetsUnreadable &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("headRefOid,baseRefName,mergeStateStatus,potentialMergeCommit,state")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          headRefOid: prHead,
+          baseRefName: "main",
+          mergeStateStatus: "CLEAN",
+          potentialMergeCommit: null,
+          state: prState,
+        }),
+        stderr: "",
+      };
+    }
     if (args[0] === "pr" && args[1] === "view") {
       if (args.includes("number"))
         return {
@@ -342,7 +369,18 @@ function mixedGh({ prHead = "a".repeat(40), prState = "OPEN", afterFreeze = null
       return { status: 0, stdout: JSON.stringify({ state: "OPEN" }), stderr: "" };
     }
     if (args[0] === "repo" && args[1] === "view") {
+      if (args.includes(".nameWithOwner")) {
+        return { status: 0, stdout: "o/r", stderr: "" };
+      }
       return { status: 0, stdout: JSON.stringify({ nameWithOwner: "o/r" }), stderr: "" };
+    }
+    if (
+      rulesetsUnreadable &&
+      args[0] === "api" &&
+      typeof args[1] === "string" &&
+      (args[1].includes("/rules/branches/") || /\/branches\/[^/]+\/protection$/.test(args[1]))
+    ) {
+      return { status: 1, stdout: "", stderr: FREE_PLAN_403 };
     }
     return { status: 1, stdout: "", stderr: `unexpected ${args.join(" ")}` };
   };
@@ -435,6 +473,34 @@ test("a mixed batch runs an issue work-first and a pull request review-first", a
     await removePath(runsRoot);
   }
 });
+
+// Usefulness: checks #2101 — a pull request item in a work mode compares the head when the
+// rulesets read is refused, so the child declares no gated pull request.
+test.each(["work-first", "review-first"])(
+  "a %s pull request item compares the head when the rulesets read is refused",
+  async (mode) => {
+    const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+    const items = [{ kind: "pr", number: 7, key: "pr-7", mode, task: null }];
+    const child = childDouble({ events: [{ type: "head-compare", pr: 7 }] });
+    try {
+      const { exitCode, summary } = await runBatch({
+        prepared: preparedWith(items),
+        runsRoot,
+        gh: mixedGh({ rulesetsUnreadable: true }),
+        deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+      });
+      expect(exitCode).toBe(0);
+      expect(child.calls).toHaveLength(1);
+      const args = child.calls[0].args;
+      expect(args).not.toContain("--pr");
+      expect(args).not.toContain("--require-ci");
+      expect(args[args.indexOf("--compare-head") + 1]).toBe("7");
+      expect(summary.loops[0]).toMatchObject({ status: "succeeded", pr: 7 });
+    } finally {
+      await removePath(runsRoot);
+    }
+  },
+);
 
 // Usefulness: an item whose pull request head moved after start is skipped before any launch.
 test("a moved pull request head skips the item before a claim or work tree", async () => {

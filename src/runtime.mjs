@@ -89,7 +89,8 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * refuses a `run_worker` action.
  * `continued`: the run resumes the sessions of an earlier headless run. With neither `pr` nor
  * `requireCi`, it takes `earlierPr`, the PR that the earlier run declared (see
- * `declaredPrFromTranscript`), and emits a `pr-declared` event with `restored: true`. The gate
+ * `declaredPrFromTranscript`), and emits a `pr-declared` event with `restored: true`. A
+ * `compareHead` naming that same PR replaces the declaration, so the run compares that head. The gate
  * state is restored only when `earlierGate` (see `gateFromTranscript`) is valid and
  * the work tree has the head and digest of its last reviewer turn. Otherwise it
  * resets and counts the work as unreviewed, so a finish under `requireAccept`
@@ -144,11 +145,14 @@ export async function runLoop(options) {
   // Only the Codex adapter applies a mode, so any other reviewer has none.
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
-  const continuedPr = continued ? earlierPr : null;
+  const earlierDeclaredPr = continued ? earlierPr : null;
+  // A compare of that PR replaces the declaration, so the continued run compares that head and
+  // declares nothing (ADR 0186).
+  const continuedPr = compareHead === null ? earlierDeclaredPr : null;
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
-  refuseDeclaredPrConflict(continuedPr, { pr, requireCi, mode, compareHead });
+  refuseDeclaredPrConflict(earlierDeclaredPr, { pr, requireCi, mode, compareHead });
   // The compare is for a run with no declared PR, because a declared PR ends through its gate. The
   // CLI refuses the flags first, and this check holds for any other caller.
   if (compareHead !== null && (pr !== null || requireCi !== null)) {
@@ -169,7 +173,7 @@ export async function runLoop(options) {
       signal,
     });
     if (unreadable) {
-      throw new Error(unreadableGateRefusal(`--pr ${pr}`, unreadable));
+      throw new Error(unreadableGateRefusal(`--pr ${pr}`, unreadable.message));
     }
   }
 
@@ -256,7 +260,7 @@ export async function runLoop(options) {
   // The event is written for every continuation of a declared run, whatever flags it passes. A
   // flag can only name the declared PR, and a later continuation of this transcript reads the
   // declaration from the event.
-  if (continued && earlierPr !== null) {
+  if (continued && earlierPr !== null && compareHead === null) {
     logInfo(`runtime kept PR ${earlierPr}, which the earlier run declared`);
     onEvent({ type: "pr-declared", pr: earlierPr, stepsUsed: 0, restored: true });
   }
@@ -600,7 +604,7 @@ async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
         signal,
       });
       return unreadable
-        ? `PR ${pr} is not declared, because ${unreadable}, so the --require-ci gate would refuse every finish. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
+        ? `PR ${pr} is not declared, because ${unreadable.message}, so the --require-ci gate would refuse every finish. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
         : null;
     },
   });

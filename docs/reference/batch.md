@@ -49,7 +49,7 @@ A pull request item runs in a work tree on its head branch in every mode. The he
 
 One checked out in another work tree is skipped as `pr-branch-checked-out`. No branch is forced or reset. On resume, a moved head is accepted only when the loop's own transcript records that head from a worker or reviewer turn. The frozen head must also be an ancestor of it. Any other move stops as `needs-owner` with a reason that names both heads.
 
-`work-first` and `review-first` pass `--pr` and `--require-ci` for that pull request, and a worker correction is pushed with `git push -u origin <branch>`. `review-only` passes none of `--pr`, `--require-ci`, and `--require-accept`, and the loop finishes after its reviewer turn. A `review-only` item ends `succeeded` after that turn, and its report records the reviewer verdict, findings, blockers, notes, and deferred items in separate fields. A `reject` is information, not a failure. A pull request item whose head is in another repository runs on a local branch at the pull request head in `review-only`.
+`work-first` and `review-first` pass `--pr` and `--require-ci` for that pull request, and a worker correction is pushed with `git push -u origin <branch>`. When that pull request's rulesets read settles nothing, the child gets `--compare-head <n>` instead, with no `--pr` and no `--require-ci` (ADR 0186). `review-only` passes none of `--pr`, `--require-ci`, and `--require-accept`, and the loop finishes after its reviewer turn. A `review-only` item ends `succeeded` after that turn, and its report records the reviewer verdict, findings, blockers, notes, and deferred items in separate fields. A `reject` is information, not a failure. A pull request item whose head is in another repository runs on a local branch at the pull request head in `review-only`.
 
 A failed batch-wide read pauses the queue, leaves the unread issues `queued`, and resumes them on the next `batch resume`. The skip report is part of the summary and the checkpoint.
 
@@ -132,7 +132,7 @@ A run that throws while a child is live stops that child the same way, writes th
 2. The steps used are the sum of the transcript's segments split at each `continued` event. That sum is the highest `result` count of each segment, plus one for a trailing dispatched turn with no result. The checkpoint count is a cross-check, and the larger value wins. A transcript that cannot prove a count stops as `needs-owner` with reason `unverified-steps`.
 3. `remaining = --max-steps at start - steps used`. Zero marks the loop `failed` with reason `step-budget-exhausted`; a positive remainder becomes the next attempt's `--max-steps`.
 4. GitHub is reconciled before any repeat (below).
-5. The attempt continues the same transcript with `--continue-from <transcript> --transcript <same path> --max-steps <remaining>`. A matching open pull request is supplied as both `--pr <n>` and `--require-ci <n>`.
+5. The attempt continues the same transcript with `--continue-from <transcript> --transcript <same path> --max-steps <remaining>`. A matching open pull request is supplied as both `--pr <n>` and `--require-ci <n>`. When its rulesets read settles nothing, the attempt gets `--compare-head <n>` instead (ADR 0186).
 
 A pending decision with no answer stays pending and keeps its slot free once no recorded child process is live. A malformed decision or answer keeps the loop `needs-owner` and logs a warning. An answer of `resume` returns the loop to the queue, and an answer of `abandon` ends it as `failed`. An answer of `skip` ends it as `skipped`. A live answer refreshes eligibility, takes the loop lock, and continues the same transcript.
 
@@ -148,7 +148,7 @@ Before a resumed attempt, and before any launch that follows an uncertain exit, 
 - A merged pull request of this branch that holds every local commit, on a closed issue, is `succeeded` and eligible for cleanup.
 - A merged pull request that lacks a local commit is `needs-owner` with `unpushed-local-work`.
 - A closed issue with no merged pull request, or a closed-unmerged pull request, is `needs-owner`.
-- One open pull request whose head equals the local and remote heads on a clean tree resumes with `--pr` and `--require-ci`.
+- One open pull request whose head equals the local and remote heads on a clean tree resumes with `--pr` and `--require-ci`. A rulesets read of that pull request that settles nothing selects `--compare-head <n>` instead (ADR 0186).
 - A loop whose only recorded pull request is undeclared resumes through the head compare, with no `--pr` and no `--require-ci`.
 - The recorded pull request, declared or undeclared, must appear in the branch read. Its own pull request never reads as another branch's pull request.
 - Another open head, more than one open pull request, a remote head that differs, or a diverged branch is `needs-owner`.

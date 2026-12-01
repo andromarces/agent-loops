@@ -186,6 +186,55 @@ test("an answered decision resumes the loop after the owner resolves the state",
   }
 });
 
+// Usefulness: checks #2101 — a resumed issue loop with its declared pull request compares the head
+// when the rulesets read is refused, so the resumed child declares no gated pull request.
+test("a resumed loop with a declared pull request compares the head when the rulesets read is refused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ pr: 7, hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(child);
+    controller.abort();
+    await run;
+
+    const resumeChild = childDouble({ pr: 7 });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ rulesetsUnreadable: true }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumeChild.calls).toHaveLength(1);
+    const args = resumeChild.calls[0].args;
+    expect(args).toContain("--continue-from");
+    expect(args).not.toContain("--pr");
+    expect(args).not.toContain("--require-ci");
+    expect(args[args.indexOf("--compare-head") + 1]).toBe("7");
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded", pr: 7 });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a recorded transcript exit 0 is a success and is never restarted.
 test("a transcript that exited 0 is not restarted on recovery", async () => {
   const repo = await batchRepo();

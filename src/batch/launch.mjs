@@ -9,7 +9,14 @@ import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress } from "./loop-records.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
-import { childArguments, runSetup, spawnHeadless, taskTextFor } from "./worker.mjs";
+import {
+  childArguments,
+  childPr,
+  compareHeadFallback,
+  runSetup,
+  spawnHeadless,
+  taskTextFor,
+} from "./worker.mjs";
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
 export const PR_BRANCH_REFUSALS = new Set([
@@ -407,6 +414,13 @@ export function createLoopLauncher({
     if (isStopped()) return;
     const attempt = loop.attempts;
     const logPath = paths.log(batchId, issue, attempt);
+    // A child that declares a PR whose rulesets cannot be read compares that head instead.
+    const compareHead = await compareHeadFallback({
+      pr: childPr({ loop, resume }),
+      mode: loop.mode ?? "work-first",
+      cwd: loop.workTree.path,
+      gh,
+    });
     const args = childArguments({
       prepared,
       loop,
@@ -414,6 +428,7 @@ export function createLoopLauncher({
       transcript: loop.transcript,
       maxSteps: loop.remainingSteps,
       resume,
+      compareHead,
     });
     await changeLoop(issue, {
       status: "running",

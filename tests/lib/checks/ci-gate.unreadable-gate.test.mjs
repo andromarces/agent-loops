@@ -72,7 +72,9 @@ const PROTECTION = "api repos/andromarces/agent-loops/branches/main/protection";
 // source, and that the one protection read it makes then starts no `gh pr checks`.
 it("an unreadable ruleset source is still refused, with no pr checks", async () => {
   const { calls, gh } = recordingGh([...UNREADABLE_RULESETS, [PROTECTION, null]]);
-  expect(await unreadableGateReason({ pr: 42, cwd: ".", gh })).toMatch(/repository rulesets/);
+  const refused = await unreadableGateReason({ pr: 42, cwd: ".", gh });
+  expect(refused?.code).toBe("rulesets-unreadable");
+  expect(refused?.message).toMatch(/repository rulesets/);
   expect(calls.some((call) => call.startsWith("pr checks"))).toBe(false);
 });
 
@@ -110,9 +112,8 @@ function bothStartedGh(table, routes) {
 // the other never settle, with no reliance on a wall-clock margin.
 it("an unreadable ruleset source beside a slow protection read is refused within the deadline", async () => {
   const gh = bothStartedGh([...UNREADABLE_RULESETS, [PROTECTION, null]], [RULESETS, PROTECTION]);
-  expect(await unreadableGateReason({ pr: 42, cwd: ".", gh, timeoutMs: 5_000 })).toMatch(
-    /repository rulesets/,
-  );
+  const refused = await unreadableGateReason({ pr: 42, cwd: ".", gh, timeoutMs: 5_000 });
+  expect(refused?.message).toMatch(/repository rulesets/);
 });
 
 // Usefulness: verifies #1182 — a ruleset read that settles something ends the preflight at once, so a

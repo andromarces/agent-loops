@@ -246,10 +246,31 @@ test("the orchestrator prompt of a compare-head run names the compare and refuse
   expect(prompt).toContain('"unresolvedCompare": true is refused');
 });
 
-// Usefulness: verifies a continuation of a run that declared its PR refuses the compare, because
-// that run ends through its --require-ci gate.
-test("a headless compare-head run refuses a continuation of a declared PR", async () => {
+// Usefulness: verifies a continuation refuses a compare of another PR, so one declaration never
+// ends through another pull request's head.
+test("a headless compare-head run refuses a continuation of another declared PR", async () => {
   await expect(
-    runCompare(freePlanGh(CLEAN_REPO_HEAD), { continued: true, earlierPr: 42 }),
-  ).rejects.toThrow("--compare-head cannot be combined with a continuation of PR 42");
+    runCompare(freePlanGh(CLEAN_REPO_HEAD), {
+      continued: true,
+      earlierPr: 42,
+      compareHead: 43,
+    }),
+  ).rejects.toThrow("--compare-head 43 cannot be combined with a continuation of PR 42");
+});
+
+// Usefulness: checks #2101 — a continuation of its own declared PR takes the compare instead of the
+// gate, so the resumed run finishes when the repository rulesets cannot be read.
+test("a headless compare-head run continues its own declared PR and finishes with the compare", async () => {
+  const calls = [];
+  const { result, events } = await runCompare(freePlanGh(CLEAN_REPO_HEAD, calls), {
+    continued: true,
+    earlierPr: 42,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.headCompare).toBe("verified");
+  expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+  expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+  for (const read of REQUIRED_CHECK_READS) {
+    expect(calls.filter((call) => call.includes(read))).toEqual([]);
+  }
 });

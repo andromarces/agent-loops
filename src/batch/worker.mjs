@@ -5,9 +5,40 @@ import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./a
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
+import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
+import { logWarn } from "../lib/log.mjs";
+
+/** The PR that a child declares, or null. A resumed loop carries the PR that the batch recorded. */
+export function childPr({ loop, resume }) {
+  const kind = loop.kind ?? "issue";
+  return resume.pr ?? (kind === "pr" ? loop.pr : null) ?? null;
+}
+
+/**
+ * The PR that the child compares at finish instead of declaring, or null. A child declares no PR
+ * when the rulesets read settles nothing, because its gate would refuse every finish. Only that
+ * structured reason selects the fallback.
+ */
+export async function compareHeadFallback({ pr, mode, cwd, gh }) {
+  if (pr === null || mode === "review-only") return null;
+  const refused = await unreadableGateReason({ pr, cwd, gh });
+  if (refused?.code !== RULESETS_UNREADABLE_CODE) return null;
+  logWarn(
+    `the rulesets of PR ${pr} cannot be read, so the child compares the PR head at finish instead of declaring it`,
+  );
+  return pr;
+}
 
 /** The argv of one headless run. No shell shim, and the child receives only explicit flags. */
-export function childArguments({ prepared, loop, workTree, transcript, maxSteps, resume }) {
+export function childArguments({
+  prepared,
+  loop,
+  workTree,
+  transcript,
+  maxSteps,
+  resume,
+  compareHead = null,
+}) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
   const args = [
@@ -38,8 +69,10 @@ export function childArguments({ prepared, loop, workTree, transcript, maxSteps,
   args.push("--timeout", String(prepared.timeout ?? 0));
   if (prepared.reviewerSandbox) args.push("--reviewer-sandbox", prepared.reviewerSandbox);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
-  const pr = resume.pr ?? (kind === "pr" ? loop.pr : null);
-  if (mode !== "review-only" && pr !== null && pr !== undefined) {
+  const pr = childPr({ loop, resume });
+  if (mode !== "review-only" && compareHead !== null) {
+    args.push("--compare-head", String(compareHead));
+  } else if (mode !== "review-only" && pr !== null) {
     args.push("--pr", String(pr), "--require-ci", String(pr));
   }
   return args;

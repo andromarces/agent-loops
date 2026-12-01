@@ -175,12 +175,13 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   reads no required-check source, and claims no check result. A pass emits a
   `head-compare` transcript event and the run exits `0`, where
   `unresolvedCompare` exits `4`. The flag is refused with `--pr`, `--require-ci`,
-  and `--mode review-only` before the run starts, with a continuation of a declared
-  PR, which is refused before any transcript write or turn. A finish that also sets
-  `unresolvedCompare` is refused before any GitHub read. The transcript records the
-  flag, but a continuation does not restore it: each invocation selects the flag
-  again, as it selects `--require-ci`, and omitting it on a continuation disables
-  the runtime compare and leaves the marker path.
+  and `--mode review-only` before the run starts, and with a continuation of a
+  different declared PR, which is refused before any transcript write or turn. A
+  continuation of the same declared PR takes the compare instead and declares nothing
+  (ADR 0186). A finish that also sets `unresolvedCompare` is refused before any GitHub
+  read. The transcript records the flag, but a continuation does not restore it: each
+  invocation selects the flag again, as it selects `--require-ci`, and omitting it on
+  a continuation disables the runtime compare and leaves the marker path.
   - The runtime declares no worker-opened
     PR in such a run. The flag names a PR that exists at start.
 - A PR that the worker opens on such a repository needs no flag (#1111). The runtime
@@ -276,7 +277,7 @@ An `unresolved-compare` event records a `finish` whose action set `"unresolvedCo
 
 A `head-compare` event records a finish that the `--compare-head <pr>` input verified: the PR is open, its head equals the reviewed commit, and the reviewed tree is clean. It carries `pr` and `stepsUsed` and follows the finish `action` event. The runtime reads the PR head with one PR read and reads no required-check source, so the event claims no check result. The same finish exits `0`, distinct from the exit `4` of `unresolvedCompare`.
 
-The input is refused with `--pr`, `--require-ci`, and `--mode review-only` before the run starts, and a finish that also sets `unresolvedCompare` is refused before any GitHub read. A continuation of a declared PR refuses it before any transcript write. The transcript records the input in `options.compareHead`, but a continuation does not restore it: each invocation selects it again, as it selects `--require-ci`, and omitting it on a continuation disables the runtime compare (#1104).
+The input is refused with `--pr`, `--require-ci`, and `--mode review-only` before the run starts, and a finish that also sets `unresolvedCompare` is refused before any GitHub read. A continuation of another declared PR refuses it before any transcript write. A continuation of the same declared PR takes the compare instead and declares nothing (ADR 0186). The transcript records the input in `options.compareHead`, but a continuation does not restore it: each invocation selects it again, as it selects `--require-ci`, and omitting it on a continuation disables the runtime compare (#1104).
 
 A `pr-undeclared` event records the PR that a worker turn opened and the runtime refused to declare, because the required-check sources are unreadable (#1111). It carries `pr` and `stepsUsed`. The runtime applies the `head-compare` check of that PR at finish, and the event is not a declaration: a continuation restores no PR from it.
 
