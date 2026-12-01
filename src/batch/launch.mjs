@@ -418,7 +418,7 @@ export function createLoopLauncher({
     if (isStopped()) return;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
-    // A stop here restores the attempt, so a resume starts the loop without a counted attempt.
+    // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
     if (isStopped()) {
       await changeLoop(issue, { attempts: attempt - 1 });
       return;
