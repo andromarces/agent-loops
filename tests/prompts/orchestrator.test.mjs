@@ -559,7 +559,7 @@ test("the tracking rule applies when the task names the tracker and a review nam
   const mutants = [
     [
       "the task-names-where condition dropped",
-      rules.replace("when the task names where ", "when "),
+      rules.replace(/the task names where/i, ""),
       "namesTracker",
     ],
     [
@@ -594,29 +594,21 @@ test("the tracking rule applies when the task names the tracker and a review nam
       "workerTurn",
     ],
     [
-      "the worker turn moved past the final reviewer turn",
+      "the worker turn moved out of the clause",
       rules.replace(
-        "for that edit before the final reviewer turn.",
-        "for that edit. The final reviewer turn comes later.",
+        /before the final reviewer turn/gi,
+        ". This turn comes before the final reviewer turn",
       ),
       "workerTurn",
     ],
     [
       "the worker turn moved after the final reviewer turn",
-      rules.replace(
-        "for that edit before the final reviewer turn.",
-        "for that edit after the final reviewer turn.",
-      ),
+      rules.replace(/before the final reviewer turn/gi, "after the final reviewer turn"),
       "workerTurn",
     ],
     [
       "notDone moved out of the fallback clause",
-      rules
-        .replace(/(?:record|note) the missing edit under notDone/i, "record the missing edit")
-        .replace(
-          /keep the unrun item itself under deferred\./i,
-          "keep the unrun item itself under deferred. The notDone field stays empty.",
-        ),
+      rules.replace(/(?<=(?:record|note) the missing edit under )notDone/i, "the record"),
       "notDone",
     ],
     [
