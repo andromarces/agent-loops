@@ -1944,9 +1944,9 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectRule(section, /only the target lines differ/i, /before the write/i);
   expectNoNegation(section, /first read/i);
   expectNoNegation(section, /only the target lines differ/i);
-  expect(section).toContain(
-    "git -c core.autocrlf=false -c core.attributesFile=<nonexistent path> -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 diff --no-index <first file> <file>",
-  );
+  expect(section).toContain("node -e");
+  expect(section).toContain("readFileSync(a,'latin1')");
+  expect(section).toContain("JSON.stringify");
 });
 
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.

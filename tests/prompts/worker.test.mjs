@@ -630,9 +630,9 @@ test("worker turns compare the edited body with the first read before the write"
     expectRule(prompt, /only the target lines differ/i, /before the write/i);
     expectNoNegation(prompt, /first read/i);
     expectNoNegation(prompt, /only the target lines differ/i);
-    expect(prompt).toContain(
-      "git -c core.autocrlf=false -c core.attributesFile=<nonexistent path> -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 diff --no-index <first file> <file>",
-    );
+    expect(prompt).toContain("node -e");
+    expect(prompt).toContain("readFileSync(a,'latin1')");
+    expect(prompt).toContain("JSON.stringify");
   }
 });
 
