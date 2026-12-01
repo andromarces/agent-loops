@@ -67,7 +67,7 @@ Unit tests inject the spawn function and the bounded read. No test starts a real
 ## Links
 
 - [Issue #2106: A batch on macOS lets the host sleep](https://github.com/andromarces/agent-loops/issues/2106)
-- [PR: opened with this change](https://github.com/andromarces/agent-loops/pulls)
+- [PR #2112: Hold a system sleep assertion during batch and headless runs](https://github.com/andromarces/agent-loops/pull/2112)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) (decision 1)
 - Implementation: `src/lib/sleep-assertion.mjs`, `src/child-turn.mjs`, `src/cli.mjs`, `src/batch/cli.mjs`
 - Tests: `tests/lib/sleep-assertion.test.mjs`, `tests/child-turn.asleep.test.mjs`
