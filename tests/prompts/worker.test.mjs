@@ -632,6 +632,9 @@ test("worker turns compare the edited body with the first read before the write"
     expectNoNegation(prompt, /only the target lines differ/i);
     expect(prompt).toContain("node -e");
     expect(prompt).toContain("readFileSync(a,'latin1')");
+    expect(prompt).toContain("const lines=");
+    expect(prompt).toContain("process.exitCode=1");
+    expect(prompt).not.toContain("process.exit(");
     expect(prompt).toContain("JSON.stringify");
   }
 });
