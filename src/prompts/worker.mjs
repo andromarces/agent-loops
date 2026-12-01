@@ -28,6 +28,11 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 const bodyFileRule =
   'Read a PR or issue body to a file with stderr discarded, with `gh issue view <n>` in place of `gh pr view <pr>`. In bash or sh, run `gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`. In cmd, run `gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, write it with `--body-file <file>`, read the body back to a second file, and compare the byte counts before it reports success.';
 
+// A diff inside the repository normalizes line endings through `.gitattributes`, so the compare
+// runs outside it. The byte count alone cannot see a line-ending-only change (issue #2099).
+const bodyDiffRule =
+  "Before the write, compare the first read with the edited file, line endings included. Keep the first read as `<first file>`, and run `git -C <directory> -c core.autocrlf=false diff --no-index <first file> <file>` with `<directory>` outside the repository. Check that only the target lines differ before the write.";
+
 // A closing keyword inside a code span records no link, so the body must be read back.
 const closingIssuesRule =
   "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`. Fix the body until the issue is listed. When the PR base is not the default branch, GitHub lists no issue. Skip that read, and never report the empty list as a blocker. Name the manual close in `Notes`.";
@@ -56,6 +61,7 @@ const prTurnRules = [
   hookOutputRule,
   prBodyRule,
   bodyFileRule,
+  bodyDiffRule,
   closingIssuesRule,
   commitLinkRule,
   stageOnlyNeededPathsRule,

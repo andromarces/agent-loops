@@ -621,6 +621,20 @@ test("first worker turn bars linking another checkout node_modules into the work
   );
 });
 
+// Usefulness: verifies requirement "a worker compares the first read with the edited body, line endings included" (issue #2099): a byte count misses it.
+test("worker turns compare the edited body with the first read before the write", () => {
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
+    expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
+    expectRule(prompt, /line endings included/i, /before the write/i);
+    expectRule(prompt, /only the target lines differ/i, /before the write/i);
+    expectNoNegation(prompt, /first read/i);
+    expect(prompt).toContain(
+      "git -C <directory> -c core.autocrlf=false diff --no-index <first file> <file>",
+    );
+  }
+});
+
 // Usefulness: verifies requirement "a worker probe copy never links a work tree directory into it"
 // (issue #2028): a recursive delete of such a copy can follow the junction and remove the run work
 // tree's `node_modules`. Issue #2028 records that the worker removed the copies and reported that
