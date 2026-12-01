@@ -211,9 +211,9 @@ async function heldByParent(marker) {
 /**
  * Holds a test slot for one command (ADR 0039, ADR 0040). Resolves `{ env, nested, release }`:
  * `env` holds the marker for the command, and `release` frees the slot. A valid parent marker in
- * `process.env` gives `nested: true`, no `env`, and nothing to free, so the command runs at once
- * in the slot of the parent. Resolves null at the wait bound or on an abort of `signal`, with no
- * slot held. Throws when the slot directory cannot be used. With `ifHeld` and no slot held by a
+ * `process.env` gives `nested: true`, no `env`, and no slot to free, so the command runs at once.
+ * Resolves null at the wait bound or on an abort of `signal`, with no slot held. Throws when the
+ * slot directory cannot be used. With `ifHeld` and no slot held by a
  * live owner, resolves `{ env: undefined, nested: false, release }` with no slot taken, so the
  * command runs directly (ADR 0044). A taken slot logs its wait in milliseconds and reports it as
  * `waitMs`, so the caller records it only after the command starts.

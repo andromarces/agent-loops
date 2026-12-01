@@ -88,8 +88,9 @@ Subcommands:
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, and the --<role>-model and
                                 --<role>-effort flags. Without --timeout, a loop count
-                                above the test slot count adds the slot wait bound, rounded
-                                up, to 3600 seconds, and start logs the chosen timeout. A linked --repo, two
+                                above the test slot count adds the slot wait bound to
+                                3600 seconds. The bound rounds up to whole seconds, and
+                                start logs the chosen timeout. A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
                                 audit, an unreconciled audit write, an unknown task placeholder,

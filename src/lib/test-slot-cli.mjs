@@ -16,6 +16,8 @@ import {
 
 const TEST_SLOT_USAGE_EXIT = 64;
 const TEST_SLOT_TIMEOUT_EXIT = 75;
+// A wait record is a short file append. The process waits this long for it after the slot release.
+const APPEND_SETTLE_MS = 1000;
 
 const TEST_SLOT_HELP = `
 Usage:
@@ -149,6 +151,26 @@ export function parseTestSlotArgs(argv, env = process.env) {
 const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 
 /**
+ * Waits for the wait record to settle, for at most `boundMs`. A bound reached warns and never
+ * changes the exit code.
+ */
+async function settleAppend(appended, boundMs) {
+  if (!appended) return;
+  let timer;
+  const bound = new Promise((resolve) => {
+    timer = setTimeout(() => resolve("bound"), boundMs);
+  });
+  try {
+    const outcome = await Promise.race([appended.then(() => "settled"), bound]);
+    if (outcome === "bound") {
+      logWarn(`test slot wait not recorded: the append did not settle within ${boundMs} ms`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Appends one whole record, newline included, to the wait file that the turn named. A failed append
  * warns and never changes the command outcome.
  */
@@ -191,12 +213,15 @@ async function runCommand({ command, args }, { env, ownGroup }) {
 
 /**
  * Runs `agent-loop test-slot` and returns its exit code (see `TEST_SLOT_HELP`). Side effects:
- * creates and removes a slot lock file, routes every log line to stderr, and listens for SIGINT
- * and SIGTERM until it returns. A signal ends the command's process tree before the slot is freed.
+ * creates and removes a slot lock file, routes logs to stderr, and listens for SIGINT and SIGTERM.
+ * A signal ends the command's process tree before the slot is freed.
  * `appendWait` records a taken slot's wait after the command starts, so the start never depends on
- * the file write.
+ * the file write. `appendSettleMs` bounds the wait for that record after the slot is freed.
  */
-export async function runTestSlot(argv, { appendWait = appendSlotWait } = {}) {
+export async function runTestSlot(
+  argv,
+  { appendWait = appendSlotWait, appendSettleMs = APPEND_SETTLE_MS } = {},
+) {
   setLogsToStderr(true);
   let options;
   try {
@@ -236,12 +261,11 @@ export async function runTestSlot(argv, { appendWait = appendSlotWait } = {}) {
   // A run that a signal reached exits with the code of that signal, whatever the killed command
   // returned.
   const run = async (env, ownGroup, waitMs) => {
-    if (received) return signalExit(received);
+    if (received) return { code: signalExit(received), appended: null };
     const result = runCommand(options, { env, ownGroup });
     const appended = recordWait(waitMs);
     const code = await result;
-    if (appended) await appended;
-    return received ? signalExit(received) : code;
+    return { code: received ? signalExit(received) : code, appended };
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
@@ -260,11 +284,16 @@ export async function runTestSlot(argv, { appendWait = appendSlotWait } = {}) {
       logError(`no test slot won within ${options.waitSeconds}s; the command did not run`);
       return TEST_SLOT_TIMEOUT_EXIT;
     }
+    // The slot is freed as soon as the command exits. The wait record settles after that, so a
+    // slow append never holds the slot.
+    let outcome;
     try {
-      return await run(slot.env, !slot.nested, slot.waitMs);
+      outcome = await run(slot.env, !slot.nested, slot.waitMs);
     } finally {
       await slot.release();
     }
+    await settleAppend(outcome.appended, appendSettleMs);
+    return outcome.code;
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);

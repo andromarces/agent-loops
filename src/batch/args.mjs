@@ -283,8 +283,8 @@ export function parseBatchArgs(argv) {
 
 /**
  * Sets the turn timeout and the reason for it. An explicit `--timeout` stays as given. Without it,
- * the default grows by the test slot wait bound when the loop count exceeds the slot count, because
- * those loops queue for one machine-wide slot (issue #2106).
+ * the default grows by the test slot wait bound when loops exceed slots. Those loops queue for one
+ * machine-wide slot (issue #2106).
  */
 export function resolveBatchTimeout(options, env = process.env) {
   if (options.timeoutProvided) {

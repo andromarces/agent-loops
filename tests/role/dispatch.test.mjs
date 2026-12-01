@@ -151,6 +151,45 @@ test("a canceled dispatch envelope carries the test slot wait", async () => {
   expect(result.payload).toMatchObject({ status: "error", testSlotWaitMs: 40 });
 });
 
+// Usefulness: #2106 — a cancel during the worker PR lookup keeps the wait in the envelope.
+test("a cancel during the worker PR lookup carries the test slot wait", async () => {
+  const repo = await newRunRepo();
+  const controller = new AbortController();
+  const gh = async () => {
+    controller.abort();
+    return { status: 1, stdout: "", stderr: "no pull request" };
+  };
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: waitFileAdapter([30]), fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    signal: controller.signal,
+    gh,
+  });
+  expect(result.exitCode).toBe(130);
+  expect(result.payload).toMatchObject({ status: "error", testSlotWaitMs: 30 });
+});
+
+// Usefulness: #2106 — a cancel during failed-turn evidence keeps the wait in the envelope.
+test("a cancel during failed-turn evidence carries the test slot wait", async () => {
+  const repo = await newRunRepo();
+  const controller = new AbortController();
+  const worker = {
+    privateTmpdir: true,
+    async run(state, prompt, options) {
+      await appendFile(options.env[TEST_SLOT_WAIT_FILE_ENV], "25\n");
+      controller.abort();
+      throw new Error("the turn failed");
+    },
+  };
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    signal: controller.signal,
+  });
+  expect(result.exitCode).toBe(130);
+  expect(result.payload).toMatchObject({ status: "error", testSlotWaitMs: 25 });
+});
+
 // Usefulness: #2106 — a missing or malformed wait file adds no field, so no wait never reads as zero.
 test.each([
   ["a missing wait file", null],

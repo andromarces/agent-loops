@@ -35,6 +35,9 @@ const createdNames = new Set();
 /** True for the name of a turn directory that this process created and has not finished removing. */
 export const isTurnTmpdirName = (name) => createdNames.has(name);
 
+// `env` names a test slot wait file in the directory. `onWaitMs` receives its summed wait before
+// the removal when every record is whole.
+
 /**
  * Runs `run(env)` with a private temporary directory for one child turn and removes it afterward
  * on every outcome. `env` sets `TMPDIR`, `TEMP`, and `TMP` to the directory, which `mkdtemp`
@@ -50,9 +53,7 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * ends at `removalBoundMs`, so the turn never waits longer for it. `onCreated(record)` is awaited
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
- * `run` never starts, the directory is removed, and the error is thrown to the caller. `env` names
- * a test slot wait file in the directory, and `onWaitMs` receives its summed wait before the
- * removal when every line is a valid count.
+ * `run` never starts, the directory is removed, and the error is thrown to the caller.
  */
 export async function withTurnTmpdir(
   run,
@@ -108,8 +109,8 @@ async function reportSlotWait(dir, onWaitMs) {
 }
 
 /**
- * The sum of the whole wait records in `file`, or undefined when the file is empty, any record lacks
- * its closing newline, or any record is empty, negative, non-integer, or not a safe sum.
+ * The sum of the whole wait records in `file`, or undefined when a record is malformed. A record is
+ * malformed when it lacks its newline, is empty, negative, or non-integer, or makes an unsafe total.
  */
 async function readSlotWaitTotal(file) {
   let text;

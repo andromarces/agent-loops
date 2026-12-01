@@ -676,6 +676,64 @@ test("a slow wait append does not delay the command start", async () => {
   await expect(run).resolves.toBe(0);
 }, 30_000);
 
+// Usefulness: #2106 — a held wait append never delays the slot release for another wrapper.
+test("a held wait append does not delay the slot release", async () => {
+  const ctx = await setup({
+    "first.mjs": "import { writeFileSync } from 'node:fs';\nwriteFileSync('first-start', 'x');\n",
+    "second.mjs": MARK,
+  });
+  let releaseAppend;
+  const appendGate = new Promise((resolve) => {
+    releaseAppend = resolve;
+  });
+  const first = runInProcess(
+    ctx,
+    ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "first.mjs")],
+    {},
+    { appendWait: () => appendGate, appendSettleMs: 5000 },
+  );
+  await vi.waitFor(() => expect(existsSync(join(ctx.cwd, "first-start"))).toBe(true), {
+    timeout: 10_000,
+    interval: 20,
+  });
+  await vi.waitFor(() => expect(existsSync(join(ctx.root, "slot-0.lock"))).toBe(false), {
+    timeout: 10_000,
+    interval: 20,
+  });
+  const second = await runInProcess(ctx, [
+    "--slots",
+    "1",
+    "--wait",
+    "0",
+    "--",
+    inProcess(ctx, "second.mjs"),
+  ]);
+  expect(second).toBe(0);
+  releaseAppend();
+  await expect(first).resolves.toBe(0);
+}, 30_000);
+
+// Usefulness: #2106 — a wait append past its short bound warns and keeps the exit code.
+test("a wait append past its bound warns and keeps the exit code", async () => {
+  const ctx = await setup({ "mark.mjs": MARK });
+  const logs = [];
+  const spies = ["log", "error"].map((name) =>
+    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line))),
+  );
+  try {
+    const code = await runInProcess(
+      ctx,
+      ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "mark.mjs")],
+      {},
+      { appendWait: () => delay(200), appendSettleMs: 20 },
+    );
+    expect(code).toBe(0);
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+  expect(logs.join("\n")).toContain("did not settle");
+}, 30_000);
+
 // Usefulness: #2106 — a failed wait append warns and keeps the command exit code.
 test("a failed wait append warns and keeps the command exit code", async () => {
   const ctx = await setup();

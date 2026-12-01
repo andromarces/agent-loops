@@ -390,6 +390,10 @@ async function dispatchLocked(
       try {
         throwIfCanceled(signal, roleName);
       } catch (err) {
+        // The worker result already carries the wait, so the cancel envelope keeps it.
+        if (Number.isSafeInteger(result.testSlotWaitMs)) {
+          err.testSlotWaitMs = result.testSlotWaitMs;
+        }
         carryTurnEvidence(err, result);
         throw err;
       }

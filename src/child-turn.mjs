@@ -120,8 +120,8 @@ export async function runProbeTurn({
  * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
  * Only an `ok` reviewer result carries `reviewed`, the work tree identity the runtime saw, and
  * `prChecks` when `pr` is set. An `error` result carries neither.
- * `reviewerPr` names the PR that the prompt treats as PR work when the run declares none, and a
- * null value falls back to `pr`.
+ * `reviewerPr` names the PR the prompt treats as PR work when the run declares none. A null value
+ * falls back to `pr`.
  * @param {object} options
  * @returns {Promise<
  *   { role: string, status: "ok", response: string, report: object | null, reportMissingLabels?: string[],
@@ -658,6 +658,8 @@ export async function runChild(options) {
     try {
       throwIfCanceled(signal, roleName);
     } catch (canceled) {
+      // The child already ended, so the recorded wait reaches the cancel envelope too.
+      if (slotWaitReported) canceled.testSlotWaitMs = testSlotWaitMs;
       carryTurnEvidence(canceled, { testRun, ...failedEvidence });
       throw canceled;
     }
