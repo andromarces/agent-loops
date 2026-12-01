@@ -186,8 +186,7 @@ test("an answered decision resumes the loop after the owner resolves the state",
   }
 });
 
-// Usefulness: checks #2101 — a resumed issue loop with its declared pull request compares the head
-// when the rulesets read is refused, so the resumed child declares no gated pull request.
+// Usefulness: #2101 — a resumed declared PR compares the head when the rulesets read is refused.
 test("a resumed loop with a declared pull request compares the head when the rulesets read is refused", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);

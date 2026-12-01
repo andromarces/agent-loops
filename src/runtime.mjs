@@ -3,11 +3,12 @@ import { throwIfCanceled } from "./agents/shared.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
 import {
   COMPARE_HEAD_INPUT_REFUSAL,
+  readableCompareRefusal,
   REVIEW_ONLY_WORKER_REFUSAL,
   unreadableGateRefusal,
 } from "./lib/gate-refusal.mjs";
 import { errorLine, readProp } from "./lib/error-message.mjs";
-import { unreadableGateReason } from "./lib/checks/ci-gate.mjs";
+import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { evaluateFinish } from "./finish-gate.mjs";
 import { copyLocalFiles as copyIntoWorkTree } from "./lib/local-files.mjs";
@@ -90,7 +91,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `continued`: the run resumes the sessions of an earlier headless run. With neither `pr` nor
  * `requireCi`, it takes `earlierPr`, the PR that the earlier run declared (see
  * `declaredPrFromTranscript`), and emits a `pr-declared` event with `restored: true`. A
- * `compareHead` naming that same PR replaces the declaration, so the run compares that head. The gate
+ * `compareHead` naming that same PR replaces the declaration when that PR's sources are unreadable. The gate
  * state is restored only when `earlierGate` (see `gateFromTranscript`) is valid and
  * the work tree has the head and digest of its last reviewer turn. Otherwise it
  * resets and counts the work as unreviewed, so a finish under `requireAccept`
@@ -146,9 +147,6 @@ export async function runLoop(options) {
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
   const earlierDeclaredPr = continued ? earlierPr : null;
-  // A compare of that PR replaces the declaration, so the continued run compares that head and
-  // declares nothing (ADR 0186).
-  const continuedPr = compareHead === null ? earlierDeclaredPr : null;
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
@@ -158,6 +156,23 @@ export async function runLoop(options) {
   if (compareHead !== null && (pr !== null || requireCi !== null)) {
     throw new Error(COMPARE_HEAD_INPUT_REFUSAL);
   }
+
+  // A compare of the declared PR replaces the declaration only when the required-check sources are
+  // unreadable (ADR 0186). The read repeats at the runtime, so a readable source keeps the gate.
+  const compareDeclared = compareHead !== null && earlierDeclaredPr !== null;
+  if (compareDeclared) {
+    const unreadable = await unreadableGateReason({
+      pr: compareHead,
+      cwd,
+      gh,
+      timeoutMs: readTimeoutMs,
+      signal,
+    });
+    if (unreadable?.code !== RULESETS_UNREADABLE_CODE) {
+      throw new Error(readableCompareRefusal(compareHead));
+    }
+  }
+  const continuedPr = compareDeclared ? null : earlierDeclaredPr;
 
   // A declared PR whose required-check sources the gate cannot read could only end through `abort`,
   // so the start refuses it before any child spawn. A continued run that restored its PR
@@ -257,9 +272,8 @@ export async function runLoop(options) {
   // line except the delivered-state rule. Only `declaredPr` changes when the runtime declares a PR.
   const promptPr = declaredPr;
   const promptRequireCi = gatedPr;
-  // The event is written for every continuation of a declared run, whatever flags it passes. A
-  // flag can only name the declared PR, and a later continuation of this transcript reads the
-  // declaration from the event.
+  // The event is written for every continuation of a declared run, except one that replaces the
+  // declaration with its own compare. A later continuation reads the declaration from the event.
   if (continued && earlierPr !== null && compareHead === null) {
     logInfo(`runtime kept PR ${earlierPr}, which the earlier run declared`);
     onEvent({ type: "pr-declared", pr: earlierPr, stepsUsed: 0, restored: true });

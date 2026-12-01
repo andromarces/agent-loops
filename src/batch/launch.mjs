@@ -421,6 +421,8 @@ export function createLoopLauncher({
       cwd: loop.workTree.path,
       gh,
     });
+    // The pre-read runs past a cancel, which stops no child at its own end.
+    if (isStopped()) return;
     const args = childArguments({
       prepared,
       loop,

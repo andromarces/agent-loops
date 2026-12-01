@@ -474,8 +474,7 @@ test("a mixed batch runs an issue work-first and a pull request review-first", a
   }
 });
 
-// Usefulness: checks #2101 — a pull request item in a work mode compares the head when the
-// rulesets read is refused, so the child declares no gated pull request.
+// Usefulness: #2101 — a work-mode PR item compares the head when the rulesets read is refused.
 test.each(["work-first", "review-first"])(
   "a %s pull request item compares the head when the rulesets read is refused",
   async (mode) => {
@@ -501,6 +500,50 @@ test.each(["work-first", "review-first"])(
     }
   },
 );
+
+// Usefulness: #2101 — a cancel during the rulesets pre-read starts no child.
+test("a cancel during the rulesets pre-read starts no child", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
+  const child = childDouble();
+  const base = mixedGh();
+  let began;
+  const begun = new Promise((resolve) => (began = resolve));
+  const gh = (args, cwd, options) => {
+    if (args[0] === "api" && typeof args[1] === "string" && args[1].includes("/rules/branches/")) {
+      began();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () => resolve({ status: 1, stdout: "", stderr: "gh was canceled" }),
+          { once: true },
+        );
+      });
+    }
+    return base(args, cwd, options);
+  };
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh,
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await begun;
+    controller.abort();
+    await run;
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    await removePath(runsRoot);
+  }
+});
 
 // Usefulness: an item whose pull request head moved after start is skipped before any launch.
 test("a moved pull request head skips the item before a claim or work tree", async () => {

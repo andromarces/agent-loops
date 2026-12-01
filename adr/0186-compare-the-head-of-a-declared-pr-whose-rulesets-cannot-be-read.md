@@ -6,6 +6,8 @@ accepted
 
 Partially supersedes [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. It also replaces the consequence that such a continuation never takes the compare. Decisions 1, 2, and 4 to 6 of ADR 0052 hold. A continuation of another declared PR still refuses the compare.
 
+Partially supersedes [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) decision 7. A continuation that passes the same-PR compare records no restored `pr-declared` event. Every other part of decision 7 holds.
+
 ## Date
 
 2026-12-01
@@ -19,13 +21,14 @@ A batch `pr` item in `work-first` or `review-first` passes `--pr <n> --require-c
 1. **Structured reason.** `unreadableGateReason` returns `{ code, message }` or null. The code is `rulesets-unreadable` for the one refusal the read reports. No caller matches the message text.
 2. **Batch fallback.** Before the child spawn, the batch reads the required-check sources of the PR that the child would declare. Only `rulesets-unreadable` makes it pass `--compare-head <n>`, with no `--pr` and no `--require-ci`. Every other outcome keeps the declaration, and every other `--pr` refusal stays fatal.
 3. **Covered launches.** A `pr` item in `work-first` or `review-first`, and a resumed loop whose `resume.pr` names its declared PR. A `review-only` launch takes no PR flag, so its argv stays the same.
-4. **Same-PR continuation.** The runtime accepts `--compare-head <n>` with `--continue-from` when the earlier transcript declared PR `<n>`. The compare replaces that declaration, so the run declares nothing and records no restored `pr-declared` event. A compare of another PR is refused.
+4. **Same-PR continuation.** The runtime accepts `--compare-head <n>` with `--continue-from` when the earlier transcript declared PR `<n>` and its required-check sources are unreadable. The runtime reads those sources once itself for this case. A readable source refuses the compare at init, so the declared gate stays. The compare replaces the declaration, so the run declares nothing and records no restored `pr-declared` event. A compare of another PR is refused.
 5. **Finish.** The fallback child finishes through the head compare of ADR 0052 and ADR 0053. It reads no required-check source and claims no check result.
 
 ## Consequences
 
 - A `pr` item and a resumed loop run on a repository whose rulesets read returns 403, and end through the head compare.
 - The batch reads the required-check sources once per declared-PR launch. A readable repository reads them there and again in the child.
+- A same-PR compare on a continuation costs one more read at the runtime start. A readable source then refuses that compare, so a failing required check still refuses the finish.
 - The transcript of a fallback child holds no `pr-declared` event. The batch still names the PR from the item number or the earlier declaration.
 - A compare of another PR beside a continuation stays refused.
 
@@ -44,6 +47,7 @@ Andro Marces
 - [Issue #2101](https://github.com/andromarces/agent-loops/issues/2101)
 - [Pull request #2110](https://github.com/andromarces/agent-loops/pull/2110)
 - Supersedes (partially): [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md)
-- Related: [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md), [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md), [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
-- Implementation: `compareHeadFallback` and `childArguments` in `src/batch/worker.mjs`, `startChild` in `src/batch/launch.mjs`, `unreadableGateReason` in `src/lib/checks/ci-gate.mjs`, `refuseDeclaredPrConflict` in `src/lib/gate.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
+- Supersedes (partially): [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md)
+- Related: [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md), [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
+- Implementation: `compareHeadFallback` and `childArguments` in `src/batch/worker.mjs`, `startChild` in `src/batch/launch.mjs`, `unreadableGateReason` in `src/lib/checks/ci-gate.mjs`, `refuseDeclaredPrConflict` in `src/lib/gate.mjs`, `readableCompareRefusal` in `src/lib/gate-refusal.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
 - [ADR Index](README.md)
