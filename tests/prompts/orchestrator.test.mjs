@@ -33,6 +33,7 @@ import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
 import { prGateGh } from "../gh-doubles.mjs";
 import {
   clauses,
+  expectNoNegation,
   expectRule,
   expectReviewerGateRule,
   gatedPrompt,
@@ -1025,7 +1026,31 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
 // The interactive instructions test does not read the rendered headless prompt.
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
+  const start = prompt.indexOf("A worker that edits the body of a shared issue");
+  const end = prompt.indexOf("The worker restores any item");
+  const rule = start >= 0 && end > start ? prompt.slice(start, end) : "";
+  expect(rule, "the headless prompt renders no body file rule").not.toBe("");
+  expect(rule).toContain(
+    '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+  );
+  expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
+  expect(rule).toContain(
+    '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
+  expect(rule).toContain("`--body-file <file>`");
+  expect(rule).toContain("`wc -c < <file>`");
+  expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
+  expect(rule).toContain("`(Get-Item <file>).Length`");
+  expect(rule).toContain("read the body again to a second file");
+  expect(rule).toContain("before it reports success");
+  expect(rule).not.toContain("2>&1");
+  expect(rule).not.toContain("-q .body");
   expectRule(prompt, /shared issue/i, /right before the write/i);
+  expectRule(prompt, /read/i, /file/i, /stderr/i);
+  expectRule(prompt, /write/i, /--body-file <file>/i);
+  expectRule(prompt, /reads? the body again/i, /second file/i, /compares? the byte count/i);
+  expectNoNegation(prompt, /compares? the byte count/i);
   expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });

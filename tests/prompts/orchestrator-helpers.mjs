@@ -18,6 +18,15 @@ export function expectRule(text, ...terms) {
   expect(stated, `no clause carries ${terms.map(String).join(" ")}`).toBe(true);
 }
 
+/**
+ * Asserts the clause that carries `term` holds no negation, so an inverted rule fails.
+ */
+export function expectNoNegation(text, term) {
+  const clause = clauses(text).find((value) => term.test(value));
+  expect(clause, `no clause carries ${term}`).toBeDefined();
+  expect(clause, `a negation inverts ${term}`).not.toMatch(/\b(never|not|skips?|without)\b/i);
+}
+
 // The reviewer-Checks gate rule is checked for presence only: one sentence names the reviewer
 // Checks line and a gate input. A reword that keeps those two nouns passes, and a removed rule
 // fails. Reading an inversion out of prose is out of scope here. The behavior of the rule is

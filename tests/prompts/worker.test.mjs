@@ -3,7 +3,12 @@ import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
-import { NAMED_TARGET, commitTargets } from "./orchestrator-helpers.mjs";
+import {
+  NAMED_TARGET,
+  commitTargets,
+  expectNoNegation,
+  expectRule,
+} from "./orchestrator-helpers.mjs";
 
 // A label line at column 0, for example
 // `Checks: the commands that ran and their results, or "none". One line.`
@@ -577,6 +582,33 @@ test("later worker turns carry the PR body update rule", () => {
   expect(prompt).toContain(
     "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.",
   );
+});
+
+// Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096): tool output can hold stderr.
+test("worker turns read and write a PR or issue body through a file", () => {
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first);
+    const rule = prompt.split("\n").find((line) => line.includes("Read a PR or issue body"));
+    expect(rule, "the worker prompt renders no body file rule").toBeDefined();
+    expect(rule).toContain(
+      '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+    );
+    expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
+    expect(rule).toContain(
+      '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+    );
+    expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
+    expect(rule).toContain("`--body-file <file>`");
+    expect(rule).toContain("`wc -c < <file>`");
+    expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
+    expect(rule).toContain("`(Get-Item <file>).Length`");
+    expect(rule).toContain("read the body back to a second file");
+    expect(rule).toContain("before it reports success");
+    expect(rule).not.toContain("2>&1");
+    expect(rule).not.toContain("-q .body");
+    expectRule(rule, /compares? the byte count/i);
+    expectNoNegation(rule, /compares? the byte count/i);
+  }
 });
 
 // Usefulness: verifies requirement "a run work tree uses its own node_modules and never links

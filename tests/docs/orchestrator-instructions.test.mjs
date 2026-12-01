@@ -7,6 +7,7 @@ import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
+  expectNoNegation,
   expectRule,
   expectReviewerGateRule,
   clauses,
@@ -1799,6 +1800,25 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   ).replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /read the body right before the write/i);
+  expectRule(section, /straight to a file with stderr discarded/i);
+  expectRule(section, /--body-file <file>/i);
+  expect(section).toContain(
+    '`gh issue view <n> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+  );
+  expect(section).toContain("`gh issue view <n> --json body --template {{.body}} > <file> 2>nul`");
+  expect(section).toContain(
+    '`cmd /c "gh issue view <n> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(section).toContain("`gh pr view <pr>` in place of `gh issue view <n>`");
+  expect(section).toContain("`gh issue edit <n> --body-file <file>`");
+  expect(section).toContain("`wc -c < <file>`");
+  expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
+  expect(section).toContain("`(Get-Item <file>).Length`");
+  expect(section).toContain("before it reports success");
+  expect(section).not.toContain("2>&1");
+  expect(section).not.toContain("-q .body");
+  expectRule(section, /compares the byte count/i, /second file/i, /first/i);
+  expectNoNegation(section, /compares the byte count/i);
   expectRule(section, /reads the body again/i);
   expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(section, /narrows the race/i, /does not remove it/i);
