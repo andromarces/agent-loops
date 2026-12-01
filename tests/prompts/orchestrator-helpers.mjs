@@ -39,7 +39,7 @@ const SUCCESS_REPORT = String.raw`(?:reports?|reporting)\s+success`;
 // The timing clause pairs the byte-count compare with the success report in either order.
 export const BYTE_COUNT_TIMING_CLAUSE = new RegExp(
   [
-    String.raw`${BYTE_COUNT_COMPARE}(?:(?!\bcompare)[^.;]){0,80}?\bbefore\s+(?:it\s+)?${SUCCESS_REPORT}`,
+    String.raw`${BYTE_COUNT_COMPARE}(?:(?!\bcompare)[^.;]){0,80}?\bbefore\s+(?:(?:it|you|they|we|the worker)\s+)?(?:(?:can|could|may|might|will|would|should|must)\s+)?${SUCCESS_REPORT}`,
     String.raw`\bonly after\b[^.;]{0,40}?${BYTE_COUNT_COMPARE}[^.;]{0,80}?${SUCCESS_REPORT}`,
     String.raw`${SUCCESS_REPORT}[^.;]{0,40}?\bonly after\b[^.;]{0,80}?${BYTE_COUNT_COMPARE}`,
   ].join("|"),
