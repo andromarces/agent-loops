@@ -32,6 +32,8 @@ import { removePath } from "../fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
 import { prGateGh } from "../gh-doubles.mjs";
 import {
+  BYTE_COUNT_TIMING_CLAUSE,
+  READ_BACK_CLAUSE,
   clauses,
   expectNoNegation,
   expectRule,
@@ -1042,14 +1044,14 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expect(rule).toContain("`wc -c < <file>`");
   expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(rule).toContain("`(Get-Item <file>).Length`");
-  expect(rule).toContain("read the body again to a second file");
-  expect(rule).toContain("before it reports success");
+  expectRule(rule, READ_BACK_CLAUSE);
+  expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
   expect(rule).not.toContain("2>&1");
   expect(rule).not.toContain("-q .body");
   expectRule(prompt, /shared issue/i, /right before the write/i);
   expectRule(prompt, /read/i, /file/i, /stderr/i);
   expectRule(prompt, /write/i, /--body-file <file>/i);
-  expectRule(prompt, /reads? the body again/i, /second file/i, /compares? the byte count/i);
+  expectRule(prompt, READ_BACK_CLAUSE, /compares? the byte count/i);
   expectNoNegation(prompt, /compares? the byte count/i);
   expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);
