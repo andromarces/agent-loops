@@ -27,6 +27,14 @@ export function expectNoNegation(text, term) {
   expect(clause, `a negation inverts ${term}`).not.toMatch(/\b(never|not|skips?|without)\b/i);
 }
 
+// The read-back clause reads the body to a second file. A read from the second file fails.
+export const READ_BACK_CLAUSE =
+  /reads? the body (?:back|again)\b[^.;]{0,40}?\b(?:to|into) a second file/i;
+
+// The timing clause pairs the byte-count compare with the success report. Another compare fails.
+export const BYTE_COUNT_TIMING_CLAUSE =
+  /(?:(?:compares?|comparing|compared)(?:(?!\bcompare)[^.;]){0,80}?\bbyte counts?(?:(?!\bcompare)[^.;]){0,80}?\bbefore (?:it reports|reporting) success|reports? success only after(?:(?!\bcompare)[^.;]){0,80}?\b(?:compares?|comparing|compared)(?:(?!\bcompare)[^.;]){0,40}?\bbyte counts?)/i;
+
 // The reviewer-Checks gate rule is checked for presence only: one sentence names the reviewer
 // Checks line and a gate input. A reword that keeps those two nouns passes, and a removed rule
 // fails. Reading an inversion out of prose is out of scope here. The behavior of the rule is

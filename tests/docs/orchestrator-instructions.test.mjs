@@ -7,6 +7,8 @@ import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
+  BYTE_COUNT_TIMING_CLAUSE,
+  READ_BACK_CLAUSE,
   expectNoNegation,
   expectRule,
   expectReviewerGateRule,
@@ -1814,12 +1816,12 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expect(section).toContain("`wc -c < <file>`");
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
-  expectRule(section, /compares?[^.;]{0,120}\bbefore (?:it reports|reporting) success/i);
+  expectRule(section, BYTE_COUNT_TIMING_CLAUSE);
   expect(section).not.toContain("2>&1");
   expect(section).not.toContain("-q .body");
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
   expectNoNegation(section, /compares the byte count/i);
-  expectRule(section, /reads the body again/i);
+  expectRule(section, READ_BACK_CLAUSE);
   expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(section, /narrows the race/i, /does not remove it/i);
   const core = await readFile(instructionsPath, "utf8");

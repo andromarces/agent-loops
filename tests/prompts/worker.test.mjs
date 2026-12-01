@@ -4,7 +4,9 @@ import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import {
+  BYTE_COUNT_TIMING_CLAUSE,
   NAMED_TARGET,
+  READ_BACK_CLAUSE,
   commitTargets,
   expectNoNegation,
   expectRule,
@@ -602,8 +604,8 @@ test("worker turns read and write a PR or issue body through a file", () => {
     expect(rule).toContain("`wc -c < <file>`");
     expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
     expect(rule).toContain("`(Get-Item <file>).Length`");
-    expectRule(rule, /reads? the body (?:back|again)\b[^.;]{0,40}\bsecond file/i);
-    expectRule(rule, /compares?[^.;]{0,120}\bbefore (?:it reports|reporting) success/i);
+    expectRule(rule, READ_BACK_CLAUSE);
+    expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
     expect(rule).not.toContain("2>&1");
     expect(rule).not.toContain("-q .body");
     expectRule(rule, /compares? the byte count/i);
