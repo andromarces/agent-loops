@@ -279,7 +279,8 @@ async function changedBy(cwd, change, options) {
 async function gitConfig(args, options = {}) {
   traceDir ??= await trackedTempDir("agent-loops-git-trace-", dirs);
   const traceFile = join(traceDir, `config-${(traceSeq += 1)}.log`);
-  const env = { ...process.env, ...options.env, GIT_TRACE: traceFile };
+  // Pins the git message locale, so a translated message cannot break an assertion.
+  const env = { ...process.env, ...options.env, LC_ALL: "C", GIT_TRACE: traceFile };
   const result = await execa("git", ["config", ...args], { ...options, env, reject: false });
   if (result.exitCode === 0) return result;
   const trace = await readFile(traceFile, "utf8").catch(() => "");
@@ -296,7 +297,8 @@ async function printGitConfigDiagnostics(call) {
   const { execa: realExeca } = await vi.importActual("execa");
   traceDir ??= await trackedTempDir("agent-loops-git-trace-", dirs);
   const traceFile = join(traceDir, `read-${(traceSeq += 1)}.log`);
-  const env = { ...process.env, ...call.env, GIT_TRACE: traceFile };
+  // Pins the git message locale, so a translated message cannot break an assertion.
+  const env = { ...process.env, ...call.env, LC_ALL: "C", GIT_TRACE: traceFile };
   const result = await realExeca(call.command, call.args, {
     cwd: call.cwd,
     env,
