@@ -36,6 +36,25 @@ const BYTE_COUNT_COMPARE = String.raw`(?:compares?|comparing|compared)\s+(?:(?:t
 // A success report is the success verb and its object.
 const SUCCESS_REPORT = String.raw`(?:reports?|reporting)\s+success`;
 
+// A conditional or optional marker next to the compare weakens the byte-count check.
+const OPTIONAL_COMPARE = String.raw`(?:if needed|if necessary|when needed|where needed|optionally)`;
+
+// A compare with an optional marker within 40 characters fails, in either order.
+export const OPTIONAL_BYTE_COUNT_COMPARE = new RegExp(
+  [
+    `${OPTIONAL_COMPARE}[^.;]{0,40}?${BYTE_COUNT_COMPARE}`,
+    `${BYTE_COUNT_COMPARE}[^.;]{0,40}?${OPTIONAL_COMPARE}`,
+  ].join("|"),
+  "i",
+);
+
+/** Asserts the text holds no conditional or optional byte-count compare. */
+export function expectNoOptionalByteCountCompare(text) {
+  expect(text, "a conditional or optional byte-count compare").not.toMatch(
+    OPTIONAL_BYTE_COUNT_COMPARE,
+  );
+}
+
 // The timing clause pairs the byte-count compare with the success report in either order.
 export const BYTE_COUNT_TIMING_CLAUSE = new RegExp(
   [

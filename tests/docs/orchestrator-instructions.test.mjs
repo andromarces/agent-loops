@@ -10,6 +10,7 @@ import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
   expectNoNegation,
+  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   clauses,
@@ -1797,9 +1798,15 @@ test("the shared-artifact rule covers a sequential identifier that concurrent ru
 // so the parent puts the read-write-read rule in each worker prompt and states its limit (#1360).
 // The creation and sequential-identifier tests do not reach a concurrent body edit.
 test("the shared-artifact rule covers concurrent edits of one issue body", async () => {
-  const section = (
-    await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
-  ).replace(/\s+/g, " ");
+  const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
+  const heading = "## Concurrent edits of one issue body";
+  const start = text.indexOf(heading);
+  expect(
+    start,
+    "the shared tracking file has no concurrent body edit section",
+  ).toBeGreaterThanOrEqual(0);
+  const stop = text.indexOf("\n## ", start + heading.length);
+  const section = text.slice(start, stop === -1 ? undefined : stop).replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /read the body right before the write/i);
   expectRule(section, /straight to a file with stderr discarded/i);
@@ -1817,6 +1824,7 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
   expectRule(section, BYTE_COUNT_TIMING_CLAUSE);
+  expectNoOptionalByteCountCompare(section);
   expect(section).not.toContain("2>&1");
   expect(section).not.toContain("-q .body");
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);

@@ -36,6 +36,7 @@ import {
   READ_BACK_CLAUSE,
   clauses,
   expectNoNegation,
+  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   gatedPrompt,
@@ -1029,7 +1030,8 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   const start = prompt.indexOf("A worker that edits the body of a shared issue");
-  const end = prompt.indexOf("The worker restores any item");
+  // The next bullet ends the rule, so the restore and limit clauses stay inside the slice.
+  const end = prompt.indexOf("A worker envelope carries sharedGitChanged", start);
   const rule = start >= 0 && end > start ? prompt.slice(start, end) : "";
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
   expect(rule).toContain(
@@ -1046,15 +1048,16 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expect(rule).toContain("`(Get-Item <file>).Length`");
   expectRule(rule, READ_BACK_CLAUSE);
   expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
+  expectNoOptionalByteCountCompare(rule);
   expect(rule).not.toContain("2>&1");
   expect(rule).not.toContain("-q .body");
-  expectRule(prompt, /shared issue/i, /right before the write/i);
-  expectRule(prompt, /read/i, /file/i, /stderr/i);
-  expectRule(prompt, /write/i, /--body-file <file>/i);
-  expectRule(prompt, READ_BACK_CLAUSE, /compares? the byte count/i);
-  expectNoNegation(prompt, /compares? the byte count/i);
-  expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
-  expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);
+  expectRule(rule, /shared issue/i, /right before the write/i);
+  expectRule(rule, /read/i, /file/i, /stderr/i);
+  expectRule(rule, /write/i, /--body-file <file>/i);
+  expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
+  expectNoNegation(rule, /compares? the byte count/i);
+  expectRule(rule, /restores any item/i, /read before the write/i, /read after it lacks/i);
+  expectRule(rule, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies
