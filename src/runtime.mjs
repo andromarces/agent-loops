@@ -62,18 +62,55 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
 }
 
 /**
- * Returns exit 0 with the summary, gate, and compare flags, maps `unresolvedCompare` to exit 4,
- * or exits 1 or 2 with a reason.
- * A controller failure, a detected mutation, or a cancel throws, and a first-turn Claude
- * plan-mode abort is retried once (ADR 0164).
- * `finish-gate.mjs` owns the finish conditions, refusal order, corrective turn, and events,
- * and a worker turn resets the reviewed state.
- * `requireCi` needs the reviewed head and passing checks, `compareHead` needs that head when
- * sources are unreadable, and `pr` needs its own gate.
- * `requireAccept` needs a later accept with Checks, or one report with no worker turn, and
- * `review-only` needs a completed turn, whatever it returned.
- * `continued` restores sessions, the declared PR, and a valid matching gate, while a same-PR
- * compare on unreadable sources replaces the declaration.
+ * Runs the orchestrator loop. Returns `{ exitCode: 0, summary, unresolvedCompare, gate }`, plus
+ * `headCompare: "verified"` for a passing `compareHead` finish, when the orchestrator returns
+ * `finish`. It returns `{ exitCode: 1 | 2, reason, gate }` on `abort`, a refused finish, a
+ * refused `run_worker` in review-only mode, or a step limit reached with work remaining. A
+ * first-turn Claude `abort` whose reason names plan mode is retried once instead (ADR 0164).
+ * `gate` is the completion gate state, which the headless CLI records in the transcript for a
+ * later `--continue-from`. Throws on fatal controller errors: orchestrator failure, detected mutation,
+ * or cancel. A finish that records `unresolvedCompare` emits an `unresolved-compare` event and
+ * reports `unresolvedCompare: true`, which the headless CLI maps to `UNRESOLVED_COMPARE_EXIT`.
+ *
+ * Finish gates: `evaluateFinish` in `finish-gate.mjs` owns every condition, the refusal order, the
+ * corrective-turn rule, and the events. A worker turn resets the reviewed state to none, and only
+ * a reviewer turn establishes it, so after a worker turn the gates need a later reviewer turn.
+ * - `requireCi`: the PR head must match the last reviewer turn's reviewed state and every required
+ *   check must pass. A pass on a base branch with no required check emits `no-required-checks`.
+ * - `compareHead`: the PR head must match the last reviewed state, for a repository whose
+ *   required-check sources are unreadable. A pass emits `head-compare` and reports
+ *   `headCompare: "verified"`.
+ * - `pr`: the run declares its delivery PR, so a finish must pass `requireCi` for the same PR.
+ * - `requireAccept`: a finish needs a later reviewer accept with a Checks line after a worker
+ *   turn, or at least one reviewer report with no worker turn.
+ * - `mode: "review-only"`: a finish needs a completed reviewer turn, whatever it returned.
+ *
+ * `mode`: the loop policy, with the values of the interactive `--mode`. `review-only`
+ * dispatches no worker, so the CLI refuses `pr`, `requireAccept`, and `requireCi`, and the loop
+ * refuses a `run_worker` action.
+ * `continued`: the run resumes the sessions of an earlier headless run. With neither `pr` nor
+ * `requireCi`, it takes `earlierPr`, the PR that the earlier run declared (see
+ * `declaredPrFromTranscript`), and emits a `pr-declared` event with `restored: true`. The gate
+ * state is restored only when `earlierGate` (see `gateFromTranscript`) is valid and
+ * the work tree has the head and digest of its last reviewer turn. Otherwise it
+ * resets and counts the work as unreviewed, so a finish under `requireAccept`
+ * needs a reviewer accept in this run. A restore takes `lastReviewed` from the
+ * current snapshot, never from the record.
+ * `copyLocalFiles` (default true): before the first turn and snapshot, copies the
+ * untracked, ignored local files of the main work tree into a linked `cwd` and
+ * emits one `local-files` event with the copied and skipped names (ADR 0018).
+ * `testCmd`: runs in `cwd` before each reviewer turn. The result is advisory
+ * `testRun` evidence in the reviewer prompt and the result event. `testCmdTimeout`
+ * bounds one run in seconds (ADR 0017).
+ * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
+ * `danger-full-access`), `read-only`, or `workspace-write` with network off. A
+ * reviewer that is not Codex has no mode. The reviewer and orchestrator prompts
+ * state it, and worker turns get none. The mutation check wraps every reviewer
+ * turn (ADR 0019, ADR 0038).
+ * `onSessionAssigned(roleName, id)`: awaited for any role whose adapter pre-assigns
+ * a session id (the Claude adapter), before its CLI starts, and with `null` when
+ * the CLI rejected the id. It does not change the role state. The caller records
+ * the id and its unconfirmed mark (ADR 0016).
  * @param {object} options
  * @returns {Promise<({ exitCode: 0, summary: object, unresolvedCompare: boolean, headCompare?: "verified" } | { exitCode: 1 | 2, reason: string }) & { gate: object }>}
  */
@@ -103,20 +140,6 @@ export async function runLoop(options) {
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     onEvent = () => {},
   } = options;
-
-  // `mode` selects the loop policy.
-  // In review-only the loop refuses `run_worker`, and the CLI refuses `pr`, `requireAccept`, and `requireCi`.
-  // `copyLocalFiles` (default true) copies ignored local files into a linked work tree and emits one
-  // `local-files` event with the copied and skipped names (ADR 0018).
-  // `testCmd` runs before each reviewer turn as advisory `testRun` evidence in the reviewer prompt
-  // and the result event, and `testCmdTimeout` bounds one run (ADR 0017).
-  // `onSessionAssigned` is awaited before the adapter CLI, with `null` after a rejected id, and
-  // records the id (ADR 0016).
-
-  // `reviewerSandbox` sets the Codex mode, the prompts state it, worker turns get none, and the
-  // mutation check wraps every reviewer turn (ADR 0019, ADR 0038).
-  // The values are `none` (default, `danger-full-access`), `read-only`, and `workspace-write` with network off.
-  // A reviewer that is not Codex has no mode.
 
   const { orchestrator, worker, reviewer } = roles;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
@@ -594,7 +617,7 @@ async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
         signal,
       });
       return unreadable
-        ? `PR ${pr} is not declared, because the required-check sources are unreadable. The gate cannot tell which required checks the base branch requires, so it refuses every finish of a declared run. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
+        ? `PR ${pr} is not declared, because the repository rulesets cannot be read. The gate cannot tell which required checks the base branch requires, so the --require-ci gate refuses every finish of a declared run. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
         : null;
     },
   });
