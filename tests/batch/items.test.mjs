@@ -663,7 +663,7 @@ test("a cancel during the running checkpoint write starts no child and resumes n
   }
 });
 
-// Usefulness: #2114 — a canceled continuation resume keeps interrupted status, then a resume launches.
+// Usefulness: #2114 — a canceled continuation resume keeps interrupted status and the prior report.
 test("a canceled continuation resume keeps the interrupted status and the next resume launches", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
   const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
@@ -696,6 +696,7 @@ test("a canceled continuation resume keeps the interrupted status and the next r
     firstController.abort();
     const interrupted = await start;
     expect(interrupted.summary.loops[0].status).toBe("interrupted");
+    expect(interrupted.summary.loops[0].report.state).toBe("read");
     const transcript = interrupted.summary.loops[0].transcript;
 
     const canceledChild = childDouble();
@@ -722,6 +723,7 @@ test("a canceled continuation resume keeps the interrupted status and the next r
     expect(canceled.summary.loops[0].status).toBe("interrupted");
     expect(canceled.summary.loops[0].reason).toBe("interrupted");
     expect(canceled.summary.loops[0].attempts).toBe(1);
+    expect(canceled.summary.loops[0].report).toEqual(interrupted.summary.loops[0].report);
 
     const third = childDouble();
     const resumed = await runBatch({

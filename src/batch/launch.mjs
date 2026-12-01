@@ -450,6 +450,7 @@ export function createLoopLauncher({
         pid: loop.pid ?? null,
         startTime: loop.startTime ?? null,
         decisionAnswer: loop.decisionAnswer ?? null,
+        report: loop.report ?? null,
         attempts: attempt - 1,
       });
       return;
