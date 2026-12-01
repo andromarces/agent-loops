@@ -643,8 +643,8 @@ export async function runChild(options) {
     logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
     if (timedOut) {
       let asleep = { known: false };
-      // The adapter stamps the window where execa arms the timer, so a step before the timer
-      // stays outside it. A timeout that carries no stamps gives no figure.
+      // The adapter stamps the window at child launch, within milliseconds of the timer start,
+      // so an earlier step stays outside it. A timeout that carries no stamps gives no figure.
       const timeoutStartedAt = readProp(err, "timeoutStartedAt");
       const timeoutEndedAt = readProp(err, "timeoutEndedAt");
       if (Number.isFinite(timeoutStartedAt) && Number.isFinite(timeoutEndedAt)) {

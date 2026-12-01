@@ -30,7 +30,7 @@ The helper starts with ignored stdio and is unref'd, so it never holds the paren
 
 ### 3. A timed-out turn logs the asleep part of its window
 
-The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. The window starts where `exec` arms the timeout timer, after any earlier adapter step. It ends at that timer deadline. The `ExecError` carries both stamps, so every agent kind reports the same window. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge.
+The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. The window starts at child launch, within milliseconds of the timer start, after any earlier adapter step. It ends at that timer deadline. The `ExecError` carries both stamps, so every agent kind reports the same window. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge.
 
 A figure needs a Sleep, Wake, or DarkWake entry at or before the window start, so the sleep state there is known. An empty log, or one that starts inside the window, gives no figure. A failed or timed-out read also gives no figure. Linux and Windows log that the asleep time is not known.
 

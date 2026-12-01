@@ -63,7 +63,8 @@ export function sleepAssertionCommand(platform, pid) {
 }
 
 /**
- * Holds one system sleep assertion for `pid` until that process ends. Returns the helper child, or
+ * Holds one system sleep assertion for `pid` until that process ends. The helper runs in its own
+ * process group, so a Ctrl+C to the foreground group does not end it. Returns the helper child, or
  * null when the host has no helper or the helper fails to start. Logs at most one warning and never
  * throws, so a failed assertion never fails a batch or a loop.
  * `state` defaults to the process-wide attempt, so a later call in one process does nothing.
@@ -89,7 +90,11 @@ export function holdSleepAssertion({
   };
   let child;
   try {
-    child = spawn(helper.command, helper.args, { stdio: "ignore", windowsHide: true });
+    child = spawn(helper.command, helper.args, {
+      stdio: "ignore",
+      windowsHide: true,
+      detached: true,
+    });
   } catch (err) {
     warnOnce(errorLine(err));
     return null;

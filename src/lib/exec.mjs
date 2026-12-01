@@ -232,8 +232,8 @@ export class ExecError extends Error {
     // The signal name or description, for a caller that reports the termination cause. It travels as
     // a field, not in the message, so every adapter keeps the message `exec` builds.
     this.signal = signal ?? null;
-    // The timer window of a timeout. The start is stamped where execa arms the timer, and the end
-    // is the deadline it fires at. A caller can report the part of the window spent asleep.
+    // The timer window of a timeout. The start is stamped at child launch, within milliseconds of
+    // the timer start, and the end is the deadline it fires at. A caller can report the asleep part.
     this.timeoutStartedAt = timeoutStartedAt ?? null;
     this.timeoutEndedAt = timeoutEndedAt ?? null;
   }
@@ -348,8 +348,8 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.cancelSignal = signal;
   }
 
-  // The timer starts here, where execa arms it. A step before this call, such as a session save,
-  // stays outside the timeout window.
+  // The timeout window starts at child launch, within milliseconds of the timer start. A step
+  // before this call, such as a session save, stays outside the window.
   const timeoutStartedAt = timeoutMs > 0 ? Date.now() : null;
   // `treeEnd` reaches a descendant that left the child's process group.
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });

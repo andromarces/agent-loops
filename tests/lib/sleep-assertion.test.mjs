@@ -53,8 +53,8 @@ test("the Windows helper keeps the system awake until the parent ends", () => {
   expect(script).toContain("4242");
 });
 
-// Usefulness: checks the helper is taken once per process and never holds the event loop.
-test("the helper is spawned once with ignored stdio and unref", () => {
+// Usefulness: checks the helper is spawned once in its own process group with ignored stdio and unref.
+test("the helper is spawned once in its own process group", () => {
   const child = {
     once: vi.fn(),
     unref: vi.fn(),
@@ -69,6 +69,7 @@ test("the helper is spawned once with ignored stdio and unref", () => {
   expect(spawn).toHaveBeenCalledWith("caffeinate", ["-i", "-w", "4242"], {
     stdio: "ignore",
     windowsHide: true,
+    detached: true,
   });
   expect(child.unref).toHaveBeenCalledTimes(1);
 });
