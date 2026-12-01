@@ -13,6 +13,7 @@ import { batchPaths, readLoop, updateLoop, updateManifest } from "../../src/batc
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { pageStdout } from "../gh-doubles.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   BODY,
@@ -26,6 +27,21 @@ import {
   waitForLaunch,
   waitForStatus,
 } from "./supervisor-helpers.mjs";
+
+// The gate reads of a resumed declared PR: a readable empty ruleset page and an unprotected branch.
+// A gate read without the code keeps the declaration, so a finished attempt keeps its --pr and --require-ci flags.
+function readableGateGh(inner) {
+  return (args) => {
+    if (args[0] === "api" && typeof args[1] === "string" && args[1].includes("/rules/branches/")) {
+      return { status: 0, stdout: pageStdout([]), stderr: "" };
+    }
+    if (args[0] === "api" && typeof args[1] === "string" && args[1].endsWith("/protection")) {
+      return { status: 1, stdout: "", stderr: "gh: Branch not protected (HTTP 404)" };
+    }
+    if (args[0] === "api") return { status: 0, stdout: "[]", stderr: "" };
+    return inner(args);
+  };
+}
 
 describe("batch decisions and waits", () => {
   let shared;
@@ -876,7 +892,7 @@ describe("batch decisions and waits", () => {
     const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
     let blocked = false;
     const baseGh = fakeGh();
-    const gh = (args) => {
+    const gh = readableGateGh((args) => {
       if (blocked && args[0] === "issue" && args[1] === "view" && args[2] === "222") {
         if (args.some((arg) => typeof arg === "string" && arg.includes("blockedBy"))) {
           return {
@@ -890,7 +906,7 @@ describe("batch decisions and waits", () => {
         }
       }
       return baseGh(args);
-    };
+    });
     const controller = new AbortController();
     const run = runBatch({
       prepared,
@@ -1000,7 +1016,7 @@ describe("batch decisions and waits", () => {
     let closing = false;
     const ownBranch = `batch/${prepared.id}/226`;
     const baseGh = fakeGh();
-    const gh = (args) => {
+    const gh = readableGateGh((args) => {
       if (
         closing &&
         args[0] === "pr" &&
@@ -1022,9 +1038,8 @@ describe("batch decisions and waits", () => {
           stderr: "",
         };
       }
-      if (args[0] === "api") return { status: 0, stdout: "[]", stderr: "" };
       return baseGh(args);
-    };
+    });
     const controller = new AbortController();
     const run = runBatch({
       prepared,
@@ -1135,7 +1150,7 @@ describe("batch decisions and waits", () => {
     const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
     let closing = false;
     const baseGh = fakeGh();
-    const gh = (args) => {
+    const gh = readableGateGh((args) => {
       if (
         closing &&
         args[0] === "pr" &&
@@ -1157,9 +1172,8 @@ describe("batch decisions and waits", () => {
           stderr: "",
         };
       }
-      if (args[0] === "api") return { status: 0, stdout: "[]", stderr: "" };
       return baseGh(args);
-    };
+    });
     const controller = new AbortController();
     const run = runBatch({
       prepared,

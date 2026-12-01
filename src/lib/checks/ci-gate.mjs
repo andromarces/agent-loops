@@ -88,6 +88,9 @@ function earlyMergeRefusal(mergeState) {
 const RULESETS_UNREADABLE =
   "the repository rulesets could not be read, so the gate cannot tell which required checks the base branch requires";
 
+/** The structured reason of a rulesets read that settled nothing. A caller never matches the text. */
+export const RULESETS_UNREADABLE_CODE = "rulesets-unreadable";
+
 /**
  * Refuses unless the PR head equals the reviewed commit, the reviewed tree is clean, and every
  * required check passed. It also refuses a PR behind its base under a strict rule, with merge
@@ -327,7 +330,7 @@ async function judgeCi({ pr, reviewed, cwd, gh }) {
  * completes that warning with "at start" for a `--pr` start, or the point where a worker-opened PR
  * declaration reads.
  * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null }} options
- * @returns {Promise<string | null>}
+ * @returns {Promise<{ code: string, message: string } | null>} the structured reason, or null
  */
 export async function unreadableGateReason({
   pr,
@@ -351,7 +354,9 @@ export async function unreadableGateReason({
       rulesetsOnly: true,
     });
     throwIfCanceled(signal);
-    return preamble.stop ?? null;
+    return preamble.stop == null
+      ? null
+      : { code: RULESETS_UNREADABLE_CODE, message: preamble.stop };
   } catch (err) {
     throwIfCanceled(signal);
     logWarn(

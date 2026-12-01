@@ -9,7 +9,14 @@ import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress } from "./loop-records.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
-import { childArguments, runSetup, spawnHeadless, taskTextFor } from "./worker.mjs";
+import {
+  childArguments,
+  childPr,
+  compareHeadFallback,
+  runSetup,
+  spawnHeadless,
+  taskTextFor,
+} from "./worker.mjs";
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
 export const PR_BRANCH_REFUSALS = new Set([
@@ -338,8 +345,6 @@ export function createLoopLauncher({
   const launchStart = async (issue, { loop, continuation, freshRecovery, recovery }) => {
     if (recovery !== null) {
       if (isStopped()) return;
-      await changeLoop(issue, { attempts: loop.attempts + 1 });
-      loop = loops.get(issue);
       return startChild(issue, loop, { resume: recovery });
     }
     if (continuation) {
@@ -364,8 +369,6 @@ export function createLoopLauncher({
       await changeLoop(issue, { setupDone: true });
     }
     if (isStopped()) return;
-    await changeLoop(issue, { attempts: loop.attempts + 1 });
-    loop = loops.get(issue);
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
@@ -404,8 +407,20 @@ export function createLoopLauncher({
   };
 
   const startChild = async (issue, loop, { resume }) => {
+    // A child that declares a PR whose rulesets cannot be read compares that head instead.
+    const compareHead = await compareHeadFallback({
+      pr: childPr({ loop, resume }),
+      mode: loop.mode ?? "work-first",
+      cwd: loop.workTree.path,
+      gh,
+    });
+    // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) return;
-    const attempt = loop.attempts;
+    const attempt = loop.attempts + 1;
+    await changeLoop(issue, { attempts: attempt });
+    // The stop check after the attempt write, as the origin/main launch path has it.
+    if (isStopped()) return;
+    loop = loops.get(issue);
     const logPath = paths.log(batchId, issue, attempt);
     const args = childArguments({
       prepared,
@@ -414,6 +429,7 @@ export function createLoopLauncher({
       transcript: loop.transcript,
       maxSteps: loop.remainingSteps,
       resume,
+      compareHead,
     });
     await changeLoop(issue, {
       status: "running",

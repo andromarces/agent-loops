@@ -25,7 +25,7 @@ import {
   createCleanRepoDir,
   createTempRepo,
 } from "./git-helpers.mjs";
-import { freePlanGh } from "./gh-doubles.mjs";
+import { freePlanGh, PASSING_RUN, prGateGh } from "./gh-doubles.mjs";
 import { gateRoles, REVIEW_ACCEPT, REVIEW_REJECT, SUMMARY } from "./run-fixtures.mjs";
 
 const OTHER_HEAD = "2".repeat(40);
@@ -246,10 +246,40 @@ test("the orchestrator prompt of a compare-head run names the compare and refuse
   expect(prompt).toContain('"unresolvedCompare": true is refused');
 });
 
-// Usefulness: verifies a continuation of a run that declared its PR refuses the compare, because
-// that run ends through its --require-ci gate.
-test("a headless compare-head run refuses a continuation of a declared PR", async () => {
+// Usefulness: a continuation refuses a compare of another PR, so one declaration keeps its own gate.
+test("a headless compare-head run refuses a continuation of another declared PR", async () => {
   await expect(
-    runCompare(freePlanGh(CLEAN_REPO_HEAD), { continued: true, earlierPr: 42 }),
-  ).rejects.toThrow("--compare-head cannot be combined with a continuation of PR 42");
+    runCompare(freePlanGh(CLEAN_REPO_HEAD), {
+      continued: true,
+      earlierPr: 42,
+      compareHead: 43,
+    }),
+  ).rejects.toThrow("--compare-head 43 cannot be combined with a continuation of PR 42");
+});
+
+// Usefulness: #2101 — a same-PR continuation compares the head when the rulesets are unreadable.
+test("a headless compare-head run continues its own declared PR and finishes with the compare", async () => {
+  const calls = [];
+  const { result, events } = await runCompare(freePlanGh(CLEAN_REPO_HEAD, calls), {
+    continued: true,
+    earlierPr: 42,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.headCompare).toBe("verified");
+  expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+  expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+  expect(
+    calls.filter(
+      (call) =>
+        call.includes("check-runs") || call.includes("/status") || call.includes("pr checks"),
+    ),
+  ).toEqual([]);
+});
+
+// Usefulness: #2101 — a result without the code keeps its gate, so a failing required check refuses.
+test("a headless compare-head run refuses a same-PR continuation when the rulesets are readable", async () => {
+  const failing = [{ ...PASSING_RUN, conclusion: "failure" }];
+  await expect(
+    runCompare(prGateGh(CLEAN_REPO_HEAD, [], failing), { continued: true, earlierPr: 42 }),
+  ).rejects.toThrow("cannot replace PR 42");
 });

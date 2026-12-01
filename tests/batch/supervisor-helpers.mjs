@@ -38,9 +38,31 @@ export function fakeGh({
   unreadableClosures = new Set(),
   malformedClosures = new Set(),
   closingCalls = [],
+  rulesetsUnreadable = false,
   repositoryIdentity = { nameWithOwner: "o/r", defaultBranch: "main" },
 } = {}) {
   return async (args) => {
+    if (
+      rulesetsUnreadable &&
+      args[0] === "repo" &&
+      args[1] === "view" &&
+      args.includes(".nameWithOwner")
+    ) {
+      return { status: 0, stdout: repositoryIdentity.nameWithOwner, stderr: "" };
+    }
+    if (
+      rulesetsUnreadable &&
+      args[0] === "api" &&
+      typeof args[1] === "string" &&
+      (args[1].includes("/rules/branches/") || /\/branches\/[^/]+\/protection$/.test(args[1]))
+    ) {
+      return {
+        status: 1,
+        stdout: "",
+        stderr:
+          "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+      };
+    }
     if (
       args[0] === "pr" &&
       args[1] === "view" &&

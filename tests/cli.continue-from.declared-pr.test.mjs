@@ -24,7 +24,7 @@ import {
   cleanRepoGit,
   createWithContinueRepo,
 } from "./git-helpers.mjs";
-import { prGateGh } from "./gh-doubles.mjs";
+import { freePlanGh, prGateGh } from "./gh-doubles.mjs";
 import { SUMMARY } from "./run-fixtures.mjs";
 
 const withContinueRepo = createWithContinueRepo(doubles);
@@ -241,19 +241,36 @@ test.each([
   CHAIN_TIMEOUT_MS,
 );
 
-// Usefulness: verifies a continuation of a declared PR refuses --compare-head before any turn and
-// before any transcript write, so a refusal never overwrites the transcript that --continue-from
-// reads when --transcript names the same file (issue #1104).
-test("--continue-from refuses --compare-head for a declared PR and leaves the transcript unchanged", async () => {
+// Usefulness: a continuation refuses a compare of another PR, and the refusal writes no transcript.
+test("--continue-from refuses --compare-head for another PR and leaves the transcript unchanged", async () => {
   await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
     const cont = await declareThenContinue(repo, transcriptPath, errorSpy);
     const before = await readFile(transcriptPath, "utf8");
-    const { turns, error } = await cont(["--compare-head", "42"]);
+    const { turns, error } = await cont(["--compare-head", "43"]);
 
     expect(process.exitCode).toBe(1);
     expect(error).toContain("--compare-head");
     expect(error).toContain("PR 42");
     expect(turns).toEqual([]);
     expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// The Free-plan rulesets reads of this file's mock, in the `execa` result shape.
+async function freePlanExecaGh(command, args, options) {
+  const { status, stdout, stderr } = await freePlanGh(CLEAN_REPO_HEAD)(args, options?.cwd, options);
+  return { exitCode: status, stdout, stderr };
+}
+
+// Usefulness: #2101 — a same-PR continuation accepts the compare when the rulesets are unreadable.
+test("--continue-from accepts --compare-head for the declared PR", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const cont = await declareThenContinue(repo, transcriptPath, errorSpy);
+    doubles.gh = freePlanExecaGh;
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { turns, error } = await cont(["--compare-head", "42"], [abort]);
+
+    expect(error).not.toContain("cannot replace");
+    expect(turns).toEqual(["codex"]);
   });
 });
