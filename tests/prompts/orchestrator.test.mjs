@@ -36,7 +36,9 @@ import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
   clauses,
+  expectNoNegatedByteCountCompare,
   expectNoNegation,
+  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   gatedPrompt,
@@ -1218,14 +1220,16 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
-// Usefulness: verifies the headless prompt routes the shared issue-body rule to each worker
-// prompt. The prompt also states that the rule narrows the race and does not remove it (#1360).
-// The interactive instructions test does not read the rendered headless prompt.
+// Usefulness: verifies the headless prompt states the shared issue-body rule and its race limit (#1360).
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
-  const start = prompt.indexOf("A worker that edits the body of a shared issue");
-  const end = prompt.indexOf("The worker restores any item");
-  const rule = start >= 0 && end > start ? prompt.slice(start, end) : "";
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const endMarker = "\n- A worker envelope carries sharedGitChanged";
+  const start = prompt.indexOf(startMarker);
+  expect(start, "the headless prompt renders the body file rule bullet").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf(endMarker, start + startMarker.length);
+  expect(end, "the body file rule slice has no closing bullet").toBeGreaterThan(start);
+  const rule = prompt.slice(start, end).replace(/\s+/g, " ");
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
   expect(rule).toContain(
     '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
@@ -1241,15 +1245,16 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expect(rule).toContain("`(Get-Item <file>).Length`");
   expectRule(rule, READ_BACK_CLAUSE);
   expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
+  expectNoOptionalByteCountCompare(rule);
   expect(rule).not.toContain("2>&1");
   expect(rule).not.toContain("-q .body");
-  expectRule(prompt, /shared issue/i, /right before the write/i);
-  expectRule(prompt, /read/i, /file/i, /stderr/i);
-  expectRule(prompt, /write/i, /--body-file <file>/i);
-  expectRule(prompt, READ_BACK_CLAUSE, /compares? the byte count/i);
-  expectNoNegation(prompt, /compares? the byte count/i);
-  expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
-  expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);
+  expectRule(rule, /shared issue/i, /right before the write/i);
+  expectRule(rule, /read/i, /file/i, /stderr/i);
+  expectRule(rule, /write/i, /--body-file <file>/i);
+  expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
+  expectNoNegatedByteCountCompare(rule);
+  expectRule(rule, /restores any item/i, /read before the write/i, /read after it lacks/i);
+  expectRule(rule, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies

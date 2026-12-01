@@ -9,7 +9,9 @@ import {
   NAMED_TARGET,
   READ_BACK_CLAUSE,
   commitTargets,
+  expectNoNegatedByteCountCompare,
   expectNoNegation,
+  expectNoOptionalByteCountCompare,
   expectRule,
 } from "./orchestrator-helpers.mjs";
 
@@ -607,10 +609,11 @@ test("worker turns read and write a PR or issue body through a file", () => {
     expect(rule).toContain("`(Get-Item <file>).Length`");
     expectRule(rule, READ_BACK_CLAUSE);
     expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
+    expectNoOptionalByteCountCompare(rule);
     expect(rule).not.toContain("2>&1");
     expect(rule).not.toContain("-q .body");
     expectRule(rule, /compares? the byte count/i);
-    expectNoNegation(rule, /compares? the byte count/i);
+    expectNoNegatedByteCountCompare(rule);
   }
 });
 
