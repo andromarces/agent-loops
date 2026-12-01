@@ -2,7 +2,7 @@
 // The assertion ends with this process on every platform. A host that cannot take one warns once
 // and the run continues (adr/0188-hold-a-system-sleep-assertion-during-a-batch.md).
 import { spawn as nodeSpawn } from "node:child_process";
-import { errorLine } from "./error-message.mjs";
+import { errorLine, readProp } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { logWarn } from "./log.mjs";
 
@@ -188,4 +188,22 @@ export function asleepLogLine({ known, asleepMs } = {}) {
     return `the host spent ${Math.round(asleepMs / 1000)} seconds asleep during the timed-out turn`;
   }
   return "the host sleep time during the timed-out turn is not known";
+}
+
+/**
+ * Logs the asleep part of a timed-out turn from the timer stamps on `error`. A missing stamp or a
+ * failed read logs the not-known line. The read never changes the turn result.
+ */
+export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs } = {}) {
+  let asleep = { known: false };
+  const timeoutStartedAt = readProp(error, "timeoutStartedAt");
+  const timeoutEndedAt = readProp(error, "timeoutEndedAt");
+  if (Number.isFinite(timeoutStartedAt) && Number.isFinite(timeoutEndedAt)) {
+    try {
+      asleep = await readAsleep({ since: timeoutStartedAt, until: timeoutEndedAt });
+    } catch {
+      // A failed read gives no figure and never changes the timeout result.
+    }
+  }
+  logWarn(asleepLogLine(asleep));
 }
