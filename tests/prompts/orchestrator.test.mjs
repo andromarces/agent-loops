@@ -1051,12 +1051,7 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(prompt, /shared issue/i, /right before the write/i);
   expectRule(prompt, /read/i, /file/i, /stderr/i);
   expectRule(prompt, /write/i, /--body-file <file>/i);
-  expectRule(
-    prompt,
-    /reads? the body (?:back|again)\b/i,
-    /second file/i,
-    /compares? the byte count/i,
-  );
+  expectRule(prompt, READ_BACK_CLAUSE, /compares? the byte count/i);
   expectNoNegation(prompt, /compares? the byte count/i);
   expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);

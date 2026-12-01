@@ -29,7 +29,7 @@ export function expectNoNegation(text, term) {
 
 // The read-back clause reads the body to a second file. A read from the second file fails.
 export const READ_BACK_CLAUSE =
-  /reads? the body (?:back|again)\b[^.;]{0,40}?\b(?:to|into) a second file/i;
+  /(?:(?:rereads?|re-reads?) the body|reads? the body (?:back|again))\b[^.;]{0,40}?\b(?:to|into) a second file/i;
 
 // The byte-count compare governs its byte count directly. A file-content compare fails.
 const BYTE_COUNT_COMPARE = String.raw`(?:compares?|comparing|compared)\s+(?:(?:the|a|an)\s+)?byte counts?`;
