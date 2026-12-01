@@ -440,6 +440,20 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
     });
+    // A stop here starts no child, so the record returns to the state a resume launches.
+    if (isStopped()) {
+      await changeLoop(issue, {
+        status: "queued",
+        skipReason: loop.skipReason ?? null,
+        reason: loop.reason ?? null,
+        log: loop.log ?? null,
+        pid: null,
+        startTime: null,
+        decisionAnswer: loop.decisionAnswer ?? null,
+        attempts: attempt - 1,
+      });
+      return;
+    }
     let child;
     try {
       child = await spawnHeadless({
