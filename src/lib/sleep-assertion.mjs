@@ -5,6 +5,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { errorLine, readProp } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { logWarn } from "./log.mjs";
+import { canceledError } from "./sigint.mjs";
 
 // The OS read bound. A timeout gives no asleep figure and never changes the turn timeout.
 export const ASLEEP_READ_TIMEOUT_MS = 5000;
@@ -153,23 +154,31 @@ export function asleepMsFromPmsetLog(text, since, until) {
  * Reads the asleep part of [`since`, `until`] from the OS. Returns `{ known: true, asleepMs }` on
  * macOS, and `{ known: false }` on another platform, when the bounded read fails, or when the log
  * proves no sleep state at the window start. The bounded `pmset -g log` read is the proven source.
+ *
+ * `signal` cancels the bounded read and rejects with a cancel error.
  */
 export async function readAsleepMs({
   since,
   until = Date.now(),
   platform = process.platform,
   run = execBounded,
+  signal = null,
 } = {}) {
   if (platform !== "darwin") return { known: false };
+  if (signal?.aborted) throw canceledError();
   let result;
   try {
     result = await run("pmset", ["-g", "log"], {
       timeoutMs: ASLEEP_READ_TIMEOUT_MS,
       maxBuffer: ASLEEP_READ_MAX_BUFFER,
+      ...(signal ? { signal } : {}),
     });
   } catch {
+    // A failed read gives no figure, while a cancel ends the caller as a cancel.
+    if (signal?.aborted) throw canceledError();
     return { known: false };
   }
+  if (signal?.aborted) throw canceledError();
   if (
     result?.timedOut ||
     result?.isMaxBuffer ||
@@ -192,18 +201,48 @@ export function asleepLogLine({ known, asleepMs } = {}) {
 
 /**
  * Logs the asleep part of a timed-out turn from the timer stamps on `error`. A missing stamp or a
- * failed read logs the not-known line. The read never changes the turn result.
+ * failed read logs the not-known line. A cancel on `signal` ends the read wait with a cancel error
+ * and logs no line. The read never changes the turn result.
  */
-export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs } = {}) {
+export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs, signal } = {}) {
   let asleep = { known: false };
   const timeoutStartedAt = readProp(error, "timeoutStartedAt");
   const timeoutEndedAt = readProp(error, "timeoutEndedAt");
   if (Number.isFinite(timeoutStartedAt) && Number.isFinite(timeoutEndedAt)) {
     try {
-      asleep = await readAsleep({ since: timeoutStartedAt, until: timeoutEndedAt });
-    } catch {
-      // A failed read gives no figure and never changes the timeout result.
+      asleep = await readOrCancel(
+        readAsleep({
+          since: timeoutStartedAt,
+          until: timeoutEndedAt,
+          ...(signal ? { signal } : {}),
+        }),
+        signal,
+      );
+    } catch (err) {
+      // A failed read gives no figure. A cancel ends the turn as a cancel.
+      if (readProp(err, "isCanceled")) throw err;
     }
   }
+  if (signal?.aborted) throw canceledError();
   logWarn(asleepLogLine(asleep));
+}
+
+// Ends a read at once when `signal` aborts, even when the read ignores the signal.
+function readOrCancel(read, signal) {
+  if (!signal) return read;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(canceledError());
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    read.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }

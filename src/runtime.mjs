@@ -337,7 +337,7 @@ export async function runLoop(options) {
         // A MutationError is already logged at the detection site in withMutationCheck.
         logError(`orchestrator turn failed: ${errorLine(err)}`);
         if (readProp(err, "timedOut")) {
-          await logTimedOutTurnAsleep(err, { readAsleep });
+          await logTimedOutTurnAsleep(err, { readAsleep, signal });
         }
       }
       throw err;

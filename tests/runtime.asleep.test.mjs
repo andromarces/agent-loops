@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import { ExecError } from "../src/lib/exec.mjs";
+import { readAsleepMs } from "../src/lib/sleep-assertion.mjs";
 import { runLoop } from "../src/runtime.mjs";
 import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
@@ -112,6 +113,109 @@ test("an unreadable asleep window logs the not-known line and keeps the turn err
       expect(lines.some((line) => line.includes("seconds asleep"))).toBe(false);
       expect(failure.message).toBe("claude timed out after 1 seconds.");
     }
+  } finally {
+    error.mockRestore();
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a cancel during the orchestrator asleep read ends the run as a cancel at once (#2113).
+test("a cancel during the orchestrator asleep read ends the run as a cancel", async () => {
+  const repo = await createTempRepo();
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const controller = new AbortController();
+  let releaseRead;
+  const hangingRead = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
+  let markStarted;
+  const readStarted = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  try {
+    const failure = timeoutError(Date.now());
+    const run = runLoop({
+      task: "asleep",
+      cwd: repo,
+      maxSteps: 5,
+      roles: roles(),
+      agents: {
+        orch: scripted([
+          async () => {
+            throw failure;
+          },
+        ]),
+        work: scripted([]),
+        rev: scripted([]),
+      },
+      readAsleep: () => {
+        markStarted();
+        return hangingRead;
+      },
+      signal: controller.signal,
+    });
+
+    await readStarted;
+    controller.abort();
+    const canceled = await run.then(
+      () => null,
+      (err) => err,
+    );
+    expect(canceled).toMatchObject({ isCanceled: true });
+    expect(canceled).not.toBe(failure);
+  } finally {
+    releaseRead({ known: true, asleepMs: 0 });
+    error.mockRestore();
+    await removePath(repo);
+  }
+});
+
+// Usefulness: the real bounded read that times out logs the not-known line and keeps the turn error (#2113).
+test("a timed-out bounded read logs the not-known line", async () => {
+  const repo = await createTempRepo();
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const startedAt = Date.now();
+    const failure = timeoutError(startedAt);
+    let command = null;
+    let options = null;
+
+    await expect(
+      runLoop({
+        task: "asleep",
+        cwd: repo,
+        maxSteps: 5,
+        roles: roles(),
+        agents: {
+          orch: scripted([
+            async () => {
+              throw failure;
+            },
+          ]),
+          work: scripted([]),
+          rev: scripted([]),
+        },
+        readAsleep: (range) =>
+          readAsleepMs({
+            ...range,
+            platform: "darwin",
+            run: async (name, _args, passed) => {
+              command = name;
+              options = passed;
+              return { timedOut: true, exitCode: null, stdout: "" };
+            },
+          }),
+      }),
+    ).rejects.toBe(failure);
+
+    expect(command).toBe("pmset");
+    expect(options.timeoutMs).toBeGreaterThan(0);
+    const lines = logLines(error);
+    expect(
+      lines.some((line) => line.includes("sleep time during the timed-out turn is not known")),
+    ).toBe(true);
+    expect(lines.some((line) => line.includes("seconds asleep"))).toBe(false);
+    expect(failure.message).toBe("claude timed out after 1 seconds.");
   } finally {
     error.mockRestore();
     await removePath(repo);
