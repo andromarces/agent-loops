@@ -62,21 +62,22 @@ export function expectNoOptionalByteCountCompare(text) {
   }
 }
 
-// The words that name the body check. A negation that governs one of them fails.
-const CHECK_TARGET = String.raw`(?:compares?|comparing|compared|checks?|checking|checked|verif(?:y|ies|ied|ying)|counts?|counting|counted|confirms?|confirming|confirmed|read back|the write)`;
-const NEGATED_CHECK = new RegExp(
-  String.raw`\b(?:never|not|no|without)\s+(?:(?:directly|even|also|ever|actually|simply)\s+)?(?:to\s+)?${CHECK_TARGET}\b`,
-  "i",
+// The file write verbs that a not or without can govern without inverting the check.
+const WRITE_VERB = String.raw`(?:modify|modifying|edit|editing|change|changing|alter|altering)`;
+const EXEMPT_NEGATION = new RegExp(
+  String.raw`\b(?:not|without)\s+(?:(?:directly|even|also|ever|actually|simply)\s+)?(?:to\s+)?${WRITE_VERB}\b`,
+  "gi",
 );
-const SKIP_CHECK = /\bskips?\b/i;
+// Every other negation in a compare sentence fails, as on origin/main.
+const COMPARE_NEGATION = /\b(?:never|not|no|without|skips?)\b/i;
 
-/** Asserts no compare sentence skips the check or negates a check word. */
+/** Asserts no compare sentence carries a negation outside the write-verb exemption. */
 export function expectNoNegatedByteCountCompare(text) {
   const compared = sentencesOfText(text).filter((sentence) => BYTE_COUNT.test(sentence));
   expect(compared.length, "no sentence carries the byte-count compare").toBeGreaterThan(0);
   for (const sentence of compared) {
-    expect(sentence, "the compare sentence skips the check").not.toMatch(SKIP_CHECK);
-    expect(sentence, "a negation governs the byte-count check").not.toMatch(NEGATED_CHECK);
+    const unexempt = sentence.replace(EXEMPT_NEGATION, "allows");
+    expect(unexempt, "a negation inverts the byte-count check").not.toMatch(COMPARE_NEGATION);
   }
 }
 
