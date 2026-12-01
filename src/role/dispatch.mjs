@@ -322,9 +322,10 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
-      // The open PR of the branch that a worker envelope reads, with its repository, reaches a
-      // reviewer turn as prompt PR work. It outlives the reviewer turns that replace `lastResult`.
-      // It declares nothing: `state.pr` and the finish gates stay unchanged (ADR 0185).
+      // The dispatcher reads the open PR of the run branch, and the worker envelope carries it as
+      // `workTree.pr`. That PR reaches a reviewer turn, with its repository, as prompt PR work. It
+      // outlives the reviewer turns that replace `lastResult`. It declares nothing: `state.pr` and
+      // the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       // The copied local paths that the turn window hashes. An absent list reads no source.

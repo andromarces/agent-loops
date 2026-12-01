@@ -118,8 +118,8 @@ export async function runProbeTurn({
  * Run one worker or reviewer turn with the same guards as the headless loop.
  * Returns `{ role, status, response }` on success and `{ role, status: "error", error }` on a
  * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
- * A reviewer result also carries `reviewed`, the work tree identity the runtime saw, and
- * `prChecks` when `pr` is set.
+ * Only an `ok` reviewer result carries `reviewed`, the work tree identity the runtime saw, and
+ * `prChecks` when `pr` is set. An `error` result carries neither.
  * `reviewerPr` names the PR that the prompt treats as PR work when the run declares none, and a
  * null value falls back to `pr`.
  * @param {object} options
