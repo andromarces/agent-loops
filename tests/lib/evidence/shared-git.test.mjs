@@ -127,22 +127,52 @@ const gitReplay = vi.hoisted(() => {
   };
   return state;
 });
-// Makes every `git config` call exit with `configExit.code` when set; other calls reach real git.
-const configExit = vi.hoisted(() => ({ code: null, signals: [] }));
+// Makes each matching `git config` call exit with `configExit.code` when set, and lets other
+// calls reach real git.
+const configExit = vi.hoisted(() => ({ code: null, signals: [], matches: null }));
+// Records each `git config` call of a read, with its exit and cancel signal, so a failed read
+// reruns only failed calls.
+const gitConfigCalls = vi.hoisted(() => ({ list: [] }));
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
+  const recordConfig = (command, args, options, exitCode) => {
+    if (command !== "git" || args[0] !== "config") return null;
+    const record = {
+      command,
+      args: [...args],
+      cwd: options?.cwd,
+      env: options?.env,
+      signal: options?.cancelSignal ?? null,
+      exitCode,
+    };
+    gitConfigCalls.list.push(record);
+    return record;
+  };
   return {
     ...real,
     execa: (command, args, options) => {
       if (options?.cancelSignal) configExit.signals.push(options.cancelSignal);
       if (gitReplay.calls !== null) {
         const call = gitReplay.take(command, args, options);
+        recordConfig(command, args, options, call.exitCode);
         return { exitCode: call.exitCode, stdout: call.stdout, stderr: call.stderr };
       }
-      if (configExit.code !== null && args[0] === "config") {
+      const record = recordConfig(command, args, options, null);
+      if (record && configExit.code !== null && (configExit.matches?.(args, options) ?? true)) {
+        record.exitCode = configExit.code;
         return { exitCode: configExit.code, stdout: "", stderr: "fatal: bad config line 1" };
       }
       const result = real.execa(command, args, options);
+      if (record) {
+        result.then(
+          (value) => {
+            record.exitCode = value.exitCode;
+          },
+          (error) => {
+            record.exitCode = typeof error.exitCode === "number" ? error.exitCode : null;
+          },
+        );
+      }
       gitReplay.forwards += 1;
       if (gitReplay.record !== null) {
         result.then(
@@ -165,7 +195,10 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { firstErrorLine, readableErrorText } from "../../../src/lib/error-message.mjs";
-import { diffSharedGit, readSharedGit } from "../../../src/lib/evidence/shared-git.mjs";
+import {
+  diffSharedGit,
+  readSharedGit as readSharedGitRaw,
+} from "../../../src/lib/evidence/shared-git.mjs";
 import { removePath, trackedTempDir } from "../../fs-helpers.mjs";
 import { createLinkedWorkTree, createTempRepo } from "../../git-helpers.mjs";
 import { pollUntil } from "../../wait-helpers.mjs";
@@ -177,6 +210,8 @@ import {
 } from "../../process-helpers.mjs";
 
 const dirs = [];
+let traceDir;
+let traceSeq = 0;
 
 function resetFailureState() {
   fsFailure.operation = null;
@@ -196,6 +231,10 @@ function resetFailureState() {
 afterEach(async () => {
   configExit.code = null;
   configExit.signals.length = 0;
+  configExit.matches = null;
+  gitConfigCalls.list.length = 0;
+  traceDir = undefined;
+  traceSeq = 0;
   resetFailureState();
   gitReplay.calls = null;
   gitReplay.record = null;
@@ -234,6 +273,76 @@ async function changedBy(cwd, change, options) {
   const before = await readSharedGit(cwd, options);
   await change();
   return diffSharedGit(before, await readSharedGit(cwd, options));
+}
+
+// Runs one test-side `git config` call with a trace file. On a non-zero exit, the error carries
+// the exit code, the git stderr, and the trace file content.
+async function gitConfig(args, options = {}) {
+  traceDir ??= await trackedTempDir("agent-loops-git-trace-", dirs);
+  const traceFile = join(traceDir, `config-${(traceSeq += 1)}.log`);
+  // Pins the git message locale, so a translated message cannot break an assertion.
+  const env = { ...process.env, ...options.env, LC_ALL: "C", GIT_TRACE: traceFile };
+  const result = await execa("git", ["config", ...args], { ...options, env, reject: false });
+  if (result.exitCode === 0) return result;
+  const trace = await readFile(traceFile, "utf8").catch(() => "");
+  const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
+  throw new Error(
+    `git config exited with code ${result.exitCode}\n` +
+      `stdout bytes: ${stdoutBytes}\nstderr:\n${result.stderr}\ntrace:\n${trace}`,
+  );
+}
+
+// Reruns one recorded `git config` call with a trace file, and prints the exit code, the stderr,
+// and the trace. The rerun is diagnostic only, so the failing read keeps its own error.
+async function printGitConfigDiagnostics(call) {
+  const { execa: realExeca } = await vi.importActual("execa");
+  traceDir ??= await trackedTempDir("agent-loops-git-trace-", dirs);
+  const traceFile = join(traceDir, `read-${(traceSeq += 1)}.log`);
+  // Pins the git message locale, so a translated message cannot break an assertion.
+  const env = { ...process.env, ...call.env, LC_ALL: "C", GIT_TRACE: traceFile };
+  const result = await realExeca(call.command, call.args, {
+    cwd: call.cwd,
+    env,
+    reject: false,
+  });
+  const trace = await readFile(traceFile, "utf8").catch(() => "");
+  const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
+  console.log(
+    `shared Git read diagnostics: git config ${call.args.slice(1).join(" ")}\n` +
+      `recorded exit: ${call.exitCode}\nexit: ${result.exitCode}\nstdout bytes: ${stdoutBytes}\n` +
+      `stderr:\n${result.stderr}\ntrace:\n${trace}`,
+  );
+}
+
+// Runs a shared read, and prints diagnostics for each `git config` call that exited non-zero before
+// the read's own error reaches the case.
+async function withGitDiagnostics(read) {
+  const start = gitConfigCalls.list.length;
+  try {
+    return await read();
+  } catch (error) {
+    // A stopped read kills its calls, and on Windows a killed call can report a non-zero exit.
+    const failed = gitConfigCalls.list
+      .slice(start)
+      .filter(
+        (call) =>
+          typeof call.exitCode === "number" && call.exitCode !== 0 && call.signal?.aborted !== true,
+      );
+    if (failed.length === 0) {
+      console.log("shared Git read diagnostics: no git config call exited non-zero");
+    }
+    for (const call of failed) {
+      await printGitConfigDiagnostics(call).catch((err) => {
+        console.log(`shared Git read diagnostics failed: ${err}`);
+      });
+    }
+    throw error;
+  }
+}
+
+// Runs a shared read through the diagnostic wrapper, so every failing read reports its git calls.
+function readSharedGit(cwd, options) {
+  return withGitDiagnostics(() => readSharedGitRaw(cwd, options));
 }
 
 // A temporary global config file and the environment that points git at it, with no system config.
@@ -394,8 +503,8 @@ test("a watched key set and restored reports nothing", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: the order of a set and a restore is the behavior under test.
   const changed = await changedBy(linked, async () => {
-    await execa("git", ["config", "core.bare", "true"], { cwd: linked });
-    await execa("git", ["config", "core.bare", "false"], { cwd: linked });
+    await gitConfig(["core.bare", "true"], { cwd: linked });
+    await gitConfig(["core.bare", "false"], { cwd: linked });
   });
   expect(changed).toEqual([]);
 });
@@ -407,7 +516,7 @@ test("a key whose name changes case only reports nothing", async () => {
   const before = await readSharedGit(linked);
   // `git config` replaces the value of the one key Git treats as case-insensitive; a second file
   // entry would read as a second value.
-  await execa("git", ["config", "Core.Bare", "false"], { cwd: linked });
+  await gitConfig(["Core.Bare", "false"], { cwd: linked });
   expect(diffSharedGit(before, await readSharedGit(linked))).toEqual([]);
 });
 
@@ -416,11 +525,11 @@ test("a key whose name changes case only reports nothing", async () => {
 test("a changed value list of a watched key is reported by key name", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: the multi-value list and its order are the behavior under test.
-  await execa("git", ["config", "--add", "core.bare", "false"], { cwd: linked });
-  await execa("git", ["config", "--add", "core.bare", "false"], { cwd: linked });
+  await gitConfig(["--add", "core.bare", "false"], { cwd: linked });
+  await gitConfig(["--add", "core.bare", "false"], { cwd: linked });
   const before = await readSharedGit(linked);
-  await execa("git", ["config", "--unset-all", "core.bare"], { cwd: linked });
-  await execa("git", ["config", "--add", "core.bare", "false"], { cwd: linked });
+  await gitConfig(["--unset-all", "core.bare"], { cwd: linked });
+  await gitConfig(["--add", "core.bare", "false"], { cwd: linked });
   expect(diffSharedGit(before, await readSharedGit(linked))).toEqual(["core.bare"]);
 });
 
@@ -516,9 +625,9 @@ test("a local key whose values reorder is reported by name", async () => {
   await appendConfig(localConfig(repo), "[demo]\n\tkey = one\n\tkey = two\n");
   // `git config` writes: the unset and the two adds leave the reordered list that is under test.
   const changed = await changedBy(linked, async () => {
-    await execa("git", ["config", "--local", "--unset-all", "demo.key"], { cwd: linked });
-    await execa("git", ["config", "--local", "--add", "demo.key", "two"], { cwd: linked });
-    await execa("git", ["config", "--local", "--add", "demo.key", "one"], { cwd: linked });
+    await gitConfig(["--local", "--unset-all", "demo.key"], { cwd: linked });
+    await gitConfig(["--local", "--add", "demo.key", "two"], { cwd: linked });
+    await gitConfig(["--local", "--add", "demo.key", "one"], { cwd: linked });
   });
   expect(changed).toEqual(["demo.key"]);
 });
@@ -528,9 +637,9 @@ test("a local key whose values reorder is reported by name", async () => {
 test("a local section or key name that differs only in case reports nothing", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: replacing a key regardless of name case is the behavior under test.
-  await execa("git", ["config", "--local", "Demo.Key", "one"], { cwd: linked });
+  await gitConfig(["--local", "Demo.Key", "one"], { cwd: linked });
   const changed = await changedBy(linked, () =>
-    execa("git", ["config", "--local", "demo.key", "one"], { cwd: linked }),
+    gitConfig(["--local", "demo.key", "one"], { cwd: linked }),
   );
   expect(changed).toEqual([]);
 });
@@ -541,10 +650,10 @@ test("a local subsection name that differs only in case names both keys", async 
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: a subsection name is case-sensitive, and the two spellings and the
   // removal of one are the behavior under test.
-  await execa("git", ["config", "--local", "demo.Sub.key", "one"], { cwd: linked });
+  await gitConfig(["--local", "demo.Sub.key", "one"], { cwd: linked });
   const changed = await changedBy(linked, async () => {
-    await execa("git", ["config", "--local", "demo.sub.key", "two"], { cwd: linked });
-    await execa("git", ["config", "--local", "--unset", "demo.Sub.key"], { cwd: linked });
+    await gitConfig(["--local", "demo.sub.key", "two"], { cwd: linked });
+    await gitConfig(["--local", "--unset", "demo.Sub.key"], { cwd: linked });
   });
   expect(changed).toEqual(["demo.Sub.key", "demo.sub.key"]);
 });
@@ -556,7 +665,7 @@ test("a removed local section names each key it held", async () => {
   await appendConfig(localConfig(repo), "[demo]\n\tfirst = one\n\tsecond = two\n");
   // `git config` writes: removing a whole section in one write is the behavior under test.
   const changed = await changedBy(linked, () =>
-    execa("git", ["config", "--local", "--remove-section", "demo"], { cwd: linked }),
+    gitConfig(["--local", "--remove-section", "demo"], { cwd: linked }),
   );
   expect(changed).toEqual(["demo.first", "demo.second"]);
 });
@@ -577,8 +686,8 @@ test("a local value with a newline names the key and never the value", async () 
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: it escapes the newline in the value, which is the behavior under test.
   const changed = await changedBy(linked, async () => {
-    await execa("git", ["config", "--local", "demo.key", "first\nsecond"], { cwd: linked });
-    await execa("git", ["config", "--local", "demo.other", "third"], { cwd: linked });
+    await gitConfig(["--local", "demo.key", "first\nsecond"], { cwd: linked });
+    await gitConfig(["--local", "demo.other", "third"], { cwd: linked });
   });
   expect(changed).toEqual(["demo.key", "demo.other"]);
   expect(JSON.stringify(await readSharedGit(linked))).not.toContain("first");
@@ -590,9 +699,9 @@ test("a removed local key with a URL subsection is reported", async () => {
   const { repo, linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: a quoted subsection key and its removal are the behavior under test.
   const key = "includeIf.hasconfig:remote.*.url:https://example.test/**.path";
-  await execa("git", ["config", "--local", key, "include-file"], { cwd: repo });
+  await gitConfig(["--local", key, "include-file"], { cwd: repo });
   const changed = await changedBy(linked, () =>
-    execa("git", ["config", "--local", "--unset", key], { cwd: linked }),
+    gitConfig(["--local", "--unset", key], { cwd: linked }),
   );
   expect(changed).toEqual(["includeif.hasconfig:remote.*.url:https://example.test/**.path"]);
 });
@@ -603,11 +712,9 @@ test("a changed local key with userinfo in its subsection is redacted", async ()
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: it quotes and splits the subsection key, which is the behavior under test.
   const changed = await changedBy(linked, () =>
-    execa(
-      "git",
-      ["config", "--local", "http.https://user:token-8@example.test/.extraheader", "value"],
-      { cwd: linked },
-    ),
+    gitConfig(["--local", "http.https://user:token-8@example.test/.extraheader", "value"], {
+      cwd: linked,
+    }),
   );
   expect(changed).toEqual(["http.https://<redacted>@example.test/.extraheader"]);
   expect(JSON.stringify(await readSharedGit(linked))).not.toContain("token-8");
@@ -619,20 +726,12 @@ test("two local keys that differ only in userinfo keep two entries", async () =>
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: the two quoted subsection keys are the behavior under test.
   const changed = await changedBy(linked, async () => {
-    await execa(
-      "git",
-      ["config", "--local", "http.https://alice:one@example.test/.extraheader", "a"],
-      {
-        cwd: linked,
-      },
-    );
-    await execa(
-      "git",
-      ["config", "--local", "http.https://bob:two@example.test/.extraheader", "b"],
-      {
-        cwd: linked,
-      },
-    );
+    await gitConfig(["--local", "http.https://alice:one@example.test/.extraheader", "a"], {
+      cwd: linked,
+    });
+    await gitConfig(["--local", "http.https://bob:two@example.test/.extraheader", "b"], {
+      cwd: linked,
+    });
   });
   const name = "http.https://<redacted>@example.test/.extraheader";
   expect(changed).toEqual([name, name]);
@@ -644,7 +743,7 @@ test("a URL subsection key is reported with redacted userinfo", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: the quoted URL subsection is the behavior under test.
   const changed = await changedBy(linked, () =>
-    execa("git", ["config", "credential.https://user:token-8@example.test.helper", "store"], {
+    gitConfig(["credential.https://user:token-8@example.test.helper", "store"], {
       cwd: linked,
     }),
   );
@@ -658,7 +757,7 @@ test("an extensions subsection key is reported with redacted userinfo", async ()
   const { linked } = await createRepoWithLinkedWorkTree();
   // `git config` writes: the quoted URL subsection is the behavior under test.
   const changed = await changedBy(linked, () =>
-    execa("git", ["config", "extensions.https://user:token-8@example.test.flag", "true"], {
+    gitConfig(["extensions.https://user:token-8@example.test.flag", "true"], {
       cwd: linked,
     }),
   );
@@ -753,15 +852,15 @@ for (const place of ["main", "linked"]) {
     );
     // `git config --worktree` writes the work tree's own config file, whose path differs for the
     // main and the linked work tree, and one value per scope keeps the override in effect.
-    await execa("git", ["config", "--worktree", "core.hooksPath", "worktree-a"], { cwd });
+    await gitConfig(["--worktree", "core.hooksPath", "worktree-a"], { cwd });
 
     const changed = await changedBy(cwd, () =>
-      execa("git", ["config", "--local", "core.hooksPath", "local-b"], { cwd }),
+      gitConfig(["--local", "core.hooksPath", "local-b"], { cwd }),
     );
     expect(changed).toEqual(["core.hooksPath"]);
 
     const worktreeChanged = await changedBy(cwd, () =>
-      execa("git", ["config", "--worktree", "core.hooksPath", "worktree-b"], { cwd }),
+      gitConfig(["--worktree", "core.hooksPath", "worktree-b"], { cwd }),
     );
     expect(worktreeChanged).toEqual(["core.hooksPath"]);
   });
@@ -934,6 +1033,112 @@ test("a git config read that exits unexpectedly rejects", async () => {
   await expect(readSharedGit(linked)).rejects.toThrow(/config/);
 });
 
+// Usefulness: verifies a failed test-side git config call reports its exit code, stderr, and trace.
+test("a failed test-side git config call reports its exit code, stderr, and trace", async () => {
+  const repo = await createTempRepo();
+  dirs.push(repo);
+  const failure = await gitConfig(["--local", "invalid key", "value"], { cwd: repo }).catch(
+    (err) => err,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toMatch(/exited with code [1-9]\d*/);
+  expect(failure.message).toContain("does not contain a section");
+  expect(failure.message).toContain("trace: built-in: git config");
+});
+
+// Usefulness: verifies a failure in the second read of changedBy prints its git config diagnostics.
+test("a failed second read of changedBy prints its git config diagnostics", async () => {
+  const { repo, linked } = await createRepoWithLinkedWorkTree();
+  const include = join(repo, "config-dir-5274");
+  await mkdir(include);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(
+      changedBy(linked, () => gitConfig(["include.path", include], { cwd: repo })),
+    ).rejects.toThrow(/exit 128/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("fatal: bad config line");
+  expect(printed).toContain("trace: built-in: git config");
+});
+
+// Usefulness: verifies only the failing git config call of a read is rerun, not the first call.
+test("a failing git config call that is not the first is the one rerun", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  configExit.code = 128;
+  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked)).rejects.toThrow(/config/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("recorded exit: 128");
+  expect(printed.split("shared Git read diagnostics: git config ")).toHaveLength(2);
+});
+
+// Usefulness: verifies a config value in stdout never reaches the printed diagnostics.
+test("a diagnostic rerun keeps a config value in stdout out of the log", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  const { env } = await tempGlobalConfig();
+  const value = "synthetic-stdout-4821";
+  await writeFile(env.GIT_CONFIG_GLOBAL, `[user]\n\tname = ${value}\n`);
+  configExit.code = 128;
+  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked, { env })).rejects.toThrow(/config/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("recorded exit: 128");
+  expect(printed).not.toContain(value);
+});
+
+// Usefulness: verifies a stopped read reruns no git config call, so a killed call cannot hang it.
+test("a stopped read reruns no git config call", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  const controller = new AbortController();
+  controller.abort();
+  configExit.code = 128;
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked, { signal: controller.signal })).rejects.toThrow();
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("no git config call exited non-zero");
+  expect(printed).not.toContain("recorded exit: 128");
+});
+
+// Usefulness: verifies a failed product read prints its git config diagnostics and still rejects.
+test("a failed product read prints its git config diagnostics and still rejects", async () => {
+  const { repo, linked } = await createRepoWithLinkedWorkTree();
+  const include = join(repo, "config-dir-8362");
+  await mkdir(include);
+  await gitConfig(["include.path", include], { cwd: repo });
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked)).rejects.toThrow(/exit 128/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("128");
+  expect(printed).toContain("fatal: bad config line");
+  expect(printed).toContain("trace: built-in: git config");
+});
+
 // Usefulness: verifies "a Git without `--show-scope` fails the read", so the caller warns and
 // reports no change instead of a false one (issue #1387).
 test("a git without --show-scope rejects the read", async () => {
@@ -959,7 +1164,7 @@ test("a failed read never carries git stderr or a config value", async () => {
   await mkdir(include);
   // `git config` writes: the include path makes Git read the directory as a config file, which is
   // the failure under test.
-  await execa("git", ["config", "include.path", include], { cwd: repo });
+  await gitConfig(["include.path", include], { cwd: repo });
 
   const failure = await readSharedGit(linked).catch((err) => err);
   expect(failure).toBeInstanceOf(Error);
@@ -978,11 +1183,11 @@ test("a reordered value list of one remote key is reported by remote name", asyn
   });
 
   const changed = await changedBy(linked, async () => {
-    await execa("git", ["config", "--unset-all", "remote.origin.url"], { cwd: repo });
-    await execa("git", ["config", "--add", "remote.origin.url", "https://example.test/b.git"], {
+    await gitConfig(["--unset-all", "remote.origin.url"], { cwd: repo });
+    await gitConfig(["--add", "remote.origin.url", "https://example.test/b.git"], {
       cwd: repo,
     });
-    await execa("git", ["config", "--add", "remote.origin.url", "https://example.test/a.git"], {
+    await gitConfig(["--add", "remote.origin.url", "https://example.test/a.git"], {
       cwd: repo,
     });
   });
