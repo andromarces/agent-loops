@@ -8,7 +8,7 @@ import { logWarn } from "./log.mjs";
 
 // The OS read bound. A timeout gives no asleep figure and never changes the turn timeout.
 export const ASLEEP_READ_TIMEOUT_MS = 5000;
-// `pmset -g log` holds several megabytes on this host; the cap keeps a runaway read bounded.
+// The `pmset -g log` output holds several megabytes on this host, so the cap keeps a read bounded.
 export const ASLEEP_READ_MAX_BUFFER = 16 * 1024 * 1024;
 
 // One attempt per process. A failed attempt is not retried.
@@ -43,8 +43,9 @@ export function sleepAssertionCommand(platform, pid) {
   if (platform === "win32") {
     const script = [
       "Add-Type -Namespace AgentLoop -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
-      "[AgentLoop.Power]::SetThreadExecutionState(0x80000001) | Out-Null",
-      `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 5 }`,
+      "$result = [AgentLoop.Power]::SetThreadExecutionState([uint32]2147483649)",
+      "if ($result -eq [uint32]0) { exit 1 }",
+      `try { $parent = Get-Process -Id ${pid} -ErrorAction Stop; $parent.WaitForExit() } catch { exit 0 }`,
     ].join("\n");
     return {
       command: "powershell.exe",
@@ -107,33 +108,41 @@ export function holdSleepAssertion({
 const PMSET_EVENT =
   /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4}) (Sleep|DarkWake|Wake)\s+(?!Requests\b)/;
 
-/** The milliseconds of [`since`, `until`] inside the sleep intervals of `pmset -g log` text. */
+/**
+ * The milliseconds of [`since`, `until`] inside the sleep intervals of `pmset -g log` text.
+ * Returns null when no Sleep, Wake, or DarkWake entry at or before `since` proves the state at
+ * the window start. An empty log, or one that starts inside the window, gives no figure.
+ */
 export function asleepMsFromPmsetLog(text, since, until) {
-  const overlap = (start, end) => Math.max(0, Math.min(end, until) - Math.max(start, since));
-  let asleepMs = 0;
-  let sleepStart = null;
+  const events = [];
   for (const line of String(text).split("\n")) {
     const match = PMSET_EVENT.exec(line);
     if (match === null) continue;
     const time = Date.parse(match[1]);
     if (!Number.isFinite(time)) continue;
-    if (match[2] === "Sleep") {
-      sleepStart = sleepStart === null ? time : Math.min(sleepStart, time);
-      continue;
-    }
-    if (sleepStart !== null) {
-      asleepMs += overlap(sleepStart, time);
-      sleepStart = null;
-    }
+    events.push({ time, asleep: match[2] === "Sleep" });
   }
-  if (sleepStart !== null) asleepMs += overlap(sleepStart, until);
-  return Math.round(asleepMs);
+  events.sort((left, right) => left.time - right.time);
+  const before = events.filter((event) => event.time <= since);
+  if (before.length === 0) return null;
+  let asleep = before.at(-1).asleep;
+  let lastTime = since;
+  let asleepMs = 0;
+  for (const event of events) {
+    if (event.time <= since) continue;
+    if (event.time > until) break;
+    if (asleep) asleepMs += event.time - lastTime;
+    asleep = event.asleep;
+    lastTime = event.time;
+  }
+  if (asleep) asleepMs += until - lastTime;
+  return Math.max(0, Math.round(asleepMs));
 }
 
 /**
  * Reads the asleep part of [`since`, `until`] from the OS. Returns `{ known: true, asleepMs }` on
- * macOS, and `{ known: false }` on another platform or when the bounded read fails.
- * The bounded `pmset -g log` read supplies the only proven source on this host.
+ * macOS, and `{ known: false }` on another platform, when the bounded read fails, or when the log
+ * proves no sleep state at the window start. The bounded `pmset -g log` read is the proven source.
  */
 export async function readAsleepMs({
   since,
@@ -159,7 +168,8 @@ export async function readAsleepMs({
   ) {
     return { known: false };
   }
-  return { known: true, asleepMs: asleepMsFromPmsetLog(result.stdout, since, until) };
+  const asleepMs = asleepMsFromPmsetLog(result.stdout, since, until);
+  return asleepMs === null ? { known: false } : { known: true, asleepMs };
 }
 
 /** The warning line of a timed-out turn: the asleep figure, or that the host cannot give one. */

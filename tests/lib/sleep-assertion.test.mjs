@@ -9,6 +9,7 @@ import {
 
 // Real lines from `pmset -g log` on macOS, 1 Dec 2026, with the same columns as the source.
 const PMSET_LOG = [
+  "2026-12-01 09:00:00 +0800 Wake                \tWake from Normal Sleep [CDNVA] : due to UserActivity Using BATT (Charge:100%) 5 secs",
   "2026-12-01 09:38:04 +0800 Sleep               \tEntering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 595 secs",
   "2026-12-01 09:47:59 +0800 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to NUB.SPMI0.SW3 nub-spmi0.0x02 rtc/Maintenance Using BATT (Charge:100%) 9 secs",
   "2026-12-01 09:48:08 +0800 Sleep               \tEntering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 902 secs",
@@ -31,6 +32,7 @@ test("the Linux helper uses systemd-inhibit with a parent liveness wait", () => 
   expect(helper.command).toBe("systemd-inhibit");
   expect(helper.args).toContain("--what=idle:sleep");
   expect(helper.args).toContain("--mode=block");
+  expect(helper.args).toContain('while kill -0 "$1" 2>/dev/null; do sleep 1; done');
   expect(helper.args.at(-1)).toBe("4242");
 });
 
@@ -40,6 +42,10 @@ test("the Windows helper keeps the system awake until the parent ends", () => {
   expect(helper.command).toBe("powershell.exe");
   const script = helper.args.at(-1);
   expect(script).toContain("SetThreadExecutionState");
+  expect(script).toContain("[uint32]2147483649");
+  expect(script).toContain("if ($result -eq [uint32]0) { exit 1 }");
+  expect(script).toContain("WaitForExit()");
+  expect(script).not.toContain("Start-Sleep");
   expect(script).toContain("4242");
 });
 
@@ -134,6 +140,29 @@ test("the parser clips a sleep that started before the window", () => {
   expect(asleepMsFromPmsetLog(PMSET_LOG, since, until)).toBe(591_000);
 });
 
+// Usefulness: checks an empty log or a window before the first event gives no figure.
+test("the parser refuses a window with no earlier event", () => {
+  const since = at("2026-12-01T08:00:00+08:00");
+  const until = at("2026-12-01T08:30:00+08:00");
+  expect(asleepMsFromPmsetLog("", since, until)).toBeNull();
+  expect(asleepMsFromPmsetLog(PMSET_LOG, since, until)).toBeNull();
+});
+
+// Usefulness: checks a log that starts inside the window gives no figure.
+test("the parser refuses a log that starts inside the window", () => {
+  const since = at("2026-12-01T09:30:00+08:00");
+  const until = at("2026-12-01T10:00:00+08:00");
+  const inside = PMSET_LOG.split("\n").slice(1).join("\n");
+  expect(asleepMsFromPmsetLog(inside, since, until)).toBeNull();
+  expect(
+    asleepMsFromPmsetLog(
+      "2026-12-01 09:47:59 +0800 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to NUB.SPMI0.SW3 nub-spmi0.0x02 rtc/Maintenance Using BATT (Charge:100%) 9 secs",
+      since,
+      until,
+    ),
+  ).toBeNull();
+});
+
 // Usefulness: checks the read is bounded and returns no figure on a failed read.
 test("a failed pmset read gives no asleep figure", async () => {
   let options = null;
@@ -155,6 +184,14 @@ test("a failed pmset read gives no asleep figure", async () => {
       since: 0,
       until: 1000,
       run: async () => ({ exitCode: 0, isMaxBuffer: true, stdout: "" }),
+    }),
+  ).toEqual({ known: false });
+  expect(
+    await readAsleepMs({
+      platform: "darwin",
+      since: 0,
+      until: 1000,
+      run: async () => ({ exitCode: 0, stdout: "" }),
     }),
   ).toEqual({ known: false });
 });

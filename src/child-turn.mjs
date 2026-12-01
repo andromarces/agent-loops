@@ -134,8 +134,6 @@ export async function runProbeTurn({
  * >}
  */
 export async function runChild(options) {
-  // The turn window of the asleep read on a timeout. Its result and error text stay unchanged.
-  const turnStartedAt = Date.now();
   const {
     agents = defaultAgents,
     role,
@@ -214,8 +212,12 @@ export async function runChild(options) {
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
   const sandbox = isReviewer ? reviewerSandbox : null;
 
-  const invokeRole = (finalPrompt) =>
-    invoke({
+  // The timeout window starts at the adapter call, so the reviewer test command and post-turn
+  // cleanup stay outside it. The error result and its text stay unchanged.
+  let timeoutStartedAt = null;
+  const invokeRole = (finalPrompt) => {
+    timeoutStartedAt = Date.now();
+    return invoke({
       agents,
       state: role,
       roleName,
@@ -233,6 +235,7 @@ export async function runChild(options) {
       onEvent,
       stepsUsed,
     });
+  };
 
   // A resume that fails because the CLI has no such session leaves the stored id useless, and
   // every later turn would fail the same way. Clear the id and rerun the turn once as a first
@@ -645,10 +648,16 @@ export async function runChild(options) {
     logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
     if (timedOut) {
       let asleep = { known: false };
-      try {
-        asleep = await readAsleep({ since: turnStartedAt, until: Date.now() });
-      } catch {
-        // A failed read gives no figure and never changes the timeout result.
+      const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : null;
+      if (timeoutStartedAt !== null && timeoutMs !== null) {
+        try {
+          asleep = await readAsleep({
+            since: timeoutStartedAt,
+            until: timeoutStartedAt + timeoutMs,
+          });
+        } catch {
+          // A failed read gives no figure and never changes the timeout result.
+        }
       }
       logWarn(asleepLogLine(asleep));
     }

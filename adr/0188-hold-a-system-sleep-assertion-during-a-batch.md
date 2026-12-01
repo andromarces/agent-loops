@@ -20,9 +20,9 @@ A live `batch start` on 1 Dec 2026 ran on macOS on battery with the default 3600
 
 - macOS: `caffeinate -i -w <pid>`.
 - Linux: `systemd-inhibit --what=idle:sleep --mode=block` around a shell loop that exits when `<pid>` ends.
-- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a loop that exits when `<pid>` ends.
+- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a blocking `WaitForExit` on `<pid>`. It passes `[uint32]2147483649` for `ES_CONTINUOUS | ES_SYSTEM_REQUIRED` and exits 1 on a zero return.
 
-A host without `systemd-inhibit` logs the warning in decision 2. The batch child is a headless run, so it holds its own assertion in its own process.
+The Linux helper checks the parent each second, the accepted bound without a portable parent-death primitive. A host without `systemd-inhibit` logs the warning in decision 2. The batch child is a headless run, so it holds its own assertion in its own process.
 
 ### 2. A failed assertion warns once and never fails the run
 
@@ -30,9 +30,11 @@ The helper starts with ignored stdio and is unref'd, so it never holds the paren
 
 ### 3. A timed-out turn logs the asleep part of its window
 
-The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge. A failed or timed-out read gives no figure.
+The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. The window starts at the adapter call, when the turn timeout timer starts. It ends at that start plus the timeout. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge.
 
-Linux and Windows log that the asleep time is not known. The timeout result, its error text, and the child wait stay unchanged. A test replaces the bounded read through `runChild`'s `readAsleep` option.
+A figure needs a Sleep, Wake, or DarkWake entry at or before the window start, so the sleep state there is known. An empty log, or one that starts inside the window, gives no figure. A failed or timed-out read also gives no figure. Linux and Windows log that the asleep time is not known.
+
+The timeout result, its error text, and the child wait stay unchanged. A test replaces the bounded read through `runChild`'s `readAsleep` option.
 
 ### 4. The macOS source is proven against this host's log
 
@@ -47,7 +49,7 @@ The interval between those two real lines is 595 s, and the Sleep line names `59
 
 ### 5. Tests stub the spawn and the OS read
 
-Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. The existing batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there.
+Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. The batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there. The one test that launches the CLI entry point puts stub helpers first on `PATH`.
 
 ## Consequences
 
