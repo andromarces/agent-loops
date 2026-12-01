@@ -515,7 +515,7 @@ test("the tracking rule applies when the task names the tracker and a review nam
   expect(rules).not.toContain(task);
 
   const namesTracker = [
-    /(?:holds|applies) when the task names where/i,
+    /\balso (?:holds|applies) when the task names where/i,
     /live run or another OS/i,
     /is tracked/i,
   ];
@@ -530,14 +530,13 @@ test("the tracking rule applies when the task names the tracker and a review nam
   // The conditional word stays bound to the clause, so an "Unless" reversal fails.
   const workerTurn = [
     /when the task (?:requires|needs) a deferred or unverified item to be tracked elsewhere/i,
-    /dispatch one worker turn/i,
+    /dispatch one worker turn for (?:that|the) edit/i,
     /before the final reviewer turn/i,
   ];
   // The conditional word, the joined outcomes, and the notDone record stay in one clause.
   const notDone = [
     /when the tracking edit is still undone at finish/i,
-    /(?:record|note) the missing edit/i,
-    /notDone/i,
+    /(?:record|note) the missing edit (?:under|in) notDone/i,
     /and keep the unrun item itself under deferred/i,
   ];
   const clauseChecks = {
@@ -577,6 +576,14 @@ test("the tracking rule applies when the task names the tracker and a review nam
       "namesTracker",
     ],
     [
+      "the tracker scope word changed to only",
+      rules.replace(
+        /\balso (?:holds|applies) when the task names where/i,
+        "only holds when the task names where",
+      ),
+      "namesTracker",
+    ],
+    [
       "the never-overrides negation removed",
       rules.replace(/\b(?:never|does not|no longer) overrides?\b/i, "overrides"),
       "neverOverrides",
@@ -597,6 +604,11 @@ test("the tracking rule applies when the task names the tracker and a review nam
         /\bwhen the task (?:requires|needs) a deferred or unverified item/i,
         "Unless the task requires a deferred or unverified item",
       ),
+      "workerTurn",
+    ],
+    [
+      "the worker edit object changed to check",
+      rules.replace(/worker turn for (?:that|the) edit/i, "worker turn for that check"),
       "workerTurn",
     ],
     [
@@ -623,6 +635,11 @@ test("the tracking rule applies when the task names the tracker and a review nam
         /when the tracking edit is still undone at finish/i,
         "Unless the tracking edit is still undone at finish",
       ),
+      "notDone",
+    ],
+    [
+      "the notDone preposition changed to outside",
+      rules.replace(/((?:record|note) the missing edit )(?:under|in)( notDone)/i, "$1outside$3"),
       "notDone",
     ],
     [
