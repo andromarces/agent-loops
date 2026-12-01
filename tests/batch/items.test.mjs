@@ -663,6 +663,84 @@ test("a cancel during the running checkpoint write starts no child and resumes n
   }
 });
 
+// Usefulness: #2114 — a canceled continuation resume keeps interrupted status, then a resume launches.
+test("a canceled continuation resume keeps the interrupted status and the next resume launches", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  let markLaunched;
+  const launched = new Promise((resolve) => {
+    markLaunched = resolve;
+  });
+  try {
+    const start = runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        // The launch signal follows the recorded spawn and transcript write.
+        spawn: async (options) => {
+          const child = await first.spawn(options);
+          markLaunched();
+          return child;
+        },
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await launched;
+    firstController.abort();
+    const interrupted = await start;
+    expect(interrupted.summary.loops[0].status).toBe("interrupted");
+    const transcript = interrupted.summary.loops[0].transcript;
+
+    const canceledChild = childDouble();
+    const secondController = new AbortController();
+    let held = false;
+    launchProbe.onRunning = async () => {
+      if (held) return;
+      held = true;
+      secondController.abort();
+    };
+    const canceled = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: canceledChild.spawn,
+        installSignal: false,
+        signal: secondController.signal,
+      },
+    });
+    expect(canceledChild.calls).toHaveLength(0);
+    expect(canceled.summary.loops[0].status).toBe("interrupted");
+    expect(canceled.summary.loops[0].reason).toBe("interrupted");
+    expect(canceled.summary.loops[0].attempts).toBe(1);
+
+    const third = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: third.spawn, installSignal: false },
+    });
+    expect(resumed.summary.loops[0].status).toBe("succeeded");
+    expect(third.calls).toHaveLength(1);
+    expect(third.calls[0].transcript).toBe(transcript);
+    expect(third.calls[0].args).toContain("--continue-from");
+    expect(third.calls[0].args[third.calls[0].args.indexOf("--max-steps") + 1]).toBe("10");
+  } finally {
+    launchProbe.onRunning = null;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: an item whose pull request head moved after start is skipped before any launch.
 test("a moved pull request head skips the item before a claim or work tree", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));

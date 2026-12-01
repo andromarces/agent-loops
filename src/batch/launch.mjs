@@ -440,15 +440,15 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
     });
-    // A stop here starts no child, so the record returns to the state a resume launches.
+    // A stop here starts no child, so every field returns to its pre-checkpoint value.
     if (isStopped()) {
       await changeLoop(issue, {
-        status: "queued",
+        status: loop.status,
         skipReason: loop.skipReason ?? null,
         reason: loop.reason ?? null,
         log: loop.log ?? null,
-        pid: null,
-        startTime: null,
+        pid: loop.pid ?? null,
+        startTime: loop.startTime ?? null,
         decisionAnswer: loop.decisionAnswer ?? null,
         attempts: attempt - 1,
       });
