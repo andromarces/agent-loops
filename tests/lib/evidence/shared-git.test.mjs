@@ -130,8 +130,8 @@ const gitReplay = vi.hoisted(() => {
 // Makes each matching `git config` call exit with `configExit.code` when set, and lets other
 // calls reach real git.
 const configExit = vi.hoisted(() => ({ code: null, signals: [], matches: null }));
-// Records each `git config` call of a read and its exit, so a failed read reruns the calls that
-// failed.
+// Records each `git config` call of a read, with its exit and cancel signal, so a failed read
+// reruns only failed calls.
 const gitConfigCalls = vi.hoisted(() => ({ list: [] }));
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
@@ -142,6 +142,7 @@ vi.mock("execa", async (importOriginal) => {
       args: [...args],
       cwd: options?.cwd,
       env: options?.env,
+      signal: options?.cancelSignal ?? null,
       exitCode,
     };
     gitConfigCalls.list.push(record);
@@ -320,9 +321,13 @@ async function withGitDiagnostics(read) {
   try {
     return await read();
   } catch (error) {
+    // A stopped read kills its calls, and on Windows a killed call can report a non-zero exit.
     const failed = gitConfigCalls.list
       .slice(start)
-      .filter((call) => typeof call.exitCode === "number" && call.exitCode !== 0);
+      .filter(
+        (call) =>
+          typeof call.exitCode === "number" && call.exitCode !== 0 && call.signal?.aborted !== true,
+      );
     if (failed.length === 0) {
       console.log("shared Git read diagnostics: no git config call exited non-zero");
     }
@@ -1095,6 +1100,24 @@ test("a diagnostic rerun keeps a config value in stdout out of the log", async (
   }
   expect(printed).toContain("recorded exit: 128");
   expect(printed).not.toContain(value);
+});
+
+// Usefulness: verifies a stopped read reruns no git config call, so a killed call cannot hang it.
+test("a stopped read reruns no git config call", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  const controller = new AbortController();
+  controller.abort();
+  configExit.code = 128;
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked, { signal: controller.signal })).rejects.toThrow();
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("no git config call exited non-zero");
+  expect(printed).not.toContain("recorded exit: 128");
 });
 
 // Usefulness: verifies a failed product read prints its git config diagnostics and still rejects.
