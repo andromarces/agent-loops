@@ -1943,8 +1943,9 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectRule(section, /line endings included/i, /before the write/i);
   expectRule(section, /only the target lines differ/i, /before the write/i);
   expectNoNegation(section, /first read/i);
+  expectNoNegation(section, /only the target lines differ/i);
   expect(section).toContain(
-    "git -C <directory> -c core.autocrlf=false diff --no-index <first file> <file>",
+    "git -c core.autocrlf=false -c core.attributesFile=<nonexistent path> -c attr.tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 diff --no-index <first file> <file>",
   );
 });
 
