@@ -407,7 +407,6 @@ export function createLoopLauncher({
   };
 
   const startChild = async (issue, loop, { resume }) => {
-    if (isStopped()) return;
     // A child that declares a PR whose rulesets cannot be read compares that head instead.
     const compareHead = await compareHeadFallback({
       pr: childPr({ loop, resume }),
@@ -419,6 +418,8 @@ export function createLoopLauncher({
     if (isStopped()) return;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
+    // The stop check after the attempt write, as the origin/main launch path has it.
+    if (isStopped()) return;
     loop = loops.get(issue);
     const logPath = paths.log(batchId, issue, attempt);
     const args = childArguments({

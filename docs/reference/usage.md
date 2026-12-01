@@ -224,6 +224,7 @@ the continuation keeps its declared gate. The transcript records the flag, but a
 continuation does not restore it: each invocation selects `--compare-head` again, as
 it selects `--require-ci`. Omitting it on a continuation disables the runtime compare
 and leaves the marker path.
+
 A worker-opened PR is never declared in such a run, because the flag names the PR at
 start. A run without the flag needs none for a PR that the worker opens (#1111, ADR
 0053): the runtime refuses to declare it, records a `pr-undeclared` event, and
@@ -282,7 +283,7 @@ The input is refused with `--pr`, `--require-ci`, and `--mode review-only` befor
 
 A `pr-undeclared` event records the PR that a worker turn opened and the runtime refused to declare, because the required-check sources are unreadable (#1111). It carries `pr` and `stepsUsed`. The runtime applies the `head-compare` check of that PR at finish, and the event is not a declaration: a continuation restores no PR from it.
 
-A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with neither `--pr` nor `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime then applies the `--require-ci` gate to that PR at finish, so the run ends through a reviewer accept with passing required checks, and a finish is refused while a required check fails or is pending (ADR 0045). The runtime resolves the PR from Git and GitHub state only, so no turn chooses it. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
+A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with no `--pr` and no `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime resolves the PR from Git and GitHub state only, and applies the `--require-ci` gate to that PR at finish (ADR 0045). The run ends through a reviewer accept with passing required checks, and a finish is refused while a check fails or is pending. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
 
 A `local-files` event records the paths the init copy of local files copied and skipped, by name only, with no file content (ADR 0018).
 
