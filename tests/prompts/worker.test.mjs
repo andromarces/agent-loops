@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
@@ -631,12 +632,32 @@ test("worker turns compare the edited body with the first read before the write"
     expectNoNegation(prompt, /first read/i);
     expectNoNegation(prompt, /only the target lines differ/i);
     expect(prompt).toContain("node -e");
-    expect(prompt).toContain("readFileSync(a,'latin1')");
-    expect(prompt).toContain("const lines=");
-    expect(prompt).toContain("process.exitCode=1");
-    expect(prompt).not.toContain("process.exit(");
-    expect(prompt).toContain("JSON.stringify");
   }
+});
+
+// Usefulness: verifies requirement "the worker body diff shows line endings and empty additions" (issue #2099): it checks behavior, not private names.
+test("the worker body diff script reports line endings and empty additions", () => {
+  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const script = prompt.match(/node -e "([^"]+)"/)?.[1];
+  expect(script, "the worker prompt renders no node -e script").toBeDefined();
+  const run = (first, second) => {
+    const output = [];
+    const sandbox = {
+      require: () => ({ readFileSync: (path) => (path === "first" ? first : second) }),
+      process: { argv: ["node", "first", "second"], exitCode: 0 },
+      console: { log: (line) => output.push(line) },
+    };
+    runInNewContext(script, sandbox);
+    return { output, exitCode: sandbox.process.exitCode };
+  };
+  expect(run("a\r\nb\r\n", "a\nb\n")).toEqual({
+    output: ['-"a\\r\\n"', '-"b\\r\\n"', '+"a\\n"', '+"b\\n"'],
+    exitCode: 1,
+  });
+  expect(run("a\nb\n", "a\nc\nb\n")).toEqual({ output: ['+"c\\n"'], exitCode: 1 });
+  expect(run("", "first\n")).toEqual({ output: ['+"first\\n"'], exitCode: 1 });
+  expect(run("a\n", "a\n")).toEqual({ output: [], exitCode: 0 });
+  expect(run("a\n", "b\n")).toEqual({ output: ['-"a\\n"', '+"b\\n"'], exitCode: 1 });
 });
 
 // Usefulness: verifies requirement "a worker probe copy never links a work tree directory into it"

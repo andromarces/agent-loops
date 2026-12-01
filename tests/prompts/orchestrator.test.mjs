@@ -1087,11 +1087,6 @@ test("initialPrompt puts the body diff check before the write", () => {
   expectNoNegation(prompt, /first read/i);
   expectNoNegation(prompt, /only the target lines differ/i);
   expect(prompt).toContain("node -e");
-  expect(prompt).toContain("readFileSync(a,'latin1')");
-  expect(prompt).toContain("const lines=");
-  expect(prompt).toContain("process.exitCode=1");
-  expect(prompt).not.toContain("process.exit(");
-  expect(prompt).toContain("JSON.stringify");
 });
 
 // Usefulness: verifies a gate-only run states the supplied status for the gated PR,

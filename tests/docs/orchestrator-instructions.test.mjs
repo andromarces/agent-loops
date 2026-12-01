@@ -1878,8 +1878,6 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The runtime reads the required-check status for that PR head"],
   ["reviewer-evidence.md", "The runtime reports the status it read beside the reviewer result"],
   ["waiting-for-checks.md", "A check that a third-party app registers late"],
-  // The long node -e command makes this shared sentence match the prompt by 90 percent (issue #2099).
-  ["shared-tracking-artifacts.md", "It runs node -e"],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the
@@ -1947,11 +1945,6 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectNoNegation(section, /first read/i);
   expectNoNegation(section, /only the target lines differ/i);
   expect(section).toContain("node -e");
-  expect(section).toContain("readFileSync(a,'latin1')");
-  expect(section).toContain("const lines=");
-  expect(section).toContain("process.exitCode=1");
-  expect(section).not.toContain("process.exit(");
-  expect(section).toContain("JSON.stringify");
 });
 
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.
