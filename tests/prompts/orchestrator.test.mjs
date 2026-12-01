@@ -515,34 +515,34 @@ test("the tracking rule applies when the task names the tracker and a review nam
   expect(rules).not.toContain(task);
 
   const namesTracker = [
-    /the rule also holds when the task names where/i,
-    /live run/i,
-    /another OS/i,
+    /(?:holds|applies) when the task names where/i,
+    /live run or another OS/i,
     /is tracked/i,
   ];
+  // A plain negation of the override reads the same, so any of these forms passes.
   const neverOverrides = [
     /earlier judgment/i,
     /no item is needed/i,
-    /never overrides/i,
+    /\b(?:never|does not|no longer) overrides?\b/i,
     /later reviewer report/i,
     /unrun live or other-OS check/i,
   ];
   // The conditional word stays bound to the clause, so an "Unless" reversal fails.
   const workerTurn = [
-    /when the task requires a deferred or unverified item to be tracked elsewhere/i,
+    /when the task (?:requires|needs) a deferred or unverified item to be tracked elsewhere/i,
     /dispatch one worker turn/i,
     /before the final reviewer turn/i,
   ];
   const notDone = [
     /still undone at finish/i,
-    /missing edit/i,
+    /(?:record|note) the missing edit/i,
     /notDone/i,
     /unrun item itself under deferred/i,
   ];
   const clauseChecks = {
     namesTracker: (text) => {
       expectRule(text, ...namesTracker);
-      expectNoNegation(text, /the rule also holds/i);
+      expectNoNegation(text, /when the task names where/i);
     },
     neverOverrides: (text) => expectRule(text, ...neverOverrides),
     workerTurn: (text) => {
@@ -564,23 +564,31 @@ test("the tracking rule applies when the task names the tracker and a review nam
     ],
     [
       "the tracker condition negated",
-      rules.replace("The rule also holds when", "The rule also holds unless"),
+      rules.replace(
+        /(?:holds|applies) when the task names where/i,
+        "holds unless the task names where",
+      ),
       "namesTracker",
     ],
     [
-      "the never-overrides clause negated",
-      rules.replace("never overrides", "does not override"),
+      "the live-run alternative changed to and",
+      rules.replace("live run or another OS", "live run and another OS"),
+      "namesTracker",
+    ],
+    [
+      "the never-overrides negation removed",
+      rules.replace(/\b(?:never|does not|no longer) overrides?\b/i, "overrides"),
       "neverOverrides",
     ],
     [
       "the never-overrides clause moved to another claim",
-      rules.replace("never overrides", "stays valid against"),
+      rules.replace(/\b(?:never|does not|no longer) overrides?\b/i, "stays valid against"),
       "neverOverrides",
     ],
     [
       "the condition inverted with unless",
       rules.replace(
-        "When the task requires a deferred or unverified item",
+        /\bwhen the task (?:requires|needs) a deferred or unverified item/i,
         "Unless the task requires a deferred or unverified item",
       ),
       "workerTurn",
@@ -594,21 +602,26 @@ test("the tracking rule applies when the task names the tracker and a review nam
       "workerTurn",
     ],
     [
+      "the worker turn moved after the final reviewer turn",
+      rules.replace(
+        "for that edit before the final reviewer turn.",
+        "for that edit after the final reviewer turn.",
+      ),
+      "workerTurn",
+    ],
+    [
       "notDone moved out of the fallback clause",
       rules
-        .replace("record the missing edit under notDone", "record the missing edit")
+        .replace(/(?:record|note) the missing edit under notDone/i, "record the missing edit")
         .replace(
-          "keep the unrun item itself under deferred.",
+          /keep the unrun item itself under deferred\./i,
           "keep the unrun item itself under deferred. The notDone field stays empty.",
         ),
       "notDone",
     ],
     [
       "the notDone fallback negated",
-      rules.replace(
-        "record the missing edit under notDone",
-        "do not record the missing edit under notDone",
-      ),
+      rules.replace(/(?:record|note) the missing edit/i, "do not record the missing edit"),
       "notDone",
     ],
   ];
