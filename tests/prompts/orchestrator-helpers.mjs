@@ -18,13 +18,25 @@ export function expectRule(text, ...terms) {
   expect(stated, `no clause carries ${terms.map(String).join(" ")}`).toBe(true);
 }
 
+// The negation words that invert a rule. A clause that holds one fails a polarity check.
+const NEGATION = /\b(never|not|skips?|without)\b/i;
+
 /**
  * Asserts the clause that carries `term` holds no negation, so an inverted rule fails.
  */
 export function expectNoNegation(text, term) {
   const clause = clauses(text).find((value) => term.test(value));
   expect(clause, `no clause carries ${term}`).toBeDefined();
-  expect(clause, `a negation inverts ${term}`).not.toMatch(/\b(never|not|skips?|without)\b/i);
+  expect(clause, `a negation inverts ${term}`).not.toMatch(NEGATION);
+}
+
+/** Asserts every clause that carries `term` holds no negation, so a later inverted copy fails. */
+export function expectNoNegationInEveryClause(text, term) {
+  const matching = clauses(text).filter((value) => term.test(value));
+  expect(matching.length, `no clause carries ${term}`).toBeGreaterThan(0);
+  for (const clause of matching) {
+    expect(clause, `a negation inverts ${term}`).not.toMatch(NEGATION);
+  }
 }
 
 // The read-back clause reads the body to a second file. A read from the second file fails.
@@ -36,23 +48,20 @@ const BYTE_COUNT_COMPARE = String.raw`(?:compares?|comparing|compared)\s+(?:(?:t
 // A success report is the success verb and its object.
 const SUCCESS_REPORT = String.raw`(?:reports?|reporting)\s+success`;
 
-// A conditional or optional marker next to the compare weakens the byte-count check.
-const OPTIONAL_COMPARE = String.raw`(?:if needed|if necessary|when needed|where needed|optionally)`;
+// A conditional or optional marker in the compare sentence weakens the byte-count check.
+const OPTIONAL_COMPARE = /\b(?:if needed|if necessary|when needed|where needed|optionally)\b/i;
+const BYTE_COUNT = new RegExp(BYTE_COUNT_COMPARE, "i");
 
-// A compare with an optional marker within 40 characters fails, in either order.
-export const OPTIONAL_BYTE_COUNT_COMPARE = new RegExp(
-  [
-    `${OPTIONAL_COMPARE}[^.;]{0,40}?${BYTE_COUNT_COMPARE}`,
-    `${BYTE_COUNT_COMPARE}[^.;]{0,40}?${OPTIONAL_COMPARE}`,
-  ].join("|"),
-  "i",
-);
+/** The sentences of a text, split after terminal punctuation. */
+const sentencesOfText = (text) => text.split(/(?<=[.!?])\s+/);
 
-/** Asserts the text holds no conditional or optional byte-count compare. */
+/** Asserts no sentence that carries a byte-count compare holds an optional form. */
 export function expectNoOptionalByteCountCompare(text) {
-  expect(text, "a conditional or optional byte-count compare").not.toMatch(
-    OPTIONAL_BYTE_COUNT_COMPARE,
-  );
+  const compared = sentencesOfText(text).filter((sentence) => BYTE_COUNT.test(sentence));
+  expect(compared.length, "no sentence carries the byte-count compare").toBeGreaterThan(0);
+  for (const sentence of compared) {
+    expect(sentence, "a conditional or optional byte-count compare").not.toMatch(OPTIONAL_COMPARE);
+  }
 }
 
 // The timing clause pairs the byte-count compare with the success report in either order.

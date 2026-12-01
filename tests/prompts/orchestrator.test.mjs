@@ -36,6 +36,7 @@ import {
   READ_BACK_CLAUSE,
   clauses,
   expectNoNegation,
+  expectNoNegationInEveryClause,
   expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
@@ -1024,15 +1025,16 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
-// Usefulness: verifies the headless prompt routes the shared issue-body rule to each worker
-// prompt. The prompt also states that the rule narrows the race and does not remove it (#1360).
-// The interactive instructions test does not read the rendered headless prompt.
+// Usefulness: verifies the headless prompt states the shared issue-body rule and its race limit (#1360).
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
-  const start = prompt.indexOf("A worker that edits the body of a shared issue");
-  // The next bullet ends the rule, so the restore and limit clauses stay inside the slice.
-  const end = prompt.indexOf("A worker envelope carries sharedGitChanged", start);
-  const rule = start >= 0 && end > start ? prompt.slice(start, end) : "";
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const endMarker = "\n- A worker envelope carries sharedGitChanged";
+  const start = prompt.indexOf(startMarker);
+  expect(start, "the headless prompt renders the body file rule bullet").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf(endMarker, start + startMarker.length);
+  expect(end, "the body file rule slice has no closing bullet").toBeGreaterThan(start);
+  const rule = prompt.slice(start, end).replace(/\s+/g, " ");
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
   expect(rule).toContain(
     '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
@@ -1055,7 +1057,7 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(rule, /read/i, /file/i, /stderr/i);
   expectRule(rule, /write/i, /--body-file <file>/i);
   expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
-  expectNoNegation(rule, /compares? the byte count/i);
+  expectNoNegationInEveryClause(rule, /compares? the byte count/i);
   expectRule(rule, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(rule, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });

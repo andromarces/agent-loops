@@ -1794,19 +1794,16 @@ test("the shared-artifact rule covers a sequential identifier that concurrent ru
   expect(core).toContain("](orchestrator/shared-tracking-artifacts.md)");
 });
 
-// Usefulness: verifies the shared-artifact rule covers two workers that edit one issue body at once,
-// so the parent puts the read-write-read rule in each worker prompt and states its limit (#1360).
-// The creation and sequential-identifier tests do not reach a concurrent body edit.
+// Usefulness: verifies the shared-artifact section states the concurrent body edit rule and its race limit (#1360).
 test("the shared-artifact rule covers concurrent edits of one issue body", async () => {
   const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
-  const heading = "## Concurrent edits of one issue body";
-  const start = text.indexOf(heading);
-  expect(
-    start,
-    "the shared tracking file has no concurrent body edit section",
-  ).toBeGreaterThanOrEqual(0);
-  const stop = text.indexOf("\n## ", start + heading.length);
-  const section = text.slice(start, stop === -1 ? undefined : stop).replace(/\s+/g, " ");
+  const heading = /^## Concurrent edits of one issue body[ \t]*$/m.exec(text);
+  expect(heading, "the shared tracking file has no concurrent body edit section").not.toBeNull();
+  const bodyStart = heading.index + heading[0].length;
+  const nextHeading = /^#{1,2}[ \t]+\S.*$/m.exec(text.slice(bodyStart));
+  const section = text
+    .slice(heading.index, nextHeading ? bodyStart + nextHeading.index : undefined)
+    .replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /read the body right before the write/i);
   expectRule(section, /straight to a file with stderr discarded/i);
