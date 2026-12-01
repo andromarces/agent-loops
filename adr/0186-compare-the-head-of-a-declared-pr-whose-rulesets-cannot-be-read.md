@@ -42,6 +42,7 @@ Andro Marces
 ## Links
 
 - [Issue #2101](https://github.com/andromarces/agent-loops/issues/2101)
+- [Pull request #2110](https://github.com/andromarces/agent-loops/pull/2110)
 - Supersedes (partially): [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md)
 - Related: [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md), [ADR 0045](0045-gate-the-finish-on-the-pr-that-the-headless-runtime-declares.md), [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
 - Implementation: `compareHeadFallback` and `childArguments` in `src/batch/worker.mjs`, `startChild` in `src/batch/launch.mjs`, `unreadableGateReason` in `src/lib/checks/ci-gate.mjs`, `refuseDeclaredPrConflict` in `src/lib/gate.mjs`; documented in `docs/reference/batch.md` and `docs/reference/usage.md`
