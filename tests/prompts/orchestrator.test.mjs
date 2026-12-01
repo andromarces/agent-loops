@@ -505,8 +505,7 @@ test("the headless prompt dispatches a task-required tracking edit or records no
   expect(prompt).not.toMatch(/no turn remains|remaining step/i);
 });
 
-// Usefulness: verifies the tracking rule applies when the task names the tracker and a later review
-// overrules an earlier no-item judgment (issue #2103).
+// Usefulness: verifies the tracking rule applies when the task names the tracker and a later review overrules an earlier no-item judgment (issue #2103).
 test("the tracking rule applies when the task names the tracker and a review names an unrun check", () => {
   const task =
     "A verification gap (a check that needs a live run or another OS) goes as a checklist item on open issue #139.";
@@ -516,8 +515,7 @@ test("the tracking rule applies when the task names the tracker and a review nam
   expect(rules).not.toContain(task);
 
   const namesTracker = [
-    /rule also holds/i,
-    /task names where/i,
+    /the rule also holds when the task names where/i,
     /live run/i,
     /another OS/i,
     /is tracked/i,
@@ -529,8 +527,9 @@ test("the tracking rule applies when the task names the tracker and a review nam
     /later reviewer report/i,
     /unrun live or other-OS check/i,
   ];
+  // The conditional word stays bound to the clause, so an "Unless" reversal fails.
   const workerTurn = [
-    /task requires a deferred or unverified item to be tracked elsewhere/i,
+    /when the task requires a deferred or unverified item to be tracked elsewhere/i,
     /dispatch one worker turn/i,
     /before the final reviewer turn/i,
   ];
@@ -540,20 +539,51 @@ test("the tracking rule applies when the task names the tracker and a review nam
     /notDone/i,
     /unrun item itself under deferred/i,
   ];
-  for (const terms of [namesTracker, neverOverrides, workerTurn, notDone]) {
-    expectRule(rules, ...terms);
-  }
+  const clauseChecks = {
+    namesTracker: (text) => {
+      expectRule(text, ...namesTracker);
+      expectNoNegation(text, /the rule also holds/i);
+    },
+    neverOverrides: (text) => expectRule(text, ...neverOverrides),
+    workerTurn: (text) => {
+      expectRule(text, ...workerTurn);
+      expectNoNegation(text, /dispatch one worker turn/i);
+    },
+    notDone: (text) => {
+      expectRule(text, ...notDone);
+      expectNoNegation(text, /missing edit/i);
+    },
+  };
+  for (const check of Object.values(clauseChecks)) check(rules);
 
   const mutants = [
     [
       "the task-names-where condition dropped",
       rules.replace("when the task names where ", "when "),
-      namesTracker,
+      "namesTracker",
+    ],
+    [
+      "the tracker condition negated",
+      rules.replace("The rule also holds when", "The rule also holds unless"),
+      "namesTracker",
     ],
     [
       "the never-overrides clause negated",
+      rules.replace("never overrides", "does not override"),
+      "neverOverrides",
+    ],
+    [
+      "the never-overrides clause moved to another claim",
       rules.replace("never overrides", "stays valid against"),
-      neverOverrides,
+      "neverOverrides",
+    ],
+    [
+      "the condition inverted with unless",
+      rules.replace(
+        "When the task requires a deferred or unverified item",
+        "Unless the task requires a deferred or unverified item",
+      ),
+      "workerTurn",
     ],
     [
       "the worker turn moved past the final reviewer turn",
@@ -561,7 +591,7 @@ test("the tracking rule applies when the task names the tracker and a review nam
         "for that edit before the final reviewer turn.",
         "for that edit. The final reviewer turn comes later.",
       ),
-      workerTurn,
+      "workerTurn",
     ],
     [
       "notDone moved out of the fallback clause",
@@ -571,12 +601,20 @@ test("the tracking rule applies when the task names the tracker and a review nam
           "keep the unrun item itself under deferred.",
           "keep the unrun item itself under deferred. The notDone field stays empty.",
         ),
-      notDone,
+      "notDone",
+    ],
+    [
+      "the notDone fallback negated",
+      rules.replace(
+        "record the missing edit under notDone",
+        "do not record the missing edit under notDone",
+      ),
+      "notDone",
     ],
   ];
-  for (const [name, mutant, terms] of mutants) {
+  for (const [name, mutant, clause] of mutants) {
     expect(mutant, name).not.toBe(rules);
-    expect(() => expectRule(mutant, ...terms), name).toThrow();
+    expect(() => clauseChecks[clause](mutant), name).toThrow();
   }
 
   // The touched completion item keeps six sentences and 25 words a sentence in each shell form.
@@ -589,11 +627,14 @@ test("the tracking rule applies when the task names the tracker and a review nam
     const end = lines.findIndex((line, index) => index > start && !line.startsWith("  - "));
     return (end === -1 ? lines.slice(start) : lines.slice(start, end)).join(" ");
   };
+  const renders = {};
   for (const platform of ["linux", "win32"]) {
-    const rendered = initialPrompt({
+    renders[platform] = initialPrompt({
       task,
       maxSteps: 10,
       requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
       waitCommand: waitChecksCommand({
         execPath: "/opt/node",
         cliPath: "/opt/agent-loops/src/cli.mjs",
@@ -601,6 +642,10 @@ test("the tracking rule applies when the task names the tracker and a review nam
         platform,
       }),
     });
+  }
+  // The two shell forms differ, so each render is a real platform prompt.
+  expect(renders.linux).not.toBe(renders.win32);
+  for (const [platform, rendered] of Object.entries(renders)) {
     const sentences = sentencesOf(completionItem(rendered)).filter(Boolean);
     expect(sentences.length, platform + " item sentences").toBeLessThanOrEqual(6);
     for (const sentence of sentences) {
