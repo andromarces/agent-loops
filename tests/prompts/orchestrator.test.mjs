@@ -24,6 +24,7 @@ import {
   repairPrompt,
   requiredCheckWait,
   resultPrompt,
+  waitChecksCommand,
 } from "../../src/prompts/orchestrator.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
@@ -502,6 +503,200 @@ test("the headless prompt dispatches a task-required tracking edit or records no
   expectRule(prompt, /keep the unrun item itself under deferred/i);
   // The fallback applies for any reason, so no turn count gates it.
   expect(prompt).not.toMatch(/no turn remains|remaining step/i);
+});
+
+// Usefulness: verifies the tracking rule applies when the task names the tracker and a later review overrules an earlier no-item judgment (issue #2103).
+test("the tracking rule applies when the task names the tracker and a review names an unrun check", () => {
+  const task =
+    "A verification gap (a check that needs a live run or another OS) goes as a checklist item on open issue #139.";
+  const prompt = initialPrompt({ task, maxSteps: 10 });
+  // The task names a live run, so strip it: only a prompt rule satisfies each term below.
+  const [rules] = prompt.split("User Task:");
+  expect(rules).not.toContain(task);
+
+  const namesTracker = [
+    /\balso (?:holds|applies) when the task names where/i,
+    /live run or another OS/i,
+    /is tracked/i,
+  ];
+  // A plain negation of the override reads the same, so any of these forms passes.
+  const neverOverrides = [
+    /worker's earlier judgment/i,
+    /no item is needed/i,
+    /\b(?:never|does not|no longer) overrides?\b/i,
+    /later reviewer report/i,
+    /unrun live or other-OS check/i,
+  ];
+  // The conditional word stays bound to the clause, so an "Unless" reversal fails.
+  const workerTurn = [
+    /when the task (?:requires|needs) a deferred or unverified item to be tracked elsewhere/i,
+    /dispatch one worker turn for (?:that|the) edit/i,
+    /before the final reviewer turn/i,
+  ];
+  // The conditional word, the joined outcomes, and the notDone record stay in one clause.
+  const notDone = [
+    /when the tracking edit is still undone at finish/i,
+    /(?:record|note) the missing edit (?:under|in) notDone/i,
+    /and keep the unrun item itself under deferred/i,
+  ];
+  const clauseChecks = {
+    namesTracker: (text) => {
+      expectRule(text, ...namesTracker);
+      expectNoNegation(text, /when the task names where/i);
+    },
+    neverOverrides: (text) => expectRule(text, ...neverOverrides),
+    workerTurn: (text) => {
+      expectRule(text, ...workerTurn);
+      expectNoNegation(text, /dispatch one worker turn/i);
+    },
+    notDone: (text) => {
+      expectRule(text, ...notDone);
+      expectNoNegation(text, /missing edit/i);
+    },
+  };
+  for (const check of Object.values(clauseChecks)) check(rules);
+
+  const mutants = [
+    [
+      "the task-names-where condition dropped",
+      rules.replace(/the task names where/i, ""),
+      "namesTracker",
+    ],
+    [
+      "the tracker condition negated",
+      rules.replace(
+        /(?:holds|applies) when the task names where/i,
+        "holds unless the task names where",
+      ),
+      "namesTracker",
+    ],
+    [
+      "the live-run alternative changed to and",
+      rules.replace("live run or another OS", "live run and another OS"),
+      "namesTracker",
+    ],
+    [
+      "the tracker scope word changed to only",
+      rules.replace(
+        /\balso (?:holds|applies) when the task names where/i,
+        "only holds when the task names where",
+      ),
+      "namesTracker",
+    ],
+    [
+      "the never-overrides negation removed",
+      rules.replace(/\b(?:never|does not|no longer) overrides?\b/i, "overrides"),
+      "neverOverrides",
+    ],
+    [
+      "the never-overrides clause moved to another claim",
+      rules.replace(/\b(?:never|does not|no longer) overrides?\b/i, "stays valid against"),
+      "neverOverrides",
+    ],
+    [
+      "the override actor changed to reviewer",
+      rules.replace(/worker's earlier judgment/i, "reviewer's earlier judgment"),
+      "neverOverrides",
+    ],
+    [
+      "the condition inverted with unless",
+      rules.replace(
+        /\bwhen the task (?:requires|needs) a deferred or unverified item/i,
+        "Unless the task requires a deferred or unverified item",
+      ),
+      "workerTurn",
+    ],
+    [
+      "the worker edit object changed to check",
+      rules.replace(/worker turn for (?:that|the) edit/i, "worker turn for that check"),
+      "workerTurn",
+    ],
+    [
+      "the worker turn moved out of the clause",
+      rules.replace(
+        /before the final reviewer turn/gi,
+        ". This turn comes before the final reviewer turn",
+      ),
+      "workerTurn",
+    ],
+    [
+      "the worker turn moved after the final reviewer turn",
+      rules.replace(/before the final reviewer turn/gi, "after the final reviewer turn"),
+      "workerTurn",
+    ],
+    [
+      "notDone moved out of the fallback clause",
+      rules.replace(/(?<=(?:record|note) the missing edit[^.]{0,40})notDone/i, "the record"),
+      "notDone",
+    ],
+    [
+      "the fallback condition inverted with unless",
+      rules.replace(
+        /when the tracking edit is still undone at finish/i,
+        "Unless the tracking edit is still undone at finish",
+      ),
+      "notDone",
+    ],
+    [
+      "the notDone preposition changed to outside",
+      rules.replace(/((?:record|note) the missing edit )(?:under|in)( notDone)/i, "$1outside$3"),
+      "notDone",
+    ],
+    [
+      "the fallback outcomes joined with or",
+      rules.replace(
+        /and keep the unrun item itself under deferred/i,
+        "or keep the unrun item itself under deferred",
+      ),
+      "notDone",
+    ],
+    [
+      "the notDone fallback negated",
+      rules.replace(/(?:record|note) the missing edit/i, "do not record the missing edit"),
+      "notDone",
+    ],
+  ];
+  for (const [name, mutant, clause] of mutants) {
+    expect(mutant, name).not.toBe(rules);
+    expect(() => clauseChecks[clause](mutant), name).toThrow();
+  }
+
+  // The touched completion item keeps six sentences and 25 words a sentence in each shell form.
+  const completionItem = (text) => {
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) =>
+      line.startsWith("- Dispatch a remote-only worker edit"),
+    );
+    expect(start, "no completion item").toBeGreaterThanOrEqual(0);
+    const end = lines.findIndex((line, index) => index > start && !line.startsWith("  - "));
+    return (end === -1 ? lines.slice(start) : lines.slice(start, end)).join(" ");
+  };
+  const renders = {};
+  for (const platform of ["linux", "win32"]) {
+    renders[platform] = initialPrompt({
+      task,
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      waitCommand: waitChecksCommand({
+        execPath: "/opt/node",
+        cliPath: "/opt/agent-loops/src/cli.mjs",
+        cwd: "/work tree",
+        platform,
+      }),
+    });
+  }
+  // The two shell forms differ, so each render is a real platform prompt.
+  expect(renders.linux).not.toBe(renders.win32);
+  for (const [platform, rendered] of Object.entries(renders)) {
+    const sentences = sentencesOf(completionItem(rendered)).filter(Boolean);
+    expect(sentences.length, platform + " item sentences").toBeLessThanOrEqual(6);
+    for (const sentence of sentences) {
+      const words = sentence.replace(/^-\s+/, "").split(/\s+/);
+      expect(words.length, platform + ": " + sentence).toBeLessThanOrEqual(25);
+    }
+  }
 });
 
 // Usefulness: verifies a review-only headless run states the mapping the mode
