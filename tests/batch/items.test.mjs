@@ -3,17 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
-// The store write that records an attempt holds until the test cancels, so the window is exact.
-const attemptsProbe = vi.hoisted(() => ({ onAttempts: null }));
+// The store write that records an attempt or the running checkpoint holds until the test cancels.
+const launchProbe = vi.hoisted(() => ({ onAttempts: null, onRunning: null }));
 vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
     updateLoop: async (runsRoot, batchId, issue, patch, options) => {
-      if (attemptsProbe.onAttempts) {
-        const sample = typeof patch === "function" ? patch({}) : patch;
-        if (sample?.attempts !== undefined && sample?.status === undefined)
-          await attemptsProbe.onAttempts();
+      const sample = typeof patch === "function" ? patch({}) : patch;
+      if (sample?.attempts !== undefined && sample?.status === undefined) {
+        await launchProbe.onAttempts?.();
+      }
+      if (sample?.status === "running") {
+        await launchProbe.onRunning?.();
       }
       return real.updateLoop(runsRoot, batchId, issue, patch, options);
     },
@@ -586,7 +588,7 @@ test("a cancel during the attempt write starts no child", async () => {
   const child = childDouble();
   const controller = new AbortController();
   let held = false;
-  attemptsProbe.onAttempts = async () => {
+  launchProbe.onAttempts = async () => {
     if (held) return;
     held = true;
     controller.abort();
@@ -607,7 +609,136 @@ test("a cancel during the attempt write starts no child", async () => {
     await run;
     expect(child.calls).toHaveLength(0);
   } finally {
-    attemptsProbe.onAttempts = null;
+    launchProbe.onAttempts = null;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2114 — a cancel during the running write starts no child, and a resume launches it.
+test("a cancel during the running checkpoint write starts no child and resumes normally", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  const controller = new AbortController();
+  let held = false;
+  launchProbe.onRunning = async () => {
+    if (held) return;
+    held = true;
+    controller.abort();
+  };
+  try {
+    const stopped = await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    expect(stopped.exitCode).toBe(130);
+    expect(child.calls).toHaveLength(0);
+
+    const resumedChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumedChild.calls).toHaveLength(1);
+    expect(resumed.summary.loops[0].status).toBe("succeeded");
+  } finally {
+    launchProbe.onRunning = null;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2114 — a canceled continuation resume keeps interrupted status and the prior report.
+test("a canceled continuation resume keeps the interrupted status and the next resume launches", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  let markLaunched;
+  const launched = new Promise((resolve) => {
+    markLaunched = resolve;
+  });
+  try {
+    const start = runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        // The launch signal follows the recorded spawn and transcript write.
+        spawn: async (options) => {
+          const child = await first.spawn(options);
+          markLaunched();
+          return child;
+        },
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await launched;
+    firstController.abort();
+    const interrupted = await start;
+    expect(interrupted.summary.loops[0].status).toBe("interrupted");
+    expect(interrupted.summary.loops[0].report.state).toBe("read");
+    const transcript = interrupted.summary.loops[0].transcript;
+
+    const canceledChild = childDouble();
+    const secondController = new AbortController();
+    let held = false;
+    launchProbe.onRunning = async () => {
+      if (held) return;
+      held = true;
+      secondController.abort();
+    };
+    const canceled = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: canceledChild.spawn,
+        installSignal: false,
+        signal: secondController.signal,
+      },
+    });
+    expect(canceledChild.calls).toHaveLength(0);
+    expect(canceled.summary.loops[0].status).toBe("interrupted");
+    expect(canceled.summary.loops[0].reason).toBe("interrupted");
+    expect(canceled.summary.loops[0].attempts).toBe(1);
+    expect(canceled.summary.loops[0].report).toEqual(interrupted.summary.loops[0].report);
+
+    const third = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: third.spawn, installSignal: false },
+    });
+    expect(resumed.summary.loops[0].status).toBe("succeeded");
+    expect(third.calls).toHaveLength(1);
+    expect(third.calls[0].transcript).toBe(transcript);
+    expect(third.calls[0].args).toContain("--continue-from");
+    expect(third.calls[0].args[third.calls[0].args.indexOf("--max-steps") + 1]).toBe("10");
+  } finally {
+    launchProbe.onRunning = null;
     await removePath(runsRoot);
   }
 });

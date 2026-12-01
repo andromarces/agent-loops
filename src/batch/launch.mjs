@@ -440,6 +440,21 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
     });
+    // A stop here starts no child, so every field returns to its pre-checkpoint value.
+    if (isStopped()) {
+      await changeLoop(issue, {
+        status: loop.status,
+        skipReason: loop.skipReason ?? null,
+        reason: loop.reason ?? null,
+        log: loop.log ?? null,
+        pid: loop.pid ?? null,
+        startTime: loop.startTime ?? null,
+        decisionAnswer: loop.decisionAnswer ?? null,
+        report: loop.report ?? null,
+        attempts: attempt - 1,
+      });
+      return;
+    }
     let child;
     try {
       child = await spawnHeadless({
