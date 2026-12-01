@@ -486,7 +486,7 @@ test("initialPrompt states the completion rule and its mode mapping", () => {
   expect(prompt).toContain("This headless loop chooses its own action order");
 });
 
-// Usefulness: verifies the prompt dispatches a task-required tracking edit before the final review, or records it under notDone (issue #2092).
+// Usefulness: verifies the prompt dispatches a task-required tracking edit, or names the missing edit under notDone and keeps the unrun item deferred (issue #2092).
 test("the headless prompt dispatches a task-required tracking edit or records notDone", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   expectRule(
@@ -495,7 +495,8 @@ test("the headless prompt dispatches a task-required tracking edit or records no
     /dispatch one worker turn/i,
     /before the final reviewer turn/i,
   );
-  expectRule(prompt, /otherwise put the item under notDone/i, /not deferred/i);
+  expectRule(prompt, /no turn remains/i, /missing tracking edit/i, /notDone/i);
+  expectRule(prompt, /keep the unrun item itself under deferred/i);
 });
 
 // Usefulness: verifies a review-only headless run states the mapping the mode
