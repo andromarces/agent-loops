@@ -127,34 +127,51 @@ const gitReplay = vi.hoisted(() => {
   };
   return state;
 });
-// Makes every `git config` call exit with `configExit.code` when set; other calls reach real git.
-const configExit = vi.hoisted(() => ({ code: null, signals: [] }));
-// Records each `git config` call of a read, so a failed read can rerun the failing call with a
-// trace.
+// Makes each matching `git config` call exit with `configExit.code` when set, and lets other
+// calls reach real git.
+const configExit = vi.hoisted(() => ({ code: null, signals: [], matches: null }));
+// Records each `git config` call of a read and its exit, so a failed read reruns the calls that
+// failed.
 const gitConfigCalls = vi.hoisted(() => ({ list: [] }));
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
+  const recordConfig = (command, args, options, exitCode) => {
+    if (command !== "git" || args[0] !== "config") return null;
+    const record = {
+      command,
+      args: [...args],
+      cwd: options?.cwd,
+      env: options?.env,
+      exitCode,
+    };
+    gitConfigCalls.list.push(record);
+    return record;
+  };
   return {
     ...real,
     execa: (command, args, options) => {
       if (options?.cancelSignal) configExit.signals.push(options.cancelSignal);
       if (gitReplay.calls !== null) {
         const call = gitReplay.take(command, args, options);
+        recordConfig(command, args, options, call.exitCode);
         return { exitCode: call.exitCode, stdout: call.stdout, stderr: call.stderr };
       }
-      const isConfig = command === "git" && args[0] === "config";
-      if (isConfig) {
-        gitConfigCalls.list.push({
-          command,
-          args: [...args],
-          cwd: options?.cwd,
-          env: options?.env,
-        });
-      }
-      if (configExit.code !== null && isConfig) {
+      const record = recordConfig(command, args, options, null);
+      if (record && configExit.code !== null && (configExit.matches?.(args, options) ?? true)) {
+        record.exitCode = configExit.code;
         return { exitCode: configExit.code, stdout: "", stderr: "fatal: bad config line 1" };
       }
       const result = real.execa(command, args, options);
+      if (record) {
+        result.then(
+          (value) => {
+            record.exitCode = value.exitCode;
+          },
+          (error) => {
+            record.exitCode = typeof error.exitCode === "number" ? error.exitCode : null;
+          },
+        );
+      }
       gitReplay.forwards += 1;
       if (gitReplay.record !== null) {
         result.then(
@@ -177,7 +194,10 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { firstErrorLine, readableErrorText } from "../../../src/lib/error-message.mjs";
-import { diffSharedGit, readSharedGit } from "../../../src/lib/evidence/shared-git.mjs";
+import {
+  diffSharedGit,
+  readSharedGit as readSharedGitRaw,
+} from "../../../src/lib/evidence/shared-git.mjs";
 import { removePath, trackedTempDir } from "../../fs-helpers.mjs";
 import { createLinkedWorkTree, createTempRepo } from "../../git-helpers.mjs";
 import { pollUntil } from "../../wait-helpers.mjs";
@@ -210,6 +230,7 @@ function resetFailureState() {
 afterEach(async () => {
   configExit.code = null;
   configExit.signals.length = 0;
+  configExit.matches = null;
   gitConfigCalls.list.length = 0;
   traceDir = undefined;
   traceSeq = 0;
@@ -262,13 +283,14 @@ async function gitConfig(args, options = {}) {
   const result = await execa("git", ["config", ...args], { ...options, env, reject: false });
   if (result.exitCode === 0) return result;
   const trace = await readFile(traceFile, "utf8").catch(() => "");
+  const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
   throw new Error(
-    `git config ${args.join(" ")} exited with code ${result.exitCode}\n` +
-      `stdout:\n${result.stdout}\nstderr:\n${result.stderr}\ntrace:\n${trace}`,
+    `git config exited with code ${result.exitCode}\n` +
+      `stdout bytes: ${stdoutBytes}\nstderr:\n${result.stderr}\ntrace:\n${trace}`,
   );
 }
 
-// Reruns one recorded `git config` call with a trace file, and prints the exit code, the output,
+// Reruns one recorded `git config` call with a trace file, and prints the exit code, the stderr,
 // and the trace. The rerun is diagnostic only, so the failing read keeps its own error.
 async function printGitConfigDiagnostics(call) {
   const { execa: realExeca } = await vi.importActual("execa");
@@ -281,27 +303,39 @@ async function printGitConfigDiagnostics(call) {
     reject: false,
   });
   const trace = await readFile(traceFile, "utf8").catch(() => "");
+  const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
   console.log(
     `shared Git read diagnostics: git config ${call.args.slice(1).join(" ")}\n` +
-      `exit: ${result.exitCode}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}\ntrace:\n${trace}`,
+      `recorded exit: ${call.exitCode}\nexit: ${result.exitCode}\nstdout bytes: ${stdoutBytes}\n` +
+      `stderr:\n${result.stderr}\ntrace:\n${trace}`,
   );
 }
 
-// Runs a shared read, and prints the diagnostics of its first `git config` call before the read's
-// own error reaches the case.
+// Runs a shared read, and prints diagnostics for each `git config` call that exited non-zero before
+// the read's own error reaches the case.
 async function withGitDiagnostics(read) {
   const start = gitConfigCalls.list.length;
   try {
     return await read();
   } catch (error) {
-    const failing = gitConfigCalls.list.slice(start)[0];
-    if (failing) {
-      await printGitConfigDiagnostics(failing).catch((err) => {
+    const failed = gitConfigCalls.list
+      .slice(start)
+      .filter((call) => typeof call.exitCode === "number" && call.exitCode !== 0);
+    if (failed.length === 0) {
+      console.log("shared Git read diagnostics: no git config call exited non-zero");
+    }
+    for (const call of failed) {
+      await printGitConfigDiagnostics(call).catch((err) => {
         console.log(`shared Git read diagnostics failed: ${err}`);
       });
     }
     throw error;
   }
+}
+
+// Runs a shared read through the diagnostic wrapper, so every failing read reports its git calls.
+function readSharedGit(cwd, options) {
+  return withGitDiagnostics(() => readSharedGitRaw(cwd, options));
 }
 
 // A temporary global config file and the environment that points git at it, with no system config.
@@ -989,7 +1023,7 @@ test("a canceled turn signal stops a read that also has a deadline", async () =>
 test("a git config read that exits unexpectedly rejects", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   configExit.code = 128;
-  await expect(withGitDiagnostics(() => readSharedGit(linked))).rejects.toThrow(/config/);
+  await expect(readSharedGit(linked)).rejects.toThrow(/config/);
 });
 
 // Usefulness: verifies a failed test-side git config call reports its exit code, stderr, and trace.
@@ -1005,6 +1039,62 @@ test("a failed test-side git config call reports its exit code, stderr, and trac
   expect(failure.message).toContain("trace: built-in: git config");
 });
 
+// Usefulness: verifies a failure in the second read of changedBy prints its git config diagnostics.
+test("a failed second read of changedBy prints its git config diagnostics", async () => {
+  const { repo, linked } = await createRepoWithLinkedWorkTree();
+  const include = join(repo, "config-dir-5274");
+  await mkdir(include);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(
+      changedBy(linked, () => gitConfig(["include.path", include], { cwd: repo })),
+    ).rejects.toThrow(/exit 128/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("fatal: bad config line");
+  expect(printed).toContain("trace: built-in: git config");
+});
+
+// Usefulness: verifies only the failing git config call of a read is rerun, not the first call.
+test("a failing git config call that is not the first is the one rerun", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  configExit.code = 128;
+  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked)).rejects.toThrow(/config/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("recorded exit: 128");
+  expect(printed.split("shared Git read diagnostics: git config ")).toHaveLength(2);
+});
+
+// Usefulness: verifies a config value in stdout never reaches the printed diagnostics.
+test("a diagnostic rerun keeps a config value in stdout out of the log", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  const { env } = await tempGlobalConfig();
+  const value = "synthetic-stdout-4821";
+  await writeFile(env.GIT_CONFIG_GLOBAL, `[user]\n\tname = ${value}\n`);
+  configExit.code = 128;
+  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  try {
+    await expect(readSharedGit(linked, { env })).rejects.toThrow(/config/);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("recorded exit: 128");
+  expect(printed).not.toContain(value);
+});
+
 // Usefulness: verifies a failed product read prints its git config diagnostics and still rejects.
 test("a failed product read prints its git config diagnostics and still rejects", async () => {
   const { repo, linked } = await createRepoWithLinkedWorkTree();
@@ -1014,7 +1104,7 @@ test("a failed product read prints its git config diagnostics and still rejects"
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   let printed;
   try {
-    await expect(withGitDiagnostics(() => readSharedGit(linked))).rejects.toThrow(/exit 128/);
+    await expect(readSharedGit(linked)).rejects.toThrow(/exit 128/);
     printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
   } finally {
     log.mockRestore();
@@ -1029,7 +1119,7 @@ test("a failed product read prints its git config diagnostics and still rejects"
 test("a git without --show-scope rejects the read", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   configExit.code = 129;
-  await expect(withGitDiagnostics(() => readSharedGit(linked))).rejects.toThrow(/config/);
+  await expect(readSharedGit(linked)).rejects.toThrow(/config/);
 });
 
 // Usefulness: verifies "exit 1 from `git config` is the documented unset value, not a failure", so
@@ -1051,7 +1141,7 @@ test("a failed read never carries git stderr or a config value", async () => {
   // the failure under test.
   await gitConfig(["include.path", include], { cwd: repo });
 
-  const failure = await withGitDiagnostics(() => readSharedGit(linked)).catch((err) => err);
+  const failure = await readSharedGit(linked).catch((err) => err);
   expect(failure).toBeInstanceOf(Error);
   expect(failure.message).toMatch(/exit 128/);
   expect(failure.message).not.toMatch(/secret-include-4821|fatal|warning/);
@@ -1113,5 +1203,5 @@ test.each(["readdir", "lstat", "open", "readlink"])(
 // and omit the field instead of reporting an empty, unchanged state.
 test("reading outside a repository rejects", async () => {
   const dir = await trackedTempDir("agent-loops-shared-git-none-", dirs);
-  await expect(withGitDiagnostics(() => readSharedGit(dir))).rejects.toThrow();
+  await expect(readSharedGit(dir)).rejects.toThrow();
 });
