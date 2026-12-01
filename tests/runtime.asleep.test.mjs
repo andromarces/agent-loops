@@ -221,3 +221,49 @@ test("a timed-out bounded read logs the not-known line", async () => {
     await removePath(repo);
   }
 });
+
+// Usefulness: an already-aborted run starts no read and leaves no unhandled rejection (#2113).
+test("a signal aborted before the asleep read starts no read", async () => {
+  const repo = await createTempRepo();
+  const controller = new AbortController();
+  const readAsleep = vi.fn(async () => {
+    throw Object.assign(new Error("pmset was canceled."), { isCanceled: true });
+  });
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const failure = timeoutError(Date.now());
+
+    await expect(
+      runLoop({
+        task: "asleep",
+        cwd: repo,
+        maxSteps: 5,
+        roles: roles(),
+        agents: {
+          orch: scripted([
+            async () => {
+              controller.abort();
+              throw failure;
+            },
+          ]),
+          work: scripted([]),
+          rev: scripted([]),
+        },
+        readAsleep,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ isCanceled: true });
+
+    // One event-loop turn lets a dropped rejection reach the listener.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(readAsleep).not.toHaveBeenCalled();
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    error.mockRestore();
+    await removePath(repo);
+  }
+});

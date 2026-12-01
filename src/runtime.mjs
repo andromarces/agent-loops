@@ -103,7 +103,6 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `testCmd`: runs in `cwd` before each reviewer turn. The result is advisory
  * `testRun` evidence in the reviewer prompt and the result event. `testCmdTimeout`
  * bounds one run in seconds (ADR 0017).
- * `readAsleep`: a test replaces the bounded OS read on a timed-out orchestrator turn.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
  * `danger-full-access`), `read-only`, or `workspace-write` with network off. A
  * reviewer that is not Codex has no mode. The reviewer and orchestrator prompts

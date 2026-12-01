@@ -205,6 +205,8 @@ export function asleepLogLine({ known, asleepMs } = {}) {
  * and logs no line. The read never changes the turn result.
  */
 export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs, signal } = {}) {
+  // An aborted run starts no read, so a dropped read rejection cannot end the process early.
+  if (signal?.aborted) throw canceledError();
   let asleep = { known: false };
   const timeoutStartedAt = readProp(error, "timeoutStartedAt");
   const timeoutEndedAt = readProp(error, "timeoutEndedAt");
@@ -219,8 +221,9 @@ export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs, 
         signal,
       );
     } catch (err) {
-      // A failed read gives no figure. A cancel ends the turn as a cancel.
-      if (readProp(err, "isCanceled")) throw err;
+      // Only the caller's aborted signal ends the turn as a cancel. Every other read error
+      // gives no figure.
+      if (signal?.aborted && readProp(err, "isCanceled")) throw err;
     }
   }
   if (signal?.aborted) throw canceledError();
@@ -230,19 +233,19 @@ export async function logTimedOutTurnAsleep(error, { readAsleep = readAsleepMs, 
 // Ends a read at once when `signal` aborts, even when the read ignores the signal.
 function readOrCancel(read, signal) {
   if (!signal) return read;
+  // The handler attaches before any abort check, so no read rejection goes unhandled.
+  const settled = read.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(canceledError());
     if (signal.aborted) return onAbort();
     signal.addEventListener("abort", onAbort, { once: true });
-    read.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
+    settled.then((outcome) => {
+      signal.removeEventListener("abort", onAbort);
+      if ("error" in outcome) reject(outcome.error);
+      else resolve(outcome.value);
+    });
   });
 }
