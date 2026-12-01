@@ -3,7 +3,12 @@ import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
-import { NAMED_TARGET, commitTargets, expectRule } from "./orchestrator-helpers.mjs";
+import {
+  NAMED_TARGET,
+  commitTargets,
+  expectNoNegation,
+  expectRule,
+} from "./orchestrator-helpers.mjs";
 
 // A label line at column 0, for example
 // `Checks: the commands that ran and their results, or "none". One line.`
@@ -583,11 +588,20 @@ test("later worker turns carry the PR body update rule", () => {
 test("worker turns read and write a PR or issue body through a file", () => {
   for (const first of [true, false]) {
     const prompt = workerPrompt("do the task", first);
-    expectRule(prompt, /read/i, /file/i, /stderr/i);
-    expectRule(prompt, /gh pr view/i, /gh issue view/i, /--json body/i);
-    expectRule(prompt, /write/i, /--body-file <file>/i);
-    expectRule(prompt, /\bread\b[^.]*\bback\b/i, /second file/i);
-    expectRule(prompt, /compares? the byte count/i);
+    const rule = prompt.split("\n").find((line) => line.includes("Read a PR or issue body"));
+    expect(rule, "the worker prompt renders no body file rule").toBeDefined();
+    expect(rule).toContain('`gh pr view <pr> --json body --template "{{.body}}" > <file>`');
+    expect(rule).toContain("`2>/dev/null`");
+    expect(rule).toContain("`2>nul`");
+    expect(rule).toContain('`cmd /c "<read> > <file> 2>nul"`');
+    expect(rule).toContain("`--body-file <file>`");
+    expect(rule).toContain("`wc -c < <file>`");
+    expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
+    expect(rule).toContain("`(Get-Item <file>).Length`");
+    expect(rule).not.toContain("2>&1");
+    expect(rule).not.toContain("-q .body");
+    expectRule(rule, /compares? the byte count/i);
+    expectNoNegation(rule, /compares? the byte count/i);
   }
 });
 

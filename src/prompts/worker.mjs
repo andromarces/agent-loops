@@ -26,7 +26,7 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 // (issue #2096). The template read adds no trailing newline, so an unchanged round trip compares
 // equal.
 const bodyFileRule =
-  'Read a PR or issue body straight to a file with stderr discarded. The read is `gh pr view <pr> --json body --template "{{.body}}" > <file>`, or the same with `gh issue view <n>`. Discard stderr with `2>/dev/null` in Git Bash or on POSIX. Edit that file, then write it with `--body-file <file>`. Read the body back to a second file the same way. Compare the byte counts with `wc -c` in Git Bash or on POSIX, before the turn reports success.';
+  'Read a PR or issue body straight to a file with stderr discarded. The read is `gh pr view <pr> --json body --template "{{.body}}" > <file>`, or `gh issue view <n>` in place of `gh pr view <pr>`. In bash or sh append `2>/dev/null` and count with `wc -c < <file>`. In cmd append `2>nul` and count with `for %I in (<file>) do @echo %~zI`. In PowerShell run the cmd read through `cmd /c "<read> > <file> 2>nul"` and count with `(Get-Item <file>).Length`. Edit that file, write it with `--body-file <file>`, read the body back to a second file the same way, and compare the byte counts.';
 
 // A closing keyword inside a code span records no link, so the body must be read back.
 const closingIssuesRule =
