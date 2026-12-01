@@ -208,7 +208,7 @@ export function undeclaredPrFromTranscript(earlier) {
  * is an init field of the continued run. A `--pr` or `--require-ci` for another PR is refused, as a
  * changed init field is. A flag for the same PR is accepted. The `review-only` mode refuses a
  * declared PR, as it refuses `--pr` at init. `--compare-head` for another PR is refused, and a
- * compare of the declared PR replaces that declaration when the rulesets read is unreadable (ADR 0186).
+ * same-PR compare defers to the runtime's gate read (ADR 0186).
  * @param {number | null} declaredPr from `declaredPrFromTranscript`
  * @param {{ pr: number | null, requireCi: number | null, mode: string | null, compareHead?: number | null }} options
  */

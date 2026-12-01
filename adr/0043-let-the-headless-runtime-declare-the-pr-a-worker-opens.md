@@ -10,7 +10,7 @@ Superseded by [ADR 0045: Gate the finish of a headless run on the PR that its ru
 
 Superseded by [ADR 0129: Map ssh.github.com to github.com for the worker PR declaration](0129-map-ssh-github-com-to-github-com-for-the-worker-pr-declaration.md). ADR 0129 replaces decision 6's literal host comparison with a mapping of the exact SSH host `ssh.github.com` to `github.com`. Every other part of decision 6 stays in force.
 
-Partially superseded by [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md). ADR 0186 replaces part of decision 7: a continuation that passes the same-PR compare on an unreadable rulesets read records no restored `pr-declared` event. Every other part of decision 7 stays in force.
+Partially superseded by [ADR 0186: Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md). ADR 0186 replaces part of decision 7: a continuation that passes the same-PR compare with a `rulesets-unreadable` result records no restored `pr-declared` event. Every other part of decision 7 stays in force.
 
 ## Date
 

@@ -19,16 +19,16 @@ A batch `pr` item in `work-first` or `review-first` passes `--pr <n> --require-c
 ## Decision
 
 1. **Structured reason.** `unreadableGateReason` returns `{ code, message }` or null. The code is `rulesets-unreadable` for the one refusal the read reports. No caller matches the message text.
-2. **Batch fallback.** Before the child spawn, the batch reads the rulesets source of the PR that the child declares. Only `rulesets-unreadable` makes it pass `--compare-head <n>`, with no `--pr` and no `--require-ci`. Every other outcome keeps the declaration, and every other `--pr` refusal stays fatal.
+2. **Batch fallback.** Before the child spawn, the batch runs the gate read for the PR that the child declares. Only `rulesets-unreadable` makes it pass `--compare-head <n>`, with no `--pr` and no `--require-ci`. Every other outcome keeps the declaration, and every other `--pr` refusal stays fatal.
 3. **Covered launches.** A `pr` item in `work-first` or `review-first`, and a resumed loop whose `resume.pr` names its declared PR. A `review-only` launch takes no PR flag, so its argv stays the same.
-4. **Same-PR continuation.** The runtime accepts `--compare-head <n>` with `--continue-from` when the earlier transcript declared PR `<n>`. The compare applies when the repository rulesets read is unreadable, whatever classic branch protection returns, and the runtime reads that source once. A readable rulesets read refuses the compare at init, so the declared gate stays. A transport failure or a timeout keeps the gate, and a cancel ends the run. The compare replaces the declaration, so the run declares nothing and records no restored `pr-declared` event. A compare of another PR is refused.
-5. **Finish.** The fallback child finishes through the head compare of ADR 0052 and ADR 0053. It reads no required-check source and claims no check result.
+4. **Same-PR continuation.** The runtime accepts `--compare-head <n>` with `--continue-from` when the earlier transcript declared PR `<n>`. The runtime runs the gate read once for this case, and only a `rulesets-unreadable` result lets the compare replace the declaration. Any other result, a failed or timed-out read included, refuses the compare at init. The declared gate stays, and a cancel ends the run. The compare replaces the declaration, so the run declares nothing and records no restored `pr-declared` event. A compare of another PR is refused.
+5. **Finish.** The fallback child finishes through the head compare of ADR 0052 and ADR 0053. The finish reads no required-check source and claims no check result.
 
 ## Consequences
 
 - A `pr` item and a resumed loop run on a repository whose rulesets read returns 403, and end through the head compare.
-- The batch reads the rulesets source once per declared-PR launch. A readable repository reads it there and again in the child.
-- A same-PR compare on a continuation costs one more read at the runtime start. A readable rulesets read then refuses that compare, so a failing required check still refuses the finish.
+- The batch runs the gate read once per declared-PR launch. The runtime runs it at startup for a `--pr` run that restored no declaration and for a same-PR `--compare-head` continuation. A resumed child that restored its declaration reads nothing at startup.
+- A same-PR compare on a continuation costs one more read at the runtime start. Any other result then refuses that compare, so a failing required check still refuses the finish.
 - The transcript of a fallback child holds no `pr-declared` event. The batch still names the PR from the item number or the earlier declaration.
 - A compare of another PR beside a continuation stays refused.
 

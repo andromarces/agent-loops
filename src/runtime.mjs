@@ -156,9 +156,8 @@ export async function runLoop(options) {
     throw new Error(COMPARE_HEAD_INPUT_REFUSAL);
   }
 
-  // A compare of the declared PR replaces the declaration when the rulesets source is unreadable,
-  // whatever classic branch protection returns (ADR 0186).
-  // A readable rulesets read keeps the gate, and a failed read or a timeout does too.
+  // Only a `rulesets-unreadable` result of the gate read lets the compare replace the declaration
+  // (ADR 0186). Any other result, a failed or timed-out read included, refuses the compare at init.
   // A cancel ends the run.
   const compareDeclared = compareHead !== null && earlierDeclaredPr !== null;
   if (compareDeclared) {

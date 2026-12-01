@@ -29,7 +29,7 @@ import {
 } from "./supervisor-helpers.mjs";
 
 // The gate reads of a resumed declared PR: a readable empty ruleset page and an unprotected branch.
-// A readable rulesets read keeps the declaration, so a finished attempt keeps its --pr and --require-ci flags.
+// A gate read without the code keeps the declaration, so a finished attempt keeps its --pr and --require-ci flags.
 function readableGateGh(inner) {
   return (args) => {
     if (args[0] === "api" && typeof args[1] === "string" && args[1].includes("/rules/branches/")) {
