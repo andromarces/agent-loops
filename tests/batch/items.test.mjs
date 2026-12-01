@@ -581,10 +581,11 @@ test("a cancel during the rulesets pre-read starts no child and resumes normally
   }
 });
 
-// Usefulness: #2101 — a cancel during the attempt write starts no child, as origin/main does.
-test("a cancel during the attempt write starts no child", async () => {
+// Usefulness: #2121 — a cancel during the attempt write starts no child and leaves attempts at zero.
+test("a cancel during the attempt write starts no child and keeps the attempt count", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
   const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
   const child = childDouble();
   const controller = new AbortController();
   let held = false;
@@ -595,7 +596,7 @@ test("a cancel during the attempt write starts no child", async () => {
   };
   try {
     const run = runBatch({
-      prepared: preparedWith(items),
+      prepared,
       runsRoot,
       gh: mixedGh(),
       deps: {
@@ -608,6 +609,58 @@ test("a cancel during the attempt write starts no child", async () => {
     });
     await run;
     expect(child.calls).toHaveLength(0);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.loops[0].attempts).toBe(0);
+  } finally {
+    launchProbe.onAttempts = null;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2121 — after a cancel during the attempt write, a resume launches once with no decision.
+test("a resume after a cancel during the attempt write launches the loop", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  const controller = new AbortController();
+  let held = false;
+  launchProbe.onAttempts = async () => {
+    if (held) return;
+    held = true;
+    controller.abort();
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    const resumedChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumedChild.calls).toHaveLength(1);
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "succeeded",
+      decision: null,
+      reason: null,
+    });
   } finally {
     launchProbe.onAttempts = null;
     await removePath(runsRoot);
