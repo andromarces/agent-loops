@@ -1,6 +1,6 @@
 // The `agent-loop test-slot` command (ADR 0039). It parses its arguments, then runs one
 // command only while it holds a machine-wide slot through `test-slot.mjs`.
-import { appendFile } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
 import { constants } from "node:os";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
@@ -16,8 +16,6 @@ import {
 
 const TEST_SLOT_USAGE_EXIT = 64;
 const TEST_SLOT_TIMEOUT_EXIT = 75;
-// A wait record is a short file append. The process waits this long for it after the slot release.
-const APPEND_SETTLE_MS = 1000;
 
 const TEST_SLOT_HELP = `
 Usage:
@@ -27,8 +25,8 @@ Usage:
 
 Runs a command only while this process holds one of the machine-wide test slots.
 A taken slot logs its wait in milliseconds. When AGENT_LOOP_TEST_SLOT_WAIT_FILE
-names a file, the wait is appended after the command starts, as one whole record
-with its newline. A failed append warns and never changes the exit code. A nested
+names a file, the wait is written after the command starts, as one whole record
+with its newline. A failed write warns and never changes the exit code. A nested
 wrapper adds no second line.
 A wrapper starts only while fewer than its own <n> slots are held by live
 owners, so wrappers that pass different <n> never run more than the largest
@@ -151,37 +149,13 @@ export function parseTestSlotArgs(argv, env = process.env) {
 const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 
 /**
- * Waits for the wait record to settle, for at most `boundMs`. A bound reached warns and never
- * changes the exit code.
- */
-async function settleAppend(appended, boundMs) {
-  if (!appended) return;
-  let timer;
-  const bound = new Promise((resolve) => {
-    timer = setTimeout(() => resolve("bound"), boundMs);
-  });
-  try {
-    const outcome = await Promise.race([appended.then(() => "settled"), bound]);
-    if (outcome === "bound") {
-      logWarn(`test slot wait not recorded: the append did not settle within ${boundMs} ms`);
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Appends one whole record, newline included, to the wait file that the turn named. A failed append
+ * Writes one whole record, newline included, to the wait file that the turn named. A failed write
  * warns and never changes the command outcome.
  */
-async function appendSlotWait(waitMs) {
+function appendSlotWait(waitMs) {
   const file = process.env[TEST_SLOT_WAIT_FILE_ENV];
   if (!file) return;
-  try {
-    await appendFile(file, `${waitMs}\n`, "utf8");
-  } catch (err) {
-    logWarn(`test slot wait not recorded in ${file}: ${err?.message ?? err}`);
-  }
+  appendFileSync(file, `${waitMs}\n`, "utf8");
 }
 
 // Runs the command with the `--test-cmd` runner semantics: a shell string in the platform shell,
@@ -215,13 +189,9 @@ async function runCommand({ command, args }, { env, ownGroup }) {
  * Runs `agent-loop test-slot` and returns its exit code (see `TEST_SLOT_HELP`). Side effects:
  * creates and removes a slot lock file, routes logs to stderr, and listens for SIGINT and SIGTERM.
  * A signal ends the command's process tree before the slot is freed.
- * `appendWait` records a taken slot's wait after the command starts, so the start never depends on
- * the file write. `appendSettleMs` bounds the wait for that record after the slot is freed.
+ * `appendWait` writes a taken slot's wait right after the command starts.
  */
-export async function runTestSlot(
-  argv,
-  { appendWait = appendSlotWait, appendSettleMs = APPEND_SETTLE_MS } = {},
-) {
+export async function runTestSlot(argv, { appendWait = appendSlotWait } = {}) {
   setLogsToStderr(true);
   let options;
   try {
@@ -245,27 +215,24 @@ export async function runTestSlot(
     controller.abort();
     killLiveTrees();
   };
-  // The wait record starts after the command starts, so a slow or failed append never moves the
-  // start past the bound. A failure warns and keeps the command outcome.
+  // The record is written right after the command starts. A failed write warns and keeps the
+  // command outcome.
   const recordWait = (waitMs) => {
-    if (waitMs === undefined) return null;
+    if (waitMs === undefined) return;
     try {
-      return Promise.resolve(appendWait(waitMs)).catch((err) => {
-        logWarn(`test slot wait not recorded: ${err?.message ?? err}`);
-      });
+      appendWait(waitMs);
     } catch (err) {
       logWarn(`test slot wait not recorded: ${err?.message ?? err}`);
-      return null;
     }
   };
   // A run that a signal reached exits with the code of that signal, whatever the killed command
   // returned.
   const run = async (env, ownGroup, waitMs) => {
-    if (received) return { code: signalExit(received), appended: null };
+    if (received) return signalExit(received);
     const result = runCommand(options, { env, ownGroup });
-    const appended = recordWait(waitMs);
+    recordWait(waitMs);
     const code = await result;
-    return { code: received ? signalExit(received) : code, appended };
+    return received ? signalExit(received) : code;
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
@@ -284,16 +251,11 @@ export async function runTestSlot(
       logError(`no test slot won within ${options.waitSeconds}s; the command did not run`);
       return TEST_SLOT_TIMEOUT_EXIT;
     }
-    // The slot is freed as soon as the command exits. The wait record settles after that, so a
-    // slow append never holds the slot.
-    let outcome;
     try {
-      outcome = await run(slot.env, !slot.nested, slot.waitMs);
+      return await run(slot.env, !slot.nested, slot.waitMs);
     } finally {
       await slot.release();
     }
-    await settleAppend(outcome.appended, appendSettleMs);
-    return outcome.code;
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);

@@ -18,7 +18,7 @@ const DEFAULT_SLOTS = 1;
 // still holds that nonce and a live owner, so a stale or hand-set marker is ignored.
 const HELD_ENV = "AGENT_LOOP_TEST_SLOT_HELD";
 // A child turn names a file in its private directory here (issue #2106). A wrapper that takes a slot
-// appends its wait in milliseconds, so the runtime can sum the wait of the turn.
+// writes its wait in milliseconds, so the runtime can sum the wait of the turn.
 export const TEST_SLOT_WAIT_FILE_ENV = "AGENT_LOOP_TEST_SLOT_WAIT_FILE";
 // The file name inside the turn directory. The runtime sets the whole path in the environment.
 export const TEST_SLOT_WAIT_FILE_NAME = "test-slot-wait.log";

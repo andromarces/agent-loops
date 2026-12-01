@@ -650,47 +650,57 @@ test("a nested wrapper appends no wait to the turn wait file", async () => {
   expect(existsSync(waitFile)).toBe(false);
 }, 30_000);
 
-// Usefulness: #2106 — a slow wait append never delays the command start past its bound.
-test("a slow wait append does not delay the command start", async () => {
-  const ctx = await setup();
-  let releaseAppend;
-  const appendGate = new Promise((resolve) => {
-    releaseAppend = resolve;
+// Usefulness: #2106 — a SIGINT to the wrapper with a wait file returns 130.
+test("a SIGINT with a wait file returns 130", async () => {
+  const ctx = await setup({ "hang.mjs": HANG });
+  const waitFile = join(ctx.cwd, "wait.log");
+  const run = runInProcess(ctx, ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "hang.mjs")], {
+    AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile,
   });
-  let appendCalled = false;
-  const run = runInProcess(
-    ctx,
-    ["--slots", "1", "--wait", "5", "--", "gate-command", "slow-append"],
-    { AGENT_LOOP_TEST_SLOT_WAIT_FILE: join(ctx.cwd, "wait.log") },
-    {
-      appendWait: () => {
-        appendCalled = true;
-        return appendGate;
-      },
-    },
-  );
-  await vi.waitFor(() => expect(gate.pending.has("slow-append")).toBe(true), { timeout: 10_000 });
-  expect(appendCalled).toBe(true);
-  gate.pending.get("slow-append")();
-  releaseAppend();
-  await expect(run).resolves.toBe(0);
+  await waitForFile(join(ctx.cwd, "pid"));
+  process.emit("SIGINT", "SIGINT");
+  await expect(run).resolves.toBe(130);
+  expect(existsSync(waitFile)).toBe(true);
 }, 30_000);
 
-// Usefulness: #2106 — a held wait append never delays the slot release for another wrapper.
-test("a held wait append does not delay the slot release", async () => {
+// Usefulness: #2106 — a SIGTERM to the wrapper with a wait file returns 143.
+test("a SIGTERM with a wait file returns 143", async () => {
+  const ctx = await setup({ "hang.mjs": HANG });
+  const waitFile = join(ctx.cwd, "wait.log");
+  const run = runInProcess(ctx, ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "hang.mjs")], {
+    AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile,
+  });
+  await waitForFile(join(ctx.cwd, "pid"));
+  process.emit("SIGTERM", "SIGTERM");
+  await expect(run).resolves.toBe(143);
+  expect(existsSync(waitFile)).toBe(true);
+}, 30_000);
+
+// Usefulness: #2106 — the wrapper exits promptly after the command exits.
+test("the wrapper exits promptly after the command exits", async () => {
+  const ctx = await setup({ "mark.mjs": MARK });
+  const start = Date.now();
+  const code = await runInProcess(
+    ctx,
+    ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "mark.mjs")],
+    {},
+    { appendWait: () => delay(2000) },
+  );
+  expect(code).toBe(0);
+  expect(Date.now() - start).toBeLessThan(1500);
+}, 30_000);
+
+// Usefulness: #2106 — a held wait writer never delays the slot release for another wrapper.
+test("a held wait writer does not delay the slot release", async () => {
   const ctx = await setup({
     "first.mjs": "import { writeFileSync } from 'node:fs';\nwriteFileSync('first-start', 'x');\n",
     "second.mjs": MARK,
-  });
-  let releaseAppend;
-  const appendGate = new Promise((resolve) => {
-    releaseAppend = resolve;
   });
   const first = runInProcess(
     ctx,
     ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "first.mjs")],
     {},
-    { appendWait: () => appendGate, appendSettleMs: 5000 },
+    { appendWait: () => new Promise(() => {}) },
   );
   await vi.waitFor(() => expect(existsSync(join(ctx.cwd, "first-start"))).toBe(true), {
     timeout: 10_000,
@@ -709,29 +719,7 @@ test("a held wait append does not delay the slot release", async () => {
     inProcess(ctx, "second.mjs"),
   ]);
   expect(second).toBe(0);
-  releaseAppend();
   await expect(first).resolves.toBe(0);
-}, 30_000);
-
-// Usefulness: #2106 — a wait append past its short bound warns and keeps the exit code.
-test("a wait append past its bound warns and keeps the exit code", async () => {
-  const ctx = await setup({ "mark.mjs": MARK });
-  const logs = [];
-  const spies = ["log", "error"].map((name) =>
-    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line))),
-  );
-  try {
-    const code = await runInProcess(
-      ctx,
-      ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "mark.mjs")],
-      {},
-      { appendWait: () => delay(200), appendSettleMs: 20 },
-    );
-    expect(code).toBe(0);
-  } finally {
-    spies.forEach((spy) => spy.mockRestore());
-  }
-  expect(logs.join("\n")).toContain("did not settle");
 }, 30_000);
 
 // Usefulness: #2106 — a failed wait append warns and keeps the command exit code.
@@ -747,7 +735,7 @@ test("a failed wait append warns and keeps the command exit code", async () => {
       ["--slots", "1", "--wait", "5", "--", "gate-command", "fail-append"],
       { AGENT_LOOP_TEST_SLOT_WAIT_FILE: join(ctx.cwd, "wait.log") },
       {
-        appendWait: async () => {
+        appendWait: () => {
           throw new Error("append failed");
         },
       },
