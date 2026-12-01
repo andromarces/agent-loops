@@ -13,6 +13,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { evaluateFinish } from "./finish-gate.mjs";
 import { copyLocalFiles as copyIntoWorkTree } from "./lib/local-files.mjs";
 import { logError, logInfo, logWarn, logWarnFull } from "./lib/log.mjs";
+import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   applyResult,
   freshGate,
@@ -138,6 +139,8 @@ export async function runLoop(options) {
     onSessionAssigned,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
+    // A test replaces the bounded OS read on a timed-out orchestrator turn.
+    readAsleep = readAsleepMs,
     onEvent = () => {},
   } = options;
 
@@ -332,6 +335,9 @@ export async function runLoop(options) {
       if (readProp(err, "name") !== "MutationError") {
         // A MutationError is already logged at the detection site in withMutationCheck.
         logError(`orchestrator turn failed: ${errorLine(err)}`);
+        if (readProp(err, "timedOut")) {
+          await logTimedOutTurnAsleep(err, { readAsleep, signal });
+        }
       }
       throw err;
     }

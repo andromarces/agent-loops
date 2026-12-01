@@ -49,3 +49,44 @@ test("a pre-timer step does not shift the asleep window", async () => {
     await removePath(repo);
   }
 });
+
+// Usefulness: a canceled read error gives the not-known line when the child caller passes no signal (#2113).
+test("a canceled read error keeps the child turn result unchanged", async () => {
+  const repo = await createTempRepo();
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const timerStartedAt = Date.now();
+    const result = await runChild({
+      agents: {
+        fake: scripted([
+          async () => {
+            throw new ExecError("timeout", {
+              timedOut: true,
+              timeoutStartedAt: timerStartedAt,
+              timeoutEndedAt: timerStartedAt + 1000,
+            });
+          },
+        ]),
+      },
+      role: { kind: "fake", sessionId: null },
+      roleName: "worker",
+      prompt: "go",
+      cwd: repo,
+      timeout: 1,
+      readAsleep: async () => {
+        throw Object.assign(new Error("pmset was canceled."), { isCanceled: true });
+      },
+    });
+
+    expect(result.status).toBe("error");
+    expect(result.error).toBe("worker timed out after 1 seconds");
+    const lines = error.mock.calls.map((call) => call.map(String).join(" "));
+    expect(
+      lines.some((line) => line.includes("sleep time during the timed-out turn is not known")),
+    ).toBe(true);
+    expect(lines.some((line) => line.includes("seconds asleep"))).toBe(false);
+  } finally {
+    error.mockRestore();
+    await removePath(repo);
+  }
+});
