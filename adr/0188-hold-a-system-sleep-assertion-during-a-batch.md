@@ -26,11 +26,11 @@ The Linux helper checks the parent each second, the accepted bound without a por
 
 ### 2. A failed assertion warns once and never fails the run
 
-The helper starts with ignored stdio and is unref'd, so it never holds the parent event loop or blocks exit. A missing tool, a spawn error, an unsupported platform, or an early helper exit logs one `warn` at start. The run continues, and no batch or loop fails on the assertion.
+The helper starts with ignored stdio and is unref'd, so it never holds the parent event loop or blocks exit. The Windows setup runs under `$ErrorActionPreference = 'Stop'`, and any setup error exits 1. A missing tool, a spawn error, an unsupported platform, or a helper exit while the run is active logs one `warn` at start. A helper exit is a lost assertion on every platform, including a zero exit. A spawn error and a helper exit share that one warning. The run continues, and no batch or loop fails on the assertion.
 
 ### 3. A timed-out turn logs the asleep part of its window
 
-The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. The window starts at the adapter call, when the turn timeout timer starts. It ends at that start plus the timeout. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge.
+The `timed out after` path in `src/child-turn.mjs` reads the turn window at the timeout. The window starts where `exec` arms the timeout timer, after any earlier adapter step. It ends at that timer deadline. The `ExecError` carries both stamps, so every agent kind reports the same window. macOS reads `pmset -g log` with a 5000 ms bound and a 16 MiB buffer. The parser sums each Sleep-to-Wake or Sleep-to-DarkWake interval inside the window, and clips an interval at either edge.
 
 A figure needs a Sleep, Wake, or DarkWake entry at or before the window start, so the sleep state there is known. An empty log, or one that starts inside the window, gives no figure. A failed or timed-out read also gives no figure. Linux and Windows log that the asleep time is not known.
 

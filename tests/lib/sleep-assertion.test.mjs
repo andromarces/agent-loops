@@ -8,6 +8,7 @@ import {
 } from "../../src/lib/sleep-assertion.mjs";
 
 // Real lines from `pmset -g log` on macOS, 1 Dec 2026, with the same columns as the source.
+// The 09:00 Wake line is synthetic, so a window before the first real Sleep has a known state.
 const PMSET_LOG = [
   "2026-12-01 09:00:00 +0800 Wake                \tWake from Normal Sleep [CDNVA] : due to UserActivity Using BATT (Charge:100%) 5 secs",
   "2026-12-01 09:38:04 +0800 Sleep               \tEntering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:100%) 595 secs",
@@ -42,9 +43,12 @@ test("the Windows helper keeps the system awake until the parent ends", () => {
   expect(helper.command).toBe("powershell.exe");
   const script = helper.args.at(-1);
   expect(script).toContain("SetThreadExecutionState");
+  expect(script).toContain("$ErrorActionPreference = 'Stop'");
   expect(script).toContain("[uint32]2147483649");
   expect(script).toContain("if ($result -eq [uint32]0) { exit 1 }");
-  expect(script).toContain("WaitForExit()");
+  expect(script).toContain("} catch {\n  exit 1\n}");
+  expect(script).toContain("if ($null -eq $parent) { exit 0 }");
+  expect(script).toContain("try { $parent.WaitForExit() } catch { exit 1 }");
   expect(script).not.toContain("Start-Sleep");
   expect(script).toContain("4242");
 });
@@ -109,6 +113,32 @@ test("an early helper exit logs one warning", () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0][0]).toContain("sleep assertion");
   } finally {
+    error.mockRestore();
+  }
+});
+
+// Usefulness: checks a zero helper exit after startup still logs a lost assertion.
+test("a later zero helper exit logs one warning", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const handlers = new Map();
+  const child = {
+    once: (event, fn) => handlers.set(event, fn),
+    unref: () => {},
+  };
+  const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    holdSleepAssertion({
+      platform: "darwin",
+      pid: 4242,
+      spawn: () => child,
+      state: { attempted: false },
+    });
+    now.mockReturnValue(2500);
+    handlers.get("exit")?.(0, null);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][0]).toContain("sleep assertion");
+  } finally {
+    now.mockRestore();
     error.mockRestore();
   }
 });

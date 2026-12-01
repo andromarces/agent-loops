@@ -100,6 +100,7 @@ test("exec throws ExecError on failure", async () => {
 // Usefulness: verifies timeout aborts, sets timedOut, and names the cause not an exit code (#20).
 // Process: a real child must keep running past the bound, so the timeout path is process-level.
 test("exec sets timedOut and names the cause when execution exceeds timeout", async () => {
+  const before = Date.now();
   try {
     await exec(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], { timeout: 0.1 });
     expect.unreachable("should have thrown ExecError");
@@ -108,6 +109,8 @@ test("exec sets timedOut and names the cause when execution exceeds timeout", as
     expect(err.timedOut).toBe(true);
     expect(err.message).toContain("timed out");
     expect(err.message).not.toContain("undefined");
+    expect(err.timeoutStartedAt).toBeGreaterThanOrEqual(before);
+    expect(err.timeoutEndedAt - err.timeoutStartedAt).toBe(100);
   }
 });
 

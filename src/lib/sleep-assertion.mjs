@@ -42,10 +42,17 @@ export function sleepAssertionCommand(platform, pid) {
   }
   if (platform === "win32") {
     const script = [
-      "Add-Type -Namespace AgentLoop -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
-      "$result = [AgentLoop.Power]::SetThreadExecutionState([uint32]2147483649)",
-      "if ($result -eq [uint32]0) { exit 1 }",
-      `try { $parent = Get-Process -Id ${pid} -ErrorAction Stop; $parent.WaitForExit() } catch { exit 0 }`,
+      "$ErrorActionPreference = 'Stop'",
+      "try {",
+      "  Add-Type -Namespace AgentLoop -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
+      "  $result = [AgentLoop.Power]::SetThreadExecutionState([uint32]2147483649)",
+      "  if ($result -eq [uint32]0) { exit 1 }",
+      "} catch {",
+      "  exit 1",
+      "}",
+      `$parent = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
+      "if ($null -eq $parent) { exit 0 }",
+      "try { $parent.WaitForExit() } catch { exit 1 }",
     ].join("\n");
     return {
       command: "powershell.exe",
@@ -91,13 +98,11 @@ export function holdSleepAssertion({
     warnOnce("the helper did not start");
     return null;
   }
-  const startedAt = Date.now();
   child.once("error", (err) => warnOnce(errorLine(err)));
+  // A helper outlives the run while the assertion holds. Its exit while this process runs is a
+  // lost assertion on every platform, including a zero exit.
   child.once("exit", (code) => {
-    // A later zero exit is the helper ending with the process. An early exit held no assertion.
-    if (code !== 0 || Date.now() - startedAt < 1000) {
-      warnOnce(`the helper exited with code ${code}`);
-    }
+    warnOnce(`the helper exited while the run was active (code ${code ?? "none"})`);
   });
   child.unref?.();
   return child;
