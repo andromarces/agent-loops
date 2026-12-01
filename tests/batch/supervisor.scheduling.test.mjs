@@ -349,6 +349,41 @@ test("a timed-out turn names its test slot wait beside the chosen timeout", asyn
   }
 });
 
+// Usefulness: #2106 — every timed-out turn of one attempt gets its own progress line.
+test("every timed-out turn of one attempt names its wait", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const child = childDouble({
+    exitCode: 1,
+    steps: 1,
+    error: "two turns timed out",
+    results: [
+      { role: "worker", result: { status: "error", timedOut: true, testSlotWaitMs: 800 } },
+      { role: "reviewer", result: { status: "error", timedOut: true } },
+    ],
+  });
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    const output = lines.join("");
+    expect(output).toContain("worker turn timed out (test slot wait 800ms)");
+    expect(output).toContain("reviewer turn timed out (no test slot wait recorded)");
+  } finally {
+    spy.mockRestore();
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a pending decision frees its only slot, so the next issue launches behind it.
 test("a pending decision frees its only slot and the next issue launches", async () => {
   const repo = await batchRepo();

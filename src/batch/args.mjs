@@ -294,8 +294,11 @@ export function resolveBatchTimeout(options, env = process.env) {
   }
   const { slots, waitSeconds } = testSlotOptions(env);
   if (options.loops > slots) {
-    options.timeout = DEFAULT_TIMEOUT + waitSeconds;
-    options.timeoutReason = `default ${DEFAULT_TIMEOUT}s plus the ${waitSeconds}s test slot wait bound: ${options.loops} loops exceed ${slots} test slot${slots === 1 ? "" : "s"}`;
+    // The child accepts whole seconds only, so the whole bound is rounded up.
+    const waitBoundSeconds = Math.ceil(waitSeconds);
+    const rounded = waitBoundSeconds === waitSeconds ? "" : ` (rounded up from ${waitSeconds}s)`;
+    options.timeout = DEFAULT_TIMEOUT + waitBoundSeconds;
+    options.timeoutReason = `default ${DEFAULT_TIMEOUT}s plus the ${waitBoundSeconds}s test slot wait bound${rounded}: ${options.loops} loops exceed ${slots} test slot${slots === 1 ? "" : "s"}`;
     return;
   }
   options.timeout = DEFAULT_TIMEOUT;

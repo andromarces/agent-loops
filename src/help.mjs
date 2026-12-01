@@ -64,8 +64,8 @@ Subcommands:
                                 1) and --wait <seconds> (env AGENT_LOOP_TEST_SLOT_WAIT,
                                 default 1800), where a flag wins over its env. --if-held
                                 runs the command directly while no slot is held. A taken
-                                slot logs its wait in milliseconds and appends it to the
-                                turn wait file. It exits with the command's code, 75 on a
+                                slot logs its wait in milliseconds and records it after
+                                the command starts. It exits with the command's code, 75 on a
                                 wait timeout, 64 on a usage error, or 130 or 143 on a
                                 signal. See agent-loop test-slot --help.
   agent-loop batch start        Run one foreground batch: one headless loop per selected
@@ -88,8 +88,8 @@ Subcommands:
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, and the --<role>-model and
                                 --<role>-effort flags. Without --timeout, a loop count
-                                above the test slot count adds the slot wait bound to
-                                3600 seconds, and start logs the chosen timeout. A linked --repo, two
+                                above the test slot count adds the slot wait bound, rounded
+                                up, to 3600 seconds, and start logs the chosen timeout. A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
                                 audit, an unreconciled audit write, an unknown task placeholder,

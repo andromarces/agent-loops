@@ -76,6 +76,9 @@ test.each([
   ["a missing file", null],
   ["an empty file", ""],
   ["a malformed line", "12\nx\n"],
+  ["a partial final record", "12\n3"],
+  ["a negative record", "12\n-1\n"],
+  ["a blank record", "12\n\n"],
 ])("%s reports no test slot wait", async (_name, content) => {
   await withRoot(async () => {
     let seen;

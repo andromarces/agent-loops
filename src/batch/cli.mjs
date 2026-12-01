@@ -62,8 +62,9 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --setup-cmd,
 --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout, --reviewer-sandbox,
 --reviewer-workspace-write, and the --<role>-model and --<role>-effort flags.
-Without --timeout, a loop count above the test slot count adds the slot wait bound to
-3600 seconds. Start logs the chosen timeout and its reason.
+Without --timeout, a loop count above the test slot count adds the slot wait bound,
+rounded up to whole seconds, to 3600 seconds. Start logs the chosen timeout and
+its reason.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.

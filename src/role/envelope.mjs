@@ -21,19 +21,24 @@ function savedBudgetFields(err) {
     : {};
 }
 
-/** One error envelope for a thrown value. A cancel keeps exit 130. */
+/** One error envelope for a thrown value. A cancel keeps exit 130 and its recorded slot wait. */
 export function errorResult(err) {
   // A cancel outside the turn `try` block, such as the process-table read of a resume or an init.
+  const canceledWaitMs = readProp(err, "testSlotWaitMs");
   if (readProp(err, "isCanceled")) {
     return {
       exitCode: 130,
-      payload: { status: "error", error: SIGINT_MESSAGE, ...savedBudgetFields(err) },
+      payload: {
+        status: "error",
+        error: SIGINT_MESSAGE,
+        ...savedBudgetFields(err),
+        ...(Number.isSafeInteger(canceledWaitMs) ? { testSlotWaitMs: canceledWaitMs } : {}),
+      },
     };
   }
   try {
     // A wait that failed with a `gh` child whose exit it never observed says so. The parent
     // then settles that process before it starts another wait.
-    const testSlotWaitMs = readProp(err, "testSlotWaitMs");
     return {
       exitCode: 1,
       payload: {
@@ -41,7 +46,7 @@ export function errorResult(err) {
         error: errorMessage(err),
         ...savedBudgetFields(err),
         ...(readProp(err, "childExitUnconfirmed") === true ? { childExitUnconfirmed: true } : {}),
-        ...(Number.isSafeInteger(testSlotWaitMs) ? { testSlotWaitMs } : {}),
+        ...(Number.isSafeInteger(canceledWaitMs) ? { testSlotWaitMs: canceledWaitMs } : {}),
       },
     };
   } catch (formatErr) {
@@ -53,6 +58,7 @@ export function errorResult(err) {
         status: "error",
         error: canceled ? SIGINT_MESSAGE : UNREADABLE_MESSAGE,
         ...savedBudgetFields(err),
+        ...(Number.isSafeInteger(canceledWaitMs) ? { testSlotWaitMs: canceledWaitMs } : {}),
       },
     };
   }

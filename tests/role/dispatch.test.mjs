@@ -129,6 +129,28 @@ test("a timed-out dispatch envelope carries the test slot wait", async () => {
   expect(payload.testSlotWaitMs).toBe(250);
 });
 
+// Usefulness: #2106 — a canceled turn keeps the wait that its wrapper recorded before the cancel.
+test("a canceled dispatch envelope carries the test slot wait", async () => {
+  const repo = await newRunRepo();
+  const controller = new AbortController();
+  const worker = {
+    privateTmpdir: true,
+    async run(state, prompt, options) {
+      await appendFile(options.env[TEST_SLOT_WAIT_FILE_ENV], "40\n");
+      controller.abort();
+      state.sessionId ??= "sess-cancel";
+      return `${REPORT}\nContinuing next turn.`;
+    },
+  };
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    signal: controller.signal,
+  });
+  expect(result.exitCode).toBe(130);
+  expect(result.payload).toMatchObject({ status: "error", testSlotWaitMs: 40 });
+});
+
 // Usefulness: #2106 — a missing or malformed wait file adds no field, so no wait never reads as zero.
 test.each([
   ["a missing wait file", null],

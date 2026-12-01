@@ -262,6 +262,7 @@ export function childDouble({
   failedTurnTest = null,
   abort = null,
   resultExtra = null,
+  results = [],
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -296,6 +297,12 @@ export function childDouble({
               stepsUsed: steps,
               ...(resultExtra === null ? {} : { result: resultExtra }),
             },
+            ...results.map(({ role = "worker", result }) => ({
+              type: "result",
+              role,
+              stepsUsed: steps,
+              result,
+            })),
           ]
         : [];
     if (beforeWrite) await beforeWrite();

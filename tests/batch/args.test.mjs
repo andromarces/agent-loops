@@ -12,6 +12,7 @@ import {
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { canonicalPath } from "../../src/lib/canonical-path.mjs";
+import { childArguments } from "../../src/batch/worker.mjs";
 
 const BASE = [
   "--repo",
@@ -266,6 +267,46 @@ test("the default timeout grows by the slot wait bound when loops exceed slots",
     expect(options.timeoutReason).toBe(
       "default 3600s plus the 600s test slot wait bound: 2 loops exceed 1 test slot",
     );
+  } finally {
+    for (const [name, value] of [
+      ["AGENT_LOOP_TEST_SLOTS", saved.slots],
+      ["AGENT_LOOP_TEST_SLOT_WAIT", saved.wait],
+    ]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+// Usefulness: #2106 — a fractional wait bound rounds up so the child accepts the timeout.
+test("a fractional slot wait bound rounds the default timeout up", () => {
+  const saved = {
+    slots: process.env.AGENT_LOOP_TEST_SLOTS,
+    wait: process.env.AGENT_LOOP_TEST_SLOT_WAIT,
+  };
+  process.env.AGENT_LOOP_TEST_SLOTS = "1";
+  process.env.AGENT_LOOP_TEST_SLOT_WAIT = "0.5";
+  try {
+    const options = parseBatchArgs(BASE);
+    expect(options.timeout).toBe(3601);
+    const prepared = {
+      ...options,
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null },
+        worker: { kind: "claude", model: null, effort: null },
+        reviewer: { kind: "agy", model: null, effort: null },
+      },
+    };
+    const argv = childArguments({
+      prepared,
+      loop: { issue: 1, task: "Work", remainingSteps: 10 },
+      workTree: "/work",
+      transcript: "run.json",
+      maxSteps: 10,
+      resume: { continueFrom: null, pr: null },
+    });
+    const index = argv.indexOf("--timeout");
+    expect(argv[index + 1]).toBe("3601");
   } finally {
     for (const [name, value] of [
       ["AGENT_LOOP_TEST_SLOTS", saved.slots],

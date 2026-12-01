@@ -1,7 +1,7 @@
 // Machine-wide test slot (ADR 0039). Claims one of the slot lock files that every work
 // tree and project of the OS user on the host shares. Parallel full-suite runs then do not
 // oversubscribe the host. The `test-slot` command lives in `test-slot-cli.mjs`.
-import { appendFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readableErrorText } from "./error-message.mjs";
@@ -209,28 +209,14 @@ async function heldByParent(marker) {
 }
 
 /**
- * Appends one wait in milliseconds to the wait file that the turn named, when it named one. A failed
- * append warns and never fails the wrapped command.
- */
-async function appendSlotWait(waitMs) {
-  const file = process.env[TEST_SLOT_WAIT_FILE_ENV];
-  if (!file) return;
-  try {
-    await appendFile(file, `${waitMs}\n`, "utf8");
-  } catch (err) {
-    logWarn(`test slot wait not recorded in ${file}: ${err?.message ?? err}`);
-  }
-}
-
-/**
  * Holds a test slot for one command (ADR 0039, ADR 0040). Resolves `{ env, nested, release }`:
  * `env` holds the marker for the command, and `release` frees the slot. A valid parent marker in
  * `process.env` gives `nested: true`, no `env`, and nothing to free, so the command runs at once
  * in the slot of the parent. Resolves null at the wait bound or on an abort of `signal`, with no
  * slot held. Throws when the slot directory cannot be used. With `ifHeld` and no slot held by a
  * live owner, resolves `{ env: undefined, nested: false, release }` with no slot taken, so the
- * command runs directly (ADR 0044). A taken slot logs its wait in milliseconds and appends it to
- * the wait file that `AGENT_LOOP_TEST_SLOT_WAIT_FILE` names, when that variable is set.
+ * command runs directly (ADR 0044). A taken slot logs its wait in milliseconds and reports it as
+ * `waitMs`, so the caller records it only after the command starts.
  */
 export async function holdTestSlot({ slots, waitSeconds, signal, ifHeld = false }) {
   const marker = process.env[HELD_ENV];
@@ -250,10 +236,10 @@ export async function holdTestSlot({ slots, waitSeconds, signal, ifHeld = false 
     return null;
   }
   logInfo(`test slot ${slot.index} acquired after ${slot.waitMs}ms`);
-  await appendSlotWait(slot.waitMs);
   return {
     env: { [HELD_ENV]: JSON.stringify({ lock: slot.lockFile, nonce: slot.nonce }) },
     nested: false,
+    waitMs: slot.waitMs,
     release: async () => {
       await slot.release();
       logInfo(`test slot ${slot.index} released`);

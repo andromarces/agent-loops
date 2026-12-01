@@ -108,8 +108,8 @@ async function reportSlotWait(dir, onWaitMs) {
 }
 
 /**
- * The sum of the wait lines in `file`, or undefined when any line is not a non-negative integer of
- * a safe sum. An empty file reads undefined.
+ * The sum of the whole wait records in `file`, or undefined when the file is empty, any record lacks
+ * its closing newline, or any record is empty, negative, non-integer, or not a safe sum.
  */
 async function readSlotWaitTotal(file) {
   let text;
@@ -118,8 +118,11 @@ async function readSlotWaitTotal(file) {
   } catch {
     return undefined;
   }
-  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  if (lines.at(-1) === "") lines.pop();
+  if (!text.endsWith("\n")) return undefined;
+  const lines = text
+    .slice(0, -1)
+    .split("\n")
+    .map((line) => line.replace(/\r$/, ""));
   if (lines.length === 0) return undefined;
   let total = 0;
   for (const line of lines) {

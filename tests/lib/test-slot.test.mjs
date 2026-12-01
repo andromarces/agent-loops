@@ -160,11 +160,11 @@ function inProcess(ctx, script) {
 
 // Runs the wrapper in this process for a case that tests slot logic but no process behavior.
 // A marker or override inherited from a wrapped test run is dropped, as `wrapper` drops it.
-function runInProcess(ctx, args, env = {}) {
+function runInProcess(ctx, args, env = {}, options = {}) {
   for (const name of SLOT_ENV) delete process.env[name];
   process.env.AGENT_LOOP_TEST_SLOTS_ROOT = ctx.root;
   Object.assign(process.env, env);
-  return runTestSlot(args);
+  return runTestSlot(args, options);
 }
 
 // Holds a slot in this process for a case that asserts the slot decision and runs no command.
@@ -600,54 +600,107 @@ test("--if-held runs directly when the slot directory does not exist", async () 
   });
 }, 30_000);
 
-// Usefulness: #2106 — a taken slot names its wait in milliseconds and appends it to the turn file.
-test("a taken slot logs its wait and appends it to the turn wait file", async () => {
-  const ctx = await setup();
+// Usefulness: #2106 — a taken slot names its wait and records it after the command starts.
+test("a taken slot logs its wait and appends it after the command starts", async () => {
+  const ctx = await setup({ "mark.mjs": MARK });
   const waitFile = join(ctx.cwd, "wait.log");
   const logs = [];
   const spies = ["log", "error"].map((name) =>
     vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line))),
   );
   try {
-    const first = await holdInProcess(ctx, { slots: 1, waitSeconds: 5 });
-    const pending = holdInProcess(
+    const holder = await holdInProcess(ctx, { slots: 1, waitSeconds: 5 });
+    const run = runInProcess(
       ctx,
-      { slots: 1, waitSeconds: 5 },
+      ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "mark.mjs")],
       { AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile },
     );
     await delay(30);
-    await first.release();
-    const second = await pending;
-    expect(second).not.toBeNull();
-    await second.release();
+    await holder.release();
+    await expect(run).resolves.toBe(0);
   } finally {
     spies.forEach((spy) => spy.mockRestore());
   }
   expect(logs.join("\n")).toMatch(/test slot 0 acquired after [1-9]\d*ms/);
-  const lines = (await readFile(waitFile, "utf8")).trim().split("\n");
-  expect(lines).toHaveLength(1);
+  expect(existsSync(join(ctx.cwd, "mark"))).toBe(true);
+  const lines = (await readFile(waitFile, "utf8")).split("\n");
+  expect(lines.at(-1)).toBe("");
+  expect(lines).toHaveLength(2);
   expect(Number(lines[0])).toBeGreaterThanOrEqual(20);
 }, 30_000);
 
 // Usefulness: #2106 — a nested wrapper in a parent slot adds no second count to the turn file.
 test("a nested wrapper appends no wait to the turn wait file", async () => {
-  const ctx = await setup();
+  const ctx = await setup({ "mark.mjs": MARK });
   const waitFile = join(ctx.cwd, "wait.log");
   const outer = await holdInProcess(ctx, { slots: 1, waitSeconds: 5 });
   try {
-    const nested = await holdInProcess(
+    const run = runInProcess(
       ctx,
-      { slots: 1, waitSeconds: 5 },
+      ["--slots", "1", "--wait", "5", "--", inProcess(ctx, "mark.mjs")],
       {
         AGENT_LOOP_TEST_SLOT_HELD: outer.env.AGENT_LOOP_TEST_SLOT_HELD,
         AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile,
       },
     );
-    expect(nested).toMatchObject({ nested: true, env: undefined });
+    await expect(run).resolves.toBe(0);
   } finally {
     await outer.release();
   }
   expect(existsSync(waitFile)).toBe(false);
+}, 30_000);
+
+// Usefulness: #2106 — a slow wait append never delays the command start past its bound.
+test("a slow wait append does not delay the command start", async () => {
+  const ctx = await setup();
+  let releaseAppend;
+  const appendGate = new Promise((resolve) => {
+    releaseAppend = resolve;
+  });
+  let appendCalled = false;
+  const run = runInProcess(
+    ctx,
+    ["--slots", "1", "--wait", "5", "--", "gate-command", "slow-append"],
+    { AGENT_LOOP_TEST_SLOT_WAIT_FILE: join(ctx.cwd, "wait.log") },
+    {
+      appendWait: () => {
+        appendCalled = true;
+        return appendGate;
+      },
+    },
+  );
+  await vi.waitFor(() => expect(gate.pending.has("slow-append")).toBe(true), { timeout: 10_000 });
+  expect(appendCalled).toBe(true);
+  gate.pending.get("slow-append")();
+  releaseAppend();
+  await expect(run).resolves.toBe(0);
+}, 30_000);
+
+// Usefulness: #2106 — a failed wait append warns and keeps the command exit code.
+test("a failed wait append warns and keeps the command exit code", async () => {
+  const ctx = await setup();
+  const logs = [];
+  const spies = ["log", "error"].map((name) =>
+    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line))),
+  );
+  try {
+    const run = runInProcess(
+      ctx,
+      ["--slots", "1", "--wait", "5", "--", "gate-command", "fail-append"],
+      { AGENT_LOOP_TEST_SLOT_WAIT_FILE: join(ctx.cwd, "wait.log") },
+      {
+        appendWait: async () => {
+          throw new Error("append failed");
+        },
+      },
+    );
+    await vi.waitFor(() => expect(gate.pending.has("fail-append")).toBe(true), { timeout: 10_000 });
+    gate.pending.get("fail-append")();
+    await expect(run).resolves.toBe(0);
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+  expect(logs.join("\n")).toContain("test slot wait not recorded");
 }, 30_000);
 
 // Returns the usage error that `run` throws, so a test checks its flag and message.

@@ -98,22 +98,22 @@ const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
 
-// The test slot wait of a timed-out child turn in the last attempt, or null. The result carries
-// the sum only when a turn took a slot (issue #2106).
-function timedOutSlotWait(transcript) {
+// Every timed-out child turn of the last attempt, in order. A turn without a valid wait reports
+// null, so its line states that no wait was recorded (issue #2106).
+function timedOutTurns(transcript) {
   const events =
     transcript.ok && Array.isArray(transcript.data?.events) ? transcript.data.events : [];
   const segment = events.slice(events.findLastIndex((event) => event?.type === "continued") + 1);
+  const turns = [];
   for (const event of segment) {
     const result = event?.type === "result" ? event.result : null;
-    if (result?.timedOut === true && Number.isSafeInteger(result.testSlotWaitMs)) {
-      return {
-        role: typeof event.role === "string" ? event.role : "worker",
-        ms: result.testSlotWaitMs,
-      };
-    }
+    if (result?.timedOut !== true) continue;
+    turns.push({
+      role: typeof event.role === "string" ? event.role : "worker",
+      ms: Number.isSafeInteger(result.testSlotWaitMs) ? result.testSlotWaitMs : null,
+    });
   }
-  return null;
+  return turns;
 }
 
 // The undeclared PR that the runtime resolved for a loop whose worker opened one. A pull request
@@ -806,9 +806,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const finishChild = async (issue, exitCode, { interrupted: wasInterrupted }) => {
     let loop = await readLoop(runsRoot, id, issue);
     const transcript = await readLoopTranscript(loop.transcript);
-    const timedOut = timedOutSlotWait(transcript);
-    if (timedOut !== null) {
-      progress(`issue ${issue}: ${timedOut.role} turn timed out (test slot wait ${timedOut.ms}ms)`);
+    for (const turn of timedOutTurns(transcript)) {
+      progress(
+        `issue ${issue}: ${turn.role} turn timed out (${
+          turn.ms === null ? "no test slot wait recorded" : `test slot wait ${turn.ms}ms`
+        })`,
+      );
     }
     const steps = stepsFromRead(transcript, {
       checkpointSteps: loop.stepsUsed,

@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { executeRoleCommand, main as runRoleMain } from "../../src/role/index.mjs";
+import { errorResult } from "../../src/role/envelope.mjs";
 import {
   cleanup,
   dispatchArgv,
@@ -33,6 +34,22 @@ const newRunRepo = () => newCleanRunRepo(gitDouble);
 
 // Every test body runs through a body barrier (issue #943)
 const test = createBarrierTest();
+
+// Usefulness: #2106 — a cancel envelope keeps the test slot wait carried by the cancel error.
+test("a cancel error envelope carries the test slot wait", () => {
+  const result = errorResult(
+    Object.assign(new Error("canceled"), {
+      isCanceled: true,
+      testSlotWaitMs: 12,
+    }),
+  );
+  expect(result.exitCode).toBe(130);
+  expect(result.payload).toEqual({
+    status: "error",
+    error: "Interrupted by SIGINT",
+    testSlotWaitMs: 12,
+  });
+});
 
 afterEach(async () => {
   gitDouble.answer = null;

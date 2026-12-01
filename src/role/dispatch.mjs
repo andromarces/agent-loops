@@ -397,10 +397,13 @@ async function dispatchLocked(
   } catch (err) {
     const canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
+    // A fatal error carries the wait that the turn recorded before it ended, a cancel included.
+    const testSlotWaitMs = readProp(err, "testSlotWaitMs");
     const payload = dispatchPayload(roleName, {
       status: "error",
       error: readableErrorMessage(err),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...(Number.isSafeInteger(testSlotWaitMs) ? { testSlotWaitMs } : {}),
       ...failedTurnEvidence(err),
     });
     if (firstRoleTurn && typeof refusedModel === "string") {

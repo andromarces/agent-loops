@@ -1,10 +1,18 @@
 // The `agent-loop test-slot` command (ADR 0039). It parses its arguments, then runs one
 // command only while it holds a machine-wide slot through `test-slot.mjs`.
+import { appendFile } from "node:fs/promises";
 import { constants } from "node:os";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
-import { logError, logInfo, setLogsToStderr } from "./log.mjs";
-import { holdTestSlot, slotCount, testSlotOptions, usageError, waitSeconds } from "./test-slot.mjs";
+import { logError, logInfo, logWarn, setLogsToStderr } from "./log.mjs";
+import {
+  holdTestSlot,
+  slotCount,
+  TEST_SLOT_WAIT_FILE_ENV,
+  testSlotOptions,
+  usageError,
+  waitSeconds,
+} from "./test-slot.mjs";
 
 const TEST_SLOT_USAGE_EXIT = 64;
 const TEST_SLOT_TIMEOUT_EXIT = 75;
@@ -17,8 +25,9 @@ Usage:
 
 Runs a command only while this process holds one of the machine-wide test slots.
 A taken slot logs its wait in milliseconds. When AGENT_LOOP_TEST_SLOT_WAIT_FILE
-names a file, the wait is appended as one line. A failed append warns and never
-fails the command. A nested wrapper adds no second line.
+names a file, the wait is appended after the command starts, as one whole record
+with its newline. A failed append warns and never changes the exit code. A nested
+wrapper adds no second line.
 A wrapper starts only while fewer than its own <n> slots are held by live
 owners, so wrappers that pass different <n> never run more than the largest
 <n> among them. One argument after -- is a shell string, run through the
@@ -139,6 +148,20 @@ export function parseTestSlotArgs(argv, env = process.env) {
 
 const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 
+/**
+ * Appends one whole record, newline included, to the wait file that the turn named. A failed append
+ * warns and never changes the command outcome.
+ */
+async function appendSlotWait(waitMs) {
+  const file = process.env[TEST_SLOT_WAIT_FILE_ENV];
+  if (!file) return;
+  try {
+    await appendFile(file, `${waitMs}\n`, "utf8");
+  } catch (err) {
+    logWarn(`test slot wait not recorded in ${file}: ${err?.message ?? err}`);
+  }
+}
+
 // Runs the command with the `--test-cmd` runner semantics: a shell string in the platform shell,
 // or an argument vector spawned without a shell, and a tree that `killLiveTrees` ends. A top-level
 // run leads a process group of its own on POSIX. A nested run (`ownGroup` false) stays in the
@@ -170,8 +193,10 @@ async function runCommand({ command, args }, { env, ownGroup }) {
  * Runs `agent-loop test-slot` and returns its exit code (see `TEST_SLOT_HELP`). Side effects:
  * creates and removes a slot lock file, routes every log line to stderr, and listens for SIGINT
  * and SIGTERM until it returns. A signal ends the command's process tree before the slot is freed.
+ * `appendWait` records a taken slot's wait after the command starts, so the start never depends on
+ * the file write.
  */
-export async function runTestSlot(argv) {
+export async function runTestSlot(argv, { appendWait = appendSlotWait } = {}) {
   setLogsToStderr(true);
   let options;
   try {
@@ -195,10 +220,27 @@ export async function runTestSlot(argv) {
     controller.abort();
     killLiveTrees();
   };
+  // The wait record starts after the command starts, so a slow or failed append never moves the
+  // start past the bound. A failure warns and keeps the command outcome.
+  const recordWait = (waitMs) => {
+    if (waitMs === undefined) return null;
+    try {
+      return Promise.resolve(appendWait(waitMs)).catch((err) => {
+        logWarn(`test slot wait not recorded: ${err?.message ?? err}`);
+      });
+    } catch (err) {
+      logWarn(`test slot wait not recorded: ${err?.message ?? err}`);
+      return null;
+    }
+  };
   // A run that a signal reached exits with the code of that signal, whatever the killed command
   // returned.
-  const run = async (env, ownGroup) => {
-    const code = received ? null : await runCommand(options, { env, ownGroup });
+  const run = async (env, ownGroup, waitMs) => {
+    if (received) return signalExit(received);
+    const result = runCommand(options, { env, ownGroup });
+    const appended = recordWait(waitMs);
+    const code = await result;
+    if (appended) await appended;
     return received ? signalExit(received) : code;
   };
   process.on("SIGINT", onSignal);
@@ -219,7 +261,7 @@ export async function runTestSlot(argv) {
       return TEST_SLOT_TIMEOUT_EXIT;
     }
     try {
-      return await run(slot.env, !slot.nested);
+      return await run(slot.env, !slot.nested, slot.waitMs);
     } finally {
       await slot.release();
     }
