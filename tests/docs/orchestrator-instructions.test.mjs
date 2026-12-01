@@ -1799,6 +1799,9 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   ).replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
   expectRule(section, /read the body right before the write/i);
+  expectRule(section, /straight to a file with stderr discarded/i);
+  expectRule(section, /--body-file <file>/i);
+  expectRule(section, /byte count/i, /second file/i);
   expectRule(section, /reads the body again/i);
   expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(section, /narrows the race/i, /does not remove it/i);

@@ -579,6 +579,16 @@ test("later worker turns carry the PR body update rule", () => {
   );
 });
 
+// Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096): tool output can hold stderr.
+test("worker turns read and write a PR or issue body through a file", () => {
+  const rule =
+    'Read a PR or issue body straight to a file with stderr discarded. The read is `gh pr view <pr> --json body --template "{{.body}}" > <file>`, or the same with `gh issue view <n>`. Discard stderr with `2>/dev/null` on POSIX or Git Bash, or `2>nul` in cmd. Edit that file, then write it with `--body-file <file>`. Read the body back to a second file the same way. Compare the byte counts with `wc -c` on POSIX or Git Bash, or `%~zI` in cmd, before the turn reports success.';
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
+    expect(prompt).toContain(rule);
+  }
+});
+
 // Usefulness: verifies requirement "a run work tree uses its own node_modules and never links
 // another checkout's" (issue #1057): a junction to the main checkout let a `vp` run rewrite links
 // there. The probe copy test below covers a different target, the copy.

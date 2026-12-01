@@ -22,6 +22,12 @@ const commitLinkRule =
 
 const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
 
+// A body read through tool output can hold stderr or be cut, so both reads go straight to a file
+// (issue #2096). The template read adds no trailing newline, so an unchanged round trip compares
+// equal.
+const bodyFileRule =
+  'Read a PR or issue body straight to a file with stderr discarded. The read is `gh pr view <pr> --json body --template "{{.body}}" > <file>`, or the same with `gh issue view <n>`. Discard stderr with `2>/dev/null` on POSIX or Git Bash, or `2>nul` in cmd. Edit that file, then write it with `--body-file <file>`. Read the body back to a second file the same way. Compare the byte counts with `wc -c` on POSIX or Git Bash, or `%~zI` in cmd, before the turn reports success.';
+
 // A closing keyword inside a code span records no link, so the body must be read back.
 const closingIssuesRule =
   "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`. Fix the body until the issue is listed. When the PR base is not the default branch, GitHub lists no issue. Skip that read, and never report the empty list as a blocker. Name the manual close in `Notes`.";
@@ -49,6 +55,7 @@ const prTurnRules = [
   matchingPushNote,
   hookOutputRule,
   prBodyRule,
+  bodyFileRule,
   closingIssuesRule,
   commitLinkRule,
   stageOnlyNeededPathsRule,

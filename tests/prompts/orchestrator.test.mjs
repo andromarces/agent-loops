@@ -1026,6 +1026,9 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   expectRule(prompt, /shared issue/i, /right before the write/i);
+  expect(prompt).toContain(
+    "A worker that edits the body of a shared issue reads the body right before the write, straight to a file with stderr discarded. It writes the body with `--body-file <file>`. The worker reads the body again to a second file the same way, and compares the byte counts before it reports success.",
+  );
   expectRule(prompt, /restores any item/i, /read before the write/i, /read after it lacks/i);
   expectRule(prompt, /worker prompt/i, /narrows the race/i, /does not remove it/i);
 });
