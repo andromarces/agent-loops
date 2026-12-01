@@ -152,8 +152,9 @@ export function asleepMsFromPmsetLog(text, since, until) {
 
 /**
  * Reads the asleep part of [`since`, `until`] from the OS. Returns `{ known: true, asleepMs }` on
- * macOS, and `{ known: false }` on another platform, when the bounded read fails, or when the log
- * proves no sleep state at the window start. The bounded `pmset -g log` read is the proven source.
+ * macOS, and `{ known: false }` on another platform. A bounded read that fails, or a log that
+ * proves no sleep state at the window start, returns `{ known: false }`. The bounded
+ * `pmset -g log` read is the proven source.
  *
  * `signal` cancels the bounded read and rejects with a cancel error.
  */

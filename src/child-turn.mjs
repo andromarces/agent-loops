@@ -644,7 +644,13 @@ export async function runChild(options) {
     if (timedOut) {
       // The adapter stamps the window at child launch, within milliseconds of the timer start,
       // so an earlier step stays outside it. A timeout that carries no stamps gives no figure.
-      await logTimedOutTurnAsleep(err, { readAsleep });
+      try {
+        await logTimedOutTurnAsleep(err, { readAsleep, signal });
+      } catch (asleepError) {
+        // A cancel ends the turn below, after the failed-turn evidence is read. Any other read
+        // error keeps its current handling.
+        if (!readProp(asleepError, "isCanceled")) throw asleepError;
+      }
     }
     // The failed turn can change the shared state before it fails. The four reads take no turn
     // signal, so a cancel never loses what they read.
