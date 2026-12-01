@@ -24,6 +24,7 @@ import {
   repairPrompt,
   requiredCheckWait,
   resultPrompt,
+  waitChecksCommand,
 } from "../../src/prompts/orchestrator.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
@@ -502,6 +503,111 @@ test("the headless prompt dispatches a task-required tracking edit or records no
   expectRule(prompt, /keep the unrun item itself under deferred/i);
   // The fallback applies for any reason, so no turn count gates it.
   expect(prompt).not.toMatch(/no turn remains|remaining step/i);
+});
+
+// Usefulness: verifies the tracking rule applies when the task names the tracker and a later review
+// overrules an earlier no-item judgment (issue #2103).
+test("the tracking rule applies when the task names the tracker and a review names an unrun check", () => {
+  const task =
+    "A verification gap (a check that needs a live run or another OS) goes as a checklist item on open issue #139.";
+  const prompt = initialPrompt({ task, maxSteps: 10 });
+  // The task names a live run, so strip it: only a prompt rule satisfies each term below.
+  const [rules] = prompt.split("User Task:");
+  expect(rules).not.toContain(task);
+
+  const namesTracker = [
+    /rule also holds/i,
+    /task names where/i,
+    /live run/i,
+    /another OS/i,
+    /is tracked/i,
+  ];
+  const neverOverrides = [
+    /earlier judgment/i,
+    /no item is needed/i,
+    /never overrides/i,
+    /later reviewer report/i,
+    /unrun live or other-OS check/i,
+  ];
+  const workerTurn = [
+    /task requires a deferred or unverified item to be tracked elsewhere/i,
+    /dispatch one worker turn/i,
+    /before the final reviewer turn/i,
+  ];
+  const notDone = [
+    /still undone at finish/i,
+    /missing edit/i,
+    /notDone/i,
+    /unrun item itself under deferred/i,
+  ];
+  for (const terms of [namesTracker, neverOverrides, workerTurn, notDone]) {
+    expectRule(rules, ...terms);
+  }
+
+  const mutants = [
+    [
+      "the task-names-where condition dropped",
+      rules.replace("when the task names where ", "when "),
+      namesTracker,
+    ],
+    [
+      "the never-overrides clause negated",
+      rules.replace("never overrides", "stays valid against"),
+      neverOverrides,
+    ],
+    [
+      "the worker turn moved past the final reviewer turn",
+      rules.replace(
+        "for that edit before the final reviewer turn.",
+        "for that edit. The final reviewer turn comes later.",
+      ),
+      workerTurn,
+    ],
+    [
+      "notDone moved out of the fallback clause",
+      rules
+        .replace("record the missing edit under notDone", "record the missing edit")
+        .replace(
+          "keep the unrun item itself under deferred.",
+          "keep the unrun item itself under deferred. The notDone field stays empty.",
+        ),
+      notDone,
+    ],
+  ];
+  for (const [name, mutant, terms] of mutants) {
+    expect(mutant, name).not.toBe(rules);
+    expect(() => expectRule(mutant, ...terms), name).toThrow();
+  }
+
+  // The touched completion item keeps six sentences and 25 words a sentence in each shell form.
+  const completionItem = (text) => {
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) =>
+      line.startsWith("- Dispatch a remote-only worker edit"),
+    );
+    expect(start, "no completion item").toBeGreaterThanOrEqual(0);
+    const end = lines.findIndex((line, index) => index > start && !line.startsWith("  - "));
+    return (end === -1 ? lines.slice(start) : lines.slice(start, end)).join(" ");
+  };
+  for (const platform of ["linux", "win32"]) {
+    const rendered = initialPrompt({
+      task,
+      maxSteps: 10,
+      requireCi: 42,
+      waitCommand: waitChecksCommand({
+        execPath: "/opt/node",
+        cliPath: "/opt/agent-loops/src/cli.mjs",
+        cwd: "/work tree",
+        platform,
+      }),
+    });
+    const sentences = sentencesOf(completionItem(rendered)).filter(Boolean);
+    expect(sentences.length, platform + " item sentences").toBeLessThanOrEqual(6);
+    for (const sentence of sentences) {
+      const words = sentence.replace(/^-\s+/, "").split(/\s+/);
+      expect(words.length, platform + ": " + sentence).toBeLessThanOrEqual(25);
+    }
+  }
 });
 
 // Usefulness: verifies a review-only headless run states the mapping the mode
