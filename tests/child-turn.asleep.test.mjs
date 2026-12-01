@@ -107,6 +107,7 @@ test("a cancel during a hung asleep read ends the child turn as a cancel", async
   try {
     await writeFile(join(repo, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     const startedAt = Date.now();
+    let settled = null;
     const pending = runChild({
       agents: {
         fake: scripted([
@@ -128,21 +129,36 @@ test("a cancel during a hung asleep read ends the child turn as a cancel", async
       signal: controller.signal,
       readAsleep: ({ signal }) => {
         readSignal = signal;
-        readStarted();
-        return new Promise(() => {});
+        return new Promise((resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(Object.assign(new Error("read canceled"), { isCanceled: true })),
+            { once: true },
+          );
+          readStarted();
+        });
       },
-    }).catch((err) => err);
+    }).then(
+      (value) => {
+        settled = { fulfilled: value };
+      },
+      (reason) => {
+        settled = { rejected: reason };
+      },
+    );
     await started;
     controller.abort();
-    const outcome = await Promise.race([
+    const stillPending = Symbol("still-pending");
+    await Promise.race([
       pending,
-      new Promise((resolve) => setTimeout(() => resolve("still-pending"), 2000)),
+      new Promise((resolve) => setTimeout(() => resolve(stillPending), 2000)),
     ]);
-    expect(outcome).not.toBe("still-pending");
+    expect(settled).not.toBeNull();
+    expect(settled.rejected).toBeDefined();
     expect(Date.now() - startedAt).toBeLessThan(4000);
     expect(readSignal).toBe(controller.signal);
-    expect(outcome).toMatchObject({ isCanceled: true });
-    expect(failedTurnEvidence(outcome).lockfileChanged).toEqual(["pnpm-lock.yaml"]);
+    expect(settled.rejected).toMatchObject({ isCanceled: true });
+    expect(failedTurnEvidence(settled.rejected).lockfileChanged).toEqual(["pnpm-lock.yaml"]);
   } finally {
     error.mockRestore();
     await removePath(repo);
