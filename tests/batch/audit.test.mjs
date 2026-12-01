@@ -253,6 +253,98 @@ test("a reviewer that changes the checkout stops for the owner and leaves the fi
   expect(await readFile(join(prepared.workTree.path, "mutation.txt"), "utf8")).toBe("changed\n");
 });
 
+// Usefulness: a checkout read that fails after a reviewer turn is not a reviewer change (issue
+// #2125). The audit pauses with the read reason and keeps the earlier reviewer result.
+test("a checkout read that fails after a reviewer turn does not report a change", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const saved = process.env.GIT_INDEX_FILE;
+  const blocker = join(prepared.workTreeRoot, "blocker");
+  await mkdir(prepared.workTreeRoot, { recursive: true });
+  await writeFile(blocker, "x");
+  const turns = fakeTurns({
+    reviewers: {
+      claude: fenced({ findings: [{ title: "Kept", body: "Body", evidence: "" }] }),
+      agy: () => {
+        // An index path below a regular file fails every Git read of the index, as a failed Git
+        // child process does on Windows.
+        process.env.GIT_INDEX_FILE = join(blocker, "index");
+        return fenced({ findings: [] });
+      },
+    },
+  });
+  try {
+    const { exitCode, summary, stderr } = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: gh.gh,
+      deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+    });
+
+    expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+    expect(summary.status).toBe("paused");
+    expect(summary.pauseReason).toBe("work-tree-read-failed");
+    expect(summary.reviewers[0].status).toBe("succeeded");
+    expect(summary.reviewers[0].findings).toBe(1);
+    expect(summary.reviewers[1].status).toBe("failed");
+    expect(summary.reviewers[1].error).toBe("the audit checkout read failed");
+    expect(summary.issues).toEqual([]);
+    expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(2);
+    expect(turns.calls.some((call) => call.roleName === "worker")).toBe(false);
+  } finally {
+    if (saved === undefined) delete process.env.GIT_INDEX_FILE;
+    else process.env.GIT_INDEX_FILE = saved;
+  }
+});
+
+// Usefulness: a reviewer turn that commits moves the frozen revision. The audit stops for the
+// owner as work-tree-changed and starts no later reviewer (ADR 0019).
+test("a reviewer that moves the checkout revision stops for the owner", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: {
+      claude: async (request) => {
+        await git(
+          [
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "move",
+          ],
+          request.cwd,
+        );
+        return fenced({ findings: [{ title: "Moved", body: "Body", evidence: "" }] });
+      },
+      agy: fenced({ findings: [] }),
+    },
+  });
+
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("needs-owner");
+  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.reviewers[0].status).toBe("failed");
+  expect(summary.reviewers[1].status).toBe("pending");
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+  expect((await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout).not.toBe(
+    prepared.revision,
+  );
+});
+
 async function pausedAudit(
   prepared,
   { reviewerOne = null, reviewerTwo = null, ...overrides } = {},

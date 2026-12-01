@@ -202,6 +202,8 @@ The reviewer turn uses the existing reviewer prompt, including its test-slot, se
 
 After each reviewer turn the runtime reads the work tree HEAD and `git status --porcelain`. A changed HEAD or a non-empty status fails that audit and stops the run as `needs-owner` with reason `work-tree-changed`. No later reviewer runs, and the runtime deletes or restores nothing. A fatal snapshot failure stops the run before another reviewer. The owner restores the checkout and runs `batch audit resume`. A resume reuses a saved result only when it names the current revision; otherwise the reviewer runs again.
 
+A checkout read that fails pauses the run with reason `work-tree-read-failed` and claims no change by the reviewer.
+
 Each reviewer returns a fenced JSON document with a `findings` array of `title`, `body`, and `evidence` entries. A turn that fails, returns no string, or returns no valid document is a failed audit. No consolidation and no issue starts until every requested audit succeeds.
 
 After every audit succeeds, one consolidation worker merges the findings. It compares them with the open and closed issues read once with `gh issue list --state all --limit 1000`. It merges duplicates and keeps every item someone can act on that any reviewer reported, even an item outside the focus. It never drops a finding because it is not a defect. It returns one consolidated `findings` array whose entries hold `title`, `body`, `evidence`, and `existingIssue`. The runtime validates the document: every title and body is non-empty, no two titles are equal, and every named issue is in the stored list.

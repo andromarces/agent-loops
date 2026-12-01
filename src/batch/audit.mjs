@@ -52,6 +52,13 @@ class NeedsOwner extends Error {
   }
 }
 
+/** The pause for an unreadable checkout. A failed read is no evidence that the checkout changed. */
+function unreadableCheckout(checkout) {
+  return checkout === null
+    ? new Pause("work-tree-read-failed", "the audit checkout read failed")
+    : null;
+}
+
 function initialState(prepared) {
   return {
     id: prepared.id,
@@ -424,6 +431,8 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
 
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path);
+      const unreadable = unreadableCheckout(checkout);
+      if (unreadable !== null) throw unreadable;
       if (!checkoutIsFrozen(checkout, state.revision)) {
         state = {
           ...discardSavedFindings(state),
@@ -499,6 +508,8 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           throw new Error("the reviewer returned no valid findings document");
         }
         const after = await readCheckout(state.workTree.path);
+        const unreadable = unreadableCheckout(after);
+        if (unreadable !== null) throw unreadable;
         if (!checkoutIsFrozen(after, state.revision)) {
           throw new NeedsOwner(
             "work-tree-changed",
