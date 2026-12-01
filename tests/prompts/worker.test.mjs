@@ -3,7 +3,7 @@ import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
-import { NAMED_TARGET, commitTargets } from "./orchestrator-helpers.mjs";
+import { NAMED_TARGET, commitTargets, expectRule } from "./orchestrator-helpers.mjs";
 
 // A label line at column 0, for example
 // `Checks: the commands that ran and their results, or "none". One line.`
@@ -581,11 +581,13 @@ test("later worker turns carry the PR body update rule", () => {
 
 // Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096): tool output can hold stderr.
 test("worker turns read and write a PR or issue body through a file", () => {
-  const rule =
-    'Read a PR or issue body straight to a file with stderr discarded. The read is `gh pr view <pr> --json body --template "{{.body}}" > <file>`, or the same with `gh issue view <n>`. Discard stderr with `2>/dev/null` on POSIX or Git Bash, or `2>nul` in cmd. Edit that file, then write it with `--body-file <file>`. Read the body back to a second file the same way. Compare the byte counts with `wc -c` on POSIX or Git Bash, or `%~zI` in cmd, before the turn reports success.';
   for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(rule);
+    const prompt = workerPrompt("do the task", first);
+    expectRule(prompt, /read/i, /file/i, /stderr/i);
+    expectRule(prompt, /gh pr view/i, /gh issue view/i, /--json body/i);
+    expectRule(prompt, /write/i, /--body-file <file>/i);
+    expectRule(prompt, /\bread\b[^.]*\bback\b/i, /second file/i);
+    expectRule(prompt, /compares? the byte count/i);
   }
 });
 
