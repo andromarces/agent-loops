@@ -24,10 +24,15 @@ export async function within(promise, ms, label) {
  * settles cannot hold the wait past the deadline, and slow I/O or timer delay cannot stretch it.
  * A result counts only when the probe settled at or before the deadline: a result that arrives
  * later, even before the timer callback runs, is rejected, and a late settle is ignored.
+ * An optional `label` names the poll in the timeout message.
+ * @param {string} [label] name of the poll, used in the timeout message
  * @returns {Promise<unknown>} the first value that is not `undefined`
  */
-export async function pollUntil(probe, ms) {
+export async function pollUntil(probe, ms, label) {
   const deadline = performance.now() + ms;
+  const timeoutMessage = label
+    ? `The ${label} poll did not finish within ${ms} ms.`
+    : `The condition was not met within ${ms} ms.`;
   const expired = Symbol("expired");
   for (;;) {
     const pending = Promise.resolve()
@@ -43,13 +48,13 @@ export async function pollUntil(probe, ms) {
       }),
     ]).finally(() => clearTimeout(timer));
     if (result === expired || result.at > deadline) {
-      throw new Error(`The condition was not met within ${ms} ms.`);
+      throw new Error(timeoutMessage);
     }
     if (result.value !== undefined) {
       return result.value;
     }
     if (performance.now() >= deadline) {
-      throw new Error(`The condition was not met within ${ms} ms.`);
+      throw new Error(timeoutMessage);
     }
     await delay(Math.min(25, Math.max(0, deadline - performance.now())));
   }
