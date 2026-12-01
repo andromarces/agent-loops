@@ -501,10 +501,11 @@ test.each(["work-first", "review-first"])(
   },
 );
 
-// Usefulness: #2101 — a cancel during the rulesets pre-read starts no child.
-test("a cancel during the rulesets pre-read starts no child", async () => {
+// Usefulness: #2101 — a cancel during the pre-read starts no child, and the resume launches.
+test("a cancel during the rulesets pre-read starts no child and resumes normally", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
   const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
   const child = childDouble();
   const base = mixedGh();
   let began;
@@ -525,7 +526,7 @@ test("a cancel during the rulesets pre-read starts no child", async () => {
   const controller = new AbortController();
   try {
     const run = runBatch({
-      prepared: preparedWith(items),
+      prepared,
       runsRoot,
       gh,
       deps: {
@@ -540,6 +541,21 @@ test("a cancel during the rulesets pre-read starts no child", async () => {
     controller.abort();
     await run;
     expect(child.calls).toHaveLength(0);
+
+    const resumeChild = childDouble({ events: [{ type: "head-compare", pr: 7 }] });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: mixedGh({ rulesetsUnreadable: true }),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumeChild.calls).toHaveLength(1);
+    expect(resumed.summary.loops[0].status).toBe("succeeded");
   } finally {
     await removePath(runsRoot);
   }

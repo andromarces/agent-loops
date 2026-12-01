@@ -345,8 +345,6 @@ export function createLoopLauncher({
   const launchStart = async (issue, { loop, continuation, freshRecovery, recovery }) => {
     if (recovery !== null) {
       if (isStopped()) return;
-      await changeLoop(issue, { attempts: loop.attempts + 1 });
-      loop = loops.get(issue);
       return startChild(issue, loop, { resume: recovery });
     }
     if (continuation) {
@@ -371,8 +369,6 @@ export function createLoopLauncher({
       await changeLoop(issue, { setupDone: true });
     }
     if (isStopped()) return;
-    await changeLoop(issue, { attempts: loop.attempts + 1 });
-    loop = loops.get(issue);
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
@@ -412,8 +408,6 @@ export function createLoopLauncher({
 
   const startChild = async (issue, loop, { resume }) => {
     if (isStopped()) return;
-    const attempt = loop.attempts;
-    const logPath = paths.log(batchId, issue, attempt);
     // A child that declares a PR whose rulesets cannot be read compares that head instead.
     const compareHead = await compareHeadFallback({
       pr: childPr({ loop, resume }),
@@ -421,8 +415,12 @@ export function createLoopLauncher({
       cwd: loop.workTree.path,
       gh,
     });
-    // The pre-read runs past a cancel, which stops no child at its own end.
+    // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) return;
+    const attempt = loop.attempts + 1;
+    await changeLoop(issue, { attempts: attempt });
+    loop = loops.get(issue);
+    const logPath = paths.log(batchId, issue, attempt);
     const args = childArguments({
       prepared,
       loop,

@@ -147,8 +147,9 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   the abort-only outcome apply only to `--pr` with no `--require-ci`.
 - `--continue-from` keeps a declared PR. The continued run restores it from the
   `pr-declared` events of the earlier transcript. It emits a `pr-declared` event
-  with `restored: true` for every continuation of a declared run, whatever flags
-  it passes. A later continuation of that transcript keeps the PR.
+  with `restored: true` for every continuation of a declared run. The exception is a
+  same-PR compare on the `rulesets-unreadable` code, which replaces the declaration
+  (ADR 0186). A later continuation of that transcript keeps the PR.
 - The declared PR is an init field of the continued run. `--pr` or `--require-ci`
   for another PR is refused before any turn. A flag for the same PR is accepted.
 - A continuation refuses `--mode review-only` for a declared PR. It also refuses
@@ -281,7 +282,7 @@ The input is refused with `--pr`, `--require-ci`, and `--mode review-only` befor
 
 A `pr-undeclared` event records the PR that a worker turn opened and the runtime refused to declare, because the required-check sources are unreadable (#1111). It carries `pr` and `stepsUsed`. The runtime applies the `head-compare` check of that PR at finish, and the event is not a declaration: a continuation restores no PR from it.
 
-A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with neither `--pr` nor `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, whatever flags it passes. The runtime then applies the `--require-ci` gate to that PR at finish, so the run ends through a reviewer accept with passing required checks, and a finish is refused while a required check fails or is pending (ADR 0045). The runtime resolves the PR from Git and GitHub state only, so no turn chooses it. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
+A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with neither `--pr` nor `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime then applies the `--require-ci` gate to that PR at finish, so the run ends through a reviewer accept with passing required checks, and a finish is refused while a required check fails or is pending (ADR 0045). The runtime resolves the PR from Git and GitHub state only, so no turn chooses it. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
 
 A `local-files` event records the paths the init copy of local files copied and skipped, by name only, with no file content (ADR 0018).
 

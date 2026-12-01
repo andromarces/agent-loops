@@ -4,7 +4,7 @@
 
 accepted
 
-Partially supersedes [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. It also replaces the consequence that such a continuation never takes the compare. Decisions 1, 2, and 4 to 6 of ADR 0052 hold. A continuation of another declared PR still refuses the compare.
+Partially supersedes [ADR 0052](0052-verify-the-pr-head-in-a-headless-run-without-the-required-check-gate.md). This ADR replaces part of decision 3: the refusal of `--compare-head` for a continuation of a declared PR. It also replaces the consequence that such a continuation never takes the compare. Decisions 1, 2, 4, and 5 of ADR 0052 hold. A continuation of another declared PR still refuses the compare.
 
 Partially supersedes [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md) decision 7. A continuation that passes the same-PR compare records no restored `pr-declared` event. Every other part of decision 7 holds.
 
@@ -19,7 +19,7 @@ A batch `pr` item in `work-first` or `review-first` passes `--pr <n> --require-c
 ## Decision
 
 1. **Structured reason.** `unreadableGateReason` returns `{ code, message }` or null. The code is `rulesets-unreadable` for the one refusal the read reports. No caller matches the message text.
-2. **Batch fallback.** Before the child spawn, the batch reads the required-check sources of the PR that the child would declare. Only `rulesets-unreadable` makes it pass `--compare-head <n>`, with no `--pr` and no `--require-ci`. Every other outcome keeps the declaration, and every other `--pr` refusal stays fatal.
+2. **Batch fallback.** Before the child spawn, the batch reads the required-check sources of the PR that the child declares. Only `rulesets-unreadable` makes it pass `--compare-head <n>`, with no `--pr` and no `--require-ci`. Every other outcome keeps the declaration, and every other `--pr` refusal stays fatal.
 3. **Covered launches.** A `pr` item in `work-first` or `review-first`, and a resumed loop whose `resume.pr` names its declared PR. A `review-only` launch takes no PR flag, so its argv stays the same.
 4. **Same-PR continuation.** The runtime accepts `--compare-head <n>` with `--continue-from` when the earlier transcript declared PR `<n>` and its required-check sources are unreadable. The runtime reads those sources once itself for this case. A readable source refuses the compare at init, so the declared gate stays. The compare replaces the declaration, so the run declares nothing and records no restored `pr-declared` event. A compare of another PR is refused.
 5. **Finish.** The fallback child finishes through the head compare of ADR 0052 and ADR 0053. It reads no required-check source and claims no check result.
@@ -34,9 +34,9 @@ A batch `pr` item in `work-first` or `review-first` passes `--pr <n> --require-c
 
 ## Alternatives
 
-1. **Fall back inside the child runtime.** Rejected. The fallback child would still receive `--pr`, and the refused declaration would remain its argv.
+1. **Fall back inside the child runtime.** Rejected. The fallback child still receives `--pr`, and the refused declaration stays in its argv.
 2. **Retry the child with a second argv after a distinct exit code.** Rejected. It starts one extra child for every declared PR item.
-3. **Keep the refusal for every continuation.** Rejected. A resumed loop on such a repository could not finish through the compare.
+3. **Keep the refusal for every continuation.** Rejected. A resumed loop on such a repository cannot finish through the compare.
 
 ## Authors
 

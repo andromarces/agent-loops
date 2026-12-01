@@ -16,7 +16,7 @@ export function childPr({ loop, resume }) {
 
 /**
  * The PR that the child compares at finish instead of declaring, or null. A child declares no PR
- * when the rulesets read settles nothing, because its gate would refuse every finish. Only that
+ * when the rulesets read settles nothing, because its gate refuses every finish. Only that
  * structured reason selects the fallback.
  */
 export async function compareHeadFallback({ pr, mode, cwd, gh }) {
