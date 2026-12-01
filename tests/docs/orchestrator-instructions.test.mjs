@@ -1814,7 +1814,7 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expect(section).toContain("`wc -c < <file>`");
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
-  expect(section).toContain("before it reports success");
+  expectRule(section, /compares?[^.;]{0,120}\bbefore (?:it reports|reporting) success/i);
   expect(section).not.toContain("2>&1");
   expect(section).not.toContain("-q .body");
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);

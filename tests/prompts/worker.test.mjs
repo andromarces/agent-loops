@@ -602,8 +602,8 @@ test("worker turns read and write a PR or issue body through a file", () => {
     expect(rule).toContain("`wc -c < <file>`");
     expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
     expect(rule).toContain("`(Get-Item <file>).Length`");
-    expect(rule).toContain("read the body back to a second file");
-    expect(rule).toContain("before it reports success");
+    expectRule(rule, /reads? the body (?:back|again)\b[^.;]{0,40}\bsecond file/i);
+    expectRule(rule, /compares?[^.;]{0,120}\bbefore (?:it reports|reporting) success/i);
     expect(rule).not.toContain("2>&1");
     expect(rule).not.toContain("-q .body");
     expectRule(rule, /compares? the byte count/i);
