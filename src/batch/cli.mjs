@@ -4,6 +4,7 @@
 // object; progress and logs go to stderr.
 import { setLogsToStderr, logError } from "../lib/log.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
+import { holdSleepAssertion } from "../lib/sleep-assertion.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
 import { parseBatchArgs, prepareBatch, refuseRootInGitWorkTree, usage } from "./args.mjs";
 import { parseAuditArgs, prepareAudit } from "./audit-args.mjs";
@@ -300,9 +301,10 @@ async function runAuditMain(argv, runsRoot) {
 /**
  * Runs one `agent-loop batch` command.
  * @param {string[]} argv the words after `batch`
+ * @param {{ holdSleep?: boolean }} [options] a real CLI process passes true for start and resume
  * @returns {Promise<number>} the process exit code
  */
-export async function runBatchMain(argv) {
+export async function runBatchMain(argv, { holdSleep = false } = {}) {
   setLogsToStderr(true);
   const command = argv[0];
   if (command === undefined || command === "--help" || command === "-h") {
@@ -330,6 +332,7 @@ export async function runBatchMain(argv) {
       const id = newBatchId();
       const prepared = await prepareBatch({ ...options, id });
       await refuseRootInGitWorkTree(runsRoot, "runs root");
+      if (holdSleep) holdSleepAssertion();
       const { exitCode, summary } = await runBatch({
         prepared,
         runsRoot,
@@ -404,6 +407,7 @@ export async function runBatchMain(argv) {
       const prepared = await preparedForResume(manifest);
       prepared.resume = true;
       await refuseRootInGitWorkTree(runsRoot, "runs root");
+      if (holdSleep) holdSleepAssertion();
       const { exitCode, summary } = await runBatch({ prepared, runsRoot, gh: runGh });
       console.log(JSON.stringify(summary, null, 2));
       return exitCode;

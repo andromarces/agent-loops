@@ -24,10 +24,13 @@ import {
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
+import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { printHelp } from "./help.mjs";
 
 const ROLE_FLAGS = roleFlags(ROLES);
 const noForceExitWrite = () => {};
+// Only a real CLI process holds the sleep assertion. An imported `main` in a test spawns nothing.
+const runsAsEntryPoint = isEntryPoint(import.meta.filename);
 
 /**
  * Parses the headless `agent-loop` argv into an options object and throws on an
@@ -283,7 +286,7 @@ function createEventHandler({ recordEvents, events, onInvocation, onTestRun }) {
 export async function main(
   argv = process.argv.slice(2),
   agents = defaultAgents,
-  { stdin = readStdinText, gh } = {},
+  { stdin = readStdinText, gh, holdSleep = runsAsEntryPoint } = {},
 ) {
   if (argv[0] === "--version" || argv[0] === "-V") {
     // Read on demand: install fixtures copy src without package.json.
@@ -321,7 +324,7 @@ export async function main(
 
   if (argv[0] === "batch") {
     const { runBatchMain } = await import("./batch/cli.mjs");
-    process.exitCode = await runBatchMain(argv.slice(1));
+    process.exitCode = await runBatchMain(argv.slice(1), { holdSleep });
     return;
   }
 
@@ -352,6 +355,9 @@ export async function main(
     process.exitCode = 1;
     return;
   }
+
+  // Taken once at the start of a headless run, and ended by the helper when this process ends.
+  if (holdSleep) holdSleepAssertion();
 
   setVerbose(options.verbose);
 

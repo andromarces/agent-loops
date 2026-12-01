@@ -215,6 +215,8 @@ export class ExecError extends Error {
       isTerminated,
       isMaxBuffer,
       signal,
+      timeoutStartedAt,
+      timeoutEndedAt,
     } = {},
   ) {
     super(message);
@@ -230,6 +232,10 @@ export class ExecError extends Error {
     // The signal name or description, for a caller that reports the termination cause. It travels as
     // a field, not in the message, so every adapter keeps the message `exec` builds.
     this.signal = signal ?? null;
+    // The timer window of a timeout. The start is stamped at child launch, within milliseconds of
+    // the timer start, and the end is the deadline it fires at. A caller can report the asleep part.
+    this.timeoutStartedAt = timeoutStartedAt ?? null;
+    this.timeoutEndedAt = timeoutEndedAt ?? null;
   }
 }
 
@@ -328,8 +334,9 @@ export async function exec(command, args = [], options = {}) {
     }
   }
 
-  if (typeof timeout === "number" && timeout > 0) {
-    execaOptions.timeout = timeout * 1000;
+  const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : 0;
+  if (timeoutMs > 0) {
+    execaOptions.timeout = timeoutMs;
   }
 
   // Injectable so a test can shorten the delay; production keeps execa's 5000 ms default.
@@ -341,6 +348,9 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.cancelSignal = signal;
   }
 
+  // The timeout window starts at child launch, within milliseconds of the timer start. A step
+  // before this call, such as a session save, stays outside the window.
+  const timeoutStartedAt = timeoutMs > 0 ? Date.now() : null;
   // `treeEnd` reaches a descendant that left the child's process group.
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
@@ -395,6 +405,9 @@ export async function exec(command, args = [], options = {}) {
       isTerminated,
       isMaxBuffer,
       signal,
+      ...(timedOut && timeoutStartedAt !== null
+        ? { timeoutStartedAt, timeoutEndedAt: timeoutStartedAt + timeoutMs }
+        : {}),
     });
   }
 

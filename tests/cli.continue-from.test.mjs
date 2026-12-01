@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +44,21 @@ import { createBarrierTest } from "./barrier-helpers.mjs";
 const test = createBarrierTest();
 
 const CLI = fileURLToPath(new URL("../src/cli.mjs", import.meta.url));
+
+// Stub the system sleep helper before the real CLI can spawn one. A POSIX stub records its run.
+async function createSleepHelperStubs(marker) {
+  const dir = await mkdtemp(join(tmpdir(), "sleep-helper-stubs-"));
+  if (process.platform === "win32") {
+    await copyFile(process.execPath, join(dir, "powershell.exe"));
+    return dir;
+  }
+  for (const name of ["caffeinate", "systemd-inhibit"]) {
+    const path = join(dir, name);
+    await writeFile(path, `#!/bin/sh\nprintf ran > ${JSON.stringify(marker)}\nexit 0\n`);
+    await chmod(path, 0o755);
+  }
+  return dir;
+}
 
 // True when the process-table read of the product works on this host and lists this process.
 const processTableReadable = await readProcessCommands().then(
@@ -913,6 +928,8 @@ test.skipIf(process.platform === "win32")(
   "--continue-from exits 130 on SIGINT during a stalled holder check",
   async () => {
     const shim = await createPsShim("__STALL__");
+    const marker = join(shim.dir, "sleep-helper-ran");
+    const helperStubs = await createSleepHelperStubs(marker);
     let repo;
     let child;
     try {
@@ -936,7 +953,10 @@ test.skipIf(process.platform === "win32")(
         process.execPath,
         [CLI, ...CONTINUE_BASE, "--cwd", repo, "--continue-from", transcript],
         {
-          env: { ...process.env, PATH: `${shim.dir}${delimiter}${process.env.PATH}` },
+          env: {
+            ...process.env,
+            PATH: `${helperStubs}${delimiter}${shim.dir}${delimiter}${process.env.PATH}`,
+          },
           stdio: "ignore",
         },
       );
@@ -945,6 +965,13 @@ test.skipIf(process.platform === "win32")(
       );
       // The shim beats only after the read started, so the signal cancels a running read.
       await shim.ready();
+      // A POSIX stub proves the real caffeinate or systemd-inhibit never started.
+      if (process.platform !== "win32") {
+        await vi.waitFor(async () => expect(await readFile(marker, "utf8")).toBe("ran"), {
+          timeout: 5000,
+          interval: 50,
+        });
+      }
       child.kill("SIGINT");
       const { code, signal } = await within(exited, 15_000, "The CLI exit");
       expect({ code, signal }).toEqual({ code: 130, signal: null });
@@ -956,6 +983,7 @@ test.skipIf(process.platform === "win32")(
         child.kill("SIGKILL");
       }
       await shim.cleanup();
+      await removePath(helperStubs);
       if (repo) {
         await removePath(repo);
       }

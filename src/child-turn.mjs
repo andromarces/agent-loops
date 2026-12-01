@@ -7,6 +7,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
+import { asleepLogLine, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportLabels,
   missingRequiredReportLabels,
@@ -178,6 +179,8 @@ export async function runChild(options) {
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
     sharedGitReadBoundMs = SHARED_GIT_READ_BOUND_MS,
+    // A test replaces the bounded OS read of the timeout path.
+    readAsleep = readAsleepMs,
     onEvent = () => {},
   } = options;
 
@@ -638,6 +641,21 @@ export async function runChild(options) {
       errorMessage = `${roleName} timed out after ${timeout} seconds`;
     }
     logWarn(timedOut ? errorMessage : `${roleName}: ${firstErrorLine(errorMessage)}`);
+    if (timedOut) {
+      let asleep = { known: false };
+      // The adapter stamps the window at child launch, within milliseconds of the timer start,
+      // so an earlier step stays outside it. A timeout that carries no stamps gives no figure.
+      const timeoutStartedAt = readProp(err, "timeoutStartedAt");
+      const timeoutEndedAt = readProp(err, "timeoutEndedAt");
+      if (Number.isFinite(timeoutStartedAt) && Number.isFinite(timeoutEndedAt)) {
+        try {
+          asleep = await readAsleep({ since: timeoutStartedAt, until: timeoutEndedAt });
+        } catch {
+          // A failed read gives no figure and never changes the timeout result.
+        }
+      }
+      logWarn(asleepLogLine(asleep));
+    }
     // The failed turn can change the shared state before it fails. The four reads take no turn
     // signal, so a cancel never loses what they read.
     const failedEvidence = await evidence.failed();

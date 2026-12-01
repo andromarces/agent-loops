@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092, 0097, and 0098 are unused. Numbers 0102, 0103, and 0111 to 0113 are also unused. No ADR uses them, and no number is renumbered, so existing links hold.
+Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092, 0097, and 0098 are unused. Numbers 0102, 0103, 0111 to 0113, and 0187 are also unused. No ADR uses them, and no number is renumbered, so existing links hold.
 
 - 0001 — [Hybrid orchestrator with deterministic runtime](0001-hybrid-orchestrator-runtime.md) — superseded — Superseded by [ADR 0019](0019-opt-in-workspace-write-sandbox-for-the-codex-reviewer.md).
 - 0002 — [Harness-neutral orchestrator instructions with thin entry points](0002-harness-neutral-orchestrator-instructions.md) — accepted
@@ -143,3 +143,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — accepted
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
+- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — accepted
