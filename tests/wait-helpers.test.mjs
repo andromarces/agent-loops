@@ -25,3 +25,24 @@ test("pollUntil rejects a probe result that arrives after the deadline", async (
   };
   await expect(pollUntil(late, 100)).rejects.toThrow(/not met within 100 ms/);
 });
+
+// Usefulness: a forced timeout of the startup poll names it, so a failure record tells the polls apart.
+test("pollUntil names the shim startup poll when it times out", async () => {
+  await expect(pollUntil(() => undefined, 50, "shim startup")).rejects.toThrow(
+    /^The shim startup poll did not finish within 50 ms\.$/,
+  );
+});
+
+// Usefulness: a forced timeout of the liveness poll names it, so a failure record tells the polls apart.
+test("pollUntil names the shim liveness poll when it times out", async () => {
+  await expect(pollUntil(() => undefined, 50, "shim liveness")).rejects.toThrow(
+    /^The shim liveness poll did not finish within 50 ms\.$/,
+  );
+});
+
+// Usefulness: an unlabeled poll keeps its exact old message, so every existing caller sees no change.
+test("pollUntil keeps the exact old message when no poll name is given", async () => {
+  await expect(pollUntil(() => undefined, 50)).rejects.toThrow(
+    /^The condition was not met within 50 ms\.$/,
+  );
+});

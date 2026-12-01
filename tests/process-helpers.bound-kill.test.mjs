@@ -21,6 +21,7 @@ test.concurrent(
       await pollUntil(
         async () => (existsSync(join(shimDir, "started.txt")) ? true : undefined),
         10_000,
+        "shim startup",
       );
     }).catch(() => {});
     expect(seen.parent).toBe(before);
@@ -46,10 +47,14 @@ test.concurrent(
       const failure = await expectBoundKillsShim("leftover-shim", async (boundMs, shim) => {
         shimDir = shim.shimDir;
         held = execa("leftover-shim", { reject: false, env: shim.env });
-        pid = await pollUntil(async () => {
-          const text = await readFile(join(shimDir, "started.txt"), "utf8").catch(() => "");
-          return text === "" ? undefined : Number(text.split(" ")[0]);
-        }, 10_000);
+        pid = await pollUntil(
+          async () => {
+            const text = await readFile(join(shimDir, "started.txt"), "utf8").catch(() => "");
+            return text === "" ? undefined : Number(text.split(" ")[0]);
+          },
+          10_000,
+          "shim startup",
+        );
       }).then(
         () => undefined,
         (error) => error,
@@ -85,6 +90,7 @@ test.concurrent(
         await pollUntil(
           async () => (existsSync(join(shimDir, "started.txt")) ? true : undefined),
           10_000,
+          "shim startup",
         );
         await rm(join(shimDir, "keep"));
       }),
@@ -107,6 +113,7 @@ async function blockedShimFailure(after) {
       await pollUntil(
         async () => (existsSync(join(shimDir, "started.txt")) ? true : undefined),
         10_000,
+        "shim startup",
       );
       // The hold file stays until the directory goes, so the shim sees `keep` or `hold` throughout.
       await writeFile(join(shimDir, "hold"), "");
@@ -168,7 +175,7 @@ test.concurrent(
       const held = execa("recordless-shim", { reject: false, env: shim.env });
       held.catch(() => {});
       const started = join(shim.shimDir, "started.txt");
-      await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000);
+      await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000, "shim startup");
       await rm(started);
     }).then(
       () => undefined,
@@ -192,9 +199,13 @@ test.concurrent(
         const held = execa("ceiling-shim", { reject: false, env });
         held.catch(() => {});
         const started = join(shimDir, "started.txt");
-        await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000);
+        await pollUntil(
+          async () => (existsSync(started) ? true : undefined),
+          10_000,
+          "shim startup",
+        );
         const pid = Number((await readFile(started, "utf8")).split(" ")[0]);
-        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000);
+        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
       },
       undefined,
       { ceilingMs: 500 },
@@ -223,7 +234,11 @@ test.concurrent(
         const held = execa("markerless-shim", { reject: false, env });
         held.catch(() => {});
         const started = join(shimDir, "started.txt");
-        await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000);
+        await pollUntil(
+          async () => (existsSync(started) ? true : undefined),
+          10_000,
+          "shim startup",
+        );
         // Past the ceiling, while the hard exit bound leaves room for a slow runner.
         await delay(CEILING_MS + 200);
       },
@@ -254,9 +269,13 @@ test.concurrent(
         const held = execa("endless-shim", { reject: false, env });
         held.catch(() => {});
         const started = join(shimDir, "started.txt");
-        await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000);
+        await pollUntil(
+          async () => (existsSync(started) ? true : undefined),
+          10_000,
+          "shim startup",
+        );
         const [pid, startMs] = (await readFile(started, "utf8")).split(" ").map(Number);
-        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000);
+        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
         lived = Date.now() - startMs;
       },
       undefined,
@@ -281,9 +300,13 @@ test.concurrent(
         const held = execa("late-shim", { reject: false, env });
         held.catch(() => {});
         const started = join(shimDir, "started.txt");
-        await pollUntil(async () => (existsSync(started) ? true : undefined), 10_000);
+        await pollUntil(
+          async () => (existsSync(started) ? true : undefined),
+          10_000,
+          "shim startup",
+        );
         const pid = Number((await readFile(started, "utf8")).split(" ")[0]);
-        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000);
+        await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
       },
       undefined,
       { ceilingMs: 500 },
