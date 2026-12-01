@@ -1117,8 +1117,7 @@ test("a diagnostic rerun keeps a config value in stdout out of the log", async (
   expect(printed).not.toContain(value);
 });
 
-// Usefulness: verifies a hanging diagnostic rerun ends at its bound and the case fails with the
-// read error (issue #2115). The hanging git double holds the case 30 s without the bound.
+// Usefulness: verifies a hanging diagnostic rerun ends at its bound and keeps the read error (issue #2115), which no other case covers.
 // Process: the diagnostic rerun spawns the hanging git double, and this case ends it.
 test("a hanging diagnostic rerun ends at its bound and keeps the read error", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
