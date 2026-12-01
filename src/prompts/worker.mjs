@@ -28,6 +28,11 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 const bodyFileRule =
   'Read a PR or issue body to a file with stderr discarded, with `gh issue view <n>` in place of `gh pr view <pr>`. In bash or sh, run `gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`. In cmd, run `gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, write it with `--body-file <file>`, read the body back to a second file, and compare the byte counts before it reports success.';
 
+// A Git diff can hide a line-ending change through attributes or conversion, so the compare
+// reads both files as bytes with Node. The output shows a carriage return as `\r` (issue #2099).
+const bodyDiffRule =
+  "Before the write, compare the first read with the edited file, line endings included. Keep the first read as `<first file>`. Run `node -e \"const fs=require('fs');const [a,b]=process.argv.slice(1);const lines=(s)=>{const v=s.split(/(?<=\\n)/);if(v[v.length-1]==='')v.pop();return v};const x=lines(fs.readFileSync(a,'latin1'));const y=lines(fs.readFileSync(b,'latin1'));let i=0;while(i<x.length&&i<y.length&&x[i]===y[i])i++;let j=0;while(j<x.length-i&&j<y.length-i&&x[x.length-1-j]===y[y.length-1-j])j++;const xm=x.slice(i,x.length-j);const ym=y.slice(i,y.length-j);if(xm.length>0||ym.length>0){for(const l of xm)console.log('-'+JSON.stringify(l));for(const l of ym)console.log('+'+JSON.stringify(l));process.exitCode=1}\" <first file> <file>`. The script prints the changed lines with `\\r` and exits 0 only when the files are equal. Check that only the target lines differ before the write.";
+
 // A closing keyword inside a code span records no link, so the body must be read back.
 const closingIssuesRule =
   "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`. Fix the body until the issue is listed. When the PR base is not the default branch, GitHub lists no issue. Skip that read, and never report the empty list as a blocker. Name the manual close in `Notes`.";
@@ -56,6 +61,7 @@ const prTurnRules = [
   hookOutputRule,
   prBodyRule,
   bodyFileRule,
+  bodyDiffRule,
   closingIssuesRule,
   commitLinkRule,
   stageOnlyNeededPathsRule,

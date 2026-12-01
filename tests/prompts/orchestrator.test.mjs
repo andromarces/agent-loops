@@ -1080,6 +1080,17 @@ test("a declared PR states that the runtime supplies the required-check status",
   expect(supplied).toMatch(/reads the required-check status/i);
 });
 
+// Usefulness: verifies requirement "the headless prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
+test("initialPrompt puts the body diff check before the write", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
+  expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
+  expectRule(prompt, /line endings included/i, /before the write/i);
+  expectRule(prompt, /only the target lines differ/i, /before the write/i);
+  expectNoNegation(prompt, /first read/i);
+  expectNoNegation(prompt, /only the target lines differ/i);
+  expect(prompt).toContain("node -e");
+});
+
 // Usefulness: verifies a gate-only run states the supplied status for the gated PR,
 // because the runtime reads it there and a sandboxed reviewer cannot (issue #350).
 test("a gate-only run states the supplied status for the gated PR", () => {

@@ -1936,6 +1936,19 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ).toEqual([]);
 });
 
+// Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
+test("the shared-artifact rule checks the edited body against the first read", async () => {
+  const section = (
+    await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
+  ).replace(/\s+/g, " ");
+  expectRule(section, /before the write/i, /first read/i, /edited file/i);
+  expectRule(section, /line endings included/i, /before the write/i);
+  expectRule(section, /only the target lines differ/i, /before the write/i);
+  expectNoNegation(section, /first read/i);
+  expectNoNegation(section, /only the target lines differ/i);
+  expect(section).toContain("node -e");
+});
+
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.
 test("the headless prompt updates the PR title after a push", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, pr: 42 });
