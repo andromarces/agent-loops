@@ -31,9 +31,20 @@ export function expectNoNegation(text, term) {
 export const READ_BACK_CLAUSE =
   /reads? the body (?:back|again)\b[^.;]{0,40}?\b(?:to|into) a second file/i;
 
-// The timing clause pairs the byte-count compare with the success report. Another compare fails.
-export const BYTE_COUNT_TIMING_CLAUSE =
-  /(?:(?:compares?|comparing|compared)(?:(?!\bcompare)[^.;]){0,80}?\bbyte counts?(?:(?!\bcompare)[^.;]){0,80}?\bbefore (?:it reports|reporting) success|reports? success only after(?:(?!\bcompare)[^.;]){0,80}?\b(?:compares?|comparing|compared)(?:(?!\bcompare)[^.;]){0,40}?\bbyte counts?)/i;
+// The byte-count compare governs its byte count directly. A file-content compare fails.
+const BYTE_COUNT_COMPARE = String.raw`(?:compares?|comparing|compared)\s+(?:(?:the|a|an)\s+)?byte counts?`;
+// A success report is the success verb and its object.
+const SUCCESS_REPORT = String.raw`(?:reports?|reporting)\s+success`;
+
+// The timing clause pairs the byte-count compare with the success report in either order.
+export const BYTE_COUNT_TIMING_CLAUSE = new RegExp(
+  [
+    String.raw`${BYTE_COUNT_COMPARE}(?:(?!\bcompare)[^.;]){0,80}?\bbefore\s+(?:it\s+)?${SUCCESS_REPORT}`,
+    String.raw`\bonly after\b[^.;]{0,40}?${BYTE_COUNT_COMPARE}[^.;]{0,80}?${SUCCESS_REPORT}`,
+    String.raw`${SUCCESS_REPORT}[^.;]{0,40}?\bonly after\b[^.;]{0,80}?${BYTE_COUNT_COMPARE}`,
+  ].join("|"),
+  "i",
+);
 
 // The reviewer-Checks gate rule is checked for presence only: one sentence names the reviewer
 // Checks line and a gate input. A reword that keeps those two nouns passes, and a removed rule
