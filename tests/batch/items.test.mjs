@@ -1,7 +1,25 @@
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+// The store write that records an attempt holds until the test cancels, so the window is exact.
+const attemptsProbe = vi.hoisted(() => ({ onAttempts: null }));
+vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    updateLoop: async (runsRoot, batchId, issue, patch, options) => {
+      if (attemptsProbe.onAttempts) {
+        const sample = typeof patch === "function" ? patch({}) : patch;
+        if (sample?.attempts !== undefined && sample?.status === undefined)
+          await attemptsProbe.onAttempts();
+      }
+      return real.updateLoop(runsRoot, batchId, issue, patch, options);
+    },
+  };
+});
+
 import { parseBatchArgs } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -557,6 +575,39 @@ test("a cancel during the rulesets pre-read starts no child and resumes normally
     expect(resumeChild.calls).toHaveLength(1);
     expect(resumed.summary.loops[0].status).toBe("succeeded");
   } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: #2101 — a cancel during the attempt write starts no child, as origin/main does.
+test("a cancel during the attempt write starts no child", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const child = childDouble();
+  const controller = new AbortController();
+  let held = false;
+  attemptsProbe.onAttempts = async () => {
+    if (held) return;
+    held = true;
+    controller.abort();
+  };
+  try {
+    const run = runBatch({
+      prepared: preparedWith(items),
+      runsRoot,
+      gh: mixedGh(),
+      deps: {
+        ...workTreeDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await run;
+    expect(child.calls).toHaveLength(0);
+  } finally {
+    attemptsProbe.onAttempts = null;
     await removePath(runsRoot);
   }
 });

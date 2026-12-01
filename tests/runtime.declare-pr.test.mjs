@@ -462,7 +462,7 @@ test("a worker-opened PR whose required-check sources are unreadable is compared
     expect(orch.recorded[1].prompt).toContain("compares the PR head of PR #42 at finish");
     const text = warn.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(text).toContain("warn: no PR declared after the worker turn");
-    expect(text).toContain("repository rulesets could not be read");
+    expect(text).toContain("the required-check sources are unreadable");
     expect(text).toContain("head compare");
   } finally {
     warn.mockRestore();
