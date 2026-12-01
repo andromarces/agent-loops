@@ -138,6 +138,24 @@ test("an inherited AGENT_LOOP_INHERITED_TMPDIR is unset while a file runs, then 
   }
 });
 
+// Usefulness: acceptance (#2106) — a turn wait-file name inherited from a parent turn is unset for the file, then restored.
+test("an inherited AGENT_LOOP_TEST_SLOT_WAIT_FILE is unset while a file runs, then restored", async () => {
+  const name = "AGENT_LOOP_TEST_SLOT_WAIT_FILE";
+  const before = process.env[name];
+  const pinned = join(tmpdir(), "parent-turn", "test-slot-wait.log");
+  const isolation = createTmpdirIsolation({ removeDir: async () => {} });
+  try {
+    process.env[name] = pinned;
+    await isolation.enter();
+    expect(process.env[name]).toBeUndefined();
+    await isolation.exit();
+    expect(process.env[name]).toBe(pinned);
+  } finally {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
+  }
+});
+
 const NESTED_RUN_TIMEOUT_MS = 60000;
 
 // Usefulness: verifies a test run writes no agent-loops entry in the OS temp directory (#503).

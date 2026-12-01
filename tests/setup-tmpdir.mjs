@@ -16,7 +16,10 @@ const ROOT_VARS = [
 // that inherits it would make the installer treat the system temporary directory as a temporary root
 // and refuse every fixture below the per-file directory, so it is unset for the file as well.
 const INHERITED_TMPDIR_VAR = "AGENT_LOOP_INHERITED_TMPDIR";
-const UNSET_VARS = [...ROOT_VARS, INHERITED_TMPDIR_VAR];
+// A turn names its test slot wait file in its private directory (issue #2106). A suite that
+// inherits it appends to the turn of the process that started the suite.
+const TEST_SLOT_WAIT_FILE_VAR = "AGENT_LOOP_TEST_SLOT_WAIT_FILE";
+const UNSET_VARS = [...ROOT_VARS, INHERITED_TMPDIR_VAR, TEST_SLOT_WAIT_FILE_VAR];
 const ISOLATED_VARS = [...TMP_VARS, ...UNSET_VARS];
 
 /**

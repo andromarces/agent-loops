@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
@@ -30,6 +30,7 @@ import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
+import { TEST_SLOT_WAIT_FILE_ENV } from "../../src/lib/test-slot.mjs";
 import {
   basicDeps,
   cleanup,
@@ -62,6 +63,35 @@ function refusingAdapter(model) {
   return adapter;
 }
 
+/**
+ * An adapter with a private turn directory that writes `lines` to the turn wait file, then answers
+ * with a worker report or throws `failure`.
+ */
+function waitFileAdapter(lines, failure = null) {
+  return {
+    privateTmpdir: true,
+    async run(state, prompt, options) {
+      if (lines !== null) {
+        await appendFile(
+          options.env[TEST_SLOT_WAIT_FILE_ENV],
+          lines.map((line) => `${line}\n`).join(""),
+        );
+      }
+      if (failure) throw failure;
+      state.sessionId ??= "sess-wait";
+      return `${REPORT}\nContinuing next turn.`;
+    },
+  };
+}
+
+/** Initializes the standard worker run with `worker` as its worker adapter. */
+function initWithWorker(repo, worker) {
+  return executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+}
+
 // Every test body runs through a body barrier (issue #943)
 const test = createBarrierTest();
 
@@ -78,6 +108,35 @@ afterEach(async () => {
   gitReads.topLevel = 0;
   gitReads.commonDir = 0;
   await cleanup();
+});
+
+// Usefulness: #2106 — a dispatch envelope sums the waits that its turn wrote across several calls.
+test("a dispatch envelope carries the summed test slot wait", async () => {
+  const repo = await newRunRepo();
+  const { exitCode, payload } = await initWithWorker(repo, waitFileAdapter([120, 30]));
+  expect(exitCode).toBe(0);
+  expect(payload.testSlotWaitMs).toBe(150);
+});
+
+// Usefulness: #2106 — a timed-out turn still reports the wait that counted against its timeout.
+test("a timed-out dispatch envelope carries the test slot wait", async () => {
+  const repo = await newRunRepo();
+  const failure = Object.assign(new Error("the turn reached its bound"), { timedOut: true });
+  const { exitCode, payload } = await initWithWorker(repo, waitFileAdapter([250], failure));
+  expect(exitCode).toBe(1);
+  expect(payload.status).toBe("error");
+  expect(payload.error).toBe("worker timed out after 3600 seconds");
+  expect(payload.testSlotWaitMs).toBe(250);
+});
+
+// Usefulness: #2106 — a missing or malformed wait file adds no field, so no wait never reads as zero.
+test.each([
+  ["a missing wait file", null],
+  ["a malformed wait file", ["oops"]],
+])("%s adds no test slot wait field", async (_name, lines) => {
+  const repo = await newRunRepo();
+  const { payload } = await initWithWorker(repo, waitFileAdapter(lines));
+  expect(payload).not.toHaveProperty("testSlotWaitMs");
 });
 
 // Usefulness: verifies acceptance — two consecutive worker dispatches resume

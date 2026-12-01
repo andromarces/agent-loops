@@ -252,6 +252,61 @@ test("every documented setting parses", () => {
   expect(options.reviewerSandbox).toBe("read-only");
 });
 
+// Usefulness: #2106 — loops above the slot count need the default plus the slot wait bound.
+test("the default timeout grows by the slot wait bound when loops exceed slots", () => {
+  const saved = {
+    slots: process.env.AGENT_LOOP_TEST_SLOTS,
+    wait: process.env.AGENT_LOOP_TEST_SLOT_WAIT,
+  };
+  process.env.AGENT_LOOP_TEST_SLOTS = "1";
+  process.env.AGENT_LOOP_TEST_SLOT_WAIT = "600";
+  try {
+    const options = parseBatchArgs(BASE);
+    expect(options.timeout).toBe(4200);
+    expect(options.timeoutReason).toBe(
+      "default 3600s plus the 600s test slot wait bound: 2 loops exceed 1 test slot",
+    );
+  } finally {
+    for (const [name, value] of [
+      ["AGENT_LOOP_TEST_SLOTS", saved.slots],
+      ["AGENT_LOOP_TEST_SLOT_WAIT", saved.wait],
+    ]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+// Usefulness: #2106 — an explicit timeout wins over the slot-scaled default, zero included.
+test("an explicit timeout stays as given when loops exceed slots", () => {
+  const saved = process.env.AGENT_LOOP_TEST_SLOTS;
+  process.env.AGENT_LOOP_TEST_SLOTS = "1";
+  try {
+    const bounded = parseBatchArgs([...BASE, "--timeout", "60"]);
+    expect(bounded.timeout).toBe(60);
+    expect(bounded.timeoutReason).toBe("--timeout 60s");
+    const unbounded = parseBatchArgs([...BASE, "--timeout", "0"]);
+    expect(unbounded.timeout).toBeNull();
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
+    else process.env.AGENT_LOOP_TEST_SLOTS = saved;
+  }
+});
+
+// Usefulness: #2106 — the default stays 3600 when the loop count fits the slot count.
+test("the default timeout stays 3600 when loops fit the slots", () => {
+  const saved = process.env.AGENT_LOOP_TEST_SLOTS;
+  process.env.AGENT_LOOP_TEST_SLOTS = "2";
+  try {
+    const options = parseBatchArgs(BASE);
+    expect(options.timeout).toBe(3600);
+    expect(options.timeoutReason).toBe("default 3600s");
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
+    else process.env.AGENT_LOOP_TEST_SLOTS = saved;
+  }
+});
+
 // Usefulness: the default template names the issue, the branch push, and the closing PR.
 test("the default task template names the delivery commands", () => {
   const options = parseBatchArgs(BASE);

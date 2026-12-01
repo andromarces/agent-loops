@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
-import { runBatchMain } from "../../src/batch/cli.mjs";
+import { resumeOptions, runBatchMain } from "../../src/batch/cli.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { git } from "../../src/batch/git.mjs";
@@ -48,6 +48,28 @@ test("a missing flag value exits 2 for batch and audit starts", async () => {
 test("status of an unknown batch exits 2", async () => {
   const { code } = await runQuiet(["status", "--batch", "no-such-batch"]);
   expect(code).toBe(2);
+});
+
+// Usefulness: #2106 — a resume keeps the timeout that start chose instead of resetting it.
+test("a resume keeps the timeout stored at start", () => {
+  const manifest = {
+    id: "20260101-000000-abcd1234",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: {
+      loops: 2,
+      maxSteps: 5,
+      taskTemplate: "Work {issue}",
+      timeout: 5400,
+      roles: {},
+    },
+  };
+  expect(resumeOptions(manifest).timeout).toBe(5400);
+  expect(
+    resumeOptions({ ...manifest, settings: { ...manifest.settings, timeout: null } }).timeout,
+  ).toBeNull();
 });
 
 // Usefulness: resume requires the batch id.

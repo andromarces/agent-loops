@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, realpath } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { logDebug, logWarn } from "./log.mjs";
 import { readProcessTable } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
+import { TEST_SLOT_WAIT_FILE_ENV, TEST_SLOT_WAIT_FILE_NAME } from "./test-slot.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
 import {
   TURN_DIR_NAME,
@@ -49,9 +50,14 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * ends at `removalBoundMs`, so the turn never waits longer for it. `onCreated(record)` is awaited
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
- * `run` never starts, the directory is removed, and the error is thrown to the caller.
+ * `run` never starts, the directory is removed, and the error is thrown to the caller. `env` names
+ * a test slot wait file in the directory, and `onWaitMs` receives its summed wait before the
+ * removal when every line is a valid count.
  */
-export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, onCreated } = {}) {
+export async function withTurnTmpdir(
+  run,
+  { removalBoundMs = REMOVAL_BOUND_MS, onCreated, onWaitMs } = {},
+) {
   let created = null;
   const pins = rootPins();
   const inherited = inheritedTmpdirsForChild(tmpdir());
@@ -69,11 +75,59 @@ export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, o
     return await run(
       created === null
         ? undefined
-        : { ...pins, [INHERITED_TMPDIR_ENV]: inherited, TMPDIR: dir, TEMP: dir, TMP: dir },
+        : {
+            ...pins,
+            [INHERITED_TMPDIR_ENV]: inherited,
+            [TEST_SLOT_WAIT_FILE_ENV]: join(dir, TEST_SLOT_WAIT_FILE_NAME),
+            TMPDIR: dir,
+            TEMP: dir,
+            TMP: dir,
+          },
     );
   } finally {
-    if (created !== null) await removeTurnTmpdir(created, removalBoundMs);
+    if (created !== null) {
+      await reportSlotWait(created.dir, onWaitMs);
+      await removeTurnTmpdir(created, removalBoundMs);
+    }
   }
+}
+
+/**
+ * Reads the summed test slot wait of one turn directory and hands it to `onWaitMs`. A missing file,
+ * an empty file, and any malformed line give no value. A read or callback failure warns.
+ */
+async function reportSlotWait(dir, onWaitMs) {
+  if (!onWaitMs) return;
+  const total = await readSlotWaitTotal(join(dir, TEST_SLOT_WAIT_FILE_NAME));
+  if (total === undefined) return;
+  try {
+    onWaitMs(total);
+  } catch (err) {
+    logWarn(`test slot wait not reported: ${errorLine(err)}`);
+  }
+}
+
+/**
+ * The sum of the wait lines in `file`, or undefined when any line is not a non-negative integer of
+ * a safe sum. An empty file reads undefined.
+ */
+async function readSlotWaitTotal(file) {
+  let text;
+  try {
+    text = await readFile(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length === 0) return undefined;
+  let total = 0;
+  for (const line of lines) {
+    if (!/^\d+$/.test(line)) return undefined;
+    total += Number(line);
+    if (!Number.isSafeInteger(total)) return undefined;
+  }
+  return total;
 }
 
 /**

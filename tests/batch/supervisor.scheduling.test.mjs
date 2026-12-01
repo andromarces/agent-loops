@@ -308,6 +308,47 @@ test("a zero timeout is passed to the child", async () => {
   }
 });
 
+// Usefulness: #2106 — a timed-out turn names its slot wait beside the timeout that start chose.
+test("a timed-out turn names its test slot wait beside the chosen timeout", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    timeout: 5400,
+    timeoutReason: "default 3600s plus the 1800s test slot wait bound: 2 loops exceed 1 slot",
+  });
+  const child = childDouble({
+    exitCode: 1,
+    steps: 1,
+    error: "worker timed out after 5400 seconds",
+    resultExtra: {
+      status: "error",
+      error: "worker timed out after 5400 seconds",
+      timedOut: true,
+      testSlotWaitMs: 1200,
+    },
+  });
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    const output = lines.join("");
+    expect(output).toContain("turn timeout 5400s");
+    expect(output).toContain("default 3600s plus the 1800s test slot wait bound");
+    expect(output).toContain("worker turn timed out (test slot wait 1200ms)");
+  } finally {
+    spy.mockRestore();
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a pending decision frees its only slot, so the next issue launches behind it.
 test("a pending decision frees its only slot and the next issue launches", async () => {
   const repo = await batchRepo();

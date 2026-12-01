@@ -16,6 +16,9 @@ Usage:
   agent-loop test-slot [--if-held] [--slots <n>] [--wait <seconds>] -- <executable> <argument> [<argument>...]
 
 Runs a command only while this process holds one of the machine-wide test slots.
+A taken slot logs its wait in milliseconds. When AGENT_LOOP_TEST_SLOT_WAIT_FILE
+names a file, the wait is appended as one line. A failed append warns and never
+fails the command. A nested wrapper adds no second line.
 A wrapper starts only while fewer than its own <n> slots are held by live
 owners, so wrappers that pass different <n> never run more than the largest
 <n> among them. One argument after -- is a shell string, run through the

@@ -757,6 +757,11 @@ export function resultPrompt({
       "reportRepairOutcome",
       "shellDenied",
     ]),
+    // The wait is a number, so zero is a real value and the shared falsy-field filter must not drop
+    // it. A turn that took no slot carries no field (issue #2106).
+    ...(Number.isSafeInteger(result.testSlotWaitMs)
+      ? { testSlotWaitMs: result.testSlotWaitMs }
+      : {}),
     ...(declaredPr === null ? {} : { declaredPr }),
     ...(undeclaredPr === null ? {} : { undeclaredPr }),
     stepsUsed,

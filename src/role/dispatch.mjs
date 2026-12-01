@@ -822,11 +822,17 @@ function recordTurn(state, roleName, result, at) {
 // parse, `raw` carries the whole response. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
 function dispatchPayload(roleName, result) {
+  // The wait is a number, so zero is a real value and the shared falsy-field filter must not drop
+  // it. A malformed value adds no field (issue #2106).
+  const slotWaitField = Number.isSafeInteger(result.testSlotWaitMs)
+    ? { testSlotWaitMs: result.testSlotWaitMs }
+    : {};
   if (result.status !== "ok") {
     return {
       role: roleName,
       status: "error",
       error: result.error,
+      ...slotWaitField,
       ...turnResultFields(result, [
         "transient",
         "refusal",
@@ -864,6 +870,7 @@ function dispatchPayload(roleName, result) {
     ...(result.reportCopiedTaskLabels?.length > 0
       ? { reportCopiedTaskLabels: result.reportCopiedTaskLabels }
       : {}),
+    ...slotWaitField,
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {

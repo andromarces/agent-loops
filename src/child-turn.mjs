@@ -127,9 +127,9 @@ export async function runProbeTurn({
  *   { role: string, status: "ok", response: string, report: object | null, reportMissingLabels?: string[],
  *     reportRepairOutcome?: "not-run" | "failed" | "null" | "mismatched",
  *     reportOutsideBlockLabels?: string[], reportCopiedTaskLabels?: string[],
- *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
+ *     shellDenied?: true, multiPartUnidentified?: true, testSlotWaitMs?: number, reviewed?: object, workTree?: object, prChecks?: object } &
  *   TurnEvidence |
- *   { role: string, status: "error", error: string, transient?: string, refusal?: string, refusedModel?: string } & TurnEvidence
+ *   { role: string, status: "error", error: string, transient?: string, refusal?: string, refusedModel?: string, timedOut?: true, testSlotWaitMs?: number } & TurnEvidence
  * >}
  */
 export async function runChild(options) {
@@ -205,6 +205,15 @@ export async function runChild(options) {
   const recordTaskSent = () => {
     if (role.sessionId !== null) role.taskSentTo = role.sessionId;
   };
+  // Every CLI call of this turn adds its own test slot wait to this sum (issue #2106). The field
+  // stays absent until a call reports one, so no wait never reads as zero.
+  let testSlotWaitMs = 0;
+  let slotWaitReported = false;
+  const onSlotWait = (ms) => {
+    testSlotWaitMs += ms;
+    slotWaitReported = true;
+  };
+
   // The mode reaches the reviewer turn only. `readOnly` stays true there, so the mutation check
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
   const sandbox = isReviewer ? reviewerSandbox : null;
@@ -222,6 +231,7 @@ export async function runChild(options) {
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
         ...(onTurnChild ? { onTurnChild } : {}),
+        onTestSlotWaitMs: onSlotWait,
         timeout,
         signal,
       },
@@ -596,6 +606,7 @@ export async function runChild(options) {
       ...(reviewed ? { reviewed } : {}),
       ...(workTree ? { workTree } : {}),
       ...(prChecks ? { prChecks } : {}),
+      ...(slotWaitReported ? { testSlotWaitMs } : {}),
       // The evidence fields listed in `lib/evidence/turn-evidence.mjs` join a result. A fatal error
       // carries them through `carryTurnEvidence` and `failedTurnEvidence`.
       ...pickTurnEvidence({
@@ -624,6 +635,7 @@ export async function runChild(options) {
       // A fatal error carries the entries too, because the dispatcher builds its envelope, its
       // state record, and its event from the error.
       if (err && typeof err === "object") {
+        if (slotWaitReported) err.testSlotWaitMs = testSlotWaitMs;
         carryTurnEvidence(err, {
           testRun,
           ...(await evidence.failed()),
@@ -664,6 +676,8 @@ export async function runChild(options) {
       ...(typeof transient === "string" ? { transient } : {}),
       ...(typeof refusal === "string" ? { refusal } : {}),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...(timedOut ? { timedOut: true } : {}),
+      ...(slotWaitReported ? { testSlotWaitMs } : {}),
       ...pickTurnEvidence({ ...failedEvidence, testRun }),
     };
   } finally {

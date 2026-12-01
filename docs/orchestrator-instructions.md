@@ -153,6 +153,7 @@ Example reviewer envelope:
   lock refusal, or an argument or state refusal, carries neither field. The forced-exit envelope of
   a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
   read the state file as the recovery section states.
+- A dispatch envelope carries `testSlotWaitMs` when its turn took a test slot. The value is the summed wait of every wrapper the turn ran, in milliseconds. Success, error, and timeout envelopes carry the field. A missing, empty, or malformed wait file adds no field. Compare it with the turn timeout to tell a slot wait from slow work.
 - `status: "error"` carries `error`. Treat it as not accepted.
 - An error envelope can carry `"transient": "capacity"`. It means the last failure
   event of the turn was a provider capacity reply, a provider outage and not a reviewer

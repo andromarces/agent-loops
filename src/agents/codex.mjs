@@ -116,7 +116,7 @@ function failureMessage(err, events, timeout) {
  * failure event. Any other error reaches the caller unchanged.
  */
 export async function runCodex(state, prompt, options = {}) {
-  const { readOnly, sandbox, onTurnTmpdir } = options;
+  const { readOnly, sandbox, onTurnTmpdir, onTestSlotWaitMs } = options;
   const configArgs = [];
 
   // `sandbox` is the reviewer-only mode input (ADR 0038): `none`, `read-only`, or `workspace-write`.
@@ -167,7 +167,10 @@ export async function runCodex(state, prompt, options = {}) {
           ...turnExecOptions({ ...options, env }, prompt),
           treeEnd: true,
         }),
-      { onCreated: onTurnTmpdir },
+      {
+        onCreated: onTurnTmpdir,
+        ...(onTestSlotWaitMs ? { onWaitMs: onTestSlotWaitMs } : {}),
+      },
     ));
   } catch (err) {
     // A failed first turn still emits `thread.started` before the failure. Keep that id, then rethrow.

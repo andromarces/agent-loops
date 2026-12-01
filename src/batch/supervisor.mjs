@@ -98,6 +98,24 @@ const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
 
+// The test slot wait of a timed-out child turn in the last attempt, or null. The result carries
+// the sum only when a turn took a slot (issue #2106).
+function timedOutSlotWait(transcript) {
+  const events =
+    transcript.ok && Array.isArray(transcript.data?.events) ? transcript.data.events : [];
+  const segment = events.slice(events.findLastIndex((event) => event?.type === "continued") + 1);
+  for (const event of segment) {
+    const result = event?.type === "result" ? event.result : null;
+    if (result?.timedOut === true && Number.isSafeInteger(result.testSlotWaitMs)) {
+      return {
+        role: typeof event.role === "string" ? event.role : "worker",
+        ms: result.testSlotWaitMs,
+      };
+    }
+  }
+  return null;
+}
+
 // The undeclared PR that the runtime resolved for a loop whose worker opened one. A pull request
 // item and a `review-only` loop record none.
 function undeclaredPrOf(loop, data) {
@@ -671,6 +689,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     for (const item of items) loops.set(item.key, queuedLoop(paths, id, item, prepared.maxSteps));
     const storedLoops = [...loops.values()].filter((loop) => loop.kind !== "pr");
     await createBatchStore(runsRoot, manifest, storedLoops);
+    progress(
+      `batch ${id}: turn timeout ${prepared.timeout === null ? "none" : `${prepared.timeout}s`}${
+        prepared.timeoutReason ? ` (${prepared.timeoutReason})` : ""
+      }`,
+    );
     progress(`batch ${id} started (${items.length} item(s), ${prepared.loops} loop(s))`);
   }
 
@@ -783,6 +806,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const finishChild = async (issue, exitCode, { interrupted: wasInterrupted }) => {
     let loop = await readLoop(runsRoot, id, issue);
     const transcript = await readLoopTranscript(loop.transcript);
+    const timedOut = timedOutSlotWait(transcript);
+    if (timedOut !== null) {
+      progress(`issue ${issue}: ${timedOut.role} turn timed out (test slot wait ${timedOut.ms}ms)`);
+    }
     const steps = stepsFromRead(transcript, {
       checkpointSteps: loop.stepsUsed,
       attempts: loop.attempts,

@@ -19,6 +19,7 @@ import {
   walkFlags,
 } from "../lib/args.mjs";
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { testSlotOptions } from "../lib/test-slot.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
@@ -72,6 +73,7 @@ export function applyBatchFlag(options, flag, read, inline) {
     case "--timeout": {
       const seconds = readNonNegativeInt(flag, read(flag), usage);
       options.timeout = seconds === 0 ? null : seconds;
+      options.timeoutProvided = true;
       return true;
     }
     case "--reviewer-sandbox": {
@@ -135,6 +137,8 @@ export function parseBatchArgs(argv) {
     testCmd: null,
     testCmdTimeout: null,
     timeout: DEFAULT_TIMEOUT,
+    timeoutProvided: false,
+    timeoutReason: null,
     reviewerSandbox: null,
     loops: null,
     maxSteps: null,
@@ -273,7 +277,29 @@ export function parseBatchArgs(argv) {
     options.itemsFile === null ||
     (options.items ?? []).some((item) => item.kind === "issue" && item.task === null);
   validateTemplate(options.taskTemplate, { requireIssue: needsIssuePlaceholder });
+  resolveBatchTimeout(options);
   return options;
+}
+
+/**
+ * Sets the turn timeout and the reason for it. An explicit `--timeout` stays as given. Without it,
+ * the default grows by the test slot wait bound when the loop count exceeds the slot count, because
+ * those loops queue for one machine-wide slot (issue #2106).
+ */
+export function resolveBatchTimeout(options, env = process.env) {
+  if (options.timeoutProvided) {
+    options.timeoutReason =
+      options.timeout === null ? "--timeout 0, no bound" : `--timeout ${options.timeout}s`;
+    return;
+  }
+  const { slots, waitSeconds } = testSlotOptions(env);
+  if (options.loops > slots) {
+    options.timeout = DEFAULT_TIMEOUT + waitSeconds;
+    options.timeoutReason = `default ${DEFAULT_TIMEOUT}s plus the ${waitSeconds}s test slot wait bound: ${options.loops} loops exceed ${slots} test slot${slots === 1 ? "" : "s"}`;
+    return;
+  }
+  options.timeout = DEFAULT_TIMEOUT;
+  options.timeoutReason = `default ${DEFAULT_TIMEOUT}s`;
 }
 
 /**

@@ -261,6 +261,7 @@ export function childDouble({
   warnings = [],
   failedTurnTest = null,
   abort = null,
+  resultExtra = null,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -289,7 +290,12 @@ export function childDouble({
       steps > 0
         ? [
             { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-            { type: "result", role: "worker", stepsUsed: steps },
+            {
+              type: "result",
+              role: "worker",
+              stepsUsed: steps,
+              ...(resultExtra === null ? {} : { result: resultExtra }),
+            },
           ]
         : [];
     if (beforeWrite) await beforeWrite();

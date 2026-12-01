@@ -30,7 +30,8 @@ export { normalizeAgent };
  * `options.onSessionAssigned(id)` before its CLI starts. Other adapters ignore that option. Every adapter
  * awaits `options.onTurnTmpdir(record)` once its private temporary directory exists, and calls
  * `options.onTurnChild(pid)` once its CLI has started: the Codex adapter itself, and `runAgent` and
- * the other adapters through `privateTmpdir`.
+ * the other adapters through `privateTmpdir`. The turn directory code calls
+ * `options.onTestSlotWaitMs(ms)` with the summed test slot wait of the turn before the removal.
  *
  * An adapter with `privateTmpdir` set runs inside `runAgent` with a private temporary directory
  * when the runtime creates one; a turn whose directory creation fails runs in the inherited
@@ -65,6 +66,7 @@ export async function runAgent(state, prompt, options = {}, agents = defaultAgen
         (env) => adapter.run(state, prompt, { ...options, ...(env && { env }) }),
         {
           onCreated: options.onTurnTmpdir,
+          ...(options.onTestSlotWaitMs ? { onWaitMs: options.onTestSlotWaitMs } : {}),
         },
       )
     : await adapter.run(state, prompt, options);

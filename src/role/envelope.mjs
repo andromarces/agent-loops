@@ -33,6 +33,7 @@ export function errorResult(err) {
   try {
     // A wait that failed with a `gh` child whose exit it never observed says so. The parent
     // then settles that process before it starts another wait.
+    const testSlotWaitMs = readProp(err, "testSlotWaitMs");
     return {
       exitCode: 1,
       payload: {
@@ -40,6 +41,7 @@ export function errorResult(err) {
         error: errorMessage(err),
         ...savedBudgetFields(err),
         ...(readProp(err, "childExitUnconfirmed") === true ? { childExitUnconfirmed: true } : {}),
+        ...(Number.isSafeInteger(testSlotWaitMs) ? { testSlotWaitMs } : {}),
       },
     };
   } catch (formatErr) {

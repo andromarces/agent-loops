@@ -17,6 +17,7 @@ import {
   removeAbandonedTurnTmpdir,
   withTurnTmpdir,
 } from "../../src/lib/turn-tmpdir.mjs";
+import { TEST_SLOT_WAIT_FILE_ENV } from "../../src/lib/test-slot.mjs";
 import { processStartTime } from "../../src/lib/process-identity.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid, processExists } from "../process-helpers.mjs";
@@ -42,6 +43,55 @@ async function withRoot(body) {
     await removePath(base);
   }
 }
+
+// Usefulness: #2106 — every turn names a wait file inside its private directory for the wrapper.
+test("the turn environment names a test slot wait file in the turn directory", async () => {
+  await withRoot(async () => {
+    await withTurnTmpdir(async (env) => {
+      expect(dirname(env[TEST_SLOT_WAIT_FILE_ENV])).toBe(env.TMPDIR);
+    });
+  });
+});
+
+// Usefulness: #2106 — the runtime sums every wait line before it removes the turn directory.
+test("the wait file lines are summed before the directory is removed", async () => {
+  await withRoot(async () => {
+    let seen;
+    await withTurnTmpdir(
+      async (env) => {
+        writeFileSync(env[TEST_SLOT_WAIT_FILE_ENV], "120\n30\n");
+      },
+      {
+        onWaitMs: (ms) => {
+          seen = ms;
+        },
+      },
+    );
+    expect(seen).toBe(150);
+  });
+});
+
+// Usefulness: #2106 — a missing, empty, or malformed wait file reports no wait, never a zero.
+test.each([
+  ["a missing file", null],
+  ["an empty file", ""],
+  ["a malformed line", "12\nx\n"],
+])("%s reports no test slot wait", async (_name, content) => {
+  await withRoot(async () => {
+    let seen;
+    await withTurnTmpdir(
+      async (env) => {
+        if (content !== null) writeFileSync(env[TEST_SLOT_WAIT_FILE_ENV], content);
+      },
+      {
+        onWaitMs: (ms) => {
+          seen = ms;
+        },
+      },
+    );
+    expect(seen).toBeUndefined();
+  });
+});
 
 // Usefulness: verifies a directory that replaces the turn directory before the removal starts keeps
 // its content, because the removal acts only on the directory that the runtime created.

@@ -70,6 +70,7 @@ const SLOT_ENV = [
   "AGENT_LOOP_TEST_SLOTS",
   "AGENT_LOOP_TEST_SLOT_WAIT",
   "AGENT_LOOP_TEST_SLOT_HELD",
+  "AGENT_LOOP_TEST_SLOT_WAIT_FILE",
 ];
 
 const dirs = [];
@@ -597,6 +598,56 @@ test("--if-held runs directly when the slot directory does not exist", async () 
     nested: false,
     env: undefined,
   });
+}, 30_000);
+
+// Usefulness: #2106 — a taken slot names its wait in milliseconds and appends it to the turn file.
+test("a taken slot logs its wait and appends it to the turn wait file", async () => {
+  const ctx = await setup();
+  const waitFile = join(ctx.cwd, "wait.log");
+  const logs = [];
+  const spies = ["log", "error"].map((name) =>
+    vi.spyOn(console, name).mockImplementation((line) => logs.push(String(line))),
+  );
+  try {
+    const first = await holdInProcess(ctx, { slots: 1, waitSeconds: 5 });
+    const pending = holdInProcess(
+      ctx,
+      { slots: 1, waitSeconds: 5 },
+      { AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile },
+    );
+    await delay(30);
+    await first.release();
+    const second = await pending;
+    expect(second).not.toBeNull();
+    await second.release();
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+  expect(logs.join("\n")).toMatch(/test slot 0 acquired after [1-9]\d*ms/);
+  const lines = (await readFile(waitFile, "utf8")).trim().split("\n");
+  expect(lines).toHaveLength(1);
+  expect(Number(lines[0])).toBeGreaterThanOrEqual(20);
+}, 30_000);
+
+// Usefulness: #2106 — a nested wrapper in a parent slot adds no second count to the turn file.
+test("a nested wrapper appends no wait to the turn wait file", async () => {
+  const ctx = await setup();
+  const waitFile = join(ctx.cwd, "wait.log");
+  const outer = await holdInProcess(ctx, { slots: 1, waitSeconds: 5 });
+  try {
+    const nested = await holdInProcess(
+      ctx,
+      { slots: 1, waitSeconds: 5 },
+      {
+        AGENT_LOOP_TEST_SLOT_HELD: outer.env.AGENT_LOOP_TEST_SLOT_HELD,
+        AGENT_LOOP_TEST_SLOT_WAIT_FILE: waitFile,
+      },
+    );
+    expect(nested).toMatchObject({ nested: true, env: undefined });
+  } finally {
+    await outer.release();
+  }
+  expect(existsSync(waitFile)).toBe(false);
 }, 30_000);
 
 // Returns the usage error that `run` throws, so a test checks its flag and message.

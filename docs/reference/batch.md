@@ -28,6 +28,8 @@ The task template and a per-item `task` accept `{issue}`, `{title}`, `{branch}`,
 
 `--max-steps` is required. A duplicate or conflicting sandbox flag and a runs root inside any Git work tree are also refused. An unknown model or effort value logs one warning. `--timeout 0` passes no timeout to each headless child.
 
+Without `--timeout`, a loop count above the test slot count sets the turn timeout to 3600 seconds plus the test slot wait bound. `AGENT_LOOP_TEST_SLOTS` and `AGENT_LOOP_TEST_SLOT_WAIT` supply that count and bound. An explicit `--timeout`, zero included, stays as given. `batch start` logs the chosen timeout and its reason. A resume keeps the timeout stored at start ([ADR 0187](https://github.com/andromarces/agent-loops/blob/main/adr/0187-report-the-test-slot-wait-and-scale-the-batch-default-timeout.md)).
+
 Every refusal happens before a claim, work tree, checkpoint, or child exists, and exits 2.
 
 ## Selection and eligibility
@@ -57,7 +59,7 @@ A failed batch-wide read pauses the queue, leaves the unread issues `queued`, an
 
 `--loops` bounds live headless runs of one batch. It is not machine-wide. A free slot is filled from the frozen set in order. A run holds its slot until it is terminal or the batch stops. A `needs-owner` loop becomes a pending decision and releases its slot once no recorded child process is live. A `waiting` loop holds no slot.
 
-Every `--test-cmd` run still passes through the machine-wide test slot, whose default count is 1. Two loops can therefore run together while their full suites serialize.
+Every `--test-cmd` run still passes through the machine-wide test slot, whose default count is 1. Two loops can therefore run together while their full suites serialize. A timed-out turn makes the batch progress line name the summed test slot wait of that turn, in milliseconds. The same sum is `testSlotWaitMs` on the turn envelope. The two lines tell a slot wait apart from slow work.
 
 ## Owner decisions
 
