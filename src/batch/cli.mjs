@@ -179,6 +179,7 @@ async function preparedForResume(manifest) {
     testCmdTimeout: settings.testCmdTimeout ?? null,
     timeout: settings.timeout,
     reviewerSandbox: settings.reviewerSandbox ?? null,
+    reportFormat: settings.reportFormat ?? null,
     orchestrator: roles.orchestrator?.kind ?? null,
     worker: roles.worker?.kind ?? null,
     reviewer: roles.reviewer?.kind ?? null,

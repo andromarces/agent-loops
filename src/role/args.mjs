@@ -25,6 +25,7 @@ const INIT_FIELDS = [
   "timeout",
   "pr",
   "testCmdTimeout",
+  "reportFormat",
 ];
 
 /**
@@ -267,6 +268,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     testCmd: null,
     testCmdTimeout: null,
     reviewerSandbox: null,
+    reportFormat: null,
     verbose: false,
     timeoutProvided: false,
     help: false,

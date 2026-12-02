@@ -38,6 +38,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
             testCmdTimeout: options.testCmdTimeout,
           }),
       ...(reviewerSandbox === null ? {} : { reviewerSandbox }),
+      ...(options.reportFormat == null ? {} : { reportFormat: options.reportFormat }),
       ...(options.mode === null ? {} : { mode: options.mode }),
       ...(options.continueFrom ? { continueFrom: options.continueFrom } : {}),
       ...(options.copyLocalFiles ? {} : { copyLocalFiles: false }),

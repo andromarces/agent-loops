@@ -68,6 +68,7 @@ export function childArguments({
   if (prepared.testCmdTimeout) args.push("--test-cmd-timeout", String(prepared.testCmdTimeout));
   args.push("--timeout", String(prepared.timeout ?? 0));
   if (prepared.reviewerSandbox) args.push("--reviewer-sandbox", prepared.reviewerSandbox);
+  if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   const pr = childPr({ loop, resume });
   if (mode !== "review-only" && compareHead !== null) {

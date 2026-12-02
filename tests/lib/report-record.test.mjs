@@ -1,0 +1,242 @@
+import { expect, test } from "vite-plus/test";
+import {
+  hasDuplicateJsonKeys,
+  hasReportRecordAttempt,
+  parseReportRecord,
+} from "../../src/lib/report-record.mjs";
+
+const record = (value, tag = "agent-loop-report") =>
+  `\`\`\`${tag}\n${JSON.stringify(value)}\n\`\`\``;
+
+const WORKER = record({
+  conclusion: "done",
+  why: "tests pass",
+  blockers: "none",
+});
+
+const REVIEWER = record({
+  conclusion: "done",
+  why: "tests pass",
+  blockers: "none",
+  checks: "node --test",
+  verdict: "accept",
+});
+
+// Usefulness: verifies a worker record under the closed schema yields the six report values, which
+// the parent and the finish gates read.
+test("a valid worker record parses to the report values", () => {
+  const parsed = parseReportRecord(`Prose before.\n\n${WORKER}`);
+
+  expect(parsed.report).toEqual({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: null,
+    notes: null,
+    deferred: null,
+  });
+  expect(parsed.verdict).toBeNull();
+  expect(parsed.missingLabels).toEqual([]);
+});
+
+// Usefulness: verifies a reviewer record keeps its verdict beside the report, which the accept gate
+// reads in a json run.
+test("a valid reviewer record parses to the report and its verdict", () => {
+  const parsed = parseReportRecord(REVIEWER, { reviewer: true });
+
+  expect(parsed.report).toMatchObject({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: "node --test",
+  });
+  expect(parsed.verdict).toBe("accept");
+});
+
+// Usefulness: verifies a response with no tagged record fails closed instead of falling back to the
+// Markdown parser.
+test("a missing record yields a null report", () => {
+  const parsed = parseReportRecord("Conclusion: done\nWhy: tests pass\nBlockers: none");
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.missingLabels).toEqual([]);
+});
+
+// Usefulness: verifies a second unfenced tagged opening line is refused, because two candidate
+// records could disagree.
+test("two tagged opening lines yield a null report", () => {
+  const parsed = parseReportRecord(
+    `${WORKER}\n${record({ conclusion: "other", why: "other", blockers: "none" })}`,
+  );
+
+  expect(parsed.report).toBeNull();
+});
+
+// Usefulness: verifies only whitespace may follow the closing fence, so trailing prose cannot change
+// what the parent reads.
+test("text after the closing fence yields a null report", () => {
+  expect(parseReportRecord(`${WORKER}\nlate prose\n`).report).toBeNull();
+  expect(parseReportRecord(`${WORKER}\n\n\t \n`).report).not.toBeNull();
+});
+
+// Usefulness: verifies invalid JSON in the tagged block fails closed, because no report can be read.
+test("invalid JSON yields a null report", () => {
+  const response = '\`\`\`agent-loop-report\n{"conclusion":}\n\`\`\`';
+
+  expect(parseReportRecord(response).report).toBeNull();
+});
+
+// Usefulness: verifies a key outside the closed schema is refused, so a misspelled key never drops a
+// finding silently.
+test("an unknown key yields a null report", () => {
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", extra: "x" }),
+  );
+
+  expect(parsed.report).toBeNull();
+});
+
+// Usefulness: verifies a duplicated key at the top level is refused from the raw text, because
+// JSON.parse would keep only the last value.
+test("a duplicated top-level key yields a null report", () => {
+  const response =
+    '\`\`\`agent-loop-report\n{"conclusion":"done","conclusion":"other","why":"tests pass","blockers":"none"}\n\`\`\`';
+
+  expect(parseReportRecord(response).report).toBeNull();
+});
+
+// Usefulness: verifies duplicate detection reads nesting, which a plain JSON.parse check cannot see.
+test("a duplicated nested key is detected from the raw text", () => {
+  expect(hasDuplicateJsonKeys('{"a":{"b":1,"b":2}}')).toBe(true);
+  expect(hasDuplicateJsonKeys('{"a":[{"b":1,"c":2}]}')).toBe(false);
+  expect(hasDuplicateJsonKeys('{"a":"x\\"y","a":2}')).toBe(true);
+});
+
+// Usefulness: verifies a value that is neither a string nor an array of strings is refused, so the
+// report keeps its string shape.
+test("a value of another type yields a null report", () => {
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", checks: 5 }),
+  );
+
+  expect(parsed.report).toBeNull();
+});
+
+// Usefulness: verifies an empty or whitespace-only string is refused, because it supplies no result.
+test("an empty string yields a null report", () => {
+  expect(
+    parseReportRecord(record({ conclusion: "done", why: "  ", blockers: "none" })).report,
+  ).toBeNull();
+  expect(
+    parseReportRecord(record({ conclusion: "done", why: "ok", blockers: ["none", " "] })).report,
+  ).toBeNull();
+});
+
+// Usefulness: verifies a worker record that carries a verdict is refused, so a worker cannot supply
+// a reviewer gate input.
+test("a worker record with verdict yields a null report", () => {
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", verdict: "accept" }),
+  );
+
+  expect(parsed.report).toBeNull();
+});
+
+// Usefulness: verifies a reviewer record without a verdict is refused, so the accept gate never reads
+// an absent verdict as acceptance.
+test("a reviewer record with no verdict yields a null report", () => {
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", checks: "node --test" }),
+    { reviewer: true },
+  );
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.missingLabels).toContain("Verdict");
+});
+
+// Usefulness: verifies a competing verdict line outside the record fails closed when it disagrees,
+// because two readers of one response must not disagree on the verdict.
+test("a competing Verdict line that states another verdict yields a null report", () => {
+  const parsed = parseReportRecord(`Verdict: reject\n${REVIEWER}`, { reviewer: true });
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.verdict).toBeNull();
+});
+
+// Usefulness: verifies a competing verdict line that agrees with the record is allowed, so an
+// ordinary restatement does not fail a valid review.
+test("a competing Verdict line that states the same verdict is allowed", () => {
+  const parsed = parseReportRecord(`Verdict: accept\n${REVIEWER}`, { reviewer: true });
+
+  expect(parsed.report).not.toBeNull();
+  expect(parsed.verdict).toBe("accept");
+});
+
+// Usefulness: verifies a Verdict line inside a fence is quoted text, so a fixture or diff cannot
+// refuse a valid review.
+test("a Verdict line inside a fence is ignored", () => {
+  const quoted = "\`\`\`text\nVerdict: reject\n\`\`\`\n";
+  const parsed = parseReportRecord(`${quoted}${REVIEWER}`, { reviewer: true });
+
+  expect(parsed.report).not.toBeNull();
+  expect(parsed.verdict).toBe("accept");
+});
+
+// Usefulness: verifies a tagged line inside another fence is quoted text, so a pasted example is no
+// record.
+test("a tagged opening line inside another fence is no record", () => {
+  const response = `\`\`\`text\n${WORKER}\n\`\`\``;
+
+  expect(hasReportRecordAttempt(response)).toBe(false);
+  expect(parseReportRecord(response).report).toBeNull();
+});
+
+// Usefulness: verifies array values join with "; " into the string shape the parent reads.
+test("array values join with a semicolon and a space", () => {
+  const parsed = parseReportRecord(
+    record({
+      conclusion: "done",
+      why: [" first ", "second"],
+      blockers: "none",
+      checks: ["node --test", "npm run lint"],
+    }),
+  );
+
+  expect(parsed.report.why).toBe("first; second");
+  expect(parsed.report.checks).toBe("node --test; npm run lint");
+});
+
+// Usefulness: verifies an empty blockers array reads as "none", which the report prompt tells the
+// child to use.
+test("an empty blockers array reads as none", () => {
+  const parsed = parseReportRecord(record({ conclusion: "done", why: "tests pass", blockers: [] }));
+
+  expect(parsed.report.blockers).toBe("none");
+});
+
+// Usefulness: verifies an absent, null, or empty optional value reads as null, so an omitted optional
+// key never becomes an empty string.
+test("an absent, null, or empty optional value reads as null", () => {
+  const absent = parseReportRecord(WORKER);
+  const nulled = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", checks: null }),
+  );
+  const empty = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", notes: [] }),
+  );
+
+  expect(absent.report.checks).toBeNull();
+  expect(absent.report.notes).toBeNull();
+  expect(absent.report.deferred).toBeNull();
+  expect(nulled.report.checks).toBeNull();
+  expect(empty.report.notes).toBeNull();
+});
+
+// Usefulness: verifies the missing-label diagnosis names each required label that a JSON object
+// lacks, so the parent learns what to ask for without response text.
+test("a valid object missing required labels names them", () => {
+  const parsed = parseReportRecord(record({ conclusion: "done" }));
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.missingLabels).toEqual(["Why", "Blockers"]);
+});

@@ -131,6 +131,7 @@ export async function runLoop(options) {
     testCmd: testCmdText = null,
     testCmdTimeout = null,
     reviewerSandbox = "none",
+    reportFormat = "markdown",
     mode = null,
     continued = false,
     earlierGate = null,
@@ -429,6 +430,7 @@ export async function runLoop(options) {
         // The command text comes from the `--test-cmd` run input only (ADR 0017).
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
         reviewerSandbox: sandboxMode,
+        reportFormat,
         localFilesCopied: copiedLocalFiles,
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),

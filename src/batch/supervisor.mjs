@@ -665,6 +665,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         testCmdTimeout: prepared.testCmdTimeout,
         timeout: prepared.timeout,
         reviewerSandbox: prepared.reviewerSandbox,
+        reportFormat: prepared.reportFormat,
         roles: prepared.roles,
       },
     };

@@ -37,6 +37,19 @@ Deferred: items found but left out of scope, or "none".
 `.trim();
 
 /**
+ * Closing record every child turn must end with in a `json` run (ADR 0190, decisions 1, 2, and 10).
+ * The record carries every result the parent needs, because the interactive envelope sends only the
+ * report when it parses.
+ */
+export const jsonReportBlock = `
+End your response with one report record in a fenced block, and nothing after it. The opening line is exactly \`\`\`agent-loop-report at column 0. The block holds one JSON object. Prose, quoted text, and ordinary fenced code may come before the record.
+
+The object holds \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, and \`deferred\`. A value is a string or an array of strings, and an empty string is refused. \`conclusion\` and \`why\` are required and non-empty. \`blockers\` is required, and \`[]\` reads as \`none\`. \`checks\`, \`notes\`, and \`deferred\` may be omitted, \`null\`, or \`[]\`, which reads as \`null\`. An unknown key, a repeated key, or a value of another type is refused.
+
+The record must hold every result the parent needs. Keep each finding, decision, check, and open item in the record.
+`.trim();
+
+/**
  * Prompt of the one closing-block repair turn that follows a null report. The turn
  * asks for formatting only, so it repeats no work and changes no work product. The same session
  * holds the original response, so the prompt never quotes it.

@@ -54,6 +54,7 @@ export function parseArgs(argv) {
     testCmd: null,
     testCmdTimeout: null,
     reviewerSandbox: null,
+    reportFormat: null,
     mode: null,
     continueFrom: null,
     copyLocalFiles: true,
@@ -181,6 +182,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
   const [
     {
       carryEarlierEvents,
+      earlierReportFormat,
       earlierReviewerSandbox,
       readContinuation,
       restoreSessions,
@@ -210,6 +212,13 @@ async function loadContinuation({ options, roles, events, agents, signal, review
       }
       reviewerSandbox = held;
     }
+    const heldFormat = earlierReportFormat(earlier, options.continueFrom);
+    if (options.reportFormat !== null && options.reportFormat !== heldFormat) {
+      throw new Error(
+        `--report-format cannot be changed by --continue-from (the earlier run held: ${heldFormat}).`,
+      );
+    }
+    options.reportFormat = heldFormat;
     restoreSessions(roles, earlier, options.cwd);
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
@@ -478,6 +487,7 @@ export async function main(
           testCmd: options.testCmd,
           testCmdTimeout: options.testCmdTimeout,
           reviewerSandbox,
+          reportFormat: options.reportFormat ?? "markdown",
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

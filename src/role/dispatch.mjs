@@ -69,6 +69,9 @@ function initialState(args) {
     parentSession: args.parentSession,
     maxSteps: args.maxSteps ?? DEFAULT_MAX_STEPS,
     timeout: args.timeoutProvided ? args.timeout : DEFAULT_TIMEOUT,
+    // The report format of every child turn. A state written before the option existed reads as
+    // markdown (ADR 0190, decision 5).
+    reportFormat: args.reportFormat ?? "markdown",
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -328,6 +331,7 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
+      reportFormat: state.reportFormat ?? "markdown",
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
