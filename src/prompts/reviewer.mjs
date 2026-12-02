@@ -5,6 +5,7 @@ import {
   SHELL_EXCEPTION,
   SHELL_ONLY_LIMIT_SENTENCE,
   initTaskBlock,
+  jsonReportBlock,
   liveDataRule,
   probeCopyRule,
   processRule,
@@ -30,6 +31,12 @@ State each blocker concretely in the Blockers line. Never refer to text outside 
 Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in Blockers.
 
 Verdict: accept or reject. One word, nothing else on the line.`;
+
+// The same record as `jsonReportBlock`, with the reviewer verdict field and the acceptance evidence
+// rule inside it (ADR 0190, decisions 2 and 4).
+const reviewerJsonReportBlock = `${jsonReportBlock}
+
+A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accept needs a non-empty \`checks\` value. State no other \`Verdict:\` line outside the record.`;
 
 // A run whose required-check status is unreadable or absent must not accept on a targeted test
 // run alone. No CI result backs that run.
@@ -246,6 +253,7 @@ const sandboxNotes = {
  * `sandboxMode` adds the sandbox note for "none", "read-only", or "workspace-write".
  * `task` adds the init task block.
  * `testRun` adds the operator test-command result.
+ * `reportFormat` selects the Markdown closing block or the tagged JSON record (ADR 0190).
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
@@ -257,6 +265,7 @@ export function reviewerPrompt({
   task = null,
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
+  reportFormat = "markdown",
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -282,7 +291,7 @@ ${testSlotRule()}
 
 ${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
-${reviewerReportBlock}
+${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
 
 ${initTaskBlock(task)}Instructions:
 ${prompt}

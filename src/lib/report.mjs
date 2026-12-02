@@ -619,7 +619,7 @@ function withoutNamedBlankLines(response) {
 }
 
 /** True when the line reads as a Verdict line, a task-list checkbox included. */
-function readsAsHiddenVerdictLine(line) {
+export function readsAsHiddenVerdictLine(line) {
   const checkbox = line.match(CHECKBOX_ITEM);
   return readsAsVerdictLine(checkbox ? line.slice(checkbox[0].length) : line);
 }
@@ -713,7 +713,7 @@ const BLOCKQUOTE_LINE = /^\s{0,3}>/;
 const FENCE_LINE = /^\s{0,3}(?:`{3,}|~{3,})/;
 
 /** True when `value` points at response text outside the closing block. */
-function pointsOutsideBlock(value) {
+export function pointsOutsideBlock(value) {
   if (typeof value !== "string" || NAMED_LABEL_POINTER.test(value)) {
     return false;
   }
@@ -723,12 +723,12 @@ function pointsOutsideBlock(value) {
 }
 
 /** True when `text` holds a quoted passage: a blockquote line or a fenced code block. */
-function hasQuotedText(text) {
+export function hasQuotedText(text) {
   return text.split(/\r?\n/).some((line) => BLOCKQUOTE_LINE.test(line) || FENCE_LINE.test(line));
 }
 
 /** The number of non-empty paragraphs in `text`, separated by blank lines. */
-function paragraphCount(text) {
+export function paragraphCount(text) {
   return text.split(/\r?\n[ \t]*\r?\n/).filter((part) => part.trim() !== "").length;
 }
 

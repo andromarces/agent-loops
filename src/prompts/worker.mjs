@@ -3,6 +3,7 @@ import {
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
+  jsonReportBlock,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
@@ -133,9 +134,31 @@ const laterTurnTempRemovalRule =
  * Builds a worker turn prompt. `firstTurn` adds the full preamble. A later turn gets a shorter
  * prompt with the rules that its conversation still needs. `task` adds the init task block.
  * `slotOptions` overrides the Node and CLI paths of the slot rules, as `testSlotRule`
- * accepts.
+ * accepts. `reportFormat` selects the report prompt: the Markdown block for `markdown`, and the
+ * tagged JSON record for `json` (ADR 0190, decision 5).
  */
-export function workerPrompt(prompt, firstTurn = false, task = null, slotOptions = {}) {
+export function workerPrompt(
+  prompt,
+  firstTurn = false,
+  task = null,
+  slotOptions = {},
+  reportFormat = "markdown",
+) {
+  const reportRules =
+    reportFormat === "json"
+      ? jsonReportBlock
+      : `${conclusionFirstRule}
+
+${reasonsUnderWhyRule}
+
+${reportBlock}`;
+  const markdownBullets =
+    reportFormat === "json"
+      ? ""
+      : `- ${reasonsUnderWhyRule}
+- ${conclusionFirstRule}
+`;
+  const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
   if (!firstTurn) {
     // A later turn can commit and push a fix with no preamble yet. So it repeats the push,
     // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
@@ -152,11 +175,7 @@ ${laterTurnTmpdirRule}
 
 ${laterTurnTempRemovalRule}
 
-${conclusionFirstRule}
-
-${reasonsUnderWhyRule}
-
-${reportBlock}`);
+${reportRules}`);
   }
 
   return escapeLineSeparators(
@@ -194,11 +213,9 @@ Your role:
 - ${processRule}
 - ${secretFileRule}
 - If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.
-- ${reasonsUnderWhyRule}
-- ${conclusionFirstRule}
-- You do NOT decide when the loop ends.
+${markdownBullets}- You do NOT decide when the loop ends.
 
-${reportBlock}
+${firstReportRules}
 
 ${initTaskBlock(task)}${fullSuiteRule(slotOptions)}
 

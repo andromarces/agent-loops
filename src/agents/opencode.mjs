@@ -15,6 +15,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   recordResolvedModel,
+  reportText,
   setResolvedModel,
   setUsageOrDelete,
   singleSessionId,
@@ -133,7 +134,12 @@ export async function runOpenCode(state, prompt, options = {}) {
   // usage kept, and the model unresolved. One check covers every return path below, the early and the
   // validation throws and the export, and the error of a failed path never replaces the cancel.
   try {
-    const text = await settleTurn(state, events, { requestedSessionId, execOptions, startedAt });
+    const text = await settleTurn(state, events, {
+      requestedSessionId,
+      execOptions,
+      startedAt,
+      reportFormat: options.reportFormat,
+    });
     if (!signal?.aborted) return text;
   } catch (err) {
     if (!signal?.aborted) throw err;
@@ -203,7 +209,11 @@ function providerErrorCode(error) {
 }
 
 /** Validates the stream of a turn whose child exited 0, records its session, usage, and model, and returns its text. */
-async function settleTurn(state, events, { requestedSessionId, execOptions, startedAt }) {
+async function settleTurn(
+  state,
+  events,
+  { requestedSessionId, execOptions, startedAt, reportFormat },
+) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
   const sessionId = asSessionId(firstSessionId(events));
@@ -239,7 +249,7 @@ async function settleTurn(state, events, { requestedSessionId, execOptions, star
   const textEvents = events.filter(
     (event) => event.type === "text" && typeof event.part?.text === "string",
   );
-  const text = joinTextParts(textEvents);
+  const text = joinTextParts(textEvents, reportFormat);
   if (hasMultipleUnidentifiedParts(textEvents)) {
     state.multiPartUnidentified = true;
   }
@@ -254,7 +264,7 @@ async function settleTurn(state, events, { requestedSessionId, execOptions, star
   const models = kept ? await exportedModels(confirmedId, events, execOptions, startedAt) : [];
   recordResolvedModel(state, models, requestedSessionId, confirmedId);
 
-  return text.trim();
+  return reportText(text, reportFormat);
 }
 
 /**

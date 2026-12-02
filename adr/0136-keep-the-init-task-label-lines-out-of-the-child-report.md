@@ -10,7 +10,11 @@ This ADR is partially superseded by [ADR 0137: Name a report value copied from t
 - The third consequence's rule that a plain task quotation still parses as a block with the prompt rule as the mitigation.
 - Alternative 3's rejection of an envelope field for the copied label.
 
-Decisions 1, 2, 3, 4, and 6 stay in force.
+Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1 and 2 for a `json` run, the fenced-line rules of the Markdown block. Decisions 3, 4, and 6 stay in force, and decisions 1 and 2 stay in force for a `markdown` run.
+
+## Superseded by
+
+[ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1 and 2, the fenced-line rules of the Markdown block. Decisions 3, 4, and 6 stay in force, and decisions 1 and 2 stay in force for a `markdown` run.
 
 This ADR supersedes no earlier decision. It records the choices of issue #1909: a parser fix for a fenced quotation and a prompt rule at the init task block.
 

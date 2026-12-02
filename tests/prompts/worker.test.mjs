@@ -785,3 +785,16 @@ test("worker turns skip the closingIssuesReferences read on a non-default PR bas
     expect(prompt).toContain("Name the manual close in `Notes`.");
   }
 });
+
+// Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
+// no JSON record instructions, so the Markdown prompt keeps main's rendering (ADR 0190).
+test("the first Markdown worker prompt carries each report rule once", () => {
+  const prompt = workerPrompt("do the task", true, "task text");
+  const count = (needle) => prompt.split(needle).length - 1;
+
+  expect(count("The block must open with the `Conclusion:` line")).toBe(1);
+  expect(count("Put the reasons under `Why:`")).toBe(1);
+  expect(count("End your response with this block, kept short.")).toBe(1);
+  expect(prompt).not.toContain("agent-loop-report");
+  expect(prompt).not.toContain('"verdict"');
+});

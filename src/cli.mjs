@@ -54,6 +54,7 @@ export function parseArgs(argv) {
     testCmd: null,
     testCmdTimeout: null,
     reviewerSandbox: null,
+    reportFormat: null,
     mode: null,
     continueFrom: null,
     copyLocalFiles: true,
@@ -181,8 +182,10 @@ async function loadContinuation({ options, roles, events, agents, signal, review
   const [
     {
       carryEarlierEvents,
+      earlierReportFormat,
       earlierReviewerSandbox,
       readContinuation,
+      resolveReportFormat,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -210,6 +213,8 @@ async function loadContinuation({ options, roles, events, agents, signal, review
       }
       reviewerSandbox = held;
     }
+    const heldFormat = earlierReportFormat(earlier, options.continueFrom);
+    options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
     restoreSessions(roles, earlier, options.cwd);
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
@@ -478,6 +483,7 @@ export async function main(
           testCmd: options.testCmd,
           testCmdTimeout: options.testCmdTimeout,
           reviewerSandbox,
+          reportFormat: options.reportFormat ?? "markdown",
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

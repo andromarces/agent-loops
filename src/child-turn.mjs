@@ -9,6 +9,11 @@ import { logError, logInfo, logWarn } from "./lib/log.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
+  copiedTaskReportRecordLabels,
+  outsideReportRecordLabels,
+  parseReportRecord,
+} from "./lib/report-record.mjs";
+import {
   copiedTaskReportLabels,
   missingRequiredReportLabels,
   outsideBlockReportLabels,
@@ -125,7 +130,8 @@ export async function runProbeTurn({
  * null value falls back to `pr`.
  * @param {object} options
  * @returns {Promise<
- *   { role: string, status: "ok", response: string, report: object | null, reportMissingLabels?: string[],
+ *   { role: string, status: "ok", response: string, report: object | null,
+ *     verdict?: "accept" | "reject" | null, reportMissingLabels?: string[],
  *     reportRepairOutcome?: "not-run" | "failed" | "null" | "mismatched",
  *     reportOutsideBlockLabels?: string[], reportCopiedTaskLabels?: string[],
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
@@ -155,6 +161,9 @@ export async function runChild(options) {
     // The reviewer-only sandbox mode ("none", "read-only", or "workspace-write"). No other role
     // receives it, and null passes none (ADR 0019, ADR 0038).
     reviewerSandbox = null,
+    // The report format of the run: "markdown" or "json" (ADR 0190, decision 5). An absent value
+    // reads as "markdown".
+    reportFormat = "markdown",
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -221,6 +230,7 @@ export async function runChild(options) {
       opts: {
         cwd,
         readOnly,
+        reportFormat,
         ...(sandbox ? { sandbox } : {}),
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
@@ -285,7 +295,7 @@ export async function runChild(options) {
       preamblePending = true;
       try {
         await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask),
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
         );
         preamblePending = false;
       } catch (err) {
@@ -323,6 +333,7 @@ export async function runChild(options) {
                 sandboxMode: sandbox,
                 task: turnTask,
                 requiredCheckSourceUnreadable,
+                reportFormat,
               }),
             { countFailure: false },
           ),
@@ -347,7 +358,8 @@ export async function runChild(options) {
   // The worker prompt needs no runtime read, so its builder is fixed here. The
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
-  const buildWorkerPrompt = (first, turnTask) => workerPrompt(prompt, first, turnTask);
+  const buildWorkerPrompt = (first, turnTask) =>
+    workerPrompt(prompt, first, turnTask, {}, reportFormat);
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
@@ -494,6 +506,7 @@ export async function runChild(options) {
                   task: turnTask,
                   scratchDir,
                   requiredCheckSourceUnreadable,
+                  reportFormat,
                 }),
               );
             },
@@ -540,23 +553,40 @@ export async function runChild(options) {
         })`,
       );
     }
-    let report = reportForResult(response, multiPartUnidentified);
-    // A null report gets one repair turn in the same session. A repair that succeeds replaces the
-    // response and the report; any other outcome leaves the original response in `raw` and names
-    // the outcome, so the parent can tell a failed, null, or mismatched repair apart.
+    let report;
+    // A json run stores the reviewer verdict beside the report, so a reader takes the validated value
+    // and never parses the response with the Markdown parser (ADR 0190, decision 6).
+    let verdict = null;
     let reportRepairOutcome = null;
-    if (report === null) {
-      const repaired = await repairClosingBlock(response);
-      if (repaired.report) {
-        response = repaired.response;
-        report = repaired.report;
-      } else {
-        reportRepairOutcome = repaired.outcome;
+    let reportMissingLabels = [];
+    if (reportFormat === "json") {
+      const parsed = parseReportRecord(response, { reviewer: isReviewer });
+      report = parsed.report;
+      verdict = isReviewer ? parsed.verdict : null;
+      reportMissingLabels = parsed.missingLabels;
+      // An unreadable record takes no repair turn: the parent reads `raw` and dispatches another
+      // turn of the same role (ADR 0190, decision 8).
+      if (report === null) {
+        reportRepairOutcome = "not-run";
       }
+    } else {
+      report = reportForResult(response, multiPartUnidentified);
+      // A null report gets one repair turn in the same session. A repair that succeeds replaces the
+      // response and the report; any other outcome leaves the original response in `raw` and names
+      // the outcome, so the parent can tell a failed, null, or mismatched repair apart.
+      if (report === null) {
+        const repaired = await repairClosingBlock(response);
+        if (repaired.report) {
+          response = repaired.response;
+          report = repaired.report;
+        } else {
+          reportRepairOutcome = repaired.outcome;
+        }
+      }
+      // A null report names every required label it lacks, so the parent and the log carry no
+      // response text beyond `raw`.
+      reportMissingLabels = report === null ? missingRequiredReportLabels(response) : [];
     }
-    // A null report names every required label it lacks, so the parent and the log carry no response
-    // text beyond `raw`.
-    const reportMissingLabels = report === null ? missingRequiredReportLabels(response) : [];
     if (reportMissingLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
@@ -566,7 +596,11 @@ export async function runChild(options) {
     // that result. The worker keeps its exception, and the reviewer names
     // the pointer. A response with no text outside the block names no label.
     const outsideBlockLabels =
-      report !== null ? outsideBlockReportLabels(response, report, { exception: isWorker }) : [];
+      report === null
+        ? []
+        : reportFormat === "json"
+          ? outsideReportRecordLabels(response, report, { exception: isWorker })
+          : outsideBlockReportLabels(response, report, { exception: isWorker });
     if (outsideBlockLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
@@ -575,7 +609,10 @@ export async function runChild(options) {
     // A parsed report names each label whose value equals the value of the same label in the init
     // task. The task reaches every turn as its own input, so a later turn of the conversation keeps
     // the comparison.
-    const copiedTaskLabels = copiedTaskReportLabels(report, task, response);
+    const copiedTaskLabels =
+      reportFormat === "json"
+        ? copiedTaskReportRecordLabels(report, task)
+        : copiedTaskReportLabels(report, task, response);
     if (copiedTaskLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
@@ -586,6 +623,7 @@ export async function runChild(options) {
       status: "ok",
       response,
       report,
+      ...(reportFormat === "json" && isReviewer ? { verdict } : {}),
       ...(reportMissingLabels.length > 0 ? { reportMissingLabels } : {}),
       // A null report names why its one repair turn did not recover it. The field holds one outcome
       // word, never response text.

@@ -105,3 +105,18 @@ test("an aborted setup returns without waiting for the timeout", async () => {
   expect(ok).toBe(false);
   expect(Date.now() - started).toBeLessThan(2000);
 });
+
+// Usefulness: verifies a batch child receives the run-level report format, so every loop in the
+// batch reports in the chosen format.
+test("a child receives --report-format", () => {
+  const args = childArguments({
+    prepared: { ...prepared, reportFormat: "json" },
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+
+  expect(args[args.indexOf("--report-format") + 1]).toBe("json");
+});

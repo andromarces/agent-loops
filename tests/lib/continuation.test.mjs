@@ -4,7 +4,9 @@ import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
+  earlierReportFormat,
   readContinuation,
+  resolveReportFormat,
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
@@ -718,4 +720,25 @@ test.each([
     warn.mockRestore();
     info.mockRestore();
   }
+});
+
+// Usefulness: verifies a transcript from before the option reads as markdown, and an invalid value
+// is refused (ADR 0190, decision 5).
+test("earlierReportFormat defaults to markdown and refuses an invalid value", () => {
+  expect(earlierReportFormat({ options: {} }, "run.json")).toBe("markdown");
+  expect(earlierReportFormat({ options: null }, "run.json")).toBe("markdown");
+  expect(earlierReportFormat({ options: { reportFormat: "json" } }, "run.json")).toBe("json");
+  expect(() => earlierReportFormat({ options: { reportFormat: "yaml" } }, "run.json")).toThrow(
+    'has an invalid reportFormat option: "yaml"',
+  );
+});
+
+// Usefulness: verifies a legacy transcript accepts an explicit markdown choice and a different
+// value keeps the continue-from refusal (ADR 0190, decision 5).
+test("resolveReportFormat allows an explicit markdown and refuses a different value", () => {
+  expect(resolveReportFormat("markdown", "markdown")).toBe("markdown");
+  expect(resolveReportFormat("markdown", null)).toBe("markdown");
+  expect(() => resolveReportFormat("markdown", "json")).toThrow(
+    "cannot be changed by --continue-from",
+  );
 });

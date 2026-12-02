@@ -126,6 +126,23 @@ function testCmdError(testCmd, testCmdTimeout) {
   return null;
 }
 
+// The report formats a run accepts (ADR 0190, decision 5). The default stays `markdown` until the
+// follow-up issue switches it.
+export const REPORT_FORMATS = ["markdown", "json"];
+
+/**
+ * Reads a `--report-format` value.
+ * @param {string} value
+ * @param {(message: string) => Error} [error]
+ * @returns {"markdown" | "json"}
+ */
+export function readReportFormat(value, error = defaultError) {
+  if (!REPORT_FORMATS.includes(value)) {
+    throw error(`--report-format must be one of ${REPORT_FORMATS.join(", ")}, got: ${value}`);
+  }
+  return value;
+}
+
 // The reviewer sandbox modes of a Codex reviewer (ADR 0038). `none` is the default of a new run
 // and has no flag. The flag names only the two sandboxed modes.
 export const REVIEWER_SANDBOX_FLAG_MODES = ["read-only", "workspace-write"];
@@ -477,6 +494,9 @@ function applyCommonFlag(args, arg, readInline) {
       if (!MODES.has(args.mode)) {
         throw new Error(modeError(args.mode));
       }
+      break;
+    case "--report-format":
+      args.reportFormat = readReportFormat(readInline(arg));
       break;
     default:
       return false;

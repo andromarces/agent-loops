@@ -5,6 +5,7 @@ import {
   asSessionId,
   keepFailedSessionId,
   markCapacityFailure,
+  reportText,
   setMainLoopUsage,
   turnExecOptions,
 } from "./shared.mjs";
@@ -97,5 +98,5 @@ export async function runAgy(state, prompt, options = {}) {
   state.sessionId = conversationId;
   setMainLoopUsage(state, result?.usage);
 
-  return String(result.response ?? "").trim();
+  return reportText(result.response ?? "", options.reportFormat);
 }

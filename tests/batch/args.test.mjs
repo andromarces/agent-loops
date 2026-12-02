@@ -369,3 +369,13 @@ test("a file as the work-tree root is refused", async () => {
     await removePath(dir);
   }
 });
+
+// Usefulness: verifies batch start accepts the run-level report format and defaults it to null, so
+// a batch without the flag keeps the markdown default.
+test("--report-format is parsed and validated", () => {
+  expect(parseBatchArgs(BASE).reportFormat).toBeNull();
+  expect(parseBatchArgs([...BASE, "--report-format", "json"]).reportFormat).toBe("json");
+  expect(() => parseBatchArgs([...BASE, "--report-format", "yaml"])).toThrow(
+    "--report-format must be one of markdown, json, got: yaml",
+  );
+});

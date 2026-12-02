@@ -12,6 +12,7 @@ import {
   parsesOnlyWithBoldLabels,
   reportForResult,
 } from "../../src/lib/report.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
 import { textEvent, trackDispatchPaths } from "./opencode-helpers.mjs";
@@ -1628,4 +1629,102 @@ test("opencode refuses a Verdict value split across parts before a CRLF", async 
 
   expect(error).toBeInstanceOf(Error);
   expect(error.message.split("\n")[0]).toBe(UNIDENTIFIED_REFUSAL);
+});
+const JSON_REPORT_ACCEPT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "ok",
+    why: "ok",
+    blockers: "none",
+    checks: "node --test",
+    verdict: "accept",
+  }) +
+  "\n```";
+
+/** Streams events as one json opencode turn and returns the response text. */
+async function runJsonEvents(...events) {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: events.join("\n"), stderr: "" });
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  return runOpenCode(state, "oc prompt", { cwd: "/dir", reportFormat: "json" });
+}
+
+// Usefulness: verifies a json record split across the parts of one identified message joins and
+// validates, which the Markdown join never covers (ADR 0190, decision 7).
+test("opencode joins a json record split across identified parts", async () => {
+  const middle = Math.floor(JSON_REPORT_ACCEPT.length / 2);
+  const response = await runJsonEvents(
+    textEvent(JSON_REPORT_ACCEPT.slice(0, middle), "msg-1"),
+    textEvent(JSON_REPORT_ACCEPT.slice(middle), "msg-1"),
+  );
+
+  expect(response).toBe(JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies a later message with no record leaves the governing record in force, so a
+// late answer cannot defeat it (ADR 0190, decision 7).
+test("opencode keeps a json record before a later message with no attempt", async () => {
+  const response = await runJsonEvents(
+    textEvent(JSON_REPORT_ACCEPT, "msg-1"),
+    textEvent("The watcher finished.", "msg-2"),
+  );
+
+  expect(response).toBe(JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies an unidentified multi-part accept throws, because the parts cannot prove
+// they belong to one message (ADR 0190, decision 7).
+test("opencode refuses an unidentified split json accept", async () => {
+  const middle = Math.floor(JSON_REPORT_ACCEPT.length / 2);
+  await expect(
+    runJsonEvents(
+      textEvent(JSON_REPORT_ACCEPT.slice(0, middle)),
+      textEvent(JSON_REPORT_ACCEPT.slice(middle)),
+    ),
+  ).rejects.toThrow("spans unidentified parts");
+});
+
+// Usefulness: verifies an indented json tag across unidentified parts is no record, because the
+// OpenCode join passes the untrimmed parts to the column-0 validator (ADR 0190, decision 1).
+test("opencode keeps an indented json tag out of the record across unidentified parts", async () => {
+  const middle = JSON_REPORT_ACCEPT.indexOf("\n", 1) + 1;
+  const response = await runJsonEvents(
+    textEvent(`   ${JSON_REPORT_ACCEPT.slice(0, middle)}`),
+    textEvent(JSON_REPORT_ACCEPT.slice(middle)),
+  );
+
+  expect(response.startsWith("   ```agent-loop-report")).toBe(true);
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
+});
+
+// Usefulness: verifies two json record attempts in interleaved messages throw, so no later attempt
+// can govern an earlier one (ADR 0190, decision 7).
+test("opencode refuses interleaved json record attempts", async () => {
+  await expect(
+    runJsonEvents(
+      textEvent(JSON_REPORT_ACCEPT, "msg-a"),
+      textEvent(JSON_REPORT_ACCEPT, "msg-b"),
+      textEvent("late", "msg-a"),
+    ),
+  ).rejects.toThrow("interleaved messages");
+});
+
+// Usefulness: verifies a json run never joins message groups to form a record, so a fence opened in
+// one message and closed in later unidentified parts cannot produce an accept (ADR 0190,
+// decision 7).
+test("opencode does not fall back across messages for a json record", async () => {
+  const response = await runJsonEvents(
+    textEvent("```text\n", "msg-a"),
+    textEvent("```\n```agent-loop-report\n"),
+    textEvent(
+      `${JSON.stringify({
+        conclusion: "ok",
+        why: "ok",
+        blockers: "none",
+        checks: "node --test",
+        verdict: "accept",
+      })}\n\`\`\``,
+    ),
+  );
+
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
 });

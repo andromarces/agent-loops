@@ -76,7 +76,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0086 — [Leave out a read-only access whose modification time predates the turn window](0086-leave-out-a-read-only-access-whose-modification-time-predates-the-turn-window.md) — partially-superseded — Partially superseded by [ADR 0107](0107-report-a-restored-main-work-tree-edit-that-preserves-the-modification-time.md).
 - 0088 — [Recover the killed turn when abort ends a dispatched run](0088-recover-the-killed-turn-when-abort-ends-a-dispatched-run.md) — accepted
 - 0093 — [Report a held inherited temporary directory name apart from the possible leftovers](0093-report-a-held-inherited-tmpdir-name-apart-from-the-possible-leftovers.md) — superseded — Superseded by [ADR 0095](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md).
-- 0094 — [Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md) — partially-superseded — Partially superseded by [ADR 0140](0140-fold-every-closing-block-list-level.md).
+- 0094 — [Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md) — partially-superseded — Partially superseded by [ADR 0140](0140-fold-every-closing-block-list-level.md). Partially superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0095 — [Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) — partially-superseded — Partially superseded by [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md).
 - 0096 — [Wait for a held slot in a bounded red run and report a miss](0096-wait-for-a-held-slot-in-a-bounded-red-run-and-report-a-miss.md) — accepted
 - 0099 — [Let a targeted run include tests that read a changed non-module file by path](0099-let-a-targeted-run-include-tests-that-read-a-changed-non-module-file-by-path.md) — accepted
@@ -111,7 +111,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0133 — [Drop the Husky hooks-path migration from the prepare guard](0133-drop-the-husky-hooks-path-migration.md) — accepted
 - 0134 — [Detect a worker report label that points outside the closing block](0134-detect-a-worker-report-label-outside-the-closing-block.md) — partially-superseded — Partially superseded by [ADR 0135](0135-detect-an-outside-block-report-label-for-every-child-role.md).
 - 0135 — [Detect an outside-block report label for every child role](0135-detect-an-outside-block-report-label-for-every-child-role.md) — partially-superseded — Partially superseded by [ADR 0139](0139-name-no-outside-block-label-without-outside-text.md).
-- 0136 — [Keep the init task label lines out of the child report](0136-keep-the-init-task-label-lines-out-of-the-child-report.md) — partially-superseded — Partially superseded by [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md).
+- 0136 — [Keep the init task label lines out of the child report](0136-keep-the-init-task-label-lines-out-of-the-child-report.md) — partially-superseded — Partially superseded by [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md). Partially superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0137 — [Name a report value copied from the init task](0137-name-a-report-value-copied-from-the-init-task.md) — accepted
 - 0138 — [Run one test command at a time in the child test-run rule](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md) — accepted
 - 0139 — [Name no outside-block label without outside text](0139-name-no-outside-block-label-without-outside-text.md) — accepted
@@ -128,7 +128,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0166 — [Restate the full-suite rule beside the worker task text](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md) — accepted
 - 0167 — [Fold a second dash list and a prose line under one closing-block label](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md) — partially-superseded — Partially superseded by [ADR 0168](0168-fold-a-plain-label-list-item.md). Partially superseded by [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md).
 - 0168 — [Fold a closing-block list item that opens with a plain label name](0168-fold-a-plain-label-list-item.md) — accepted
-- 0169 — [Name the outcome of a repair that does not recover a closing block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md) — accepted
+- 0169 — [Name the outcome of a repair that does not recover a closing block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md) — partially-superseded — Partially superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0172 — [Remove the empty batch work-tree root when a batch ends](0172-remove-the-empty-batch-work-tree-root.md) — accepted
 - 0173 — [Forbid a probe copy from linking a work tree directory](0173-forbid-a-probe-copy-from-linking-a-work-tree-directory.md) — partially-superseded — Partially superseded by [ADR 0174](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md).
 - 0174 — [Forbid a reviewer probe copy from linking into the work tree](0174-forbid-a-reviewer-probe-copy-from-linking-into-the-work-tree.md) — accepted
@@ -145,4 +145,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
 - 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md).
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — accepted
-- 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — proposed
+- 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — accepted

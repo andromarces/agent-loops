@@ -40,6 +40,7 @@ import {
   normalizedLocalPaths,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
+  storedReportFormat,
   storedReviewerSandbox,
   validateInitFlags,
 } from "./args.mjs";
@@ -69,6 +70,9 @@ function initialState(args) {
     parentSession: args.parentSession,
     maxSteps: args.maxSteps ?? DEFAULT_MAX_STEPS,
     timeout: args.timeoutProvided ? args.timeout : DEFAULT_TIMEOUT,
+    // The report format of every child turn. A state written before the option existed reads as
+    // markdown (ADR 0190, decision 5).
+    reportFormat: args.reportFormat ?? "markdown",
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -258,6 +262,9 @@ async function dispatchLocked(
     rejectInitFlagChanges(args, state);
   }
 
+  // A stored format other than markdown or json is refused before any turn, and a legacy state
+  // reads as markdown. The value is read once, so every reader of this dispatch sees one format.
+  const reportFormat = storedReportFormat(state);
   const roleName = args.role;
 
   // The flag is the only source of the command, on every dispatch, a resume
@@ -328,6 +335,7 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
+      reportFormat,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
@@ -397,12 +405,16 @@ async function dispatchLocked(
   } catch (err) {
     const canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
-    const payload = dispatchPayload(roleName, {
-      status: "error",
-      error: readableErrorMessage(err),
-      ...(typeof refusedModel === "string" ? { refusedModel } : {}),
-      ...failedTurnEvidence(err),
-    });
+    const payload = dispatchPayload(
+      roleName,
+      {
+        status: "error",
+        error: readableErrorMessage(err),
+        ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+        ...failedTurnEvidence(err),
+      },
+      reportFormat,
+    );
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
@@ -450,7 +462,11 @@ async function dispatchLocked(
     exitCode: result.status === "ok" ? 0 : 1,
     payload: withBudget(
       withSparseCheckout(
-        withLocalFiles(dispatchPayload(roleName, result), localFiles, localFilesDiffer),
+        withLocalFiles(
+          dispatchPayload(roleName, result, reportFormat),
+          localFiles,
+          localFilesDiffer,
+        ),
         sparseCheckout,
       ),
       state,
@@ -812,16 +828,30 @@ function recordTurn(state, roleName, result, at) {
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
-    verdict: ok && roleName === "reviewer" ? parseVerdict(result.response) : null,
+    verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
 }
 
+/**
+ * The reviewer verdict of a run: the validated value in a json run, and the Markdown verdict line in
+ * a markdown run (ADR 0190, decision 6).
+ * @param {{ reportFormat?: "markdown" | "json" }} state
+ * @param {{ response?: string, verdict?: string | null }} result
+ * @returns {"accept" | "reject" | "unknown" | null}
+ */
+function resultVerdict(state, result) {
+  if (state.reportFormat === "json") {
+    return result.verdict ?? null;
+  }
+  return parseVerdict(result.response);
+}
+
 // Builds the envelope for one dispatched turn. When the closing block does not
 // parse, `raw` carries the whole response. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
-function dispatchPayload(roleName, result) {
+function dispatchPayload(roleName, result, reportFormat = "markdown") {
   if (result.status !== "ok") {
     return {
       role: roleName,
@@ -867,7 +897,8 @@ function dispatchPayload(roleName, result) {
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {
-    payload.verdict = parseVerdict(result.response);
+    payload.verdict =
+      reportFormat === "json" ? (result.verdict ?? null) : parseVerdict(result.response);
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
   if (!report) {

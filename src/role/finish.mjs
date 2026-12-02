@@ -12,7 +12,7 @@ import { checkCi, checkPrHead } from "../lib/checks/ci-gate.mjs";
 import { workerFollowedReview } from "../lib/gate.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { logInfo } from "../lib/log.mjs";
-import { acceptanceFailure } from "../lib/report.mjs";
+import { acceptanceFailureForFormat } from "../lib/report-record.mjs";
 import { writeState } from "../lib/runstate.mjs";
 import { reviewedState, snapshot } from "../lib/snapshot.mjs";
 import { validateAction } from "../contracts/orchestrator-action.mjs";
@@ -250,7 +250,12 @@ async function acceptGateReason(state, cwd, signal, workerAfterReview) {
       ? WORKER_AFTER_REVIEW_ACCEPT_REFUSAL
       : "no reviewer turn after the latest worker turn";
   }
-  const failure = acceptanceFailure(last.response, last.report);
+  const failure = acceptanceFailureForFormat(
+    state.reportFormat ?? "markdown",
+    last.response,
+    last.report,
+    last.verdict,
+  );
   if (failure === "verdict") {
     return "the latest reviewer turn did not return Verdict: accept";
   }

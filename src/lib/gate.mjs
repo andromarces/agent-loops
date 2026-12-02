@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isFullSha } from "./git-sha.mjs";
 import { isSha256Hex } from "./hash.mjs";
 import { isJsonObject } from "./json.mjs";
-import { acceptanceFailure } from "./report.mjs";
+import { acceptanceFailureForFormat, parseReportRecord } from "./report-record.mjs";
 import { reviewedState, snapshot } from "./snapshot.mjs";
 
 const GATE_FLAGS = ["workerRan", "reviewerRan", "reviewerTurnDispatched", "acceptedSinceWorker"];
@@ -39,10 +39,11 @@ export function workerFollowedReview({ reviewerTurnDispatched, lastRole }) {
  * records whether a reviewer turn preceded it.
  * @param {object} state a gate state; not mutated
  * @param {"worker" | "reviewer"} role
- * @param {{ status: string, response?: string, report?: object | null, reviewed?: object }} result
+ * @param {{ status: string, response?: string, report?: object | null, verdict?: string | null, reviewed?: object }} result
+ * @param {{ reportFormat?: "markdown" | "json" }} [options] the run's report format
  * @returns {object} the next gate state
  */
-export function applyResult(state, role, result) {
+export function applyResult(state, role, result, { reportFormat = "markdown" } = {}) {
   const lastReviewed = result.reviewed ?? null;
   const workerAfterReview = workerFollowedReview({
     reviewerTurnDispatched: state.reviewerTurnDispatched,
@@ -62,7 +63,10 @@ export function applyResult(state, role, result) {
     ...state,
     reviewerTurnDispatched: true,
     reviewerRan: state.reviewerRan || ok,
-    acceptedSinceWorker: ok && acceptanceFailure(result.response, result.report) === null,
+    acceptedSinceWorker:
+      ok &&
+      acceptanceFailureForFormat(reportFormat, result.response, result.report, result.verdict) ===
+        null,
     workerAfterReview,
     lastReviewed,
   };
@@ -111,6 +115,7 @@ function isValidResultEvent(event) {
  */
 export function gateFromTranscript(earlier) {
   try {
+    const reportFormat = earlier?.options?.reportFormat === "json" ? "json" : "markdown";
     const events = earlier?.events;
     const record = Array.isArray(events) ? events.at(-1) : null;
     if (record?.type !== "gate") return null;
@@ -128,7 +133,12 @@ export function gateFromTranscript(earlier) {
         childOpen ||= event.role !== "orchestrator";
       } else if (event.type === "result") {
         if (!isValidResultEvent(event)) return null;
-        state = applyResult(state, event.role, event.result);
+        state = applyResult(
+          state,
+          event.role,
+          reportFormat === "json" ? replayedJsonResult(event.result, event.role) : event.result,
+          { reportFormat },
+        );
         childOpen = false;
       }
     }
@@ -143,6 +153,21 @@ export function gateFromTranscript(earlier) {
   } catch {
     return null;
   }
+}
+
+/**
+ * A json result as the replay reads it: the record is validated again from the stored response, and
+ * no stored `report` or `verdict` field is trusted (ADR 0190, decision 6).
+ * @param {object} result
+ * @param {"worker" | "reviewer"} role
+ * @returns {object}
+ */
+function replayedJsonResult(result, role) {
+  if (typeof result.response !== "string") {
+    return result;
+  }
+  const parsed = parseReportRecord(result.response, { reviewer: role === "reviewer" });
+  return { ...result, report: parsed.report, verdict: parsed.verdict };
 }
 
 /**

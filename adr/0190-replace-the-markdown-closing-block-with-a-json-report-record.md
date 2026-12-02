@@ -2,11 +2,11 @@
 
 ## Status
 
-proposed
+accepted
 
 ## Supersedes
 
-This ADR changes no earlier status while it is proposed. On acceptance, it partially supersedes these ADRs for runs that use the `json` report format. Each old ADR then gains a `Superseded by` link to this ADR and the status `partially-superseded`.
+This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
 
 - [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md): decisions 1 to 7, because a `json` run takes no repair turn. Decision 8 stays in force.
 - [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`.
@@ -92,6 +92,7 @@ Andro Marces
 
 - [Issue #2130](https://github.com/andromarces/agent-loops/issues/2130)
 - [Pull request #2131](https://github.com/andromarces/agent-loops/pull/2131)
+- [Pull request #2132](https://github.com/andromarces/agent-loops/pull/2132)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - Supersedes (partially, on acceptance): [ADR 0094](0094-repair-a-null-child-closing-block.md), [ADR 0136](0136-keep-the-init-task-label-lines-out-of-the-child-report.md), [ADR 0169](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md)
 - Code: `src/lib/report.mjs`, `src/prompts/rules.mjs`, `src/child-turn.mjs`, `src/role/dispatch.mjs`, `src/role/finish.mjs`, `src/lib/gate.mjs`, `src/batch/report.mjs`, `src/agents/shared.mjs`, `src/agents/opencode-text.mjs`, `src/lib/json.mjs`

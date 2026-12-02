@@ -2,6 +2,12 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a child report holds a list, or when `report` is null and `raw` carries the response.
 
+## JSON report record
+
+A run started with `--report-format json` ends each child response with one tagged JSON record instead of the Markdown block. The record is a fenced block whose opening line holds the info string `agent-loop-report` at column 0, and the block holds one JSON object with `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`; a reviewer record also holds `verdict`. Only whitespace follows the closing fence. A null record takes no repair turn, carries `reportRepairOutcome: "not-run"` and `raw`, and the parent dispatches another turn of the same role when it needs a report.
+
+The list and Markdown shape rules below apply to a `markdown` run. The pointer and copied-task checks read the record values in a `json` run.
+
 A block that lacks a required label is null, and `reportMissingLabels` names each missing label.
 
 A child turn whose successful string response parses to a null report takes one repair turn in the same session. The repair asks for the closing block alone in a short canonical format and keeps the original findings, checks, and verdict. It runs inside the charged step, under the reviewer mutation check, and changes no work product. A reviewer repair runs under its own mutation check, so a write is still a mutation. A cancel that lands with a handled repair failure still ends the turn as a cancel. A repair that replaces the conversation keeps the replacement mark, so the next turn delivers the role preamble or task. The repair prompt, and the worker preamble, state that `Conclusion:` and `Why:` come first, in that order.

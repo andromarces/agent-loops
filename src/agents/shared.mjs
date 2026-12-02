@@ -3,6 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
+import { hasReportRecordAttempt } from "../lib/report-record.mjs";
 import { hasClosingBlockAttempt } from "../lib/report.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
@@ -288,14 +289,31 @@ export function failureMessage({ agent, err, timeout, detail, noDetail, note = "
  * not replace the report of the turn. An attempt counts whether or not it parses,
  * so a later malformed block still wins and reaches the caller as `raw`, and an earlier block
  * never overrides it. When no message holds an attempt, the last message is returned.
+ * In a json run, a message holds an attempt when it holds an unfenced tagged record line
+ * (ADR 0190, decision 7).
  * @param {string[]} messages assistant messages of one turn, in order and non-empty
+ * @param {"markdown" | "json"} [reportFormat]
  */
-export function lastClosingMessage(messages) {
-  return messages.findLast(hasClosingBlockAttempt) ?? messages.at(-1);
+export function lastClosingMessage(messages, reportFormat = "markdown") {
+  const attempt = (message) =>
+    reportFormat === "json" ? hasReportRecordAttempt(message) : hasClosingBlockAttempt(message);
+  return messages.findLast(attempt) ?? messages.at(-1);
 }
 
-export function closingText(messages) {
-  return String(lastClosingMessage(messages)).trim();
+/**
+ * The response text of one adapter turn as the report reader sees it. A json run keeps the leading
+ * whitespace of the governing message, so only a tagged opening line exactly at column 0 counts
+ * (ADR 0190, decision 1). A markdown run keeps its trim.
+ * @param {unknown} text
+ * @param {"markdown" | "json"} [reportFormat]
+ * @returns {string}
+ */
+export function reportText(text, reportFormat = "markdown") {
+  return reportFormat === "json" ? String(text).trimEnd() : String(text).trim();
+}
+
+export function closingText(messages, reportFormat = "markdown") {
+  return reportText(lastClosingMessage(messages, reportFormat), reportFormat);
 }
 
 /**

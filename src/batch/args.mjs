@@ -11,6 +11,7 @@ import {
   initRefusal,
   readNonNegativeInt,
   readPositiveInt,
+  readReportFormat,
   REVIEWER_SANDBOX_FLAG_MODES,
   ROLE_KINDS,
   roleFlags,
@@ -88,6 +89,9 @@ export function applyBatchFlag(options, flag, read, inline) {
       if (inline !== null) throw usage("--reviewer-workspace-write does not take a value.");
       setReviewerSandbox(options, "workspace-write", true, usage);
       return true;
+    case "--report-format":
+      options.reportFormat = readReportFormat(read(flag), usage);
+      return true;
     default:
       return false;
   }
@@ -136,6 +140,7 @@ export function parseBatchArgs(argv) {
     testCmdTimeout: null,
     timeout: DEFAULT_TIMEOUT,
     reviewerSandbox: null,
+    reportFormat: null,
     loops: null,
     maxSteps: null,
   };
