@@ -93,6 +93,7 @@ Andro Marces
 ## Links
 
 - [Issue #2130](https://github.com/andromarces/agent-loops/issues/2130)
+- [Pull request #2131](https://github.com/andromarces/agent-loops/pull/2131)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - Supersedes (partially, on acceptance): [ADR 0094](0094-repair-a-null-child-closing-block.md), [ADR 0136](0136-keep-the-init-task-label-lines-out-of-the-child-report.md), [ADR 0169](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md)
 - Code: `src/lib/report.mjs`, `src/prompts/rules.mjs`, `src/child-turn.mjs`, `src/role/dispatch.mjs`, `src/role/finish.mjs`, `src/lib/gate.mjs`, `src/batch/report.mjs`, `src/agents/shared.mjs`, `src/agents/opencode-text.mjs`, `src/lib/json.mjs`
