@@ -182,10 +182,11 @@ export async function createAuditWorkTree({ repo, revision, workTree }) {
 
 /**
  * The HEAD and clean state of an audit checkout. Returns null when Git cannot read it, so a caller
- * fails closed instead of treating an unreadable checkout as clean.
+ * fails closed instead of treating an unreadable checkout as clean. The read takes no optional Git
+ * lock, so it never rewrites the index; a blocked index rewrite must not read as a dirty checkout.
  */
 export async function readAuditCheckout(workTree) {
-  const state = await readWorkTreeGitState(workTree);
+  const state = await readWorkTreeGitState(workTree, { env: { GIT_OPTIONAL_LOCKS: "0" } });
   if (state.head.exitCode !== 0 || state.status.exitCode !== 0) return null;
   return { head: state.head.stdout, clean: state.status.stdout === "" };
 }

@@ -33,6 +33,12 @@ async function auditWorkTree(base, revision) {
   };
 }
 
+// The index of the work tree's own Git directory. A linked work tree keeps its index apart from
+// the main checkout, so a status refresh in the work tree rewrites this file.
+async function auditIndexPath(workTree) {
+  return join((await git(["rev-parse", "--absolute-git-dir"], workTree)).stdout, "index");
+}
+
 beforeAll(async () => {
   removeRepo = await createTempRepo();
   repos.push(removeRepo);
@@ -251,6 +257,89 @@ test("a reviewer that changes the checkout stops for the owner and leaves the fi
   const status = await git(["status", "--porcelain"], prepared.workTree.path);
   expect(status.stdout).toContain("mutation.txt");
   expect(await readFile(join(prepared.workTree.path, "mutation.txt"), "utf8")).toBe("changed\n");
+});
+
+// Usefulness: the post-reviewer checkout read leaves the Git index unchanged, so a blocked index
+// rewrite on Windows cannot make the next read report a false dirty tree (issue #2125). A stale
+// stat on a tracked file makes a plain `git status` rewrite the index on every platform.
+test("the post-reviewer checkout read leaves the Git index unchanged", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const indexPath = await auditIndexPath(prepared.workTree.path);
+  // A modification time that no index entry holds forces Git to refresh this entry.
+  const stale = new Date(Date.now() - 86_400_000);
+  const tracked = join(prepared.workTree.path, "init.txt");
+  await utimes(tracked, stale, stale);
+  const beforeBytes = await readFile(indexPath);
+  const beforeMtime = (await stat(indexPath)).mtimeMs;
+  const turns = fakeTurns({
+    reviewers: { claude: fenced({ findings: [] }), agy: fenced({ findings: [] }) },
+    consolidations: [fenced({ findings: [] })],
+  });
+
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(summary.pauseReason).toBeNull();
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(2);
+  const afterBytes = await readFile(indexPath);
+  expect(afterBytes.equals(beforeBytes), "the audit read rewrote the Git index").toBe(true);
+  expect((await stat(indexPath)).mtimeMs).toBe(beforeMtime);
+});
+
+// Usefulness: a reviewer turn that commits moves the frozen revision, so the audit stops for the
+// owner as work-tree-changed and starts no later reviewer (ADR 0019, ADR 0109). The read still
+// reports a real change while it takes no optional Git lock.
+test("a reviewer that moves the checkout revision stops for the owner", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: {
+      claude: async (request) => {
+        await git(
+          [
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "move",
+          ],
+          request.cwd,
+        );
+        return fenced({ findings: [{ title: "Moved", body: "Body", evidence: "" }] });
+      },
+      agy: fenced({ findings: [] }),
+    },
+  });
+
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("needs-owner");
+  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.reviewers[0].status).toBe("failed");
+  expect(summary.reviewers[1].status).toBe("pending");
+  expect(summary.issues).toEqual([]);
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+  expect((await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout).not.toBe(
+    prepared.revision,
+  );
 });
 
 async function pausedAudit(
