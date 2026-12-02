@@ -350,36 +350,43 @@ function missingLabelsOf(value, reviewer) {
 
 /**
  * The verdict word of one line that the hidden-Verdict check selects, or null when it states no
- * readable verdict. The value follows the `Verdict` label and its colon, inside or outside
- * emphasis. Emphasis and code marks are removed, then the first word decides the verdict. A
- * question mark after the word, or any later word that starts with `accept` or `reject`, makes
- * the line unreadable (ADR 0190, decision 4).
+ * readable verdict. Emphasis and code marks are removed from the whole line, the first `Verdict`
+ * word starts the value, and the value must hold exactly one word that starts with `accept` or
+ * `reject`. After leading separators, that exact word is the first word, followed by end of line,
+ * whitespace, or the listed punctuation. A question mark directly after it makes the line
+ * unreadable (ADR 0190, decision 4).
  * @param {string} line
  * @returns {"accept" | "reject" | null}
  */
 function verdictFromSelectedLine(line) {
   const checkbox = line.match(CHECKBOX_ITEM);
-  const text = (checkbox ? line.slice(checkbox[0].length) : line).normalize("NFKC");
-  const label = text.match(/Verdict(.*)$/iu);
+  const text = (checkbox ? line.slice(checkbox[0].length) : line)
+    .normalize("NFKC")
+    .replace(/[*_`]/g, "");
+  const label = text.match(/verdict/i);
   if (!label) {
     return null;
   }
-  const tail = label[1];
-  const colon = tail.indexOf(":");
-  const value = (colon === -1 ? tail : tail.slice(colon + 1)).replace(/[*_`]/g, "").trim();
-  const first = value.match(/^([\p{L}\p{N}]+)/u);
-  if (!first || !/^(accept|reject)$/i.test(first[1])) {
+  const value = text.slice(label.index + label[0].length);
+  const words = value.match(/[\p{L}][\p{L}\p{N}_-]*/gu) ?? [];
+  const verdictWords = words.filter((word) => /^(accept|reject)/i.test(word));
+  if (verdictWords.length !== 1) {
     return null;
   }
-  const verdict = first[1].toLowerCase();
-  const next = value.charAt(first[1].length);
+  const only = verdictWords[0];
+  if (!/^(accept|reject)$/i.test(only)) {
+    return null;
+  }
+  const rest = value.replace(/^[\s:—–-]+/u, "");
+  const first = rest.match(/^([\p{L}][\p{L}\p{N}_-]*)/u);
+  if (!first || first[1].toLowerCase() !== only.toLowerCase()) {
+    return null;
+  }
+  const next = rest.charAt(first[1].length);
   if (next === "?" || (next !== "" && !/[\s.,;:!)\u2014\u2013-]/.test(next))) {
     return null;
   }
-  if (/\b(?:accept|reject)/i.test(value.slice(first[1].length))) {
-    return null;
-  }
-  return verdict;
+  return only.toLowerCase();
 }
 
 /**

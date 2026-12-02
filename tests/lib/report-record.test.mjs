@@ -429,3 +429,25 @@ test("an init task record ignores a trailing unreadable verdict and a child resp
   expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
   expect(parseReportRecord(child, { reviewer: true }).report).toBeNull();
 });
+
+// Usefulness: verifies the decision 4 reader counts every verdict word and reads only the first word
+// after the label, so a later accept cannot change a reject line (ADR 0190, decision 4).
+test("the decision 4 reader counts verdict words and reads the first word", () => {
+  const conflicting = parseReportRecord(
+    `Verdict — reject: accept only after CI passes.\n${REVIEWER}`,
+    { reviewer: true },
+  );
+  const dashed = parseReportRecord(`Verdict — accept: all checks passed.\n${REVIEWER}`, {
+    reviewer: true,
+  });
+  const hyphen = parseReportRecord(`Verdict - accept\n${REVIEWER}`, { reviewer: true });
+  const twoWords = parseReportRecord(`Verdict: accept, not reject\n${REVIEWER}`, {
+    reviewer: true,
+  });
+
+  expect(conflicting.report).toBeNull();
+  expect(dashed.report).not.toBeNull();
+  expect(dashed.verdict).toBe("accept");
+  expect(hyphen.report).not.toBeNull();
+  expect(twoWords.report).toBeNull();
+});
