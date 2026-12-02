@@ -88,8 +88,8 @@ test.skipIf(process.platform !== "win32")(
         observed.set(
           child,
           new Promise((resolve) => {
-            child.once("close", () => resolve("close"));
-            child.once("error", () => resolve("error"));
+            child.once("close", (code, signal) => resolve({ outcome: "close", code, signal }));
+            child.once("error", (error) => resolve({ outcome: "error", error }));
           }),
         );
       }
@@ -97,10 +97,10 @@ test.skipIf(process.platform !== "win32")(
     };
     const settle = (child, ms) =>
       new Promise((resolve) => {
-        const timer = setTimeout(() => resolve("alive"), ms);
-        observe(child).then((outcome) => {
+        const timer = setTimeout(() => resolve({ outcome: "alive" }), ms);
+        observe(child).then((result) => {
           clearTimeout(timer);
-          resolve(outcome);
+          resolve(result);
         });
       });
     observe(parent);
@@ -117,14 +117,23 @@ test.skipIf(process.platform !== "win32")(
       });
       expect(helper).not.toBeNull();
       observe(helper);
-      expect(await settle(helper, 1500)).toBe("alive");
+      expect((await settle(helper, 1500)).outcome).toBe("alive");
       parent.kill();
-      expect(await settle(helper, 5000)).toBe("close");
+      expect(await settle(helper, 5000)).toEqual({ outcome: "close", code: 0, signal: null });
     } finally {
-      if (helper?.pid) helper.kill();
+      if (helper?.pid && helper.exitCode === null && helper.signalCode === null) helper.kill();
       if (parent.exitCode === null && parent.signalCode === null) parent.kill();
-      if (helper !== null) await settle(helper, 5000);
-      await settle(parent, 5000);
+      let timer;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), 3000);
+      });
+      const children = helper === null ? [parent] : [helper, parent];
+      const teardown = await Promise.race([
+        Promise.all(children.map((child) => observe(child))).then(() => ({ timedOut: false })),
+        timeout,
+      ]);
+      clearTimeout(timer);
+      expect(teardown.timedOut).toBe(false);
     }
   },
 );

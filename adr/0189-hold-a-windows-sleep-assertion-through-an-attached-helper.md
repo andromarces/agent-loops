@@ -29,21 +29,29 @@ On Windows 11 build 26320.10022 with Node v27.0.0-alpha.0.2.0, a probe spawned t
 
 Another probe imported `holdSleepAssertion` from this repository with the real spawn and the default pid. After 10.5 s it reported a live helper and no warning. After the probe process exited, the helper had ended.
 
-The issue infers that a detached Windows child starts with `DETACHED_PROCESS`, so `powershell.exe` has no console and exits 0 before its script runs. The observed link between the detached form and the early exit is proven on this host. The console cause is an inference: no probe read the child's process flags or console state, so the cause stays unproven.
+The issue infers that a detached Windows child starts with `DETACHED_PROCESS`, so `powershell.exe` has no console and exits 0 before its script runs. The observed link between the detached form and the early exit is proven on this host. The console cause is not supported by the spawn source for this version: with `stdio: "ignore"` and `windowsHide: true`, both forms take `CREATE_NO_WINDOW`. Which detached-only flag causes the early exit stays an inference.
+
+The spawn source for Node v27.0.0-alpha.0.2.0 and its bundled libuv 1.52.1 shows the selected form:
+
+- `src/process_wrap.cc` maps `windowsHide: true` to `UV_PROCESS_WINDOWS_HIDE`, `detached: true` to `UV_PROCESS_DETACHED`, and each `"ignore"` stdio entry to `UV_IGNORE`.
+- `deps/uv/src/win/process.c` adds `CREATE_NO_WINDOW` for `UV_PROCESS_WINDOWS_HIDE` when no stdio entry is `UV_INHERIT_FD`. `stdio: "ignore"` inherits no descriptor, so the helper has no console window. Microsoft documents `CREATE_NO_WINDOW` as a console application run without a console window, with no console handle.
+- The detached form also adds `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED`.
+- A non-detached child is assigned to libuv's global job object, which sets `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so Windows kills it when the parent exits. An assignment that fails with `ERROR_ACCESS_DENIED` is swallowed, and the job then may not cover the child.
 
 ## Decision
 
-1. **Windows spawn form.** The Windows helper spawns with `detached: false`, `stdio: "ignore"`, and `windowsHide: true`, and stays unref'd. The helper command and argument list are unchanged.
+1. **Windows spawn form.** The Windows helper spawns with `detached: false`, `stdio: "ignore"`, and `windowsHide: true`, and stays unref'd. With those options libuv adds `CREATE_NO_WINDOW` (see Context). The helper command and argument list are unchanged.
 2. **Other platforms.** The macOS and Linux helper spawn with `detached: true` and the same stdio, window, and unref settings as before.
-3. **Windows test.** One Windows-only test starts a stand-in parent, calls `holdSleepAssertion` with the real spawn and a fresh `state`, and checks that the helper is alive after a 1500 ms bound. It ends the stand-in parent and checks that the helper exits within a 5000 ms bound. Every await after a trigger sits inside one bound, both child processes settle on `close` or `error`, and a failure path kills both. It is the one end-to-end run of this entry point and runs one test case, one stand-in parent, and one helper.
+3. **Windows test.** One Windows-only test starts a stand-in parent, calls `holdSleepAssertion` with the real spawn and a fresh `state`, and checks that the helper is alive after a 1500 ms bound. It ends the stand-in parent and requires the helper to close with code 0 within a 5000 ms bound; any other code, a signal, or an error fails. Teardown kills each child that is still running, awaits both closes or errors inside one 3000 ms bound, and fails when either does not settle. Every await after a trigger sits inside one bound. It is the one end-to-end run of this entry point and runs one test case, one stand-in parent, and one helper.
 4. **One warning.** A spawn error or a helper exit while the run is active still logs exactly one warning, and nothing throws. The Windows helper exit after the parent ends is not observed by the parent.
-5. **Known limit.** The attached Windows helper shares the parent console, so a console Ctrl+C can end it. No Ctrl+C handling is added. The assertion survives a normal parent exit, not a console interrupt of both processes.
+5. **Console interrupts.** The helper starts with `CREATE_NO_WINDOW` and no console handle, so it does not share the parent console. Whether a console Ctrl+C can end it is unverified: no probe sends one, and the source does not settle delivery to a process with no console. No Ctrl+C handling is added.
 
 ## Consequences
 
 - A Windows batch or headless run holds the assertion until its process ends, and the helper ends after it.
 - Windows no longer starts a detached helper.
-- A console Ctrl+C on Windows can end the helper before the run ends. A run that needs the assertion across Ctrl+C is out of scope.
+- A console Ctrl+C against the helper is unverified; the helper starts with no console handle. A run that needs the assertion across Ctrl+C stays out of scope.
+- A non-detached helper sits in libuv's global job, so a normal parent exit also kills it when the job closes. Under external job control, an assignment that fails leaves that path unproven.
 - The macOS and Linux spawn contract is unchanged.
 - The real-Windows-helper coverage costs one spawned stand-in parent and one `powershell.exe` per suite run on Windows.
 
@@ -51,7 +59,7 @@ The issue infers that a detached Windows child starts with `DETACHED_PROCESS`, s
 
 1. **Keep `detached: true` and capture the helper's stdio.** Rejected. The issue reports an exit 0 at about 80 ms with no output, so the evidence does not support a pipe as the fix.
 2. **Retry a Windows helper that exits at once.** Rejected. It repeats a failure and breaks the one-attempt rule.
-3. **Handle Ctrl+C in the helper.** Rejected. Survival of a console Ctrl+C is out of scope, and the attached form already ends with the parent.
+3. **Handle Ctrl+C in the helper.** Rejected. Survival of a console Ctrl+C is out of scope, and no evidence shows that one ends this helper.
 4. **Run the assertion from a Windows service or scheduled task.** Rejected. It adds a host-level component for one helper.
 
 ## Links
