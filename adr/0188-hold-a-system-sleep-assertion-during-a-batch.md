@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md). The superseded parts are:
+
+- The Windows helper spawn form. The code spawned it with `detached: true`, and the helper exited at once. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper spawns with `detached: false`, ignored stdio, and the unref, and macOS and Linux keep `detached: true`.
+- Decision 5's statements that unit tests inject the spawn function and that no test starts a real Windows helper. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper and checks that it outlives and then follows a stand-in parent.
+- The consequence that Windows runs as before, with one warning and an unknown asleep figure. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
+
+Decision 1's Windows helper command, decision 2's one-warning rule, decisions 3 and 4, and every other consequence stay in force.
 
 ## Date
 
@@ -49,14 +57,14 @@ The interval between those two real lines is 595 s, and the Sleep line names `59
 
 ### 5. Tests stub the spawn and the OS read
 
-Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. The batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there. The one test that launches the CLI entry point puts stub helpers first on `PATH`.
+Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. Superseded in part by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper, and it stays alive until its stand-in parent ends. The batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there. The one test that launches the CLI entry point puts stub helpers first on `PATH`.
 
 ## Consequences
 
 - A batch or headless loop holds the host awake, including on battery, until the process ends.
 - The assertion helper ends with its parent process. A killed parent leaves no helper beyond the platform wait.
 - A macOS timeout line gives the asleep figure, so sleep reads apart from slow work.
-- Linux, Windows, and a host without a helper run as before, with one warning and an unknown asleep figure.
+- Linux, Windows, and a host without a helper run as before, with one warning and an unknown asleep figure. Superseded for Windows by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
 
 ## Alternatives
 

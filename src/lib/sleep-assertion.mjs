@@ -64,10 +64,11 @@ export function sleepAssertionCommand(platform, pid) {
 }
 
 /**
- * Holds one system sleep assertion for `pid` until that process ends. The helper runs in its own
- * process group, so a Ctrl+C to the foreground group does not end it. Returns the helper child, or
- * null when the host has no helper or the helper fails to start. Logs at most one warning and never
- * throws, so a failed assertion never fails a batch or a loop.
+ * Holds one system sleep assertion for `pid` until that process ends. The macOS and Linux helper
+ * runs in its own process group, so a Ctrl+C to the foreground group does not end it. The Windows
+ * helper starts with `CREATE_NO_WINDOW`, so it does not share this process's console. Returns the
+ * helper child, or null when the host has no helper or the helper fails to start. Logs at most one
+ * warning and never throws, so a failed assertion never fails a batch or a loop.
  * `state` defaults to the process-wide attempt, so a later call in one process does nothing.
  */
 export function holdSleepAssertion({
@@ -94,7 +95,9 @@ export function holdSleepAssertion({
     child = spawn(helper.command, helper.args, {
       stdio: "ignore",
       windowsHide: true,
-      detached: true,
+      // A detached Windows helper exits at once, so only macOS and Linux detach into their own
+      // process group.
+      detached: platform !== "win32",
     });
   } catch (err) {
     warnOnce(errorLine(err));
