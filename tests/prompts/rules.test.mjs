@@ -369,8 +369,8 @@ test("the closing-block rule puts quoted or multi-paragraph text before the bloc
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: issue #2135 — every json turn ends the fence tag with a sentence terminator, so a child copies the tag alone and no word joins the info string.
-test("the json report rule gives the fence tag its own sentence", () => {
+// Usefulness: issue #2135 — each json prompt leaves the fence tag line empty after the tag, so a child copies no trailing text.
+test("the json report rule ends the fence tag line with the tag", () => {
   const tag = "```agent-loop-report";
   const prompts = {
     "worker first turn": workerPrompt("do the task", true, null, {}, "json"),
@@ -378,11 +378,10 @@ test("the json report rule gives the fence tag its own sentence", () => {
     reviewer: reviewerPrompt({ prompt: "check the fix", reportFormat: "json" }),
   };
   for (const [name, prompt] of Object.entries(prompts)) {
-    const lines = prompt.split("\n").filter((line) => line.includes(tag));
-    expect(lines.length, name).toBe(1);
-    const tail = lines[0].slice(lines[0].indexOf(tag) + tag.length);
-    // Only the sentence that holds the tag can join the info string.
-    expect(tail.match(/^[^.!?]*/)[0], name).not.toMatch(/\w/);
+    const line = prompt.split("\n").find((value) => value.includes(tag));
+    expect(line, name).toBeTruthy();
+    const index = line.indexOf(tag);
+    expect(line.slice(index + tag.length), name).toBe("");
     expect(prompt, name).toMatch(/column 0/);
   }
 });
