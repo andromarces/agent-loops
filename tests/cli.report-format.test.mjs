@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
 // Answers `git` from memory, so the two in-process runs start no git process.
@@ -15,7 +15,7 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { main } from "../src/cli.mjs";
-import { cleanRepoGit, createWithContinueRepo } from "./git-helpers.mjs";
+import { createWithContinueRepo } from "./git-helpers.mjs";
 
 afterEach(() => {
   gitDouble.answer = null;
@@ -97,38 +97,5 @@ test("--report-format json is stored and kept by --continue-from", async () => {
     );
     expect(prompts.find((entry) => entry.name === "claude").prompt).toContain("agent-loop-report");
     expect((await transcriptOf(transcriptPath)).options.reportFormat).toBe("json");
-  });
-});
-
-// Usefulness: verifies a transcript written before the option existed reads as markdown, so main's
-// behavior is unchanged (ADR 0190 decision 5).
-test("a transcript with no report format reads as markdown", async () => {
-  await withContinueRepo(async (repo, transcriptPath) => {
-    const prompts = [];
-    const first = agents([WORK, ABORT], ["Conclusion: done\nWhy: ok\nBlockers: none"], prompts);
-    await main([...BASE, "--cwd", repo, "--max-steps", "2", "--transcript", transcriptPath], first);
-    const transcript = await transcriptOf(transcriptPath);
-    delete transcript.options.reportFormat;
-    await writeFile(transcriptPath, JSON.stringify(transcript), "utf8");
-
-    prompts.length = 0;
-    const second = agents([WORK, ABORT], ["Conclusion: done\nWhy: ok\nBlockers: none"], prompts);
-    await main(
-      [
-        ...BASE,
-        "--cwd",
-        repo,
-        "--max-steps",
-        "2",
-        "--continue-from",
-        transcriptPath,
-        "--transcript",
-        transcriptPath,
-      ],
-      second,
-    );
-    expect(prompts.find((entry) => entry.name === "claude").prompt).toContain(
-      "Conclusion: one or two sentences.",
-    );
   });
 });

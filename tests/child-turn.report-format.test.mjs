@@ -118,3 +118,50 @@ test("a run with no report format keeps the Markdown prompt", async () => {
   expect(agent.recorded[0].prompt).toContain("Conclusion: one or two sentences.");
   expect(agent.recorded[0].prompt).not.toContain("agent-loop-report");
 });
+
+// Usefulness: verifies a json child turn routes the record values through the outside-text check,
+// so a pointer above the record is named without the Markdown parser (ADR 0190, decision 9).
+test("a json worker turn names a record value that points outside", async () => {
+  const response = `The failure above shows the cause.\n\n${record({
+    conclusion: "done",
+    why: "the failure described above.",
+    blockers: "none",
+  })}`;
+  const result = await runChild({
+    agents: { fake: scripted([response]) },
+    role: { kind: "fake", sessionId: null },
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task: "Do the task.",
+    reportFormat: "json",
+  });
+
+  expect(result.reportOutsideBlockLabels).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a json child turn compares the report against a task tagged record, so a
+// copied task value is named without the Markdown fold (ADR 0190, decision 9).
+test("a json worker turn names a value copied from a task record", async () => {
+  const task = record({
+    conclusion: "the task conclusion",
+    why: "the task reason",
+    blockers: "none",
+  });
+  const response = record({
+    conclusion: "the task conclusion",
+    why: "a new reason",
+    blockers: "none",
+  });
+  const result = await runChild({
+    agents: { fake: scripted([response]) },
+    role: { kind: "fake", sessionId: null },
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    task,
+    reportFormat: "json",
+  });
+
+  expect(result.reportCopiedTaskLabels).toEqual(["Conclusion"]);
+});

@@ -62,7 +62,8 @@ on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first o
 review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --setup-cmd,
 --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout, --reviewer-sandbox,
---reviewer-workspace-write, and the --<role>-model and --<role>-effort flags.
+--reviewer-workspace-write, --report-format, and the --<role>-model and --<role>-effort
+flags.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.

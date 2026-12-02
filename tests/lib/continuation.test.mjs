@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
+  earlierReportFormat,
   readContinuation,
   restoreSessions,
   verifyResolvedModels,
@@ -718,4 +719,15 @@ test.each([
     warn.mockRestore();
     info.mockRestore();
   }
+});
+
+// Usefulness: verifies a transcript from before the option reads as markdown, and an invalid value
+// is refused (ADR 0190, decision 5).
+test("earlierReportFormat defaults to markdown and refuses an invalid value", () => {
+  expect(earlierReportFormat({ options: {} }, "run.json")).toBe("markdown");
+  expect(earlierReportFormat({ options: null }, "run.json")).toBe("markdown");
+  expect(earlierReportFormat({ options: { reportFormat: "json" } }, "run.json")).toBe("json");
+  expect(() => earlierReportFormat({ options: { reportFormat: "yaml" } }, "run.json")).toThrow(
+    "has an invalid reportFormat option",
+  );
 });

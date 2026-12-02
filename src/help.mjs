@@ -85,8 +85,8 @@ Subcommands:
                                 --work-tree-root, --task-template, --require-specification,
                                 --setup-cmd, --setup-timeout, --test-cmd,
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
-                                --reviewer-workspace-write, and the --<role>-model and
-                                --<role>-effort flags. A linked --repo, two
+                                --reviewer-workspace-write, --report-format, and the
+                                --<role>-model and --<role>-effort flags. A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
                                 audit, an unreconciled audit write, an unknown task placeholder,
@@ -285,6 +285,7 @@ Role flags:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`init only. ${REVIEWER_SANDBOX_TEXT} A later call can repeat the stored value or omit the flag, and any other value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
+  --report-format <format>      ${wrapHelp("init only. Report format: markdown or json. Defaults to markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
 
 Options:
 
@@ -409,6 +410,7 @@ Options:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`${REVIEWER_SANDBOX_TEXT} With --continue-from, an omitted flag keeps the earlier mode, and another value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
+  --report-format <format>      ${wrapHelp("Report format: markdown or json. Defaults to markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it.")}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,

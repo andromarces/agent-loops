@@ -1,5 +1,12 @@
 import { isJsonObject } from "./json.mjs";
-import { acceptanceFailure, fencedLines } from "./report.mjs";
+import {
+  acceptanceFailure,
+  copiedTaskReportLabels,
+  fencedLines,
+  hasQuotedText,
+  paragraphCount,
+  pointsOutsideBlock,
+} from "./report.mjs";
 
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
 // object, and only whitespace follows its closing fence.
@@ -12,6 +19,15 @@ const REQUIRED_LABELS = [
   ["why", "Why"],
   ["blockers", "Blockers"],
 ];
+const RECORD_LABELS = [
+  ...REQUIRED_LABELS,
+  ["checks", "Checks"],
+  ["notes", "Notes"],
+  ["deferred", "Deferred"],
+];
+
+// A task value that a correct report can also hold, so it names no copied label.
+const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
 
 // The checkbox prefix that the Markdown hidden-Verdict check strips before it reads a Verdict line.
 const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
@@ -100,6 +116,80 @@ export function extractReportRecord(response) {
     return null;
   }
   return lines.slice(start + 1, end).join("\n");
+}
+
+/** The response text before the tagged opening line, or the empty string when there is none. */
+function textBeforeReportRecord(response) {
+  const lines = response.split(/\r?\n/);
+  const openers = taggedOpeners(response);
+  return openers.length === 0 ? "" : lines.slice(0, openers[0]).join("\n");
+}
+
+/**
+ * The record label names whose value points at response text outside the record, in report order.
+ * The text before the tagged opening line is the outside text, and a worker keeps the quoted-text or
+ * multi-paragraph exception (ADR 0190, decision 9).
+ * @param {string} response
+ * @param {object | null} report
+ * @param {{ exception?: boolean }} [options]
+ * @returns {string[]}
+ */
+export function outsideReportRecordLabels(response, report, { exception = true } = {}) {
+  if (!report) {
+    return [];
+  }
+  const labels = RECORD_LABELS.filter(([key]) => pointsOutsideBlock(report[key])).map(
+    ([, label]) => label,
+  );
+  if (labels.length === 0) {
+    return [];
+  }
+  const before = textBeforeReportRecord(response);
+  if (before.trim() === "") {
+    return [];
+  }
+  if (labels.length > 1 || !exception) {
+    return labels;
+  }
+  return hasQuotedText(before) || paragraphCount(before) >= 2 ? [] : labels;
+}
+
+/** The report values of an init task that ends with a tagged record, or null when it holds none. */
+function taskRecordValues(task) {
+  return (
+    parseReportRecord(task, { reviewer: true }).report ??
+    parseReportRecord(task, { reviewer: false }).report
+  );
+}
+
+/**
+ * The record label names whose value equals the value of the same record label in the init task.
+ * A task that holds a tagged record supplies the values directly, and a task without one keeps the
+ * Markdown fold until removal (ADR 0190, decision 9).
+ * @param {object | null} report
+ * @param {string | null | undefined} task
+ * @returns {string[]}
+ */
+export function copiedTaskReportRecordLabels(report, task) {
+  if (!report || typeof task !== "string") {
+    return [];
+  }
+  const taskRecord = taskRecordValues(task);
+  if (taskRecord === null) {
+    return copiedTaskReportLabels(report, task);
+  }
+  return RECORD_LABELS.filter(([key]) => {
+    const value = report[key];
+    if (typeof value !== "string") {
+      return false;
+    }
+    const copied = value.trim();
+    if (copied === "" || NON_SPECIFIC_VALUE.test(copied)) {
+      return false;
+    }
+    const taskValue = taskRecord[key];
+    return typeof taskValue === "string" && copied === taskValue.trim();
+  }).map(([, label]) => label);
 }
 
 /**

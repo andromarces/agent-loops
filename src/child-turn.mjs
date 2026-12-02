@@ -8,7 +8,11 @@ import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
-import { parseReportRecord } from "./lib/report-record.mjs";
+import {
+  copiedTaskReportRecordLabels,
+  outsideReportRecordLabels,
+  parseReportRecord,
+} from "./lib/report-record.mjs";
 import {
   copiedTaskReportLabels,
   missingRequiredReportLabels,
@@ -592,7 +596,11 @@ export async function runChild(options) {
     // that result. The worker keeps its exception, and the reviewer names
     // the pointer. A response with no text outside the block names no label.
     const outsideBlockLabels =
-      report !== null ? outsideBlockReportLabels(response, report, { exception: isWorker }) : [];
+      report === null
+        ? []
+        : reportFormat === "json"
+          ? outsideReportRecordLabels(response, report, { exception: isWorker })
+          : outsideBlockReportLabels(response, report, { exception: isWorker });
     if (outsideBlockLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
@@ -601,7 +609,10 @@ export async function runChild(options) {
     // A parsed report names each label whose value equals the value of the same label in the init
     // task. The task reaches every turn as its own input, so a later turn of the conversation keeps
     // the comparison.
-    const copiedTaskLabels = copiedTaskReportLabels(report, task, response);
+    const copiedTaskLabels =
+      reportFormat === "json"
+        ? copiedTaskReportRecordLabels(report, task)
+        : copiedTaskReportLabels(report, task, response);
     if (copiedTaskLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,

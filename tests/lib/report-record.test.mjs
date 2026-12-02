@@ -1,7 +1,10 @@
 import { expect, test } from "vite-plus/test";
 import {
+  acceptanceFailureForFormat,
+  copiedTaskReportRecordLabels,
   hasDuplicateJsonKeys,
   hasReportRecordAttempt,
+  outsideReportRecordLabels,
   parseReportRecord,
 } from "../../src/lib/report-record.mjs";
 
@@ -81,7 +84,7 @@ test("text after the closing fence yields a null report", () => {
 
 // Usefulness: verifies invalid JSON in the tagged block fails closed, because no report can be read.
 test("invalid JSON yields a null report", () => {
-  const response = '\`\`\`agent-loop-report\n{"conclusion":}\n\`\`\`';
+  const response = '```agent-loop-report\n{"conclusion":}\n```';
 
   expect(parseReportRecord(response).report).toBeNull();
 });
@@ -100,7 +103,7 @@ test("an unknown key yields a null report", () => {
 // JSON.parse would keep only the last value.
 test("a duplicated top-level key yields a null report", () => {
   const response =
-    '\`\`\`agent-loop-report\n{"conclusion":"done","conclusion":"other","why":"tests pass","blockers":"none"}\n\`\`\`';
+    '```agent-loop-report\n{"conclusion":"done","conclusion":"other","why":"tests pass","blockers":"none"}\n```';
 
   expect(parseReportRecord(response).report).toBeNull();
 });
@@ -175,7 +178,7 @@ test("a competing Verdict line that states the same verdict is allowed", () => {
 // Usefulness: verifies a Verdict line inside a fence is quoted text, so a fixture or diff cannot
 // refuse a valid review.
 test("a Verdict line inside a fence is ignored", () => {
-  const quoted = "\`\`\`text\nVerdict: reject\n\`\`\`\n";
+  const quoted = "```text\nVerdict: reject\n```\n";
   const parsed = parseReportRecord(`${quoted}${REVIEWER}`, { reviewer: true });
 
   expect(parsed.report).not.toBeNull();
@@ -239,4 +242,77 @@ test("a valid object missing required labels names them", () => {
 
   expect(parsed.report).toBeNull();
   expect(parsed.missingLabels).toEqual(["Why", "Blockers"]);
+});
+
+// Usefulness: verifies a record value that points above the record is named, with the text before
+// the tagged opening line as the outside text (ADR 0190, decision 9).
+test("outsideReportRecordLabels names a record value that points above it", () => {
+  const response = `Prose before the record.\n\n${record({
+    conclusion: "done",
+    why: "the failure described above.",
+    blockers: "none",
+  })}`;
+
+  expect(outsideReportRecordLabels(response, parseReportRecord(response).report)).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a record with no text before its opening line carries no outside label.
+test("outsideReportRecordLabels reads no outside text before the record", () => {
+  const response = record({
+    conclusion: "done",
+    why: "the failure described above.",
+    blockers: "none",
+  });
+
+  expect(outsideReportRecordLabels(response, parseReportRecord(response).report)).toEqual([]);
+});
+
+// Usefulness: verifies the worker quoted-text exception and the reviewer refusal read the text
+// before the record.
+test("outsideReportRecordLabels keeps the worker exception and refuses it for a reviewer", () => {
+  const before = "```text\nquoted evidence\n```";
+  const response = `${before}\n${record({
+    conclusion: "done",
+    why: "the failure described above.",
+    blockers: "none",
+  })}`;
+  const report = parseReportRecord(response).report;
+
+  expect(outsideReportRecordLabels(response, report)).toEqual([]);
+  expect(outsideReportRecordLabels(response, report, { exception: false })).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task
+// stays the fallback until removal (ADR 0190, decision 9).
+test("copiedTaskReportRecordLabels compares a task record and falls back to Markdown", () => {
+  const task = record({
+    conclusion: "the task conclusion",
+    why: "the task why",
+    blockers: "none",
+  });
+  const report = {
+    conclusion: "the task conclusion",
+    why: "a new reason",
+    blockers: "none",
+    checks: null,
+    notes: null,
+    deferred: null,
+  };
+
+  expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
+  expect(
+    copiedTaskReportRecordLabels(report, "Conclusion: the task conclusion\nWhy: x\nBlockers: none"),
+  ).toEqual(["Conclusion"]);
+  expect(
+    copiedTaskReportRecordLabels(report, record({ conclusion: "x", why: "y", blockers: "none" })),
+  ).toEqual([]);
+});
+
+// Usefulness: verifies a json accept needs a non-empty checks value and a non-accept verdict fails
+// the verdict check (ADR 0190, decision 2).
+test("acceptanceFailureForFormat requires an accept with non-empty checks", () => {
+  expect(acceptanceFailureForFormat("json", "", { checks: "  " }, "accept")).toBe("checks");
+  expect(acceptanceFailureForFormat("json", "", { checks: null }, "accept")).toBe("checks");
+  expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "reject")).toBe("verdict");
+  expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "accept")).toBeNull();
 });

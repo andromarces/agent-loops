@@ -2,11 +2,11 @@
 
 ## Status
 
-proposed
+accepted
 
 ## Supersedes
 
-This ADR changes no earlier status while it is proposed. On acceptance, it partially supersedes these ADRs for runs that use the `json` report format. Each old ADR then gains a `Superseded by` link to this ADR and the status `partially-superseded`.
+This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
 
 - [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md): decisions 1 to 7, because a `json` run takes no repair turn. Decision 8 stays in force.
 - [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`.
