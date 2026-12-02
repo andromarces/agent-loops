@@ -9,10 +9,10 @@ proposed
 This ADR changes no earlier status while it is proposed. On acceptance, it partially supersedes these ADRs for runs that use the `json` report format. Each old ADR then gains a `Superseded by` link to this ADR and the status `partially-superseded`.
 
 - [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md): decision 3 (the repair asks for the canonical Markdown block) and decision 5 (the per-label content match). Decisions 1, 2, 4, 6, 7, and 8 stay in force for both formats.
-- [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1 and 2 (the per-label match). Decision 3 gains the outcome `unverifiable`.
+- [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1 and 2 (the per-label match), and the `mismatched` outcome of decision 3. Decision 3 gains the outcome `restated`.
 - [ADR 0136: Keep the init task label lines out of the child report](0136-keep-the-init-task-label-lines-out-of-the-child-report.md): decisions 1 and 2 (the fenced-line rules of the Markdown block).
 
-The Markdown removal change of decision 10 fully supersedes the folding rules of [ADR 0140](0140-fold-every-closing-block-list-level.md), [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md), [ADR 0168](0168-fold-a-plain-label-list-item.md), [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md), and [ADR 0184](0184-fold-a-continuation-after-one-blank-line.md). That change updates their status.
+The Markdown removal change of decision 11 fully supersedes the folding rules of [ADR 0140](0140-fold-every-closing-block-list-level.md), [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md), [ADR 0168](0168-fold-a-plain-label-list-item.md), [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md), and [ADR 0184](0184-fold-a-continuation-after-one-blank-line.md). That change updates their status.
 
 ## Date
 
@@ -32,34 +32,46 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 
 ## Decision
 
-1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly `` ```agent-loop-report `` at column 0. The block holds one JSON object. Only whitespace follows the closing fence. The response holds no other fence with that info string. Prose, quoted text, and ordinary `json` fences may come before the record.
+1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly `` ```agent-loop-report `` at column 0. The block holds one JSON object. Only whitespace follows the closing fence. Prose, quoted text, and ordinary `json` fences may come before the record. A tagged opening line counts only outside another fence, as `fencedLines` in `src/lib/report.mjs` reads fences, so a quoted example inside a longer fence is no record. The response holds no other unfenced tagged opening line.
 2. **Validate a closed schema.**
    - Keys: `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`. A reviewer record also holds `verdict`.
-   - A value is a non-empty string or a non-empty array of non-empty strings. An array joins with `; ` into the report value, so the report keeps its current string shape.
-   - `conclusion`, `why`, and `blockers` are required. `checks`, `notes`, and `deferred` may be absent or `null`, and an absent key reads as `null`.
-   - A reviewer `verdict` is `"accept"` or `"reject"` and is required. A worker record with `verdict` is refused.
+   - A value is a string or an array of strings. Each string is trimmed, and an empty or whitespace-only string is refused. An array joins with `; ` into the report value, so the report keeps its current string shape.
+   - `conclusion` and `why` are required and non-empty. `blockers` is required, and `[]` reads as `none`. `checks`, `notes`, and `deferred` may be absent, `null`, or `[]`, and each of those reads as `null`.
+   - A reviewer `verdict` is the string `"accept"` or `"reject"` and is required. A worker record with `verdict` is refused.
    - An unknown key, a duplicated key at any level, or a value of another type is refused.
-3. **Fail closed.** A missing record, a second tagged fence, text after the record, invalid JSON, or a schema refusal yields a null report. `raw` carries the response, and `reportMissingLabels` names each required label that a valid object lacks. No Markdown parse runs as a fallback.
-4. **Refuse a conflicting verdict line.** In a reviewer turn, a line outside the record that the current hidden-Verdict check reads as a `Verdict` line yields a null report. Prose cannot state one verdict while the record states another.
-5. **Choose the format per run.** `role dispatch` init and the headless command take `--report-format markdown|json`, and `agent-loop batch start` passes it to each loop. The run state stores the value, and `--continue-from` and `--resume-interrupted` keep it. A `markdown` run keeps the behavior of `main` at `d9a2b06a`. The default is `markdown` until decision 10 flips it.
-6. **Read one validated record.** In a `json` run, `runChild` in `src/child-turn.mjs` validates the record once and stores the report and the reviewer verdict on the result. `recordTurn` and `dispatchPayload` in `src/role/dispatch.mjs`, the batch report in `src/batch/report.mjs`, and `acceptanceFailure` read the stored values. None reparses the response.
-7. **Repair once, and never repair into an accept.** The repair turn of ADR 0094 runs on a null report in the same session. It asks the child to restate the record only. An unreadable original record gives no content to match, so:
-   - A worker repair that validates is stored. The envelope carries `reportRestated: true`, and `raw` keeps the original response.
-   - A reviewer repair that validates with `reject` is stored the same way.
-   - A reviewer repair that validates with `accept` is not used. The report stays null, and `reportRepairOutcome` is `unverifiable`. The parent dispatches a new reviewer turn.
-8. **Keep the value checks.** `outsideBlockReportLabels` (ADRs 0134, 0135, 0139) reads the record values, and the text before the opening fence is the outside text. `copiedTaskReportLabels` (ADR 0137) compares against the record of an init task that holds a tagged fence, and otherwise against the Markdown fold of the task as today.
-9. **Keep the envelopes.** The interactive envelope still carries `report`, not the prose, so the record must hold every result the parent needs. The report prompt says so. The headless result prompt still carries the whole response.
-10. **Cut over in two steps.**
-    - The default becomes `json` after issue #710 records a pass on Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode, and Antigravity CLI. Each pass covers a worker turn and a reviewer `accept` and `reject` turn with `--report-format json`.
-    - A later change removes the Markdown parser, the Markdown prompt rules, and the `markdown` value. After that change, a resumed `markdown` run is refused with a message that names the format.
+3. **Fail closed.** A missing record, a second tagged opening line, text after the record, invalid JSON, or a schema refusal yields a null report. `raw` carries the response, and `reportMissingLabels` names each required label that a valid object lacks. No Markdown parse runs as a fallback.
+4. **Refuse a competing verdict line.** In a reviewer turn, take each unfenced line outside the record that the current hidden-Verdict check reads as a `Verdict` line. A line that states another verdict than the record, or no readable verdict, yields a null report. A line that states the same verdict is allowed. A line inside a fence, such as a quoted diff or test fixture, is never read.
+5. **Choose the format per run.** `role dispatch` init and the headless command take `--report-format markdown|json`, and `agent-loop batch start` passes it to each loop. The run state and the transcript store the value, and `--continue-from` and `--resume-interrupted` keep it. A state or transcript with no value reads as `markdown`. A `markdown` run keeps the behavior of `main` at `d9a2b06a`. The default is `markdown` until decision 11 flips it.
+6. **Read one validator.** In a `json` run, `runChild` in `src/child-turn.mjs` validates the record once and stores the report and the reviewer verdict on the result. These readers take the stored values and never parse the response with the Markdown parser:
+   - `recordTurn` and `dispatchPayload` in `src/role/dispatch.mjs`.
+   - The batch report in `src/batch/report.mjs`.
+   - `acceptanceFailure` through `role finish` in `src/role/finish.mjs` and `applyResult` in `src/lib/gate.mjs`.
+   - `gateFromTranscript` in `src/lib/gate.mjs` on `--continue-from`. Replay validates the record again from the stored `response` with the same validator and trusts no stored `report` or `verdict` field.
+7. **Select the governing message.** The adapters receive the run's report format. In a `json` run, a message holds a report attempt when it holds an unfenced tagged opening line.
+   - `lastClosingMessage` in `src/agents/shared.mjs` keeps its rule. The last message with an attempt governs, so a later malformed attempt defeats an earlier valid record. A later message with no attempt, such as an answer to a late event, leaves the record in force.
+   - The OpenCode join in `src/agents/opencode-text.mjs` joins the parts of the governing message and validates the result. The Markdown `guardVerdict`, bold-heading projection, and main-join fallback do not run in a `json` run. A record split across parts, or interleaved with parts of another message, that does not validate yields a null report.
+8. **Repair once, and keep a restatement out of the report.** The repair turn of ADR 0094 runs on a null report in the same session. It asks the child to restate the record only. An unreadable original record gives no content to match, so a repair never replaces the report:
+   - The report stays null, and `raw` keeps the original response.
+   - A repair that validates sets `reportRepairOutcome` to `restated` and carries the record as the diagnostic field `restatedReport`. No gate, turn history entry, or batch report reads it.
+   - Every other repair result keeps its ADR 0169 outcome: `not-run`, `failed`, or `null`.
+   - The parent decides from `raw` and `restatedReport`, and dispatches another turn of the same role when it needs a report.
+9. **Keep the value checks.** `outsideBlockReportLabels` (ADRs 0134, 0135, 0139) reads the record values, and the text before the opening line is the outside text. `copiedTaskReportLabels` (ADR 0137) compares against the record of an init task that holds a tagged opening line, and otherwise against the Markdown fold of the task until removal.
+10. **Keep the envelopes.** The interactive envelope carries `report`. It carries `raw` and `restatedReport` only when `report` is null, as `raw` is today. The record must hold every result the parent needs, and the report prompt says so. `result.response` keeps the original response, so the headless result prompt and `state.lastResult` still carry it.
+11. **Cut over in two steps.**
+    - The default becomes `json` after issue #710 records a pass on Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode, and Antigravity CLI. Each pass covers a worker turn, a reviewer `accept` turn, and a reviewer `reject` turn with `--report-format json`. The OpenCode pass also covers a record split across parts.
+    - A later change removes the Markdown parser, the Markdown prompt rules, and the `markdown` value. After that change:
+      - `--continue-from` and `--resume-interrupted` refuse a `markdown` state or transcript with a message that names the format.
+      - The batch report of a `markdown` transcript reads the stored `report` and `verdict` fields only. A missing verdict reads as `unknown`, and no response is parsed again.
+      - `copiedTaskReportLabels` compares against a tagged record in the init task only. A Markdown task value is no longer compared.
 
 ## Consequences
 
 - The report prompt shrinks to the record shape and the schema. The Markdown shape rules leave it at removal.
 - A Markdown list, emphasis, blank-line, or table shape no longer decides the report. A JSON escape error still yields a null report, and the repair turn covers it.
-- A reviewer accept that needed a repair costs one more reviewer step. The repair can never raise acceptance above what a valid original record stated.
-- The envelope gains `reportRestated` and the repair outcome `unverifiable`. `docs/orchestrator/closing-block.md` and `docs/reference/role.md` name both.
-- `hasClosingBlockAttempt` counts a tagged opening fence line in a `json` run, so `lastClosingMessage` in `src/agents/shared.mjs` and the OpenCode join in `src/agents/opencode-text.mjs` select the record message. The OpenCode multi-part join stays unverified until the issue #710 check runs.
+- A turn whose record needed a repair costs one more step of the same role. A repair can never change a gate input, a turn history entry, or a batch report.
+- The envelope gains `restatedReport` and the repair outcome `restated`. `docs/orchestrator/closing-block.md` and `docs/reference/role.md` name both.
+- The OpenCode multi-part join in a `json` run stays unverified until the issue #710 check runs.
+- After removal, the copied-task check no longer covers a Markdown init task, and old transcripts report only their stored fields.
 - Both formats run side by side until removal, so the report code grows before it shrinks.
 - Live emission of the record by each adapter is unverified.
 
@@ -71,7 +83,8 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 4. **Use an untagged `json` fence.** Not taken. Children quote JSON examples, and a "last JSON fence" rule could select a quoted object.
 5. **Fall back to the Markdown parser on invalid JSON.** Not taken. Two readers of one response can disagree on the verdict.
 6. **Keep the Markdown block and freeze the parser.** Not taken. ADR 0094 froze it, and ADRs 0140 to 0184 reopened it for each new shape.
-7. **Match a repaired accept against the original text.** Not taken. An unreadable record gives no reliable original verdict, and a pattern reader would rebuild the Markdown parser.
+7. **Match a repaired record against the original text.** Not taken. An unreadable record gives no reliable original content, and a pattern reader would rebuild the Markdown parser.
+8. **Store a validated restatement as the report.** Not taken. It could drop an original blocker or add a finding to the batch report with no evidence that the original stated it.
 
 ## Authors
 
@@ -82,4 +95,4 @@ Andro Marces
 - [Issue #2130](https://github.com/andromarces/agent-loops/issues/2130)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - Supersedes (partially, on acceptance): [ADR 0094](0094-repair-a-null-child-closing-block.md), [ADR 0136](0136-keep-the-init-task-label-lines-out-of-the-child-report.md), [ADR 0169](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md)
-- Code: `src/lib/report.mjs`, `src/prompts/rules.mjs`, `src/child-turn.mjs`, `src/role/dispatch.mjs`, `src/batch/report.mjs`, `src/agents/shared.mjs`, `src/agents/opencode-text.mjs`, `src/lib/json.mjs`
+- Code: `src/lib/report.mjs`, `src/prompts/rules.mjs`, `src/child-turn.mjs`, `src/role/dispatch.mjs`, `src/role/finish.mjs`, `src/lib/gate.mjs`, `src/batch/report.mjs`, `src/agents/shared.mjs`, `src/agents/opencode-text.mjs`, `src/lib/json.mjs`
