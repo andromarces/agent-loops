@@ -326,17 +326,41 @@ test("an indented tagged opening line yields no record", () => {
   expect(parseReportRecord(indented).report).toBeNull();
 });
 
-// Usefulness: verifies a bold verdict line that agrees with the record is allowed, and one that
-// disagrees is refused (ADR 0190, decision 4).
-test("a bold competing verdict is read by the Markdown verdict reader", () => {
-  const matching = parseReportRecord(`**Verdict:** accept\n${REVIEWER}`, { reviewer: true });
-  const wrapped = parseReportRecord(`**Verdict: accept**\n${REVIEWER}`, { reviewer: true });
-  const conflicting = parseReportRecord(`**Verdict:** reject\n${REVIEWER}`, { reviewer: true });
+// Usefulness: verifies every listed readable form that agrees with an accept record is allowed
+// (ADR 0190, decision 4).
+test("the decision 4 reader allows matching accept forms", () => {
+  const forms = [
+    "Verdict: accept",
+    "**Verdict:** accept",
+    "**Verdict**: accept",
+    "**Verdict: accept**",
+    "Verdict: `accept`.",
+    "Verdict: **accept** — all checks passed.",
+  ];
+  for (const form of forms) {
+    const parsed = parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true });
+    expect(parsed.report, form).not.toBeNull();
+    expect(parsed.verdict, form).toBe("accept");
+  }
+});
 
-  expect(matching.report).not.toBeNull();
-  expect(wrapped.report).not.toBeNull();
-  expect(matching.verdict).toBe("accept");
-  expect(conflicting.report).toBeNull();
+// Usefulness: verifies a conflicting verdict and an unreadable verdict are refused before an accept
+// record (ADR 0190, decision 4).
+test("the decision 4 reader refuses conflicting and unreadable lines", () => {
+  const forms = [
+    "Verdict: reject",
+    "**Verdict:** reject",
+    "**Verdict**: reject",
+    "**Verdict: reject**",
+    "Verdict: `reject`.",
+    "Verdict: **reject** — all checks passed.",
+    "Verdict: accept?",
+    "Verdict: accept or reject",
+    "Verdict: pending",
+  ];
+  for (const form of forms) {
+    expect(parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true }).report, form).toBeNull();
+  }
 });
 
 // Usefulness: verifies a selected competing verdict line with no readable verdict refuses the
@@ -364,19 +388,28 @@ test("a task record with text after it supplies the copied values", () => {
   expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
 });
 
-// Usefulness: verifies every readable form that the hidden-Verdict check selects is read by the
-// Markdown verdict reader, including bold outside the colon and a code-wrapped value (ADR 0190,
-// decision 4).
-test("the Markdown verdict reader reads the selected line forms", () => {
-  const forms = ["**Verdict**: accept", "Verdict: `accept`."];
-  for (const form of forms) {
-    const parsed = parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true });
-    expect(parsed.report, form).not.toBeNull();
-    expect(parsed.verdict, form).toBe("accept");
-  }
-  for (const form of ["**Verdict**: reject", "Verdict: `reject`."]) {
-    expect(parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true }).report, form).toBeNull();
-  }
+// Usefulness: verifies a matching reject line is allowed before a reject record and a conflicting
+// accept line is refused (ADR 0190, decision 4).
+test("the decision 4 reader allows a matching reject line", () => {
+  const reject = record({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: "node --test",
+    verdict: "reject",
+  });
+  const matching = parseReportRecord(`Verdict: reject — see Blockers.\n${reject}`, {
+    reviewer: true,
+  });
+  const conflicting = parseReportRecord(`Verdict: accept\n${reject}`, { reviewer: true });
+  const unreadable = parseReportRecord(`Verdict: reject — not accept-ready\n${reject}`, {
+    reviewer: true,
+  });
+
+  expect(matching.report).not.toBeNull();
+  expect(matching.verdict).toBe("reject");
+  expect(conflicting.report).toBeNull();
+  expect(unreadable.report).toBeNull();
 });
 
 // Usefulness: verifies an init task record followed by an unreadable verdict instruction still

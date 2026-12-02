@@ -618,7 +618,7 @@ function withoutNamedBlankLines(response) {
   return parts.map((part, i) => (removed.has(i) ? "" : part.content + part.terminator)).join("");
 }
 
-/** True when the line reads as a Verdict line, a task-list checkbox included. The JSON record check uses it too. */
+/** True when the line reads as a Verdict line, a task-list checkbox included. */
 export function readsAsHiddenVerdictLine(line) {
   const checkbox = line.match(CHECKBOX_ITEM);
   return readsAsVerdictLine(checkbox ? line.slice(checkbox[0].length) : line);
@@ -712,7 +712,7 @@ const NAMED_LABEL_POINTER = new RegExp(`\\b(?:${LABEL_OR_VERDICT})\\b`, "i");
 const BLOCKQUOTE_LINE = /^\s{0,3}>/;
 const FENCE_LINE = /^\s{0,3}(?:`{3,}|~{3,})/;
 
-/** True when `value` points at response text outside the closing block. The JSON record value check uses it too. */
+/** True when `value` points at response text outside the closing block. */
 export function pointsOutsideBlock(value) {
   if (typeof value !== "string" || NAMED_LABEL_POINTER.test(value)) {
     return false;
@@ -1662,8 +1662,10 @@ export function guardVerdict(response) {
   return verdictFrom(closingBlock(response, { blankFenced: false, includeFencedStart: true }));
 }
 
-/** The verdict word of one report value, or `unknown` when it holds no clear verdict. */
-function verdictFromValue(value) {
+/** The verdict word of a closing block, or `unknown` when the block holds no clear verdict. */
+function verdictFrom(block) {
+  const line = block ? (lastLabeled(block, "Verdict")?.value ?? null) : null;
+  const value = line ? line.replace(/\.$/, "") : null;
   const match = value ? value.match(/^(accept|reject)(?:\s*[—–:,.-]\s+(.*))?$/i) : null;
   if (!match) {
     return "unknown";
@@ -1672,34 +1674,6 @@ function verdictFromValue(value) {
     return "unknown";
   }
   return match[1].toLowerCase();
-}
-
-/** The verdict word of a closing block, or `unknown` when the block holds no clear verdict. */
-function verdictFrom(block) {
-  const line = block ? (lastLabeled(block, "Verdict")?.value ?? null) : null;
-  return verdictFromValue(line ? line.replace(/\.$/, "") : null);
-}
-
-/**
- * The verdict word of one line that the hidden-Verdict check selects, or `unknown` when the
- * Markdown value reader cannot read it. The label markup and separators around the value are
- * dropped, and the value is read by the same reader as a Markdown `Verdict:` line (ADR 0190,
- * decision 4).
- * @param {string} line
- * @returns {"accept" | "reject" | "unknown"}
- */
-export function verdictFromLine(line) {
-  if (!readsAsHiddenVerdictLine(line)) {
-    return "unknown";
-  }
-  const checkbox = line.match(CHECKBOX_ITEM);
-  const text = (checkbox ? line.slice(checkbox[0].length) : line).normalize("NFKC");
-  const match = text.match(/Verdict\b(.*)$/iu);
-  if (!match) {
-    return "unknown";
-  }
-  const value = match[1].replace(/^[^\p{L}\p{N}]+/u, "").replace(/[^\p{L}\p{N}]+$/u, "");
-  return verdictFromValue(value);
 }
 
 /** Last line in `lines` that opens `label`, with its value and index. */

@@ -7,7 +7,6 @@ import {
   paragraphCount,
   pointsOutsideBlock,
   readsAsHiddenVerdictLine,
-  verdictFromLine,
 } from "./report.mjs";
 
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
@@ -30,6 +29,9 @@ const RECORD_LABELS = [
 
 // A task value that a correct report can also hold, so it names no copied label.
 const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
+
+// The checkbox prefix that the Markdown hidden-Verdict check strips before it reads a Verdict line.
+const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
 
 /**
  * True when a fence opened before `index` still covers that line. The probe line is never a fence,
@@ -347,6 +349,40 @@ function missingLabelsOf(value, reviewer) {
 }
 
 /**
+ * The verdict word of one line that the hidden-Verdict check selects, or null when it states no
+ * readable verdict. The value follows the `Verdict` label and its colon, inside or outside
+ * emphasis. Emphasis and code marks are removed, then the first word decides the verdict. A
+ * question mark after the word, or any later word that starts with `accept` or `reject`, makes
+ * the line unreadable (ADR 0190, decision 4).
+ * @param {string} line
+ * @returns {"accept" | "reject" | null}
+ */
+function verdictFromSelectedLine(line) {
+  const checkbox = line.match(CHECKBOX_ITEM);
+  const text = (checkbox ? line.slice(checkbox[0].length) : line).normalize("NFKC");
+  const label = text.match(/Verdict(.*)$/iu);
+  if (!label) {
+    return null;
+  }
+  const tail = label[1];
+  const colon = tail.indexOf(":");
+  const value = (colon === -1 ? tail : tail.slice(colon + 1)).replace(/[*_`]/g, "").trim();
+  const first = value.match(/^([\p{L}\p{N}]+)/u);
+  if (!first || !/^(accept|reject)$/i.test(first[1])) {
+    return null;
+  }
+  const verdict = first[1].toLowerCase();
+  const next = value.charAt(first[1].length);
+  if (next === "?" || (next !== "" && !/[\s.,;:!)\u2014\u2013-]/.test(next))) {
+    return null;
+  }
+  if (/\b(?:accept|reject)/i.test(value.slice(first[1].length))) {
+    return null;
+  }
+  return verdict;
+}
+
+/**
  * True when every unfenced Verdict line outside the record states the record's own verdict. A line
  * that states another verdict or no readable verdict refuses the record (ADR 0190, decision 4).
  * @param {string} response
@@ -360,7 +396,7 @@ function competingVerdictsAgree(response, verdict) {
     if (fenced[index] || !readsAsHiddenVerdictLine(line)) {
       return true;
     }
-    return verdictFromLine(line) === verdict;
+    return verdictFromSelectedLine(line) === verdict;
   });
 }
 
