@@ -1,4 +1,5 @@
 import { redactEnvSecrets } from "../lib/redact.mjs";
+import { hasReportRecordAttempt, parseReportRecord } from "../lib/report-record.mjs";
 import {
   BOLD_LABEL_LINE,
   PLAIN_LABEL_LINE,
@@ -44,24 +45,21 @@ const ERROR_TEXT_LIMIT = 4000;
  * plain join, so its result never changes.
  * The error text is redacted (ADR 0017) and bounded to its last 4000 code units. A later
  * redaction pass with a different environment can grow it past that bound.
+ * In a json run, a message holds an attempt when it holds an unfenced tagged record line, the
+ * governing message's parts are joined and validated, and the Markdown guard, bold-heading
+ * projection, and main-join fallback do not run (ADR 0190, decision 7).
  * @throws {Error} when two attempt-holding messages interleave in the stream, or when the
  * governing message is the unidentified one, joins to an accept verdict, and its closing block
  * label lines come from more than one part.
  * @param {{ part?: { text?: string, messageID?: string } }[]} events
+ * @param {"markdown" | "json"} [reportFormat]
  * @returns {string}
  */
-export function joinTextParts(events) {
-  const groups = new Map();
-  events.forEach(({ part }, position) => {
-    const key = isNonEmptyString(part.messageID) ? part.messageID : null;
-    const group = groups.get(key) ?? { first: position, parts: [] };
-    group.last = position;
-    group.parts.push(part.text);
-    group.unidentified = key === null;
-    groups.set(key, group);
-  });
-  // A Map keeps insertion order, which is the order of each message's first part.
-  const messages = [...groups.values()];
+export function joinTextParts(events, reportFormat = "markdown") {
+  const messages = messageGroups(events);
+  if (reportFormat === "json") {
+    return joinJsonReportParts(messages);
+  }
 
   // Sorted by `first`, two spans overlap exactly when one starts before the previous one ends.
   const attempts = messages.filter((group) => hasClosingBlockAttempt(group.parts.join("")));
@@ -84,6 +82,49 @@ export function joinTextParts(events) {
   const kept = messages.filter((group) => !dropped.has(group));
   const mainText = joinMessages(kept, mainJoinPart);
   return parseReportBlockWithMain(mainText.trim()) === null ? joinMessages(kept) : mainText;
+}
+
+/** The text parts grouped by message id; parts without a valid id form one unidentified message. */
+function messageGroups(events) {
+  const groups = new Map();
+  events.forEach(({ part }, position) => {
+    const key = isNonEmptyString(part.messageID) ? part.messageID : null;
+    const group = groups.get(key) ?? { first: position, parts: [] };
+    group.last = position;
+    group.parts.push(part.text);
+    group.unidentified = key === null;
+    groups.set(key, group);
+  });
+  // A Map keeps insertion order, which is the order of each message's first part.
+  return [...groups.values()];
+}
+
+/**
+ * The joined text of the governing json record message, or every message when no message holds a
+ * record attempt. A split record joins across the parts of one message id. An unidentified
+ * multi-part accept fails, because its parts cannot prove they belong to one message.
+ * @param {Array<{ first: number, last: number, parts: string[], unidentified: boolean }>} messages
+ * @returns {string}
+ */
+function joinJsonReportParts(messages) {
+  const attempts = messages.filter((group) => hasReportRecordAttempt(group.parts.join("")));
+  for (let i = 1; i < attempts.length; i += 1) {
+    if (attempts[i].first < attempts[i - 1].last) {
+      throw boundedError(INTERLEAVED_MESSAGE, messages);
+    }
+  }
+  const governing = attempts.at(-1);
+  if (!governing) {
+    return joinMessages(messages, (text, part) => text + part);
+  }
+  const text = governing.parts.join("");
+  if (governing.unidentified && governing.parts.length > 1) {
+    const parsed = parseReportRecord(text, { reviewer: true });
+    if (parsed.verdict === "accept") {
+      throw boundedError(UNIDENTIFIED_MESSAGE, messages);
+    }
+  }
+  return text;
 }
 
 /**

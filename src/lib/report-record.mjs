@@ -1,5 +1,5 @@
 import { isJsonObject } from "./json.mjs";
-import { fencedLines } from "./report.mjs";
+import { acceptanceFailure, fencedLines } from "./report.mjs";
 
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
 // object, and only whitespace follows its closing fence.
@@ -48,6 +48,26 @@ function taggedOpeners(response) {
     }
   }
   return openers;
+}
+
+/**
+ * The first failing acceptance check, "verdict" or "checks", or null when the review is accepted.
+ * A json run reads the validated verdict and report, and never parses the response with the Markdown
+ * parser; a markdown run keeps `acceptanceFailure` (ADR 0190, decision 6).
+ * @param {"markdown" | "json"} reportFormat
+ * @param {string} response
+ * @param {object | null} report
+ * @param {"accept" | "reject" | null} [verdict]
+ * @returns {"verdict" | "checks" | null}
+ */
+export function acceptanceFailureForFormat(reportFormat, response, report, verdict = null) {
+  if (reportFormat !== "json") {
+    return acceptanceFailure(response, report);
+  }
+  if (verdict !== "accept") {
+    return "verdict";
+  }
+  return typeof report?.checks === "string" && report.checks.trim() !== "" ? null : "checks";
 }
 
 /**

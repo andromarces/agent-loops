@@ -153,3 +153,18 @@ test("singleSessionId refuses no id, an invalid id, and two ids", () => {
   expect(singleSessionId([7, 7])).toBeUndefined();
   expect(singleSessionId(["sess-1", "sess-2"])).toBeUndefined();
 });
+
+const JSON_REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "ok", why: "ok", blockers: "none" }) +
+  "\n```";
+
+// Usefulness: verifies a json run selects the last message that holds an unfenced tagged record,
+// and a later Markdown-style line is no attempt (ADR 0190, decision 7).
+test("lastClosingMessage selects by the json record attempt", () => {
+  expect(lastClosingMessage(["late", JSON_REPORT], "json")).toBe(JSON_REPORT);
+  expect(lastClosingMessage([JSON_REPORT, "late"], "json")).toBe(JSON_REPORT);
+  expect(lastClosingMessage([JSON_REPORT, "Conclusion: not a record"], "json")).toBe(JSON_REPORT);
+  const malformed = "```agent-loop-report\n{";
+  expect(lastClosingMessage([JSON_REPORT, malformed], "json")).toBe(malformed);
+});

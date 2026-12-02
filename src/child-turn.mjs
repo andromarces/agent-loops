@@ -226,6 +226,7 @@ export async function runChild(options) {
       opts: {
         cwd,
         readOnly,
+        reportFormat,
         ...(sandbox ? { sandbox } : {}),
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),

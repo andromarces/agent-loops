@@ -209,8 +209,12 @@ function reviewerFields(reviewer) {
   return fields;
 }
 
-/** The verdict, findings, blockers, notes, and deferred values of the last reviewer result. */
-function reviewerOutcome(events) {
+/**
+ * The verdict, findings, blockers, notes, and deferred values of the last reviewer result. A json
+ * transcript reads the stored verdict only, and never parses the response with the Markdown parser
+ * (ADR 0190, decision 6).
+ */
+function reviewerOutcome(events, reportFormat) {
   let found = null;
   for (const event of events) {
     if (event.type !== "result" || event.role !== "reviewer") continue;
@@ -221,7 +225,9 @@ function reviewerOutcome(events) {
     const stated = report?.verdict ?? result.verdict;
     const verdict = ["accept", "reject", "unknown"].includes(stated)
       ? stated
-      : parseVerdict(response);
+      : reportFormat === "json"
+        ? "unknown"
+        : parseVerdict(response);
     const rawFindings = [report?.findings, result.findings].filter(isReviewerValue);
     const findings =
       rawFindings.length === 0
@@ -276,7 +282,8 @@ export function buildLoopReport(data, { attempts = 0, reviewOnly = false } = {})
   }
   const error =
     typeof data.error === "string" && data.error.trim() !== "" ? redactAndClean(data.error) : null;
-  const reviewer = reviewOnly ? reviewerOutcome(lastEvents) : null;
+  const reportFormat = data.options?.reportFormat === "json" ? "json" : "markdown";
+  const reviewer = reviewOnly ? reviewerOutcome(lastEvents, reportFormat) : null;
 
   return {
     state: "read",

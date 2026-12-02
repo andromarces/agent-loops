@@ -114,3 +114,50 @@ test("an unknown --report-format value is refused", () => {
     "--report-format must be one of markdown, json, got: yaml",
   );
 });
+
+const REVIEW_ACCEPT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: "node --test",
+    verdict: "accept",
+  }) +
+  "\n```";
+
+const FINISH_SUMMARY = JSON.stringify({
+  changed: "the change",
+  verified: "the checks",
+  deferred: "nothing",
+  notDone: "nothing",
+  open: "none",
+});
+
+// Usefulness: verifies a json reviewer dispatch stores its verdict in the state and the payload, and
+// the finish accept gate reads the validated record rather than the Markdown parser.
+test("a json reviewer turn records its verdict and the finish gate accepts it", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const deps = {
+    agents: { fake1: recordingAdapter([JSON_REPLY]), fake2: recordingAdapter([REVIEW_ACCEPT]) },
+    stdin: stdinPrompt,
+  };
+
+  await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--report-format", "json"]), repo),
+    deps,
+  );
+  const review = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), deps);
+  expect(review.exitCode).toBe(0);
+  expect(review.payload.verdict).toBe("accept");
+  const state = await readRepoState(repo);
+  expect(state.lastResult.verdict).toBe("accept");
+  expect(state.turns.at(-1).verdict).toBe("accept");
+
+  const finish = await executeRoleCommand(
+    withRepo(["finish", "--cwd", "<repo>", "--require-accept"], repo),
+    { stdin: async () => FINISH_SUMMARY },
+  );
+  expect(finish.exitCode).toBe(0);
+  expect((await readRepoState(repo)).lifecycle).toBe("finished");
+});

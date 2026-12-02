@@ -325,3 +325,85 @@ test("undeclaredPrFromTranscript fails closed on a malformed record", () => {
   ).toBeNull();
   expect(undeclaredPrFromTranscript(null)).toBeNull();
 });
+
+const jsonRecord = (value) => "```agent-loop-report\n" + JSON.stringify(value) + "\n```";
+
+const JSON_ACCEPT = jsonRecord({
+  conclusion: "ok",
+  why: "ok",
+  blockers: "none",
+  checks: "node --test",
+  verdict: "accept",
+});
+
+// Usefulness: verifies a json reviewer result is accepted from its validated verdict and non-empty
+// checks, so the headless gate reads the record rather than the Markdown parser.
+test("applyResult accepts a json reviewer record from its verdict and checks", () => {
+  const accepted = applyResult(
+    freshGate(),
+    "reviewer",
+    {
+      status: "ok",
+      response: JSON_ACCEPT,
+      report: { checks: "node --test" },
+      verdict: "accept",
+    },
+    { reportFormat: "json" },
+  );
+  expect(accepted.acceptedSinceWorker).toBe(true);
+
+  const noChecks = applyResult(
+    freshGate(),
+    "reviewer",
+    { status: "ok", response: JSON_ACCEPT, report: { checks: null }, verdict: "accept" },
+    { reportFormat: "json" },
+  );
+  expect(noChecks.acceptedSinceWorker).toBe(false);
+  const rejected = applyResult(
+    freshGate(),
+    "reviewer",
+    { status: "ok", response: JSON_ACCEPT, report: { checks: "t" }, verdict: "reject" },
+    { reportFormat: "json" },
+  );
+  expect(rejected.acceptedSinceWorker).toBe(false);
+});
+
+// Usefulness: verifies the replay validates a json record again from the stored response and trusts
+// no stored report or verdict, so an edited field cannot bypass the gate.
+test("gateFromTranscript revalidates a json record from the response", () => {
+  const events = [
+    invocation("worker"),
+    resultEvent("worker", "done", null),
+    invocation("reviewer"),
+    {
+      type: "result",
+      role: "reviewer",
+      result: {
+        status: "ok",
+        response: JSON_ACCEPT,
+        report: { checks: null },
+        verdict: "reject",
+        reviewed: REVIEWED,
+      },
+    },
+  ];
+  const state = events.reduce(
+    (current, event) =>
+      event.type === "result"
+        ? applyResult(
+            current,
+            event.role,
+            event.role === "reviewer"
+              ? { ...event.result, report: { checks: "node --test" }, verdict: "accept" }
+              : event.result,
+            { reportFormat: "json" },
+          )
+        : current,
+    freshGate(),
+  );
+  const earlier = {
+    options: { reportFormat: "json" },
+    events: [...events, { type: "gate", ...state }],
+  };
+  expect(gateFromTranscript(earlier).acceptedSinceWorker).toBe(true);
+});

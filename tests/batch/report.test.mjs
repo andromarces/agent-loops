@@ -622,3 +622,55 @@ test("a reviewer findings list redacts a secret-named environment value", () => 
     else process.env[name] = before;
   }
 });
+
+// Usefulness: verifies a json transcript reads the stored reviewer verdict and never parses the
+// stored response with the Markdown parser (ADR 0190, decision 6).
+test("a json transcript does not parse a Markdown verdict", () => {
+  const report = buildLoopReport(
+    {
+      options: { reportFormat: "json" },
+      events: [
+        {
+          type: "result",
+          role: "reviewer",
+          result: {
+            status: "ok",
+            response: "Conclusion: ok\nWhy: ok\nBlockers: none\nChecks: t\nVerdict: accept",
+            report: { blockers: "none", checks: "t" },
+          },
+        },
+        { type: "gate" },
+      ],
+      exitCode: 0,
+    },
+    { attempts: 1, reviewOnly: true },
+  );
+
+  expect(report.verdict).toBe("unknown");
+});
+
+// Usefulness: verifies a json transcript reports the validated verdict that the result carries.
+test("a json transcript keeps the stored reviewer verdict", () => {
+  const report = buildLoopReport(
+    {
+      options: { reportFormat: "json" },
+      events: [
+        {
+          type: "result",
+          role: "reviewer",
+          result: {
+            status: "ok",
+            response: "record",
+            report: { blockers: "none", checks: "t" },
+            verdict: "accept",
+          },
+        },
+        { type: "gate" },
+      ],
+      exitCode: 0,
+    },
+    { attempts: 1, reviewOnly: true },
+  );
+
+  expect(report.verdict).toBe("accept");
+});

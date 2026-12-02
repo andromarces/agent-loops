@@ -1629,3 +1629,55 @@ test("opencode refuses a Verdict value split across parts before a CRLF", async 
   expect(error).toBeInstanceOf(Error);
   expect(error.message.split("\n")[0]).toBe(UNIDENTIFIED_REFUSAL);
 });
+const JSON_REPORT_ACCEPT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "ok",
+    why: "ok",
+    blockers: "none",
+    checks: "node --test",
+    verdict: "accept",
+  }) +
+  "\n```";
+
+/** Streams events as one json opencode turn and returns the response text. */
+async function runJsonEvents(...events) {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: events.join("\n"), stderr: "" });
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  return runOpenCode(state, "oc prompt", { cwd: "/dir", reportFormat: "json" });
+}
+
+// Usefulness: verifies a json record split across the parts of one identified message joins and
+// validates, which the Markdown join never covers (ADR 0190, decision 7).
+test("opencode joins a json record split across identified parts", async () => {
+  const middle = Math.floor(JSON_REPORT_ACCEPT.length / 2);
+  const response = await runJsonEvents(
+    textEvent(JSON_REPORT_ACCEPT.slice(0, middle), "msg-1"),
+    textEvent(JSON_REPORT_ACCEPT.slice(middle), "msg-1"),
+  );
+
+  expect(response).toBe(JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies a later message with no record leaves the governing record in force, so a
+// late answer cannot defeat it (ADR 0190, decision 7).
+test("opencode keeps a json record before a later message with no attempt", async () => {
+  const response = await runJsonEvents(
+    textEvent(JSON_REPORT_ACCEPT, "msg-1"),
+    textEvent("The watcher finished.", "msg-2"),
+  );
+
+  expect(response).toBe(JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies an unidentified multi-part accept throws, because the parts cannot prove
+// they belong to one message (ADR 0190, decision 7).
+test("opencode refuses an unidentified split json accept", async () => {
+  const middle = Math.floor(JSON_REPORT_ACCEPT.length / 2);
+  await expect(
+    runJsonEvents(
+      textEvent(JSON_REPORT_ACCEPT.slice(0, middle)),
+      textEvent(JSON_REPORT_ACCEPT.slice(middle)),
+    ),
+  ).rejects.toThrow("spans unidentified parts");
+});

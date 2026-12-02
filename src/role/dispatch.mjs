@@ -401,12 +401,16 @@ async function dispatchLocked(
   } catch (err) {
     const canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
-    const payload = dispatchPayload(roleName, {
-      status: "error",
-      error: readableErrorMessage(err),
-      ...(typeof refusedModel === "string" ? { refusedModel } : {}),
-      ...failedTurnEvidence(err),
-    });
+    const payload = dispatchPayload(
+      roleName,
+      {
+        status: "error",
+        error: readableErrorMessage(err),
+        ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+        ...failedTurnEvidence(err),
+      },
+      state.reportFormat ?? "markdown",
+    );
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
@@ -454,7 +458,11 @@ async function dispatchLocked(
     exitCode: result.status === "ok" ? 0 : 1,
     payload: withBudget(
       withSparseCheckout(
-        withLocalFiles(dispatchPayload(roleName, result), localFiles, localFilesDiffer),
+        withLocalFiles(
+          dispatchPayload(roleName, result, state.reportFormat ?? "markdown"),
+          localFiles,
+          localFilesDiffer,
+        ),
         sparseCheckout,
       ),
       state,
@@ -816,16 +824,30 @@ function recordTurn(state, roleName, result, at) {
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
-    verdict: ok && roleName === "reviewer" ? parseVerdict(result.response) : null,
+    verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
 }
 
+/**
+ * The reviewer verdict of a run: the validated value in a json run, and the Markdown verdict line in
+ * a markdown run (ADR 0190, decision 6).
+ * @param {{ reportFormat?: "markdown" | "json" }} state
+ * @param {{ response?: string, verdict?: string | null }} result
+ * @returns {"accept" | "reject" | "unknown" | null}
+ */
+function resultVerdict(state, result) {
+  if (state.reportFormat === "json") {
+    return result.verdict ?? null;
+  }
+  return parseVerdict(result.response);
+}
+
 // Builds the envelope for one dispatched turn. When the closing block does not
 // parse, `raw` carries the whole response. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
-function dispatchPayload(roleName, result) {
+function dispatchPayload(roleName, result, reportFormat = "markdown") {
   if (result.status !== "ok") {
     return {
       role: roleName,
@@ -871,7 +893,8 @@ function dispatchPayload(roleName, result) {
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {
-    payload.verdict = parseVerdict(result.response);
+    payload.verdict =
+      reportFormat === "json" ? (result.verdict ?? null) : parseVerdict(result.response);
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
   if (!report) {

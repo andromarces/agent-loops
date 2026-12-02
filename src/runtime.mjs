@@ -455,7 +455,7 @@ export async function runLoop(options) {
     // Set whatever the turn returned: a reviewer turn that ended in a handled error
     // is still the report a `review-only` finish records. The replay of a
     // continued run applies the same transition.
-    gate = applyResult(gate, roleName, result);
+    gate = applyResult(gate, roleName, result, { reportFormat });
     finishRefused = false;
 
     let newlyDeclared = null;
