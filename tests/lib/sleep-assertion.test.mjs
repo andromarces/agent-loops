@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { expect, test, vi } from "vite-plus/test";
 import {
   asleepLogLine,
@@ -72,6 +73,86 @@ test("the helper is spawned once in its own process group", () => {
     detached: true,
   });
   expect(child.unref).toHaveBeenCalledTimes(1);
+});
+
+// Usefulness: checks the real Windows helper outlives its parent process and ends after it.
+test.skipIf(process.platform !== "win32")(
+  "the real Windows helper stays alive until the parent ends",
+  async () => {
+    const parent = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+      stdio: "ignore",
+    });
+    const observed = new WeakMap();
+    const observe = (child) => {
+      if (!observed.has(child)) {
+        observed.set(
+          child,
+          new Promise((resolve) => {
+            child.once("close", () => resolve("close"));
+            child.once("error", () => resolve("error"));
+          }),
+        );
+      }
+      return observed.get(child);
+    };
+    const settle = (child, ms) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve("alive"), ms);
+        observe(child).then((outcome) => {
+          clearTimeout(timer);
+          resolve(outcome);
+        });
+      });
+    observe(parent);
+    let helper = null;
+    try {
+      await new Promise((resolve, reject) => {
+        parent.once("spawn", resolve);
+        parent.once("error", reject);
+      });
+      helper = holdSleepAssertion({
+        platform: "win32",
+        pid: parent.pid,
+        state: { attempted: false },
+      });
+      expect(helper).not.toBeNull();
+      observe(helper);
+      expect(await settle(helper, 1500)).toBe("alive");
+      parent.kill();
+      expect(await settle(helper, 5000)).toBe("close");
+    } finally {
+      if (helper?.pid) helper.kill();
+      if (parent.exitCode === null && parent.signalCode === null) parent.kill();
+      if (helper !== null) await settle(helper, 5000);
+      await settle(parent, 5000);
+    }
+  },
+);
+
+// Usefulness: checks each platform's spawn keeps the form that holds its helper alive.
+test("the Windows spawn stays attached and the other platforms detach", () => {
+  const spawns = {};
+  for (const platform of ["darwin", "linux", "win32"]) {
+    const child = { once: vi.fn(), unref: vi.fn() };
+    spawns[platform] = vi.fn(() => child);
+    holdSleepAssertion({
+      platform,
+      pid: 4242,
+      spawn: spawns[platform],
+      state: { attempted: false },
+    });
+  }
+  expect(spawns.darwin.mock.calls[0][2]).toEqual({
+    stdio: "ignore",
+    windowsHide: true,
+    detached: true,
+  });
+  expect(spawns.linux.mock.calls[0][2].detached).toBe(true);
+  expect(spawns.win32.mock.calls[0][2]).toEqual({
+    stdio: "ignore",
+    windowsHide: true,
+    detached: false,
+  });
 });
 
 // Usefulness: checks a spawn failure warns once and never fails the run.

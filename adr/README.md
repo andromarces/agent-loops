@@ -143,4 +143,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — accepted
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
-- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — accepted
+- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md).
+- 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — accepted
