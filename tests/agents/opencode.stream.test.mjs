@@ -1707,3 +1707,24 @@ test("opencode refuses interleaved json record attempts", async () => {
     ),
   ).rejects.toThrow("interleaved messages");
 });
+
+// Usefulness: verifies a json run never joins message groups to form a record, so a fence opened in
+// one message and closed in later unidentified parts cannot produce an accept (ADR 0190,
+// decision 7).
+test("opencode does not fall back across messages for a json record", async () => {
+  const response = await runJsonEvents(
+    textEvent("```text\n", "msg-a"),
+    textEvent("```\n```agent-loop-report\n"),
+    textEvent(
+      `${JSON.stringify({
+        conclusion: "ok",
+        why: "ok",
+        blockers: "none",
+        checks: "node --test",
+        verdict: "accept",
+      })}\n\`\`\``,
+    ),
+  );
+
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
+});

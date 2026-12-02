@@ -100,8 +100,9 @@ function messageGroups(events) {
 }
 
 /**
- * The joined text of the governing json record message, or every message when no message holds a
- * record attempt. A split record joins across the parts of one message id. An unidentified
+ * The joined text of the governing json record message, or the last message when no message holds
+ * a record attempt. Only one message id's parts join, so a fence or a record never crosses a
+ * message boundary. A split record joins across the parts of one message id. An unidentified
  * multi-part accept fails, because its parts cannot prove they belong to one message.
  * @param {Array<{ first: number, last: number, parts: string[], unidentified: boolean }>} messages
  * @returns {string}
@@ -113,9 +114,9 @@ function joinJsonReportParts(messages) {
       throw boundedError(INTERLEAVED_MESSAGE, messages);
     }
   }
-  const governing = attempts.at(-1);
+  const governing = attempts.at(-1) ?? messages.at(-1);
   if (!governing) {
-    return joinMessages(messages, (text, part) => text + part);
+    return "";
   }
   const text = governing.parts.join("");
   if (governing.unidentified && governing.parts.length > 1) {

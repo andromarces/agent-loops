@@ -4,6 +4,8 @@
 
 partially-superseded
 
+Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3, for a `json` run. A `json` null report carries `not-run`, and decision 5 stays in force.
+
 ## Superseded by
 
 [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`, and decision 5 stays in force.

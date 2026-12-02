@@ -6,6 +6,8 @@ import {
   hasQuotedText,
   paragraphCount,
   pointsOutsideBlock,
+  readsAsHiddenVerdictLine,
+  verdictFromLine,
 } from "./report.mjs";
 
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
@@ -28,15 +30,6 @@ const RECORD_LABELS = [
 
 // A task value that a correct report can also hold, so it names no copied label.
 const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
-
-// The checkbox prefix that the Markdown hidden-Verdict check strips before it reads a Verdict line.
-const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
-
-// A line that reads as a Verdict line under any markup or separator, as the Markdown hidden-Verdict
-// check reads it. The record fence keeps the record's own JSON out of this scan.
-const VERDICT_LINE = /^[^\p{L}\p{N}]*(?:\p{N}+[^\p{L}\p{N}]*)?Verdict\s*[^\p{L}\p{N}\s]/iu;
-const VERDICT_VALUE = /Verdict\s*[^\p{L}\p{N}\s]\s*(.*)$/iu;
-const VERDICT_WORD = /^(accept|reject)(?:\s*[—–:,.-]\s+(.*))?$/i;
 
 /**
  * True when a fence opened before `index` still covers that line. The probe line is never a fence,
@@ -157,12 +150,53 @@ export function outsideReportRecordLabels(response, report, { exception = true }
   return hasQuotedText(before) || paragraphCount(before) >= 2 ? [] : labels;
 }
 
+/**
+ * The report values of an init task that holds a tagged record, or null when it holds none. A task
+ * may hold instructions after the record, and its verdict text is not a reviewer gate, so only the
+ * record object's keys and value shapes are read. The child-response last-text, competing-Verdict,
+ * and role-verdict rules do not apply (ADR 0190, decision 9).
+ * @param {string} task
+ * @returns {{ report: object | null }}
+ */
+export function parseTaskReportRecord(task) {
+  const body = extractReportRecord(task, { allowTrailingText: true });
+  if (body === null) {
+    return { report: null };
+  }
+  let value;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return { report: null };
+  }
+  if (!isJsonObject(value)) {
+    return { report: null };
+  }
+  const allowed = new Set([...REPORT_KEYS, "verdict"]);
+  if (hasDuplicateJsonKeys(body) || Object.keys(value).some((key) => !allowed.has(key))) {
+    return { report: null };
+  }
+  const report = {};
+  for (const [key] of REQUIRED_LABELS) {
+    const read = reportValue(value[key], key);
+    if (read.refused) {
+      return { report: null };
+    }
+    report[key] = read.value;
+  }
+  for (const key of OPTIONAL_KEYS) {
+    const read = reportValue(value[key], key);
+    if (read.refused) {
+      return { report: null };
+    }
+    report[key] = read.value;
+  }
+  return { report };
+}
+
 /** The report values of an init task that ends with a tagged record, or null when it holds none. */
 function taskRecordValues(task) {
-  return (
-    parseReportRecord(task, { reviewer: true, allowTrailingText: true }).report ??
-    parseReportRecord(task, { reviewer: false, allowTrailingText: true }).report
-  );
+  return parseTaskReportRecord(task).report;
 }
 
 /**
@@ -312,34 +346,6 @@ function missingLabelsOf(value, reviewer) {
   return missing;
 }
 
-/** The line text that the hidden-Verdict check reads, with a task-list checkbox removed. */
-function verdictLineText(line) {
-  const checkbox = line.match(CHECKBOX_ITEM);
-  return (checkbox ? line.slice(checkbox[0].length) : line).normalize("NFKC");
-}
-
-/** The verdict word of a line that reads as a Verdict line, or null when it states none clearly. */
-function verdictWordFromLine(line) {
-  const text = verdictLineText(line);
-  if (!VERDICT_LINE.test(text)) {
-    return null;
-  }
-  const match = text.match(VERDICT_VALUE);
-  if (!match) {
-    return null;
-  }
-  const value = match[1]
-    .replace(/^[*_`\s]+/, "")
-    .replace(/[*_`\s]+$/, "")
-    .replace(/\.$/, "")
-    .trim();
-  const word = value.match(VERDICT_WORD);
-  if (!word || (word[2] && /\b(accept|reject)\b/i.test(word[2]))) {
-    return null;
-  }
-  return word[1].toLowerCase();
-}
-
 /**
  * True when every unfenced Verdict line outside the record states the record's own verdict. A line
  * that states another verdict or no readable verdict refuses the record (ADR 0190, decision 4).
@@ -351,11 +357,10 @@ function competingVerdictsAgree(response, verdict) {
   const lines = response.split(/\r?\n/);
   const fenced = fencedLines(lines);
   return lines.every((line, index) => {
-    if (fenced[index] || !VERDICT_LINE.test(verdictLineText(line))) {
+    if (fenced[index] || !readsAsHiddenVerdictLine(line)) {
       return true;
     }
-    const word = verdictWordFromLine(line);
-    return word !== null && word === verdict;
+    return verdictFromLine(line) === verdict;
   });
 }
 

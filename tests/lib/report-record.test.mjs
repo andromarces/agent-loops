@@ -363,3 +363,36 @@ test("a task record with text after it supplies the copied values", () => {
 
   expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
 });
+
+// Usefulness: verifies every readable form that the hidden-Verdict check selects is read by the
+// Markdown verdict reader, including bold outside the colon and a code-wrapped value (ADR 0190,
+// decision 4).
+test("the Markdown verdict reader reads the selected line forms", () => {
+  const forms = ["**Verdict**: accept", "Verdict: `accept`."];
+  for (const form of forms) {
+    const parsed = parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true });
+    expect(parsed.report, form).not.toBeNull();
+    expect(parsed.verdict, form).toBe("accept");
+  }
+  for (const form of ["**Verdict**: reject", "Verdict: `reject`."]) {
+    expect(parseReportRecord(`${form}\n${REVIEWER}`, { reviewer: true }).report, form).toBeNull();
+  }
+});
+
+// Usefulness: verifies an init task record followed by an unreadable verdict instruction still
+// supplies its copied values, while the same shape in a child response still fails (decision 9).
+test("an init task record ignores a trailing unreadable verdict and a child response does not", () => {
+  const task = `${record({ conclusion: "task", why: "reason", blockers: "none", verdict: "accept" })}\nVerdict: accept or reject`;
+  const report = {
+    conclusion: "task",
+    why: "a new reason",
+    blockers: "none",
+    checks: null,
+    notes: null,
+    deferred: null,
+  };
+  const child = `Verdict: accept or reject\n${record({ conclusion: "task", why: "reason", blockers: "none", verdict: "accept" })}`;
+
+  expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
+  expect(parseReportRecord(child, { reviewer: true }).report).toBeNull();
+});
