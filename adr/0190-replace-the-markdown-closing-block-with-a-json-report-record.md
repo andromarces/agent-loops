@@ -8,8 +8,8 @@ proposed
 
 This ADR changes no earlier status while it is proposed. On acceptance, it partially supersedes these ADRs for runs that use the `json` report format. Each old ADR then gains a `Superseded by` link to this ADR and the status `partially-superseded`.
 
-- [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md): decision 3 (the repair asks for the canonical Markdown block) and decision 5 (the per-label content match). Decisions 1, 2, 4, 6, 7, and 8 stay in force for both formats.
-- [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1 and 2 (the per-label match), and the `mismatched` outcome of decision 3. Decision 3 gains the outcome `restated`.
+- [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md): decisions 1 to 7, because a `json` run takes no repair turn. Decision 8 stays in force.
+- [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`.
 - [ADR 0136: Keep the init task label lines out of the child report](0136-keep-the-init-task-label-lines-out-of-the-child-report.md): decisions 1 and 2 (the fenced-line rules of the Markdown block).
 
 The Markdown removal change of decision 11 fully supersedes the folding rules of [ADR 0140](0140-fold-every-closing-block-list-level.md), [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md), [ADR 0168](0168-fold-a-plain-label-list-item.md), [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md), and [ADR 0184](0184-fold-a-continuation-after-one-blank-line.md). That change updates their status.
@@ -32,7 +32,7 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 
 ## Decision
 
-1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly `` ```agent-loop-report `` at column 0. The block holds one JSON object. Only whitespace follows the closing fence. Prose, quoted text, and ordinary `json` fences may come before the record. A tagged opening line counts only outside another fence, as `fencedLines` in `src/lib/report.mjs` reads fences, so a quoted example inside a longer fence is no record. The response holds no other unfenced tagged opening line.
+1. **End the response with one tagged record.** The child ends its response with a fenced block whose opening line is exactly ` ```agent-loop-report ` at column 0. The block holds one JSON object. Only whitespace follows the closing fence. Prose, quoted text, and ordinary `json` fences may come before the record. A tagged opening line counts only outside another fence, as `fencedLines` in `src/lib/report.mjs` reads fences, so a quoted example inside a longer fence is no record. The response holds no other unfenced tagged opening line.
 2. **Validate a closed schema.**
    - Keys: `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`. A reviewer record also holds `verdict`.
    - A value is a string or an array of strings. Each string is trimmed, and an empty or whitespace-only string is refused. An array joins with `; ` into the report value, so the report keeps its current string shape.
@@ -49,14 +49,11 @@ The parent stays an agent, and the gate stays in code. The headless result promp
    - `gateFromTranscript` in `src/lib/gate.mjs` on `--continue-from`. Replay validates the record again from the stored `response` with the same validator and trusts no stored `report` or `verdict` field.
 7. **Select the governing message.** The adapters receive the run's report format. In a `json` run, a message holds a report attempt when it holds an unfenced tagged opening line.
    - `lastClosingMessage` in `src/agents/shared.mjs` keeps its rule. The last message with an attempt governs, so a later malformed attempt defeats an earlier valid record. A later message with no attempt, such as an answer to a late event, leaves the record in force.
-   - The OpenCode join in `src/agents/opencode-text.mjs` joins the parts of the governing message and validates the result. The Markdown `guardVerdict`, bold-heading projection, and main-join fallback do not run in a `json` run. A record split across parts, or interleaved with parts of another message, that does not validate yields a null report.
-8. **Repair once, and keep a restatement out of the report.** The repair turn of ADR 0094 runs on a null report in the same session. It asks the child to restate the record only. An unreadable original record gives no content to match, so a repair never replaces the report:
-   - The report stays null, and `raw` keeps the original response.
-   - A repair that validates sets `reportRepairOutcome` to `restated` and carries the record as the diagnostic field `restatedReport`. No gate, turn history entry, or batch report reads it.
-   - Every other repair result keeps its ADR 0169 outcome: `not-run`, `failed`, or `null`.
-   - The parent decides from `raw` and `restatedReport`, and dispatches another turn of the same role when it needs a report.
+   - The OpenCode join in `src/agents/opencode-text.mjs` joins the parts of the governing message and validates the result. The Markdown `guardVerdict`, bold-heading projection, and main-join fallback do not run in a `json` run.
+   - The OpenCode message-boundary guards stay. Attempts from interleaved messages throw the interleaved-message error. A governing message whose parts carry no message id, that spans more than one part, and whose joined record validates with `"verdict": "accept"` throws the unidentified-message error, because the parts cannot prove they belong to one message. A split record whose parts share one message id joins normally.
+8. **Take no repair turn.** A `json` null report keeps its charged step and takes no repair turn. An unreadable original record gives no content that a restatement could be checked against, so a restatement could change no gate input, turn history entry, or batch report. `reportRepairOutcome` is `not-run`, and `raw` keeps the response. The parent reads `raw` and dispatches another turn of the same role when it needs a report. That turn charges its own step.
 9. **Keep the value checks.** `outsideBlockReportLabels` (ADRs 0134, 0135, 0139) reads the record values, and the text before the opening line is the outside text. `copiedTaskReportLabels` (ADR 0137) compares against the record of an init task that holds a tagged opening line, and otherwise against the Markdown fold of the task until removal.
-10. **Keep the envelopes.** The interactive envelope carries `report`. It carries `raw` and `restatedReport` only when `report` is null, as `raw` is today. The record must hold every result the parent needs, and the report prompt says so. `result.response` keeps the original response, so the headless result prompt and `state.lastResult` still carry it.
+10. **Keep the envelopes.** The interactive envelope carries `report`. It carries `raw` only when `report` is null, as today. The record must hold every result the parent needs, and the report prompt says so. `result.response` keeps the original response, so the headless result prompt and `state.lastResult` still carry it.
 11. **Cut over in two steps.**
     - The default becomes `json` after issue #710 records a pass on Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode, and Antigravity CLI. Each pass covers a worker turn, a reviewer `accept` turn, and a reviewer `reject` turn with `--report-format json`. The OpenCode pass also covers a record split across parts.
     - A later change removes the Markdown parser, the Markdown prompt rules, and the `markdown` value. After that change:
@@ -67,9 +64,9 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 ## Consequences
 
 - The report prompt shrinks to the record shape and the schema. The Markdown shape rules leave it at removal.
-- A Markdown list, emphasis, blank-line, or table shape no longer decides the report. A JSON escape error still yields a null report, and the repair turn covers it.
-- A turn whose record needed a repair costs one more step of the same role. A repair can never change a gate input, a turn history entry, or a batch report.
-- The envelope gains `restatedReport` and the repair outcome `restated`. `docs/orchestrator/closing-block.md` and `docs/reference/role.md` name both.
+- A Markdown list, emphasis, blank-line, or table shape no longer decides the report. A JSON escape error still yields a null report.
+- A null report in a `json` run costs one more step of the same role, where a `markdown` run first takes a repair turn inside the charged step. The envelope gains no field.
+- An OpenCode `accept` record split across parts with no message id fails the turn, as a Markdown block does today.
 - The OpenCode multi-part join in a `json` run stays unverified until the issue #710 check runs.
 - After removal, the copied-task check no longer covers a Markdown init task, and old transcripts report only their stored fields.
 - Both formats run side by side until removal, so the report code grows before it shrinks.
@@ -85,6 +82,7 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 6. **Keep the Markdown block and freeze the parser.** Not taken. ADR 0094 froze it, and ADRs 0140 to 0184 reopened it for each new shape.
 7. **Match a repaired record against the original text.** Not taken. An unreadable record gives no reliable original content, and a pattern reader would rebuild the Markdown parser.
 8. **Store a validated restatement as the report.** Not taken. It could drop an original blocker or add a finding to the batch report with no evidence that the original stated it.
+9. **Keep the repair turn and pass the restatement as a diagnostic.** Not taken. The restatement changes no runtime state, and the parent already reads `raw`. The turn would add a child invocation and a reviewer mutation check for no gate effect.
 
 ## Authors
 
