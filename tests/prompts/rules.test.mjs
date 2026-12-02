@@ -1,6 +1,7 @@
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
+import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
   closingBlockRepairPrompt,
   initTaskBlock,
@@ -8,6 +9,7 @@ import {
   reportBlock,
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
+import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 // The full-suite rule of every worker and reviewer turn (issue #848, ADR 0040).
 
@@ -365,6 +367,24 @@ test("the closing-block rule puts quoted or multi-paragraph text before the bloc
     "Deferred: none",
   ].join("\n");
   expect(parseReportBlock(response)).toBeNull();
+});
+
+// Usefulness: issue #2135 — every json turn ends the fence tag with a sentence terminator, so a child copies the tag alone and no word joins the info string.
+test("the json report rule gives the fence tag its own sentence", () => {
+  const tag = "```agent-loop-report";
+  const prompts = {
+    "worker first turn": workerPrompt("do the task", true, null, {}, "json"),
+    "worker later turn": workerPrompt("fix the finding", false, null, {}, "json"),
+    reviewer: reviewerPrompt({ prompt: "check the fix", reportFormat: "json" }),
+  };
+  for (const [name, prompt] of Object.entries(prompts)) {
+    const lines = prompt.split("\n").filter((line) => line.includes(tag));
+    expect(lines.length, name).toBe(1);
+    const tail = lines[0].slice(lines[0].indexOf(tag) + tag.length);
+    // Only the sentence that holds the tag can join the info string.
+    expect(tail.match(/^[^.!?]*/)[0], name).not.toMatch(/\w/);
+    expect(prompt, name).toMatch(/column 0/);
+  }
 });
 
 // Usefulness: verifies requirement "the repair prompt states that Conclusion and Why come first"
