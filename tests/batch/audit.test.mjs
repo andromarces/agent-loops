@@ -33,6 +33,12 @@ async function auditWorkTree(base, revision) {
   };
 }
 
+// The index of the work tree's own Git directory. A linked work tree keeps its index apart from
+// the main checkout, so a status refresh in the work tree rewrites this file.
+async function auditIndexPath(workTree) {
+  return join((await git(["rev-parse", "--absolute-git-dir"], workTree)).stdout, "index");
+}
+
 beforeAll(async () => {
   removeRepo = await createTempRepo();
   repos.push(removeRepo);
@@ -251,6 +257,102 @@ test("a reviewer that changes the checkout stops for the owner and leaves the fi
   const status = await git(["status", "--porcelain"], prepared.workTree.path);
   expect(status.stdout).toContain("mutation.txt");
   expect(await readFile(join(prepared.workTree.path, "mutation.txt"), "utf8")).toBe("changed\n");
+});
+
+// Usefulness: the post-reviewer checkout read leaves the Git index unchanged, so a blocked index
+// rewrite on Windows cannot make the next read report a false dirty tree (issue #2125). A stale
+// stat on a tracked file makes a lock-taking `git status` rewrite the index on every platform.
+test("the post-reviewer checkout read leaves the Git index unchanged", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const indexPath = await auditIndexPath(prepared.workTree.path);
+  const tracked = join(prepared.workTree.path, "init.txt");
+  // A modification time that no index entry holds forces Git to refresh this entry.
+  const stale = new Date(Date.now() - 86_400_000);
+  let check;
+  const turns = fakeTurns({
+    reviewers: {
+      claude: async () => {
+        await utimes(tracked, stale, stale);
+        check = {
+          first: await readFile(indexPath),
+          firstMtime: (await stat(indexPath)).mtimeMs,
+        };
+        return fenced({ findings: [] });
+      },
+      agy: async () => {
+        check.second = await readFile(indexPath);
+        check.secondMtime = (await stat(indexPath)).mtimeMs;
+        return fenced({ findings: [] });
+      },
+    },
+    consolidations: [fenced({ findings: [] })],
+  });
+
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(summary.pauseReason).toBeNull();
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(2);
+  expect(check.second.equals(check.first), "the post-reviewer read rewrote the Git index").toBe(
+    true,
+  );
+  expect(check.secondMtime).toBe(check.firstMtime);
+});
+
+// Usefulness: a reviewer turn that commits moves the frozen revision, so the audit stops for the
+// owner as work-tree-changed and starts no later reviewer (ADR 0019, ADR 0109). The read still
+// reports a real change while it takes no optional Git lock.
+test("a reviewer that moves the checkout revision stops for the owner", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: {
+      claude: async (request) => {
+        await git(
+          [
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "move",
+          ],
+          request.cwd,
+        );
+        return fenced({ findings: [{ title: "Moved", body: "Body", evidence: "" }] });
+      },
+      agy: fenced({ findings: [] }),
+    },
+  });
+
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("needs-owner");
+  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.reviewers[0].status).toBe("failed");
+  expect(summary.reviewers[1].status).toBe("pending");
+  expect(summary.issues).toEqual([]);
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+  expect((await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout).not.toBe(
+    prepared.revision,
+  );
 });
 
 async function pausedAudit(
@@ -496,6 +598,60 @@ test("setup that changes the checkout stops for the owner and launches no review
   expect(turns.calls).toHaveLength(0);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
   expect(await readFile(join(prepared.workTree.path, "init.txt"), "utf8")).toBe("changed");
+});
+
+// Usefulness: a failed setup that changes a tracked file's timestamp must not hide a same-size
+// content change on resume, so the setup cleanliness guard still stops the audit (ADR 0109).
+test("a resume stops for the owner when setup restores a same-size change at the cached timestamp", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  await mkdir(prepared.workTreeRoot, { recursive: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const tracked = join(prepared.workTree.path, "init.txt");
+  const original = await readFile(tracked);
+  const changed = Buffer.from(original);
+  changed[0] = changed[0] === 0x6f ? 0x74 : 0x6f;
+  // A whole-second timestamp keeps the index and a restored mtime exactly equal.
+  const cached = 1_700_000_000;
+  const touched = cached + 60;
+  await utimes(tracked, cached, cached);
+  expect((await git(["status", "--porcelain"], prepared.workTree.path)).stdout).toBe("");
+  prepared.setupCmd = "setup";
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: { claude: fenced({ findings: [] }), agy: fenced({ findings: [] }) },
+    consolidations: [fenced({ findings: [] })],
+  });
+  let setupRuns = 0;
+  const setup = async () => {
+    setupRuns += 1;
+    if (setupRuns === 1) {
+      // The failed setup changes only the timestamp of the tracked file.
+      await utimes(tracked, touched, touched);
+      return { exitCode: 1, isCanceled: false };
+    }
+    // The resumed setup restores a different same-size content at the timestamp before setup.
+    await writeFile(tracked, changed);
+    await utimes(tracked, cached, cached);
+    return { exitCode: 0, isCanceled: false };
+  };
+  const deps = { ...depsWith(prepared.workTree), runTurn: turns.runTurn, execBounded: setup };
+
+  const first = await runAuditCaptured({ prepared, runsRoot, gh: gh.gh, deps });
+  expect(first.summary.pauseReason).toBe("setup-failed");
+
+  const second = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+
+  expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(1);
+  expect(second.summary.status).toBe("needs-owner");
+  expect(second.summary.pauseReason).toBe("work-tree-changed");
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(0);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+  expect(await readFile(tracked)).toEqual(changed);
 });
 
 // Usefulness: an approval for another failed set does not authorize creation; the stale approval

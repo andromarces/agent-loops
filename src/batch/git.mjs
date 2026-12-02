@@ -8,12 +8,17 @@ import { execBounded } from "../lib/exec.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
 
-/** Runs one Git command and returns its exit code and trimmed output. */
-export async function git(args, cwd, { signal = null } = {}) {
+/**
+ * Runs one Git command and returns its exit code and trimmed output. `env` adds to the inherited
+ * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
+ * from refreshing the index.
+ */
+export async function git(args, cwd, { signal = null, env } = {}) {
   const result = await execBounded("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
+    ...(env === undefined ? {} : { env }),
   });
   return {
     exitCode: result.exitCode,
@@ -185,11 +190,15 @@ export async function createPrWorkTree({ repo, workTree, branch, head, number })
   };
 }
 
-/** The branch, head commit, and porcelain status reads of a work tree, each with its exit code. */
-export async function readWorkTreeGitState(workTree, { runner = git } = {}) {
-  const branch = await runner(["rev-parse", "--abbrev-ref", "HEAD"], workTree);
-  const head = await runner(["rev-parse", "HEAD"], workTree);
-  const status = await runner(["status", "--porcelain"], workTree);
+/**
+ * The branch, head commit, and porcelain status reads of a work tree, each with its exit code.
+ * `env` reaches every read through `runner`, for a caller that must keep the read from writing.
+ */
+export async function readWorkTreeGitState(workTree, { runner = git, env } = {}) {
+  const read = (args) => runner(args, workTree, env === undefined ? undefined : { env });
+  const branch = await read(["rev-parse", "--abbrev-ref", "HEAD"]);
+  const head = await read(["rev-parse", "HEAD"]);
+  const status = await read(["status", "--porcelain"]);
   return { branch, head, status };
 }
 
