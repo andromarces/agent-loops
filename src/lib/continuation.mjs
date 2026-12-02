@@ -85,9 +85,28 @@ export function earlierReportFormat(transcript, path) {
     return "markdown";
   }
   if (!REPORT_FORMATS.includes(format)) {
-    throw new Error(`--continue-from ${path} has an invalid reportFormat option.`);
+    throw new Error(
+      `--continue-from ${path} has an invalid reportFormat option: ${JSON.stringify(format)}.`,
+    );
   }
   return format;
+}
+
+/**
+ * The report format of a continued run. A legacy transcript reads as `markdown`, so an explicit
+ * `markdown` flag is no change. A different explicit value keeps the change refusal (ADR 0190,
+ * decision 5).
+ * @param {"markdown" | "json"} held the format that the earlier run recorded
+ * @param {"markdown" | "json" | null} requested the format that the new call named
+ * @returns {"markdown" | "json"}
+ */
+export function resolveReportFormat(held, requested) {
+  if (requested !== null && requested !== held) {
+    throw new Error(
+      `--report-format cannot be changed by --continue-from (the earlier run held: ${held}).`,
+    );
+  }
+  return held;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   recordResolvedModel,
+  reportText,
   setResolvedModel,
   setUsageOrDelete,
   singleSessionId,
@@ -263,7 +264,7 @@ async function settleTurn(
   const models = kept ? await exportedModels(confirmedId, events, execOptions, startedAt) : [];
   recordResolvedModel(state, models, requestedSessionId, confirmedId);
 
-  return text.trim();
+  return reportText(text, reportFormat);
 }
 
 /**

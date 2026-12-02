@@ -12,6 +12,7 @@ import {
   parsesOnlyWithBoldLabels,
   reportForResult,
 } from "../../src/lib/report.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
 import { textEvent, trackDispatchPaths } from "./opencode-helpers.mjs";
@@ -1680,4 +1681,29 @@ test("opencode refuses an unidentified split json accept", async () => {
       textEvent(JSON_REPORT_ACCEPT.slice(middle)),
     ),
   ).rejects.toThrow("spans unidentified parts");
+});
+
+// Usefulness: verifies an indented json tag across unidentified parts is no record, because the
+// OpenCode join passes the untrimmed parts to the column-0 validator (ADR 0190, decision 1).
+test("opencode keeps an indented json tag out of the record across unidentified parts", async () => {
+  const middle = JSON_REPORT_ACCEPT.indexOf("\n", 1) + 1;
+  const response = await runJsonEvents(
+    textEvent(`   ${JSON_REPORT_ACCEPT.slice(0, middle)}`),
+    textEvent(JSON_REPORT_ACCEPT.slice(middle)),
+  );
+
+  expect(response.startsWith("   ```agent-loop-report")).toBe(true);
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
+});
+
+// Usefulness: verifies two json record attempts in interleaved messages throw, so no later attempt
+// can govern an earlier one (ADR 0190, decision 7).
+test("opencode refuses interleaved json record attempts", async () => {
+  await expect(
+    runJsonEvents(
+      textEvent(JSON_REPORT_ACCEPT, "msg-a"),
+      textEvent(JSON_REPORT_ACCEPT, "msg-b"),
+      textEvent("late", "msg-a"),
+    ),
+  ).rejects.toThrow("interleaved messages");
 });

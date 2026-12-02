@@ -66,6 +66,7 @@ const ROLE_USAGE = [
   "",
   "Dispatch: agent-loop role dispatch --role worker|reviewer --prompt-file <path>",
   "Init task: --task <text> or --task-file <path|-> (- reads stdin; then pass --prompt-file).",
+  "Init option: --report-format markdown|json (default markdown).",
   "",
   "-h, --help  Show this help. Run agent-loop --help for every role flag.",
 ].join("\n");
@@ -142,7 +143,7 @@ async function abort(args) {
       logInfo(`run aborted: ${args.reason}`);
       return { exitCode: 0, payload: { status: "ok", lifecycle: "aborted" } };
     },
-    ["reviewerSandbox"],
+    ["reviewerSandbox", "reportFormat"],
   );
 }
 

@@ -1,12 +1,15 @@
 import { expect, test } from "vite-plus/test";
 import {
   boundedDetail,
+  closingText,
   lastClosingMessage,
+  reportText,
   setMainLoopUsage,
   setUsageOrDelete,
   singleSessionId,
   turnExecOptions,
 } from "../../src/agents/shared.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
 
 // Usefulness: pins the presence rules every adapter relies on, so a refactor of the shared setter cannot change what a turn records.
 test("setUsageOrDelete stores a reported value and deletes the field when none was reported", () => {
@@ -167,4 +170,26 @@ test("lastClosingMessage selects by the json record attempt", () => {
   expect(lastClosingMessage([JSON_REPORT, "Conclusion: not a record"], "json")).toBe(JSON_REPORT);
   const malformed = "```agent-loop-report\n{";
   expect(lastClosingMessage([JSON_REPORT, malformed], "json")).toBe(malformed);
+});
+
+const INDENTED_JSON_REPORT =
+  "   ```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "ok", why: "ok", blockers: "none" }) +
+  "\n```";
+
+// Usefulness: verifies the json adapter selection keeps an indented tag at its column, so it never
+// becomes a record through the shared output path (ADR 0190, decision 1).
+test("closingText keeps an indented json tag out of the record", () => {
+  expect(lastClosingMessage([INDENTED_JSON_REPORT], "json")).toBe(INDENTED_JSON_REPORT);
+  expect(closingText([INDENTED_JSON_REPORT], "json")).toBe(INDENTED_JSON_REPORT);
+  expect(parseReportRecord(closingText([INDENTED_JSON_REPORT], "json")).report).toBeNull();
+});
+
+// Usefulness: verifies the adapter text helper keeps json indentation and keeps the Markdown trim
+// for every Markdown prompt and turn (ADR 0190, decision 1).
+test("reportText keeps json indentation and trims markdown text", () => {
+  expect(reportText("   ```agent-loop-report\n{}\n```", "json")).toBe(
+    "   ```agent-loop-report\n{}\n```",
+  );
+  expect(reportText("  text  ", "markdown")).toBe("text");
 });

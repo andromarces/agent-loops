@@ -165,3 +165,40 @@ test("a json worker turn names a value copied from a task record", async () => {
 
   expect(result.reportCopiedTaskLabels).toEqual(["Conclusion"]);
 });
+
+// Usefulness: verifies an indented tagged record is no record through the child turn, so the turn
+// fails closed without a repair (ADR 0190, decisions 1 and 8).
+test("a json turn refuses an indented tagged record", async () => {
+  const response = `   ${record({ conclusion: "done", why: "ok", blockers: "none" })}`;
+  const agent = scripted([response]);
+  const result = await runChild({
+    agents: { fake: agent },
+    role: { kind: "fake", sessionId: null },
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    reportFormat: "json",
+  });
+
+  expect(agent.recorded).toHaveLength(1);
+  expect(result.report).toBeNull();
+  expect(result.reportRepairOutcome).toBe("not-run");
+});
+
+// Usefulness: verifies an unreadable outside verdict line refuses a json reviewer record in the
+// child turn (ADR 0190, decision 4).
+test("a json reviewer turn refuses an unreadable outside verdict", async () => {
+  const agent = scripted([`**Verdict:**\n${ACCEPT}`]);
+  const result = await runChild({
+    agents: { fake: agent },
+    role: { kind: "fake", sessionId: null },
+    roleName: "reviewer",
+    prompt: "review",
+    cwd: repo,
+    reportFormat: "json",
+  });
+
+  expect(agent.recorded).toHaveLength(1);
+  expect(result.report).toBeNull();
+  expect(result.verdict).toBeNull();
+});

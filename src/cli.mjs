@@ -185,6 +185,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
       earlierReportFormat,
       earlierReviewerSandbox,
       readContinuation,
+      resolveReportFormat,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -213,12 +214,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
       reviewerSandbox = held;
     }
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
-    if (options.reportFormat !== null && options.reportFormat !== heldFormat) {
-      throw new Error(
-        `--report-format cannot be changed by --continue-from (the earlier run held: ${heldFormat}).`,
-      );
-    }
-    options.reportFormat = heldFormat;
+    options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
     restoreSessions(roles, earlier, options.cwd);
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {

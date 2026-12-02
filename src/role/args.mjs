@@ -6,6 +6,7 @@ import {
   CHILD_ROLE_KINDS,
   ROLE_FLAG_BY_OPTION,
   REVIEWER_SANDBOX_MODES,
+  REPORT_FORMATS,
   TASK_SOURCE_CONFLICT,
   initRefusal,
   parseFlags,
@@ -25,8 +26,26 @@ const INIT_FIELDS = [
   "timeout",
   "pr",
   "testCmdTimeout",
-  "reportFormat",
 ];
+
+/**
+ * The report format that a run state records. A state written before the option existed reads as
+ * `markdown` (ADR 0190, decision 5). A present value other than `markdown` or `json` is refused,
+ * and the refusal names the value.
+ * @throws {RoleError} when the field is present and is not a report format
+ */
+export function storedReportFormat(state) {
+  const format = state.reportFormat;
+  if (format === undefined || format === null) {
+    return "markdown";
+  }
+  if (!REPORT_FORMATS.includes(format)) {
+    throw new RoleError(
+      `State file field reportFormat must be one of ${REPORT_FORMATS.join(", ")}, got: ${JSON.stringify(format)}.`,
+    );
+  }
+  return format;
+}
 
 /**
  * The reviewer sandbox mode that a state file holds, or null for a reviewer that is not Codex. A
@@ -143,6 +162,24 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
   ) {
     throw new RoleError(
       `--reviewer-sandbox cannot be changed after init (state holds: ${heldSandbox}).`,
+    );
+  }
+  // A legacy state with no report format reads as markdown, so an explicit markdown is no change.
+  // A damaged field is refused on every operation that reads the state; abort passes
+  // `reportFormat` in `allowed`, because it runs no child turn.
+  let heldReportFormat;
+  try {
+    heldReportFormat = storedReportFormat(state);
+  } catch (err) {
+    if (!allowed.includes("reportFormat")) throw err;
+  }
+  if (
+    heldReportFormat !== undefined &&
+    args.reportFormat !== null &&
+    args.reportFormat !== heldReportFormat
+  ) {
+    throw new RoleError(
+      `--report-format cannot be changed after init (state holds: ${heldReportFormat}).`,
     );
   }
   // A task file is read only at init, so a later call never holds it as `task`.

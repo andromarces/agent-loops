@@ -158,6 +158,7 @@ ${reportBlock}`;
       : `- ${reasonsUnderWhyRule}
 - ${conclusionFirstRule}
 `;
+  const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
   if (!firstTurn) {
     // A later turn can commit and push a fix with no preamble yet. So it repeats the push,
     // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
@@ -214,7 +215,7 @@ Your role:
 - If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.
 ${markdownBullets}- You do NOT decide when the loop ends.
 
-${reportRules}
+${firstReportRules}
 
 ${initTaskBlock(task)}${fullSuiteRule(slotOptions)}
 

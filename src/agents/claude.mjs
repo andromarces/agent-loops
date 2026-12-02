@@ -25,6 +25,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   readSessionHead,
+  reportText,
   requireHeldUnconfirmedSession,
   setUsageOrDelete,
   singleSessionId,
@@ -225,7 +226,7 @@ export async function runClaude(state, prompt, options = {}) {
   delete state.sessionUnconfirmed;
   setUsage(state, resultEvent);
 
-  return String(resultEvent?.result ?? "").trim();
+  return reportText(resultEvent?.result ?? "", options.reportFormat);
 }
 
 function findSessionId(parsed) {

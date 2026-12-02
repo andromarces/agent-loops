@@ -40,6 +40,7 @@ import {
   normalizedLocalPaths,
   rejectInitFlagChanges,
   rejectMisplacedFlags,
+  storedReportFormat,
   storedReviewerSandbox,
   validateInitFlags,
 } from "./args.mjs";
@@ -261,6 +262,9 @@ async function dispatchLocked(
     rejectInitFlagChanges(args, state);
   }
 
+  // A stored format other than markdown or json is refused before any turn, and a legacy state
+  // reads as markdown. The value is read once, so every reader of this dispatch sees one format.
+  const reportFormat = storedReportFormat(state);
   const roleName = args.role;
 
   // The flag is the only source of the command, on every dispatch, a resume
@@ -331,7 +335,7 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
-      reportFormat: state.reportFormat ?? "markdown",
+      reportFormat,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
@@ -409,7 +413,7 @@ async function dispatchLocked(
         ...(typeof refusedModel === "string" ? { refusedModel } : {}),
         ...failedTurnEvidence(err),
       },
-      state.reportFormat ?? "markdown",
+      reportFormat,
     );
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
@@ -459,7 +463,7 @@ async function dispatchLocked(
     payload: withBudget(
       withSparseCheckout(
         withLocalFiles(
-          dispatchPayload(roleName, result, state.reportFormat ?? "markdown"),
+          dispatchPayload(roleName, result, reportFormat),
           localFiles,
           localFilesDiffer,
         ),

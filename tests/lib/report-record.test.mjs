@@ -316,3 +316,50 @@ test("acceptanceFailureForFormat requires an accept with non-empty checks", () =
   expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "reject")).toBe("verdict");
   expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "accept")).toBeNull();
 });
+
+// Usefulness: verifies the tagged opening line must sit at column 0, so leading indentation never
+// becomes a record (ADR 0190, decision 1).
+test("an indented tagged opening line yields no record", () => {
+  const indented = `  ${record({ conclusion: "done", why: "ok", blockers: "none" })}`;
+
+  expect(hasReportRecordAttempt(indented)).toBe(false);
+  expect(parseReportRecord(indented).report).toBeNull();
+});
+
+// Usefulness: verifies a bold verdict line that agrees with the record is allowed, and one that
+// disagrees is refused (ADR 0190, decision 4).
+test("a bold competing verdict is read by the Markdown verdict reader", () => {
+  const matching = parseReportRecord(`**Verdict:** accept\n${REVIEWER}`, { reviewer: true });
+  const wrapped = parseReportRecord(`**Verdict: accept**\n${REVIEWER}`, { reviewer: true });
+  const conflicting = parseReportRecord(`**Verdict:** reject\n${REVIEWER}`, { reviewer: true });
+
+  expect(matching.report).not.toBeNull();
+  expect(wrapped.report).not.toBeNull();
+  expect(matching.verdict).toBe("accept");
+  expect(conflicting.report).toBeNull();
+});
+
+// Usefulness: verifies a selected competing verdict line with no readable verdict refuses the
+// record instead of being ignored (ADR 0190, decision 4).
+test("an unreadable competing verdict line refuses the record", () => {
+  const parsed = parseReportRecord(`**Verdict:**\n${REVIEWER}`, { reviewer: true });
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.verdict).toBeNull();
+});
+
+// Usefulness: verifies an init task may hold instructions after its record, so its copied value is
+// still found without the child-response last-text rule (ADR 0190, decision 9).
+test("a task record with text after it supplies the copied values", () => {
+  const task = `${record({ conclusion: "the task conclusion", why: "the task reason", blockers: "none" })}\nFollow the instructions above.`;
+  const report = {
+    conclusion: "the task conclusion",
+    why: "a new reason",
+    blockers: "none",
+    checks: null,
+    notes: null,
+    deferred: null,
+  };
+
+  expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
+});

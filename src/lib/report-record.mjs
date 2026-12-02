@@ -97,11 +97,14 @@ export function hasReportRecordAttempt(response) {
 
 /**
  * The JSON body of the single tagged record, or null when the response holds no record, more than one
- * unfenced tagged opening line, no closing fence, or text after the closing fence.
+ * unfenced tagged opening line, no closing fence, or text after the closing fence. An init task may
+ * hold instructions after its record, so `allowTrailingText` drops only that last-text rule. The
+ * opening line stays at column 0 in either case.
  * @param {string} response
+ * @param {{ allowTrailingText?: boolean }} [options]
  * @returns {string | null}
  */
-export function extractReportRecord(response) {
+export function extractReportRecord(response, { allowTrailingText = false } = {}) {
   const lines = response.split(/\r?\n/);
   const openers = taggedOpeners(response);
   if (openers.length !== 1) {
@@ -112,7 +115,7 @@ export function extractReportRecord(response) {
   if (end === -1) {
     return null;
   }
-  if (lines.slice(end + 1).some((line) => line.trim() !== "")) {
+  if (!allowTrailingText && lines.slice(end + 1).some((line) => line.trim() !== "")) {
     return null;
   }
   return lines.slice(start + 1, end).join("\n");
@@ -157,8 +160,8 @@ export function outsideReportRecordLabels(response, report, { exception = true }
 /** The report values of an init task that ends with a tagged record, or null when it holds none. */
 function taskRecordValues(task) {
   return (
-    parseReportRecord(task, { reviewer: true }).report ??
-    parseReportRecord(task, { reviewer: false }).report
+    parseReportRecord(task, { reviewer: true, allowTrailingText: true }).report ??
+    parseReportRecord(task, { reviewer: false, allowTrailingText: true }).report
   );
 }
 
@@ -326,9 +329,10 @@ function verdictWordFromLine(line) {
     return null;
   }
   const value = match[1]
-    .trim()
-    .replace(/^[*_`]+/, "")
-    .replace(/\.$/, "");
+    .replace(/^[*_`\s]+/, "")
+    .replace(/[*_`\s]+$/, "")
+    .replace(/\.$/, "")
+    .trim();
   const word = value.match(VERDICT_WORD);
   if (!word || (word[2] && /\b(accept|reject)\b/i.test(word[2]))) {
     return null;
@@ -361,13 +365,14 @@ function competingVerdictsAgree(response, verdict) {
  * schema refusal yields a null report (ADR 0190 decisions 2 and 3). A reviewer record also supplies
  * its verdict, and a competing Verdict line in the response must agree with it (decision 4).
  * `missingLabels` names each required label that a parsed JSON object lacks, so the caller can tell
- * the parent what the record needs without response text.
+ * the parent what the record needs without response text. `allowTrailingText` is for an init task
+ * that holds instructions after its record; a child response keeps the last-text rule.
  * @param {string} response
- * @param {{ reviewer?: boolean }} [options]
+ * @param {{ reviewer?: boolean, allowTrailingText?: boolean }} [options]
  * @returns {{ report: object | null, verdict: "accept" | "reject" | null, missingLabels: string[] }}
  */
-export function parseReportRecord(response, { reviewer = false } = {}) {
-  const body = extractReportRecord(response);
+export function parseReportRecord(response, { reviewer = false, allowTrailingText = false } = {}) {
+  const body = extractReportRecord(response, { allowTrailingText });
   if (body === null) {
     return { report: null, verdict: null, missingLabels: [] };
   }

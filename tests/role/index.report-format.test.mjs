@@ -161,3 +161,42 @@ test("a json reviewer turn records its verdict and the finish gate accepts it", 
   expect(finish.exitCode).toBe(0);
   expect((await readRepoState(repo)).lifecycle).toBe("finished");
 });
+
+// Usefulness: verifies a legacy state with no stored format accepts an explicit markdown choice,
+// because markdown is the effective stored value (ADR 0190, decision 5).
+test("a state with no report format accepts an explicit markdown choice", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps);
+  const paths = statePaths({ cwd: repo });
+  const state = await readState(paths.stateFile);
+  delete state.reportFormat;
+  await writeState(paths.stateFile, state);
+
+  const next = await executeRoleCommand(
+    withRepo(dispatchArgv(["--report-format", "markdown"]), repo),
+    deps,
+  );
+  expect(next.exitCode).toBe(0);
+  expect(worker.recorded[1].prompt).toContain("Conclusion: one or two sentences.");
+});
+
+// Usefulness: verifies a stored format other than markdown or json is refused with the value
+// named, instead of being read as markdown (ADR 0190, decision 5).
+test("an invalid stored report format is refused with the value", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps);
+  const paths = statePaths({ cwd: repo });
+  const state = await readState(paths.stateFile);
+  state.reportFormat = "yaml";
+  await writeState(paths.stateFile, state);
+
+  const next = await executeRoleCommand(withRepo(dispatchArgv(), repo), deps);
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toContain("yaml");
+});
