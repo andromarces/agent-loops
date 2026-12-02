@@ -20,6 +20,7 @@ import {
   createAuditWorkTree,
   readAudit,
   readAuditCheckout,
+  readAuditCheckoutAfterReview,
   writeAudit,
 } from "./audit-store.mjs";
 import {
@@ -421,6 +422,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
 
     const runTurn = deps.runTurn ?? defaultRunTurn;
     const readCheckout = deps.readCheckout ?? readAuditCheckout;
+    const readCheckoutAfterReview = deps.readCheckoutAfterReview ?? readAuditCheckoutAfterReview;
 
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path);
@@ -498,7 +500,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         if (findings === null) {
           throw new Error("the reviewer returned no valid findings document");
         }
-        const after = await readCheckout(state.workTree.path);
+        const after = await readCheckoutAfterReview(state.workTree.path);
         if (!checkoutIsFrozen(after, state.revision)) {
           throw new NeedsOwner(
             "work-tree-changed",
