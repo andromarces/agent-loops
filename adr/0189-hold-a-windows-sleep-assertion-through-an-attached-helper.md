@@ -57,6 +57,7 @@ The issue infers that a detached Windows child starts with `DETACHED_PROCESS`, s
 ## Links
 
 - [Issue #2128: The Windows sleep assertion helper exits at once when spawned detached](https://github.com/andromarces/agent-loops/issues/2128)
+- [PR #2129: Hold the Windows sleep assertion through an attached helper](https://github.com/andromarces/agent-loops/pull/2129)
 - Supersedes (partially): [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md)
 - Implementation: `holdSleepAssertion` in `src/lib/sleep-assertion.mjs`
 - Tests: `tests/lib/sleep-assertion.test.mjs`
