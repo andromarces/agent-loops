@@ -86,6 +86,26 @@ test("the first reviewer turn shows the init task under its own label and a late
   expect(second).not.toContain("Fix the flaky test.");
 });
 
+// The paragraph every resumed reviewer turn carries (issue #2139).
+const RESUMED_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+// Usefulness: verifies #2139 — a resumed dispatch prompt carries the re-read paragraph and a first dispatch prompt does not.
+test("a resumed reviewer dispatch carries the re-read rule and the first does not", async () => {
+  const repo = await newCleanRepo();
+  const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
+  const agents = { fake1: recordingAdapter([]), fake2: reviewer };
+
+  await workerTurn(repo, agents, INIT_OVERRIDES);
+  await reviewerTurn(repo, agents);
+  await reviewerTurn(repo, agents);
+
+  const [first, second] = reviewer.recorded.map((call) => call.prompt);
+  expect(reviewer.recorded.map((call) => call.incomingSessionId)).toEqual([null, "sess-1"]);
+  expect(first).not.toContain("This turn continues an earlier review session");
+  expect(second).toContain(RESUMED_RULE);
+});
+
 for (const role of ["worker", "reviewer"]) {
   // Usefulness: a resume that fails with a missing session reruns the turn as a first turn
   // (ADR 0016), and the new conversation has never seen the task, so each rerun prompt must carry
@@ -424,6 +444,22 @@ test("a cancel in the task-only turn does not make the next reviewer turn resend
   expect(prompts[2]).toContain(TASK_BLOCK);
   expect(reviewer.recorded[3].incomingSessionId).toBe("replacement");
   expect(prompts[3]).not.toContain("Fix the flaky test.");
+});
+
+// Usefulness: verifies #2139 — a turn after a canceled replacement resumes the stored session and carries the re-read rule.
+test("a reviewer turn after a canceled replacement carries the re-read rule", async () => {
+  const repo = await newCleanRepo();
+  const reviewer = recordingAdapter([ACCEPT, replaceConversation(ACCEPT), cancelTurn, ACCEPT]);
+  const agents = { fake1: recordingAdapter([]), fake2: reviewer };
+
+  await workerTurn(repo, agents, INIT_OVERRIDES);
+  await reviewerTurn(repo, agents);
+  expect((await reviewerTurn(repo, agents)).exitCode).toBe(130);
+  expect((await reviewerTurn(repo, agents, ["--resume-interrupted"])).exitCode).toBe(0);
+
+  const resumed = reviewer.recorded.at(-1);
+  expect(resumed.incomingSessionId).toBe("replacement");
+  expect(resumed.prompt).toContain(RESUMED_RULE);
 });
 
 // Usefulness: a state file from before the task record, or one with a bad value, must not crash a
