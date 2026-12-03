@@ -83,6 +83,21 @@ export function headlessWaitSeconds(timeout) {
 }
 
 /**
+ * The most waits one orchestrator turn may run. Each wait costs its bound plus
+ * the child-exit ceiling, and every wait together fits in half the turn timeout.
+ * Returns null when the turn is too short for one wait. A non-number or
+ * non-positive timeout uses DEFAULT_TIMEOUT, the turn the runtime applies.
+ * @param {number | null} timeout turn timeout in seconds
+ * @returns {number | null}
+ */
+export function headlessWaitCount(timeout) {
+  const bound = headlessWaitSeconds(timeout);
+  if (bound === null) return null;
+  const turn = typeof timeout === "number" && timeout > 0 ? timeout : DEFAULT_TIMEOUT;
+  return Math.max(1, Math.floor(Math.floor(turn / 2) / (bound + CEILING_SECONDS)));
+}
+
+/**
  * The commands that run `role wait-checks` in the work tree `cwd`, one per shell
  * form. They are null when a path cannot be quoted the same way in every shell
  * (`cliCommandForms`). `--cwd` carries the run's work tree, so the wait reads
@@ -168,6 +183,8 @@ function prGateLines({
   });
 
   const bound = headlessWaitSeconds(timeout);
+  const waits = headlessWaitCount(timeout);
+  const totalBound = waits === null ? null : waits * bound;
   if (rule === "wait" && (bound === null || waitCommand === null)) {
     const why =
       bound === null
@@ -192,7 +209,9 @@ function prGateLines({
       `- Run each wait from any directory with the command for the shell that your shell tool runs, exactly as written. The command names the Node binary, the CLI script, and the work tree of this run. The runtime owns the bound, so the command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends. Do not watch the checks with gh directly. gh has no timeout for a watch.${waitCommand.map(({ shell, command }) => `\n  - ${shell}: ${command} --pr ${requireCi} --timeout ${bound}.`).join("")}`,
       `- The command prints one JSON envelope with "timedOut" and the last "checks" it read. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
       `- Read the wait result as follows. A failing required check is settled, so act on the failure.`,
-      `  - "timedOut": true means the bound was reached with a required check still pending, or with no check state read: it is a completed read and not a pass, so the pending check is not a finish condition. Do not wait again in the same turn: dispatch the reviewer, or abort with the pending check named in the reason.`,
+      waits === 1
+        ? `  - "timedOut": true means the bound was reached with a required check still pending, or with no check state read: it is a completed read and not a pass, so the pending check is not a finish condition. Do not wait again in the same turn: dispatch the reviewer, or abort with the pending check named in the reason.`
+        : `  - "timedOut": true means the bound was reached with a required check still pending. It also covers a wait that read no check state. It is a completed read and not a pass, so a pending check is not a finish condition. Run the same command on the same head again, for up to ${waits} waits and ${totalBound} seconds in total. Stop at a pass, a failing check, a conflict, an error, or the last allowed wait. Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled. After the last allowed wait, dispatch the reviewer, or abort with the pending check named in the reason.`,
       `  - "conflicting": true means GitHub reports a merge conflict on either wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait again on the new head. With --head, a conflict settles the wait only when the reply head equals --head. A conflict on another commit keeps the wait, and the bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
       `  - "noRequiredChecks": true means the branch has no required check, so there is nothing required to wait for and it is no pass: run the same command once with --all added, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}`).join(" or ")}, so it waits on every check of the PR head inside the same bound, then dispatch the reviewer, which reads the CI status itself, and never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" whose error says that a required-check source settled nothing, could not be read, or did not state that it holds no required check, so the required checks are unresolved, as the 403 of a private repository on the GitHub Free plan does, is a refusal and not a read failure: run the same --all command once, as for noRequiredChecks, then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. Any other error, such as a reply that could not be parsed or a failed read of the required check names, stays an unresolved read with no --all run.`,
       `  - A check that a third-party app registers late is absent until it starts, so an --all pass can come before it: when you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command, once per name, and the wait does not pass until each named check has a check run on the head. A name matches the name of a check run exactly: it is trimmed, case-sensitive, and satisfied by a check run from any app. A commit status of that name never matches. A name that never registers ends the wait at the bound with "timedOut": true and the name in "awaiting", which is never a pass.`,
@@ -350,8 +369,13 @@ const PR_HEAD_COMPARE =
  */
 function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitCommand = null }) {
   const bound = headlessWaitSeconds(timeout);
+  const waits = headlessWaitCount(timeout);
   const canWait =
     agentHas(orchestratorKind, "waitsForChecks") && waitCommand !== null && bound !== null;
+  const repeatRule =
+    waits !== null && waits > 1
+      ? ` When a wait returns "timedOut": true with a check still pending, run the same command on the same head again. This turn allows up to ${waits} waits and ${waits * bound} seconds across them. Stop at a pass, a failing check, a conflict, an error, the last allowed wait, or a "childExitUnconfirmed": true whose gh process stays unsettled. A pending check after the last wait goes into notDone or blocks the finish.`
+      : "";
   const requiredWait = canWait
     ? waitCommand
         .map(
@@ -369,7 +393,7 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
         .join(" ; ")
     : "";
   return canWait
-    ? `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${requiredWait}.\n- When that wait refuses because no source can state the required checks, run the all-checks wait on the same head. Run it from any directory with this command for your shell, exactly as written: ${allWait}.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of this run. The runtime owns the bound, so the command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.`
+    ? `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${requiredWait}.\n- When that wait refuses because no source can state the required checks, run the all-checks wait on the same head. Run it from any directory with this command for your shell, exactly as written: ${allWait}.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of this run. The runtime owns the bound, so the command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${repeatRule}`
     : "\n- Before you finish, require a full test suite through the test slot wrapper. Require a read of every check on the reviewed head instead. A pending or failing check goes into notDone or blocks the finish. This run cannot wait for the checks.";
 }
 

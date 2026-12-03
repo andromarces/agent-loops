@@ -347,9 +347,19 @@ the wait continues.
 
 A required check still pending after a wait, whether it failed or the bound
 elapsed, is not a finish condition. The `--require-ci` gate refuses a finish
-while a required check is pending, so a finish summary cannot carry it. Wait
-again, dispatch the reviewer again, or `abort` with the pending check named in
-the reason.
+while a required check is pending, so a finish summary cannot carry it.
+
+On `timedOut: true` with a check still pending, run the same command again on the
+same head. Stop at a pass, a failing check, a conflict, an error, or the last
+allowed wait. Stop too at `childExitUnconfirmed: true` when the earlier `gh`
+process stays unsettled.
+
+A headless turn allows as many waits as fit in half its `--timeout`. Each wait
+costs its bound plus the five-second child-exit ceiling. At the default
+3600-second turn that is five waits of 300 seconds, 1500 seconds in total. A
+shorter turn that fits one wait keeps the single wait. After the last allowed
+wait, dispatch the reviewer again, wait again on a later turn, or `abort` with
+the pending check named in the reason.
 
 ## A required check that fails on a known flaky test
 

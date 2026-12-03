@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0024: Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md): decision 6 is narrowed. The other decisions remain in force.
 
+Superseded by [ADR 0192: Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md): decision 8 and alternative 8 are replaced. Decisions 1 to 7, 9, and 10, and the remaining alternatives remain in force.
+
 ## Date
 
 2026-09-29

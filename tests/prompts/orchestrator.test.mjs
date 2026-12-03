@@ -19,6 +19,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
+  headlessWaitCount,
   initialPrompt,
   refusalPrompt,
   repairPrompt,
@@ -1125,13 +1126,83 @@ test("initialPrompt states that a wait can end the run at the turn timeout", () 
   expect(prompt).toMatch(/exit 1/);
 });
 
-// Usefulness: verifies the prompt names the timeout outcome: a wait that reached
-// its bound is a completed read that leaves the check pending, so the run acts on
-// it inside the turn instead of waiting again (issue #348).
+// Usefulness: verifies a turn that fits one wait keeps the single-read rule (issue #348).
 test("the headless wait names the timedOut outcome as a pending check", () => {
-  const prompt = gatedPrompt("claude").replace(/\s+/g, " ");
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 600,
+  }).replace(/\s+/g, " ");
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
+});
+
+// Usefulness: verifies the wait budget derives from half the turn: five waits at 3600, two at 1220, one at 1219 (issue #2137).
+test("headlessWaitCount fits the waits in half the turn timeout", () => {
+  expect(headlessWaitCount(3600)).toBe(5);
+  expect(headlessWaitCount(1220)).toBe(2);
+  expect(headlessWaitCount(1219)).toBe(1);
+  expect(headlessWaitCount(8)).toBeNull();
+});
+
+// Usefulness: verifies the default prompt repeats the wait up to five times and states the 1500-second total (issue #2137).
+test("the default headless prompt repeats the wait up to its total bound", () => {
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 3600,
+  }).replace(/\s+/g, " ");
+  expect(prompt).toContain("up to 5 waits and 1500 seconds in total");
+  expect(prompt).toContain(
+    "Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.",
+  );
+  expect(prompt).toContain(
+    'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
+  );
+  expect(prompt).toContain(
+    "After the last allowed wait, dispatch the reviewer, or abort with the pending check named in the reason.",
+  );
+  expect(prompt).not.toContain("Do not wait again in the same turn");
+});
+
+// Usefulness: verifies the compare-head wait rule repeats up to the same total bound (issue #2137).
+test("the compare-head wait repeats up to the total bound", () => {
+  const base = {
+    task: "Implement feature X",
+    maxSteps: 10,
+    compareHead: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+  };
+  const prompt = initialPrompt({ ...base, timeout: 3600 }).replace(/\s+/g, " ");
+  expect(prompt).toContain("This turn allows up to 5 waits and 1500 seconds across them.");
+  const single = initialPrompt({ ...base, timeout: 600 }).replace(/\s+/g, " ");
+  expect(single).not.toContain("This turn allows up to");
+});
+
+// Usefulness: verifies the repeated-wait rule renders under both shell command forms (issue #2137).
+test("the repeated wait renders under the POSIX and Windows command forms", () => {
+  for (const platform of ["linux", "win32"]) {
+    const waitCommand = waitChecksCommand({ cwd: process.cwd(), platform });
+    expect(waitCommand).not.toBeNull();
+    const prompt = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout: 3600,
+      waitCommand,
+    }).replace(/\s+/g, " ");
+    expect(prompt).toContain("up to 5 waits and 1500 seconds in total");
+    expect(prompt).toContain("the last allowed wait");
+  }
 });
 
 // Usefulness: verifies the status-read exception covers the wait command as well

@@ -390,6 +390,8 @@ The suite read is pinned to the head SHA, like the check-run and status reads. O
 
 The hold ignores a workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check. These rules cover every `--all` wait.
 
+A wait that reaches the bound with a check still pending is not a pass. Run the same command on the same head again, up to the wait count of the turn. Stop at a pass, a failing check, a conflict, an error, or the last allowed wait. Stop too at `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. A headless turn at the default 3600-second timeout allows five waits of 300 seconds, 1500 seconds in total. A pending check after the last wait goes into notDone or blocks the finish.
+
 ## Work tree ownership
 
 The parent creates the run's work tree and owns it, or uses a pre-existing work
