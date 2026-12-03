@@ -50,5 +50,6 @@ Andro Marces
 ## Links
 
 - [Issue #2139](https://github.com/andromarces/agent-loops/issues/2139)
+- [Pull request #2142](https://github.com/andromarces/agent-loops/pull/2142)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - Code: `src/prompts/reviewer.mjs`, `src/child-turn.mjs`
