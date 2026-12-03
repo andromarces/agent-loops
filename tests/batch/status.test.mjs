@@ -12,12 +12,12 @@ const json = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" 
 const repoView = () => json({ nameWithOwner: "owner/repo", url: "https://github.com/owner/repo" });
 
 /**
- * A gh double for the base-advance read of one open pull request. The pull request head is `head`,
- * the base branch head is `baseHead`, and the compare of the two names `mergeBase`. A compare of
- * `mergeBase` with `baseHead` returns `compareFiles`.
+ * A gh double for the base-advance read of one open pull request. The pull request state is `state`
+ * as REST names it, the head is `head`, the base branch head is `baseHead`, and the compare of the
+ * two names `mergeBase`. A compare of `mergeBase` with `baseHead` returns `compareFiles`.
  */
 function statusGh({
-  state = "OPEN",
+  state = "open",
   head = sha("a"),
   baseHead = sha("b"),
   mergeBase = sha("c"),
@@ -26,6 +26,9 @@ function statusGh({
   failBaseHead = false,
   failCompare = false,
   omitMergeBase = false,
+  omitAdvanceMergeBase = false,
+  advanceMergeBase = null,
+  advanceBaseCommit = null,
 } = {}) {
   const calls = [];
   const gh = async (args) => {
@@ -33,14 +36,14 @@ function statusGh({
     const endpoint = args[0] === "api" ? args[1] : null;
     if (args[0] === "repo" && args[1] === "view") return repoView();
     if (args[0] === "pr" && args[1] === "view") {
-      return json({
-        state,
-        baseRefName: "main",
-        headRefOid: head,
-        baseRefOid: baseHead,
-        changedFiles: prFiles.length,
-      });
+      const fields = args[args.indexOf("--json") + 1] ?? "";
+      if (fields.includes("state")) {
+        return json({ state: "closed", baseRefName: "other", headRefOid: sha("f") });
+      }
+      return json({ changedFiles: prFiles.length, headRefOid: head, baseRefOid: baseHead });
     }
+    const pull = /^repos\/owner\/repo\/pulls\/(\d+)$/.exec(endpoint ?? "");
+    if (pull !== null) return json({ state, base: { ref: "main" }, head: { sha: head } });
     if (endpoint === "repos/owner/repo/commits/main") {
       if (failBaseHead) return { status: 1, stdout: "", stderr: "no base head" };
       return json({ sha: baseHead });
@@ -51,14 +54,16 @@ function statusGh({
       const range = endpoint.slice(prefix.length).split("?")[0];
       const [from, to] = range.split("...");
       if (from === baseHead && to === head) {
-        return json(
-          omitMergeBase ? { files: [] } : { merge_base_commit: { sha: mergeBase }, files: [] },
-        );
+        const reply = { base_commit: { sha: from }, files: [] };
+        if (!omitMergeBase) reply.merge_base_commit = { sha: mergeBase };
+        return json(reply);
       }
-      return json({
-        merge_base_commit: { sha: from },
+      const reply = {
+        base_commit: { sha: advanceBaseCommit ?? from },
         files: compareFiles.map((filename) => ({ filename })),
-      });
+      };
+      if (!omitAdvanceMergeBase) reply.merge_base_commit = { sha: advanceMergeBase ?? from };
+      return json(reply);
     }
     const page = /\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(endpoint ?? "");
     if (page !== null) {
@@ -132,10 +137,77 @@ async function statusOf({ gh, loops = [loop()] }) {
 // Usefulness: a base that did not advance adds no field, so a live status read never reports an
 // overlap that no advance exists for.
 test("a loop whose base did not advance reports no baseAdvanced field", async () => {
-  const { gh } = statusGh({ mergeBase: sha("b") });
+  const { gh, calls } = statusGh({ mergeBase: sha("b") });
   const { status } = await statusOf({ gh });
   expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
   expect(status.loops[0]).not.toHaveProperty("baseAdvanceError");
+  expect(calls.some((call) => String(call[1] ?? "").includes("/commits/"))).toBe(true);
+  expect(calls.some((call) => String(call[1] ?? "").includes("/compare/"))).toBe(true);
+});
+
+// Usefulness: the pull request state comes from the REST pulls endpoint on the batch host, so
+// GH_REPO cannot point the state read at another repository.
+test("the pull request state read uses the REST pulls endpoint on the batch host", async () => {
+  const { gh, calls } = statusGh({ compareFiles: ["src/app.mjs"] });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: ["src/app.mjs"],
+  });
+  const pullReads = calls.filter(
+    (call) => call[0] === "api" && String(call[1] ?? "").endsWith("/pulls/11"),
+  );
+  expect(pullReads.length).toBeGreaterThanOrEqual(2);
+  for (const call of pullReads) {
+    expect(call).toContain("--hostname");
+    expect(call[call.length - 1]).toBe("github.com");
+  }
+  expect(
+    calls.some(
+      (call) =>
+        call[0] === "pr" &&
+        call[1] === "view" &&
+        String(call[call.indexOf("--json") + 1] ?? "").includes("state"),
+    ),
+  ).toBe(false);
+});
+
+// Usefulness: a loop with no pull request number makes no read, so a queued loop adds no network
+// call or error.
+test("a loop with no pull request number makes no read", async () => {
+  const { gh, calls } = statusGh();
+  const { status } = await statusOf({ gh, loops: [loop({ pr: null, prUndeclared: null })] });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanceError");
+  expect(calls).toEqual([]);
+});
+
+// Usefulness: a file-list compare reply without a merge base is unprovable, so it reports a read
+// failure instead of an empty overlap.
+test("a file-list compare reply without a merge base reports the read failure", async () => {
+  const { gh } = statusGh({ compareFiles: ["src/app.mjs"], omitAdvanceMergeBase: true });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+});
+
+// Usefulness: a file-list compare reply whose merge base differs from the first read is unprovable,
+// so it reports a read failure instead of a partial file list.
+test("a file-list compare reply with another merge base reports the read failure", async () => {
+  const { gh } = statusGh({ advanceMergeBase: sha("d") });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+});
+
+// Usefulness: a file-list compare reply for another range is unprovable, so it reports a read
+// failure instead of a file list from another comparison.
+test("a file-list compare reply for another range reports the read failure", async () => {
+  const { gh } = statusGh({ advanceBaseCommit: sha("e") });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
 });
 
 // Usefulness: an advanced base with no shared path holds an empty overlap list, so an advance
@@ -175,10 +247,13 @@ test("a failed base head read reports the read failure", async () => {
 // Usefulness: a loop with no open pull request makes no base read, so a closed pull request adds
 // no live read and no failure.
 test("a loop with no open pull request makes no base read", async () => {
-  const { gh, calls } = statusGh({ state: "MERGED" });
+  const { gh, calls } = statusGh({ state: "closed" });
   const { status } = await statusOf({ gh });
   expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
   expect(status.loops[0]).not.toHaveProperty("baseAdvanceError");
+  expect(
+    calls.some((call) => call[0] === "api" && String(call[1] ?? "").endsWith("/pulls/11")),
+  ).toBe(true);
   expect(calls.some((call) => String(call[1] ?? "").includes("/commits/"))).toBe(false);
   expect(calls.some((call) => String(call[1] ?? "").includes("/compare/"))).toBe(false);
 });
@@ -205,6 +280,28 @@ test("a failed base read leaves the other loop and fields in the status", async 
     overlappingPaths: ["src/app.mjs"],
   });
   expect(status.overlapGroups).toEqual([]);
+});
+
+// Usefulness: a failed repository lookup is retried for the next loop, so one transient failure
+// does not fail every open loop.
+test("a failed repository lookup is retried for the next loop", async () => {
+  const base = statusGh({ compareFiles: ["src/app.mjs"] });
+  let repoReads = 0;
+  const gh = async (args) => {
+    if (args[0] === "repo" && args[1] === "view") {
+      repoReads += 1;
+      if (repoReads === 1) return { status: 1, stdout: "", stderr: "temporary failure" };
+    }
+    return base.gh(args);
+  };
+  const second = loop({ issue: 2, key: 2, branch: "batch/b1/2", pr: 12 });
+  const { status } = await statusOf({ gh, loops: [loop(), second] });
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+  expect(status.loops[1].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: ["src/app.mjs"],
+  });
 });
 
 // Usefulness: a failed compare read reports a read failure for that loop instead of an empty

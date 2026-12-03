@@ -106,24 +106,26 @@ export async function completePathsOf(gh, repo, { slug, host }, pr) {
 }
 
 /**
- * The state, base branch, and head of one pull request, or a throw for an unreadable reply.
+ * The state, base branch, and head of one pull request, read from the REST pulls endpoint on the
+ * batch repository host. `gh pr view` honors `GH_REPO`, so it can read the same number in another
+ * repository; the REST read stays on the batch host.
  */
-async function openPullRequestOf(gh, repo, pr) {
-  const view = await readGhJson(
-    gh,
-    ["pr", "view", String(pr), "--json", "state,baseRefName,headRefOid"],
-    repo,
-  );
+async function openPullRequestOf(gh, repo, { slug, host }, pr) {
+  const pull = await ghApi(apiRunner(gh, host), [`repos/${slug}/pulls/${pr}`], repo);
+  if (!isJsonObject(pull) || typeof pull.state !== "string") {
+    throw new Error("the pull request state, base, or head is unreadable");
+  }
+  if (pull.state !== "open") return null;
   if (
-    !isJsonObject(view) ||
-    typeof view.state !== "string" ||
-    typeof view.baseRefName !== "string" ||
-    view.baseRefName === "" ||
-    !isFullSha(view.headRefOid)
+    !isJsonObject(pull.base) ||
+    typeof pull.base.ref !== "string" ||
+    pull.base.ref === "" ||
+    !isJsonObject(pull.head) ||
+    !isFullSha(pull.head.sha)
   ) {
     throw new Error("the pull request state, base, or head is unreadable");
   }
-  return view;
+  return { state: pull.state, baseRefName: pull.base.ref, headRefOid: pull.head.sha };
 }
 
 /** The commit SHA of the head of `base`, or a throw for a read that names none. */
@@ -150,11 +152,21 @@ async function compareOf(gh, repo, { slug, host }, from, to) {
   return reply;
 }
 
-/** The merge base SHA of a compare reply, or a throw when the reply names none. */
-function mergeBaseOf(reply) {
+/**
+ * The merge base SHA of a compare reply, or a throw when the reply is not for `from` or names none.
+ * `expected` is the merge base that the first read named, for a file-list compare that must belong
+ * to the same advance.
+ */
+function mergeBaseOf(reply, { from, expected = null }) {
+  if (!isJsonObject(reply.base_commit) || reply.base_commit.sha !== from) {
+    throw new Error("the compare reply names another range");
+  }
   const base = reply.merge_base_commit;
   if (!isJsonObject(base) || !isFullSha(base.sha)) {
     throw new Error("the compare reply names no merge base");
+  }
+  if (expected !== null && base.sha !== expected) {
+    throw new Error("the compare reply names another merge base");
   }
   return base.sha;
 }
@@ -184,10 +196,10 @@ function comparePathsOf(reply) {
 
 /** Throws when the pull request head, its base branch, or the base head moved during the reads. */
 async function proveUnchanged(gh, repo, location, pr, before, baseHead) {
-  const after = await openPullRequestOf(gh, repo, pr);
+  const after = await openPullRequestOf(gh, repo, location, pr);
   const afterBase = await baseHeadOf(gh, repo, location, before.baseRefName);
   if (
-    after.state !== "OPEN" ||
+    after === null ||
     after.state !== before.state ||
     after.baseRefName !== before.baseRefName ||
     after.headRefOid !== before.headRefOid ||
@@ -208,17 +220,20 @@ async function proveUnchanged(gh, repo, location, pr, before, baseHead) {
  * @returns {Promise<{ from: string, to: string, overlappingPaths: string[] } | null>}
  */
 export async function baseAdvanceOf({ gh, repo, readLocation, pr }) {
-  const before = await openPullRequestOf(gh, repo, pr);
-  if (before.state !== "OPEN") return null;
   const location = await readLocation();
+  const before = await openPullRequestOf(gh, repo, location, pr);
+  if (before === null) return null;
   const baseHead = await baseHeadOf(gh, repo, location, before.baseRefName);
-  const mergeBase = mergeBaseOf(await compareOf(gh, repo, location, baseHead, before.headRefOid));
+  const mergeBase = mergeBaseOf(await compareOf(gh, repo, location, baseHead, before.headRefOid), {
+    from: baseHead,
+  });
   if (mergeBase === baseHead) {
     await proveUnchanged(gh, repo, location, pr, before, baseHead);
     return null;
   }
   const pullPaths = await completePathsOf(gh, repo, location, pr);
   const advance = await compareOf(gh, repo, location, mergeBase, baseHead);
+  mergeBaseOf(advance, { from: mergeBase, expected: mergeBase });
   const basePaths = comparePathsOf(advance);
   await proveUnchanged(gh, repo, location, pr, before, baseHead);
   const baseSet = new Set(basePaths);

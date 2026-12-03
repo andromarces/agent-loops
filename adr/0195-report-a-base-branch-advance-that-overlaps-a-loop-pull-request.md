@@ -24,9 +24,9 @@ the local main work tree, not the remote base, and it does not name the overlapp
    stores nothing in the loop record or the checkpoint, and it still writes nothing.
 2. A loop with no pull request number, or whose pull request is not open, makes no base read. The
    pull request comes from `pr`, else `prUndeclared`.
-3. For an open pull request, the read takes the pull request state, base branch, and head, the base
-   branch head, and the merge base of the head with the base branch head through the GitHub compare
-   endpoint.
+3. For an open pull request, the read takes the pull request state, base branch, and head from the
+   REST pulls endpoint on the batch repository host, the base branch head, and the merge base of the
+   head with the base branch head through the GitHub compare endpoint.
 4. A loop whose base did not advance reports no `baseAdvanced` field. An advanced base reports
    `baseAdvanced` with `from`, the merge base, `to`, the base branch head, and `overlappingPaths`.
 5. The base advance file list and the pull request file list must each be proved complete before an
@@ -35,12 +35,15 @@ the local main work tree, not the remote base, and it does not name the overlapp
    [adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)).
 6. The compare endpoint returns at most 300 changed files and pages only the commits. The base
    advance read reports a failure for that loop when the read fails, the list reaches the 300-file
-   cap, it repeats a path, an entry names no path, the head or base changes between reads, or the
-   compare reply names no merge base. It never reports an empty overlap for an unprovable list.
+   cap, it repeats a path, an entry names no path, the head or base changes between reads, or a
+   compare reply names no merge base or names another range or merge base. It never reports an
+   empty overlap for an unprovable list.
 7. Every read of one loop goes to the batch repository host, and every pager `Link` target is
-   judged against that same host.
+   judged against that same host. The REST pulls read of the pull request state, base, and head
+   names that host, so `GH_REPO` cannot point it at another repository.
 8. A shared path names the loop as needing combined validation in `batch status` output. A failed
-   read reports the failure for that loop, and the other loops and fields still print.
+   read reports the failure for that loop, and the other loops and fields still print. A failed
+   repository lookup is retried for the next loop.
 9. The report changes no other batch behavior, and it pushes, merges, and tests nothing.
 
 ## Consequences

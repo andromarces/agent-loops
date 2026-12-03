@@ -76,6 +76,7 @@ A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-
 Its status names the pull request and the next action.
 
 \`batch status\` also reads the base advance of each loop that holds an open pull request.
+It reads the pull request through the REST pulls endpoint on the batch repository host.
 An advanced base reports baseAdvanced with from, to, and overlappingPaths, and a shared path
 marks the loop needsCombinedValidation. A failed read reports baseAdvanceError for that loop
 only, and the other loops and fields still print.

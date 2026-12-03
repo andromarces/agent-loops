@@ -47,16 +47,15 @@ async function decisionView(runsRoot, batchId, loop) {
  * that loop only, so the other loops and fields still print.
  */
 async function addBaseAdvances(loops, { gh, repo }) {
-  let locationRead = null;
-  const readLocation = () => {
-    locationRead ??= (async () => {
-      const location = await repoLocationOf(gh, repo);
-      if (location === null) {
-        throw new Error("the repository name read named no readable owner, name, and host");
-      }
-      return location;
-    })();
-    return locationRead;
+  let location = null;
+  const readLocation = async () => {
+    if (location !== null) return location;
+    const resolved = await repoLocationOf(gh, repo);
+    if (resolved === null) {
+      throw new Error("the repository name read named no readable owner, name, and host");
+    }
+    location = resolved;
+    return location;
   };
   for (const loop of loops) {
     const pr = Number.isInteger(loop.pr) ? loop.pr : loop.prUndeclared;
