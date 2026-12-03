@@ -14,7 +14,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0010 — [A runtime-owned bound on the interactive required-check wait](0010-runtime-owned-required-check-wait-bound.md) — partially-superseded — Partially superseded by [ADR 0048](0048-bind-the-wait-checks-states-to-the-pr-head-commit.md).
 - 0011 — [Supply the required-check status to the reviewer from the runtime](0011-supply-the-required-check-status-to-the-reviewer.md) — superseded — Superseded by [ADR 0024](0024-supply-the-required-check-status-for-a-named-pr.md).
 - 0012 — [Establish an absent required check from an allowlisted source reply](0012-establish-the-absence-of-a-required-check.md) — accepted
-- 0013 — [Bound the headless required-check wait with the runtime wait](0013-bound-the-headless-required-check-wait.md) — partially-superseded — Partially superseded by [ADR 0024](0024-supply-the-required-check-status-for-a-named-pr.md).
+- 0013 — [Bound the headless required-check wait with the runtime wait](0013-bound-the-headless-required-check-wait.md) — partially-superseded — Partially superseded by [ADR 0024](0024-supply-the-required-check-status-for-a-named-pr.md). Partially superseded by [ADR 0192](0192-allow-repeated-check-waits-in-one-headless-turn.md).
 - 0014 — [Extend the step budget of a live interactive run](0014-extend-the-step-budget-of-a-live-run.md) — partially-superseded — Partially superseded by [ADR 0084](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md). Partially superseded by [ADR 0106](0106-foreground-batch-scheduling.md).
 - 0015 — [Continue a headless run from its transcript](0015-continue-a-headless-run-from-its-transcript.md) — superseded — Superseded by [ADR 0023](0023-restore-the-headless-gate-state-on-a-continued-run.md).
 - 0016 — [Resume the session of a failed first turn, with a fallback to a new session](0016-resume-a-failed-first-turn-with-a-fallback.md) — superseded — Superseded by [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md).
@@ -147,3 +147,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — accepted
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — accepted
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — accepted
+- 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — accepted
+- 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — accepted
