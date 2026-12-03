@@ -205,8 +205,9 @@ continues to judge that check:
 
 It is not a read error and not a pass. Do not run the required wait again. On
 `noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer
-and never record the CI status as passed. In a headless turn, repeat that `--all`
-wait on `timedOut: true` under the rule below.
+and never record the CI status as passed. Never record the CI status as passed from
+the `noRequiredChecks` envelope or the `--all` result. In a headless turn, repeat
+that `--all` wait on `timedOut: true` under the rule below.
 
 The reviewer reads the CI status of the PR head itself. The `noRequiredChecks`
 envelope is never a pass. The `--require-ci` gate still decides the finish. It
@@ -215,7 +216,7 @@ unreadable source.
 
 When no source can state the required checks, the required wait cannot say whether the
 PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
-names one of three source outcomes: `settled nothing`, `could not be read`, or
+names one of three source outcomes: `settled nothing`, `failed to read`, or
 `did not state that it holds no required check`. It also says that the required checks
 of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
 that case.
@@ -229,7 +230,7 @@ rule below.
   pass: never record the CI status as passed from it, from this refusal, or from a
   `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it
   refuses a declared run there. Any other `status: "error"` stays an unresolved read,
-  including a reply that could not be parsed and a failed read of the required check names:
+  including a reply that cannot be parsed and a failed read of the required check names:
   do not run `--all` for it.
 
 ```bash
@@ -360,7 +361,8 @@ On `timedOut: true`, run the same command again. The result is never a pass,
 whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
 error, another head, or the last allowed wait. Stop too at
 `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
-when both results name a `head` and the later `head` differs from the first.
+when a result names a non-null `head` that differs from the PR head of the latest
+worker result.
 
 A headless turn allows as many waits as fit in half its `--timeout`. Each wait
 costs its bound plus the five-second child-exit ceiling. At the default
@@ -370,8 +372,9 @@ bound cover the required wait and any `--all` wait.
 
 After the last allowed wait, dispatch the reviewer again, wait again on a later
 turn, or `abort` with the pending check named in the reason. A finish names
-each still pending check, optional checks included, in `notDone`. When the
-timeout holds with no pending check entry, name the timed-out wait in `notDone`.
+each still pending check, optional checks included, and each name in `awaiting`,
+in `notDone`. When the timeout holds with no pending check entry, name the
+timed-out wait in `notDone`.
 
 ## A required check that fails on a known flaky test
 

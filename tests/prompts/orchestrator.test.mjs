@@ -1178,15 +1178,15 @@ test("the default headless prompt repeats any timedOut wait up to its total boun
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
   );
   expect(prompt).toContain(
-    'Stop when both results name a "head" and the later "head" differs from the first.',
+    'Stop when a result names a non-null "head" that differs from the PR head of the latest worker result.',
   );
   expect(prompt).toContain(
-    "After the last allowed wait, name each still pending check, optional checks included, in notDone.",
+    'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.',
   );
   expect(prompt).toContain(
     "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
   );
-  expect(prompt).toContain('repeat that --all command on a "timedOut": true result');
+  expect(prompt).toContain('Repeat that --all command on a "timedOut": true result');
   expect(prompt).toContain('repeat it on a "timedOut": true result');
   expect(prompt).not.toContain("once with --all added");
   expect(prompt).not.toContain(
@@ -1219,7 +1219,13 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
   );
   expect(prompt).toContain(
-    "A pending check after the last wait goes into notDone, and a timeout with no pending check entry names the timed-out wait.",
+    'Stop when a result names a non-null "head" that differs from <reviewed.head>.',
+  );
+  expect(prompt).toContain(
+    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+  );
+  expect(prompt).toContain(
+    "A timeout with no pending check entry names the timed-out wait in notDone.",
   );
   const single = initialPrompt({ ...base, timeout: 600 }).replace(/\s+/g, " ");
   expect(single).not.toContain("Run the same command again for up to");
@@ -1236,7 +1242,10 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     "Run the same command again for up to 5 waits and 1500 seconds in total.",
   );
   expect(undeclared).toContain(
-    "A pending check after the last wait goes into notDone, and a timeout with no pending check entry names the timed-out wait.",
+    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+  );
+  expect(undeclared).toContain(
+    "A timeout with no pending check entry names the timed-out wait in notDone.",
   );
 });
 
@@ -1260,6 +1269,8 @@ test("the repeated wait renders under the POSIX and Windows command forms", () =
     expect(prompt).toContain("any --all wait");
     expect(prompt).toContain("another head");
     expect(prompt).toContain("the last allowed wait");
+    expect(prompt).toContain("each name in");
+    expect(prompt).toContain("PR head of the latest worker result");
   }
 });
 
