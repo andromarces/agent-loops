@@ -1,0 +1,202 @@
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { createBatchStore } from "../../src/batch/store.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
+import { pageStdout } from "../gh-doubles.mjs";
+import { removePath } from "../fs-helpers.mjs";
+
+const sha = (char) => char.repeat(40);
+const json = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
+const repoView = () => json({ nameWithOwner: "owner/repo", url: "https://github.com/owner/repo" });
+
+/**
+ * A gh double for the base-advance read of one open pull request. The pull request head is `head`,
+ * the base branch head is `baseHead`, and the compare of the two names `mergeBase`. A compare of
+ * `mergeBase` with `baseHead` returns `compareFiles`.
+ */
+function statusGh({
+  state = "OPEN",
+  head = sha("a"),
+  baseHead = sha("b"),
+  mergeBase = sha("c"),
+  prFiles = ["src/app.mjs"],
+  compareFiles = [],
+  failBaseHead = false,
+  failCompare = false,
+  omitMergeBase = false,
+} = {}) {
+  const calls = [];
+  const gh = async (args) => {
+    calls.push(args);
+    const endpoint = args[0] === "api" ? args[1] : null;
+    if (args[0] === "repo" && args[1] === "view") return repoView();
+    if (args[0] === "pr" && args[1] === "view") {
+      return json({
+        state,
+        baseRefName: "main",
+        headRefOid: head,
+        baseRefOid: baseHead,
+        changedFiles: prFiles.length,
+      });
+    }
+    if (endpoint === "repos/owner/repo/commits/main") {
+      if (failBaseHead) return { status: 1, stdout: "", stderr: "no base head" };
+      return json({ sha: baseHead });
+    }
+    const prefix = "repos/owner/repo/compare/";
+    if (endpoint?.startsWith(prefix)) {
+      if (failCompare) return { status: 1, stdout: "", stderr: "no compare" };
+      const range = endpoint.slice(prefix.length).split("?")[0];
+      const [from, to] = range.split("...");
+      if (from === baseHead && to === head) {
+        return json(
+          omitMergeBase ? { files: [] } : { merge_base_commit: { sha: mergeBase }, files: [] },
+        );
+      }
+      return json({
+        merge_base_commit: { sha: from },
+        files: compareFiles.map((filename) => ({ filename })),
+      });
+    }
+    const page = /\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(endpoint ?? "");
+    if (page !== null) {
+      const start = (Number(page[2]) - 1) * 100;
+      const list = prFiles.slice(start, start + 100);
+      return { status: 0, stdout: pageStdout(list.map((filename) => ({ filename }))), stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  return { gh, calls };
+}
+
+function manifest() {
+  return {
+    id: "b1",
+    repo: "C:/repo",
+    repoKey: "abcabcabcabc",
+    createdAt: "2026-12-03T00:00:00.000Z",
+    base: "main",
+    workTreeRoot: "C:/repo-batch",
+    issues: [1],
+    items: [{ key: 1, kind: "issue", number: 1, mode: "work-first" }],
+    status: "completed",
+    settings: { loops: 1, maxSteps: 10 },
+  };
+}
+
+function loop(overrides = {}) {
+  return {
+    issue: 1,
+    key: 1,
+    kind: "issue",
+    number: 1,
+    mode: "work-first",
+    status: "succeeded",
+    skipReason: null,
+    reason: null,
+    attempts: 1,
+    branch: "batch/b1/1",
+    workTree: null,
+    transcript: null,
+    log: null,
+    pid: null,
+    startTime: null,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    pr: 11,
+    prUndeclared: null,
+    cleanup: null,
+    decision: null,
+    blockingIssues: [],
+    report: null,
+    ...overrides,
+  };
+}
+
+async function statusOf({ gh, loops = [loop()] }) {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-status-"));
+  try {
+    const store = manifest();
+    store.issues = loops.map((entry) => entry.issue);
+    store.items = loops.map((entry) => ({ key: entry.issue, kind: "issue", number: entry.issue }));
+    await createBatchStore(runsRoot, store, loops);
+    const status = await readBatchStatus({ runsRoot, id: store.id, gh });
+    return { status, runsRoot };
+  } finally {
+    await removePath(runsRoot);
+  }
+}
+
+// Usefulness: a base that did not advance adds no field, so a live status read never reports an
+// overlap that no advance exists for.
+test("a loop whose base did not advance reports no baseAdvanced field", async () => {
+  const { gh } = statusGh({ mergeBase: sha("b") });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanceError");
+});
+
+// Usefulness: an advanced base with no shared path holds an empty overlap list, so an advance
+// never reads as a shared path.
+test("an advanced base with no shared path reports an empty overlap list", async () => {
+  const { gh } = statusGh({ compareFiles: ["docs/readme.md"] });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: [],
+  });
+  expect(status.loops[0].needsCombinedValidation).toBeUndefined();
+});
+
+// Usefulness: a shared path is listed and marks the loop for combined validation, so the owner
+// sees which loop needs the merge validated.
+test("an advanced base with a shared path marks the loop for combined validation", async () => {
+  const { gh } = statusGh({ compareFiles: ["src/app.mjs"] });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: ["src/app.mjs"],
+  });
+  expect(status.loops[0].needsCombinedValidation).toBe(true);
+});
+
+// Usefulness: a failed base read reports the failure for that loop, never an empty overlap.
+test("a failed base head read reports the read failure", async () => {
+  const { gh } = statusGh({ failBaseHead: true });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+});
+
+// Usefulness: a loop with no open pull request makes no base read, so a closed pull request adds
+// no live read and no failure.
+test("a loop with no open pull request makes no base read", async () => {
+  const { gh, calls } = statusGh({ state: "MERGED" });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanceError");
+  expect(calls.some((call) => String(call[1] ?? "").includes("/commits/"))).toBe(false);
+  expect(calls.some((call) => String(call[1] ?? "").includes("/compare/"))).toBe(false);
+});
+
+// Usefulness: a failed compare read reports a read failure for that loop instead of an empty
+// overlap.
+test("a failed compare read reports the read failure", async () => {
+  const { gh } = statusGh({ failCompare: true });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+});
+
+// Usefulness: a compare reply without the merge base field is unprovable, so it reports a read
+// failure instead of an empty overlap.
+test("a compare reply without the merge base field reports the read failure", async () => {
+  const { gh } = statusGh({ omitMergeBase: true });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+});

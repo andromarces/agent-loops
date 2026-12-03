@@ -1,7 +1,9 @@
 // The changed-file overlap of a finished batch (adr/0176-report-batch-pull-requests-that-change-the-same-files.md,
-// adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md).
+// adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md), and the base advance
+// that `batch status` reads live (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 // It only reports the groups. The opt-in trial merge merges and tests them separately.
 import { ghApi, pagedRead } from "../lib/checks/gh-api.mjs";
+import { isFullSha } from "../lib/git-sha.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { mapInBatches } from "../lib/map-in-batches.mjs";
@@ -11,6 +13,9 @@ import { readGhJson } from "./gh-read.mjs";
 const READ_BATCH_SIZE = 4;
 // The REST files list stops at 3000 files, so a list at the cap proves nothing.
 const PR_FILES_CAP = 3000;
+// The compare endpoint returns at most 300 changed files and pages only the commits, so a list at
+// this cap cannot prove that no file is missing.
+const COMPARE_FILES_CAP = 300;
 const SLUG_PATTERN = /^[^/\s]+\/[^/\s]+$/;
 
 /**
@@ -19,7 +24,7 @@ const SLUG_PATTERN = /^[^/\s]+\/[^/\s]+$/;
  * read of a pull request goes to the same host as the batch's other GitHub reads, not the gh
  * default host.
  */
-async function repoLocationOf(gh, repo) {
+export async function repoLocationOf(gh, repo) {
   const view = await readGhJson(gh, ["repo", "view", "--json", "nameWithOwner,url"], repo);
   if (!isJsonObject(view) || typeof view.url !== "string") return null;
   const slug = view.nameWithOwner;
@@ -42,7 +47,7 @@ function apiRunner(gh, host) {
  * missing proof: a failed read, a head or base that moved, a list shorter or longer than the count,
  * a list at the API cap, a repeated path, or an entry of another shape.
  */
-async function completePathsOf(gh, repo, { slug, host }, pr) {
+export async function completePathsOf(gh, repo, { slug, host }, pr) {
   const view = await readGhJson(
     gh,
     ["pr", "view", String(pr), "--json", "changedFiles,headRefOid,baseRefOid"],
@@ -98,6 +103,127 @@ async function completePathsOf(gh, repo, { slug, host }, pr) {
     if (typeof entry.previous_filename === "string") paths.push(entry.previous_filename);
   }
   return paths;
+}
+
+/**
+ * The state, base branch, and head of one pull request, or a throw for an unreadable reply.
+ */
+async function openPullRequestOf(gh, repo, pr) {
+  const view = await readGhJson(
+    gh,
+    ["pr", "view", String(pr), "--json", "state,baseRefName,headRefOid"],
+    repo,
+  );
+  if (
+    !isJsonObject(view) ||
+    typeof view.state !== "string" ||
+    typeof view.baseRefName !== "string" ||
+    view.baseRefName === "" ||
+    !isFullSha(view.headRefOid)
+  ) {
+    throw new Error("the pull request state, base, or head is unreadable");
+  }
+  return view;
+}
+
+/** The commit SHA of the head of `base`, or a throw for a read that names none. */
+async function baseHeadOf(gh, repo, { slug, host }, base) {
+  const reply = await ghApi(
+    apiRunner(gh, host),
+    [`repos/${slug}/commits/${encodeURIComponent(base)}`],
+    repo,
+  );
+  if (!isJsonObject(reply) || !isFullSha(reply.sha)) {
+    throw new Error("the base branch head read named no commit");
+  }
+  return reply.sha;
+}
+
+/**
+ * One compare reply of `from...to`. The first page carries every changed file, and `per_page` bounds
+ * only the commit list, so one request holds the whole file list that the endpoint returns.
+ */
+async function compareOf(gh, repo, { slug, host }, from, to) {
+  const endpoint = `repos/${slug}/compare/${encodeURIComponent(from)}...${encodeURIComponent(to)}?per_page=1`;
+  const reply = await ghApi(apiRunner(gh, host), [endpoint], repo);
+  if (!isJsonObject(reply)) throw new Error("the compare read named no object");
+  return reply;
+}
+
+/** The merge base SHA of a compare reply, or a throw when the reply names none. */
+function mergeBaseOf(reply) {
+  const base = reply.merge_base_commit;
+  if (!isJsonObject(base) || !isFullSha(base.sha)) {
+    throw new Error("the compare reply names no merge base");
+  }
+  return base.sha;
+}
+
+/** The changed paths of a compare reply, or a throw when the list cannot be proved complete. */
+function comparePathsOf(reply) {
+  const files = reply.files;
+  if (!Array.isArray(files)) throw new Error("the compare reply names no file list");
+  if (files.length >= COMPARE_FILES_CAP) {
+    throw new Error(`the list reaches the ${COMPARE_FILES_CAP}-file API cap`);
+  }
+  const paths = [];
+  const seen = new Set();
+  for (const entry of files) {
+    if (!isJsonObject(entry) || typeof entry.filename !== "string" || entry.filename === "") {
+      throw new Error("the list holds an entry that names no path");
+    }
+    if (seen.has(entry.filename)) throw new Error(`the list repeats ${entry.filename}`);
+    seen.add(entry.filename);
+    paths.push(entry.filename);
+    if (typeof entry.previous_filename === "string" && entry.previous_filename !== "") {
+      paths.push(entry.previous_filename);
+    }
+  }
+  return paths;
+}
+
+/** Throws when the pull request head, its base branch, or the base head moved during the reads. */
+async function proveUnchanged(gh, repo, location, pr, before, baseHead) {
+  const after = await openPullRequestOf(gh, repo, pr);
+  const afterBase = await baseHeadOf(gh, repo, location, before.baseRefName);
+  if (
+    after.state !== "OPEN" ||
+    after.state !== before.state ||
+    after.baseRefName !== before.baseRefName ||
+    after.headRefOid !== before.headRefOid ||
+    afterBase !== baseHead
+  ) {
+    throw new Error("the pull request head or base changed during the read");
+  }
+}
+
+/**
+ * The base advance of one open pull request, or null when its base did not advance. Reads the pull
+ * request state, base, and head, the base branch head, and the merge base through the compare
+ * endpoint. An advanced base also reads the complete changed-file list of the advance and of the
+ * pull request, and returns the paths that both change. A moved head or base, a failed read, a list
+ * at the API cap, a repeated path, an entry without a path, and a reply without the merge base all
+ * throw.
+ * @param {{ gh: Function, repo: string, readLocation: () => Promise<{ slug: string, host: string }>, pr: number }} options
+ * @returns {Promise<{ from: string, to: string, overlappingPaths: string[] } | null>}
+ */
+export async function baseAdvanceOf({ gh, repo, readLocation, pr }) {
+  const before = await openPullRequestOf(gh, repo, pr);
+  if (before.state !== "OPEN") return null;
+  const location = await readLocation();
+  const baseHead = await baseHeadOf(gh, repo, location, before.baseRefName);
+  const mergeBase = mergeBaseOf(await compareOf(gh, repo, location, baseHead, before.headRefOid));
+  if (mergeBase === baseHead) {
+    await proveUnchanged(gh, repo, location, pr, before, baseHead);
+    return null;
+  }
+  const pullPaths = await completePathsOf(gh, repo, location, pr);
+  const advance = await compareOf(gh, repo, location, mergeBase, baseHead);
+  const basePaths = comparePathsOf(advance);
+  await proveUnchanged(gh, repo, location, pr, before, baseHead);
+  const baseSet = new Set(basePaths);
+  const overlappingPaths = [...new Set(pullPaths.filter((path) => baseSet.has(path)))].sort();
+  return { from: mergeBase, to: baseHead, overlappingPaths };
 }
 
 /**
