@@ -9,7 +9,7 @@ import { removePath } from "../fs-helpers.mjs";
 
 const sha = (char) => char.repeat(40);
 const json = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
-const repoView = () => json({ nameWithOwner: "owner/repo", url: "https://github.com/owner/repo" });
+const repoView = (slug) => json({ nameWithOwner: slug, url: `https://github.com/${slug}` });
 
 /**
  * A gh double for the base-advance read of one open pull request. The pull request state is `state`
@@ -17,6 +17,7 @@ const repoView = () => json({ nameWithOwner: "owner/repo", url: "https://github.
  * two names `mergeBase`. A compare of `mergeBase` with `baseHead` returns `compareFiles`.
  */
 function statusGh({
+  slug = "owner/repo",
   state = "open",
   head = sha("a"),
   baseHead = sha("b"),
@@ -34,7 +35,7 @@ function statusGh({
   const gh = async (args) => {
     calls.push(args);
     const endpoint = args[0] === "api" ? args[1] : null;
-    if (args[0] === "repo" && args[1] === "view") return repoView();
+    if (args[0] === "repo" && args[1] === "view") return repoView(slug);
     if (args[0] === "pr" && args[1] === "view") {
       const fields = args[args.indexOf("--json") + 1] ?? "";
       if (fields.includes("state")) {
@@ -42,20 +43,22 @@ function statusGh({
       }
       return json({ changedFiles: prFiles.length, headRefOid: head, baseRefOid: baseHead });
     }
-    const pull = /^repos\/owner\/repo\/pulls\/(\d+)$/.exec(endpoint ?? "");
-    if (pull !== null) return json({ state, base: { ref: "main" }, head: { sha: head } });
-    if (endpoint === "repos/owner/repo/commits/main") {
+    const pulls = `repos/${slug}/pulls/`;
+    if (endpoint?.startsWith(pulls) && /^\d+$/.test(endpoint.slice(pulls.length))) {
+      return json({ state, base: { ref: "main" }, head: { sha: head } });
+    }
+    if (endpoint === `repos/${slug}/commits/main`) {
       if (failBaseHead) return { status: 1, stdout: "", stderr: "no base head" };
       return json({ sha: baseHead });
     }
-    const prefix = "repos/owner/repo/compare/";
-    if (endpoint?.startsWith(prefix)) {
+    const compare = `repos/${slug}/compare/`;
+    if (endpoint?.startsWith(compare)) {
       if (failCompare) return { status: 1, stdout: "", stderr: "no compare" };
-      const range = endpoint.slice(prefix.length).split("?")[0];
+      const range = endpoint.slice(compare.length).split("?")[0];
       const [from, to] = range.split("...");
       if (from === baseHead && to === head) {
         const reply = {
-          url: `https://api.github.com/repos/owner/repo/compare/${from}...${to}`,
+          url: `https://api.github.com/repos/${slug}/compare/${from}...${to}`,
           base_commit: { sha: from },
           files: [],
         };
@@ -63,14 +66,16 @@ function statusGh({
         return json(reply);
       }
       const reply = {
-        url: `https://api.github.com/repos/owner/repo/compare/${from}...${advanceUrlTo ?? to}`,
+        url: `https://api.github.com/repos/${slug}/compare/${from}...${advanceUrlTo ?? to}`,
         base_commit: { sha: from },
         files: compareFiles.map((filename) => ({ filename })),
       };
       if (!omitAdvanceMergeBase) reply.merge_base_commit = { sha: advanceMergeBase ?? from };
       return json(reply);
     }
-    const page = /\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(endpoint ?? "");
+    const page = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(
+      endpoint ?? "",
+    );
     if (page !== null) {
       const start = (Number(page[2]) - 1) * 100;
       const list = prFiles.slice(start, start + 100);
@@ -80,7 +85,6 @@ function statusGh({
   };
   return { gh, calls };
 }
-
 function manifest() {
   return {
     id: "b1",
@@ -176,6 +180,18 @@ test("the pull request state read uses the REST pulls endpoint on the batch host
         String(call[call.indexOf("--json") + 1] ?? "").includes("state"),
     ),
   ).toBe(false);
+});
+
+// Usefulness: a repository named compare still reports its base advance, so the range check does
+// not mistake the repository segment for the compare endpoint.
+test("a repository named compare reports the base advance", async () => {
+  const { gh } = statusGh({ slug: "sitespeedio/compare", compareFiles: ["src/app.mjs"] });
+  const { status } = await statusOf({ gh });
+  expect(status.loops[0].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: ["src/app.mjs"],
+  });
 });
 
 // Usefulness: a loop with no pull request number makes no read, so a queued loop adds no network

@@ -38,9 +38,12 @@ the local main work tree, not the remote base, and it does not name the overlapp
    cap, it repeats a path, an entry names no path, the head or base changes between reads, or a
    compare reply names no merge base or names another range or merge base. It never reports an
    empty overlap for an unprovable list.
-7. Every read of one loop goes to the batch repository host, and every pager `Link` target is
-   judged against that same host. The REST pulls read of the pull request state, base, and head
-   names that host, so `GH_REPO` cannot point it at another repository.
+7. The new pull request state, base-head, and compare reads are REST reads pinned to the batch
+   repository host, and every pager `Link` target is judged against that same host. The reused PR
+   file-list proof keeps the read of the overlap report
+   ([adr/0176-report-batch-pull-requests-that-change-the-same-files.md](0176-report-batch-pull-requests-that-change-the-same-files.md),
+   [adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)),
+   and its metadata read follows the gh repository resolution.
 8. A shared path names the loop as needing combined validation in `batch status` output. A failed
    read reports the failure for that loop, and the other loops and fields still print. A failed
    repository lookup is retried for the next loop.

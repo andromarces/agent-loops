@@ -152,8 +152,11 @@ async function compareOf(gh, repo, { slug, host }, from, to) {
   return reply;
 }
 
-/** The range of a compare reply's URL, or a throw when the reply names no readable range. */
-function compareRangeOf(reply) {
+/**
+ * The range of a compare reply's URL, or a throw when the reply names no readable range. The marker
+ * includes the batch slug, so a repository named `compare` cannot be mistaken for the endpoint.
+ */
+function compareRangeOf(reply, slug) {
   if (typeof reply.url !== "string") throw new Error("the compare reply names no range");
   let path;
   try {
@@ -161,7 +164,7 @@ function compareRangeOf(reply) {
   } catch {
     throw new Error("the compare reply names no range");
   }
-  const marker = "/compare/";
+  const marker = `/repos/${slug}/compare/`;
   const at = path.indexOf(marker);
   const parts = at === -1 ? [] : path.slice(at + marker.length).split("...");
   if (parts.length !== 2) throw new Error("the compare reply names no range");
@@ -177,8 +180,8 @@ function compareRangeOf(reply) {
  * none. `expected` is the merge base that the first read named, for a file-list compare that must
  * belong to the same advance.
  */
-function mergeBaseOf(reply, { from, to, expected = null }) {
-  const [replyFrom, replyTo] = compareRangeOf(reply);
+function mergeBaseOf(reply, { slug, from, to, expected = null }) {
+  const [replyFrom, replyTo] = compareRangeOf(reply, slug);
   if (replyFrom !== from || replyTo !== to) {
     throw new Error("the compare reply names another range");
   }
@@ -248,6 +251,7 @@ export async function baseAdvanceOf({ gh, repo, readLocation, pr }) {
   if (before === null) return null;
   const baseHead = await baseHeadOf(gh, repo, location, before.baseRefName);
   const mergeBase = mergeBaseOf(await compareOf(gh, repo, location, baseHead, before.headRefOid), {
+    slug: location.slug,
     from: baseHead,
     to: before.headRefOid,
   });
@@ -257,7 +261,7 @@ export async function baseAdvanceOf({ gh, repo, readLocation, pr }) {
   }
   const pullPaths = await completePathsOf(gh, repo, location, pr);
   const advance = await compareOf(gh, repo, location, mergeBase, baseHead);
-  mergeBaseOf(advance, { from: mergeBase, to: baseHead, expected: mergeBase });
+  mergeBaseOf(advance, { slug: location.slug, from: mergeBase, to: baseHead, expected: mergeBase });
   const basePaths = comparePathsOf(advance);
   await proveUnchanged(gh, repo, location, pr, before, baseHead);
   const baseSet = new Set(basePaths);
