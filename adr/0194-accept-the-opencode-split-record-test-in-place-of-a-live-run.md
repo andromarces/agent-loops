@@ -45,5 +45,6 @@ Andro Marces
 
 - [Issue #2133: Switch the default report format to json and remove the Markdown closing block](https://github.com/andromarces/agent-loops/issues/2133)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
+- [Pull request #2150](https://github.com/andromarces/agent-loops/pull/2150)
 - Test: `tests/agents/opencode.stream.test.mjs`
 - Code: `src/agents/opencode-text.mjs`
