@@ -25,14 +25,14 @@ Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt
 
    > This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.
 
-3. **Set the option from the session state.** In `src/child-turn.mjs`, the reviewer builder passes `resumed: !first`. The `first` flag is false only when the turn resumes a stored session. A first turn, and a rerun after a missing session, carry no paragraph.
+3. **Set the option from the session state.** In `src/child-turn.mjs`, the reviewer builder passes `resumed: role.sessionId !== null` at build time. A first turn holds no session id, so it carries no paragraph. A rerun after a missing session clears the id first, so it carries no paragraph. A stored id, a canceled-turn resume included, gives the paragraph.
 4. **Keep the task-only turn plain.** The task-only reviewer turn of a replaced conversation keeps its prompt and its `OK` reply. It carries no re-read paragraph.
 5. **Keep the audit prompt unchanged.** The audit reviewer prompt in `src/batch/audit.mjs` keeps its text.
 
 ## Consequences
 
-- A resumed reviewer of every CLI reads each assessed file again. A stale view cannot hide a defect that a worker turn introduced.
-- A resumed reviewer runs the covering tests again, or names them as not run in Checks.
+- The prompt tells a resumed reviewer of every CLI to read each assessed file again. A stale view can hide a defect that a worker turn introduced.
+- The prompt also tells a resumed reviewer to run the covering tests again, or to name them as not run in Checks.
 - The prompt grows by four sentences on a resumed turn only. A first turn keeps the earlier text.
 - Live model behavior is unverified until the Copilot rerun in issue #710.
 

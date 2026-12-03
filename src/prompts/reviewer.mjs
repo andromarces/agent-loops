@@ -253,13 +253,10 @@ const sandboxNotes = {
 // The runtime does not detect a breach.
 /**
  * Builds a reviewer turn prompt from one options object.
- * `pr` names the run's PR; it adds the PR body accuracy check when set.
- * `prChecks` adds the runtime-read required-check status.
- * `resumed` adds the re-read rule for a turn that continues an earlier session.
- * `sandboxMode` adds the sandbox note for "none", "read-only", or "workspace-write".
- * `task` adds the init task block.
- * `testRun` adds the operator test-command result.
- * `reportFormat` selects the Markdown closing block or the tagged JSON record (ADR 0190).
+ * `pr` names the run's PR and adds the PR body accuracy check when set.
+ * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
+ * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
+ * `testRun` adds the operator test-command result, and `reportFormat` selects the report shape.
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
