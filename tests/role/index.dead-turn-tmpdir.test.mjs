@@ -242,6 +242,43 @@ async function readTurnLiveness({ lockFile, lockPid, child, fake }, boundMs) {
   return { lock, child: childAlive, fake: fakeAlive };
 }
 
+/**
+ * The live process below the recorded child, as the removal's Windows process-table check reads
+ * it, or null. A console host of the cmd shim belongs to the table tree too, so the wait applies
+ * the same rule as the removal instead of the recorded pids alone.
+ */
+function liveBelow(rootPid, table) {
+  const reached = new Set([rootPid]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { pid, ppid } of table) {
+      if (reached.has(ppid) && !reached.has(pid)) {
+        reached.add(pid);
+        grew = true;
+      }
+    }
+  }
+  reached.delete(rootPid);
+  const pid = reached.values().next().value;
+  if (pid === undefined) return null;
+  return { pid, name: table.find((row) => row.pid === pid)?.name ?? "unknown" };
+}
+
+/**
+ * Reads, fresh and bounded by `remainingMs`, the live process below the recorded child. Only the
+ * Windows removal uses this rule, so another platform reports no descendant.
+ */
+async function readBelow(turn, remainingMs) {
+  if (process.platform !== "win32") return { value: null };
+  const read = readProcessTable({ timeout: Math.max(1, Math.ceil(remainingMs / 1000)) });
+  const result = await readLiveness(
+    read,
+    remainingMs,
+    `the process-table read for the child of pid ${turn.child.pid}`,
+  );
+  return result.error === undefined ? { value: liveBelow(turn.child.pid, result.value) } : result;
+}
+
 // The pids, recorded start times, liveness reads, and elapsed time of a killed-turn failure.
 function describeTurn(
   { turnDir, lockPid, lockStartTime, child, fake, identityMs },
@@ -257,21 +294,32 @@ function describeTurn(
         : read.value
           ? "alive"
           : "gone";
+  const descendant = (read) =>
+    read === undefined
+      ? "not read"
+      : read.error !== undefined
+        ? `not read (${read.error})`
+        : read.value
+          ? `alive (pid ${read.value.pid} ${read.value.name})`
+          : "gone";
   const identityRead = identityMs === undefined ? "not recorded" : `${Math.round(identityMs)} ms`;
   return (
     `the turn directory is ${existsSync(turnDir) ? "present" : "absent"} ${Math.round(elapsedMs)} ms after the kill; ` +
     `at the wait, state lock owner pid ${lockPid ?? "none"} (start time ${lockStartTime ?? "unknown"}) ${status(reads?.lock)}; ` +
     `child pid ${child.pid} (start time ${child.startTime ?? "unknown"}) ${status(reads?.child)}; ` +
     `fake codex pid ${fake.pid} (start time ${fake.startTime ?? "unknown"}, identity read ${identityRead}) ${status(reads?.fake)}; ` +
-    `dispatcher ${dispatcherExited ? "exited" : "not exited"}`
+    `dispatcher ${dispatcherExited ? "exited" : "not exited"}; ` +
+    `a process below the recorded child ${descendant(reads?.below)}`
   );
 }
 
 /**
- * Waits, with one bound, until the killed turn reads gone by the rule the next call uses. It starts
- * no read at or after the deadline. `reads`, `now`, and `sleep` are injectable so a test drives
- * the wait itself. Resolves with the last reads; rejects with the pids, the reads, and the elapsed
- * time.
+ * Waits, with one bound, until the killed turn reads gone by the rule the next call uses. When
+ * `below` is given, it also waits until the process table names no live process below the
+ * recorded child, the Windows rule of the removal, so a console host of the cmd shim is awaited
+ * too. It starts no read at or after the deadline. `reads`, `below`, `now`, and `sleep` are
+ * injectable so a test drives the wait itself. Resolves with the last reads; rejects with the
+ * pids, the reads, and the elapsed time.
  */
 async function waitForKilledTurn(
   turn,
@@ -282,6 +330,7 @@ async function waitForKilledTurn(
     budgetMs = boundMs,
     pollMs = DEAD_TURN_POLL_MS,
     reads = readTurnLiveness,
+    below = null,
     now = () => performance.now(),
     sleep = delay,
   } = {},
@@ -291,11 +340,11 @@ async function waitForKilledTurn(
   const deadline = startedAt + effectiveBoundMs;
   const elapsed = () => now() - startedAt;
   let last;
+  const stopped = (reason) =>
+    new Error(`${describeTurn(turn, last, dispatcherExited(), elapsed())}; ${reason}`);
   for (;;) {
     if (now() >= deadline) {
-      throw new Error(
-        `${describeTurn(turn, last, dispatcherExited(), elapsed())}; the wait reached its ${effectiveBoundMs} ms bound before the turn was gone`,
-      );
+      throw stopped(`the wait reached its ${effectiveBoundMs} ms bound before the turn was gone`);
     }
     last = await reads(turn, deadline - now());
     const finishedAt = now();
@@ -304,20 +353,32 @@ async function waitForKilledTurn(
       last.lock.value === false &&
       last.child.value === false &&
       (!waitForFake || last.fake.value === false);
-    if (gone) {
-      if (finishedAt <= deadline) {
-        return last;
+    if (!gone) {
+      if (finishedAt >= deadline) {
+        throw stopped("the killed turn still reads as live");
       }
-      throw new Error(
-        `${describeTurn(turn, last, dispatcherExited(), elapsed())}; the wait passed after its ${effectiveBoundMs} ms bound`,
-      );
+      await sleep(Math.min(pollMs, Math.max(0, deadline - now())));
+      continue;
     }
-    if (finishedAt >= deadline) {
-      throw new Error(
-        `${describeTurn(turn, last, dispatcherExited(), elapsed())}; the killed turn still reads as live`,
-      );
+    if (below !== null) {
+      if (now() >= deadline) {
+        throw stopped(
+          `the wait reached its ${effectiveBoundMs} ms bound before the descendant read`,
+        );
+      }
+      last = { ...last, below: await below(turn, deadline - now()) };
+      if (last.below.error !== undefined || last.below.value !== null) {
+        if (now() >= deadline) {
+          throw stopped("the killed turn still has a process below the recorded child");
+        }
+        await sleep(Math.min(pollMs, Math.max(0, deadline - now())));
+        continue;
+      }
     }
-    await sleep(Math.min(pollMs, Math.max(0, deadline - now())));
+    if (now() <= deadline) {
+      return last;
+    }
+    throw stopped(`the wait passed after its ${effectiveBoundMs} ms bound`);
   }
 }
 
@@ -325,9 +386,10 @@ async function waitForKilledTurn(
  * Starts a real `role dispatch` whose Codex turn hangs and kills the dispatch with SIGKILL mid-turn,
  * once the state file holds the child of the turn. The orphaned fake `codex` is ended unless
  * `keepChild` is set, and teardown ends it either way. Waits, with a bound, until the killed
- * dispatch and its recorded child no longer read as live by the rule that the state lock and the
- * turn removal use, because the next call reads both as a lock owner and as a child of the dead
- * turn. Returns the work tree, the temporary directory of the turn (as the turn child saw it), the
+ * dispatch, its recorded child, and every process below that child no longer read as live by the
+ * rules that the state lock and the turn removal use, because the next call reads them as a lock
+ * owner, as a child of the dead turn, and through the Windows process table. Returns the work tree,
+ * the temporary directory of the turn (as the turn child saw it), the
  * temporary root that holds it, the pid of the fake `codex`, the time of the kill, and a function
  * that reports the pids, liveness reads, and elapsed time of a later failure.
  */
@@ -457,6 +519,9 @@ async function killedDispatch({
   const reads = await waitForKilledTurn(turnLiveness, {
     dispatcherExited: () => dispatcherExited,
     waitForFake: !keepChild,
+    // The removal keeps the directory while a process below the recorded child may run, and the
+    // console host of the cmd shim is one, so the wait applies that rule before the next call.
+    below: keepChild ? null : readBelow,
     budgetMs: Math.max(0, deadline - Date.now()),
   });
   return {
@@ -786,6 +851,75 @@ test("the dead-turn wait reports a liveness read that reaches its bound", async 
   );
   expect(failure.message).toContain("100 ms after the kill");
   expect(calls).toBe(1);
+});
+
+// Usefulness: verifies issue #2148, that the dead-turn wait applies the removal's Windows
+// process-table rule and resolves only after the last process below the recorded child is gone,
+// where a console host of the cmd shim can outlive every recorded pid. Not redundant: no other
+// case drives the descendant rule, and the recorded pids are all gone on its first read.
+test("the dead-turn wait waits for the recorded child's last descendant", async () => {
+  let clock = 0;
+  let belowCalls = 0;
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = async () => {
+    belowCalls += 1;
+    return belowCalls === 1 ? { value: { pid: 4567, name: "conhost.exe" } } : { value: null };
+  };
+
+  const last = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 1000,
+    pollMs: 10,
+    reads,
+    below,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  });
+
+  expect(last.below).toEqual({ value: null });
+  expect(belowCalls).toBe(2);
+});
+
+// Usefulness: verifies issue #2148, that a process which remains below the recorded child at the
+// bound is reported with its pid, name, and the elapsed time, and starts no read after the
+// deadline. Not redundant: the liveness-read failure never takes the descendant path.
+test("the dead-turn wait reports a live descendant at its bound", async () => {
+  let clock = 0;
+  let belowCalls = 0;
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = async () => {
+    belowCalls += 1;
+    clock += 200;
+    return { value: { pid: 4567, name: "conhost.exe" } };
+  };
+
+  const failure = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 100,
+    pollMs: 10,
+    reads,
+    below,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain("pid 4567 conhost.exe");
+  expect(failure.message).toContain("200 ms after the kill");
+  expect(failure.message).toContain("still has a process below the recorded child");
+  expect(belowCalls).toBe(1);
 });
 
 // Usefulness: verifies issue #2042, that a recovery process which fails to launch settles at once
