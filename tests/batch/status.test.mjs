@@ -183,6 +183,30 @@ test("a loop with no open pull request makes no base read", async () => {
   expect(calls.some((call) => String(call[1] ?? "").includes("/compare/"))).toBe(false);
 });
 
+// Usefulness: one failed read reports on its loop only, so the other loop and the batch fields
+// still print.
+test("a failed base read leaves the other loop and fields in the status", async () => {
+  const base = statusGh({ compareFiles: ["src/app.mjs"] });
+  let baseReads = 0;
+  const gh = async (args) => {
+    if (args[0] === "api" && String(args[1] ?? "").includes("/commits/")) {
+      baseReads += 1;
+      if (baseReads === 1) return { status: 1, stdout: "", stderr: "no base head" };
+    }
+    return base.gh(args);
+  };
+  const second = loop({ issue: 2, key: 2, branch: "batch/b1/2", pr: 12 });
+  const { status } = await statusOf({ gh, loops: [loop(), second] });
+  expect(status.loops).toHaveLength(2);
+  expect(status.loops[0].baseAdvanceError).toBeTruthy();
+  expect(status.loops[1].baseAdvanced).toEqual({
+    from: sha("c"),
+    to: sha("b"),
+    overlappingPaths: ["src/app.mjs"],
+  });
+  expect(status.overlapGroups).toEqual([]);
+});
+
 // Usefulness: a failed compare read reports a read failure for that loop instead of an empty
 // overlap.
 test("a failed compare read reports the read failure", async () => {
