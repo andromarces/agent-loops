@@ -86,7 +86,7 @@ export function headlessWaitSeconds(timeout) {
  * The most waits one orchestrator turn may run. Each wait costs its bound plus
  * the child-exit ceiling, and every wait together fits in half the turn timeout.
  * Returns null when the turn is too short for one wait. A non-number or
- * non-positive timeout uses DEFAULT_TIMEOUT, the turn the runtime applies.
+ * non-positive timeout uses DEFAULT_TIMEOUT as the effective turn.
  * @param {number | null} timeout turn timeout in seconds
  * @returns {number | null}
  */
