@@ -464,17 +464,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const recorded = value.status === "completed" || value.status === "failed";
       if (recorded && value.status !== status) return undefined;
       // Only the first finalizer saves a report. A stored report, a failed or slower read included,
-      // is never replaced.
+      // is never replaced. A trial result is saved only with the overlap report of this finalizer.
+      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
       return {
         ...value,
         status,
         ...(pausedReason === null ? {} : { pauseReason: pausedReason }),
-        ...(overlap === null || value.overlapGroups !== undefined
-          ? {}
-          : { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }),
-        ...(trial === null || value.trialMergeGroups !== undefined
-          ? {}
-          : { trialMergeGroups: trial }),
+        ...(savesOverlap
+          ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
+          : {}),
+        ...(savesOverlap && trial !== null ? { trialMergeGroups: trial } : {}),
       };
     });
     manifest = updated.manifest;

@@ -1,11 +1,11 @@
 // Trial-merges each batch overlap group in a detached work tree
 // (adr/0191-trial-merge-and-test-each-batch-overlap-group.md). It pushes nothing.
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
+import { runTestCmd } from "../lib/test-cmd.mjs";
 import { git, pathIdentity } from "./git.mjs";
-import { runSetup } from "./worker.mjs";
 
 const MERGE_IDENTITY = ["-c", "user.name=agent-loop", "-c", "user.email=agent-loop@localhost"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -30,7 +30,9 @@ function mergeOrderOf(group, loops) {
 
 /** The unmerged paths of a stopped merge, read from the index. */
 async function conflictedPaths(workTree) {
-  const result = await git(["diff", "--name-only", "--diff-filter=U", "-z"], workTree);
+  const result = await git(["diff", "--name-only", "--diff-filter=U", "-z"], workTree, {
+    raw: true,
+  });
   return result.exitCode === 0 ? result.stdout.split("\0").filter(Boolean) : [];
 }
 
@@ -52,7 +54,9 @@ async function mergeHeads({ workTree, order, signal, label }) {
       break;
     }
     const ref = "refs/pull/" + pr + "/head";
-    const fetched = await git(["fetch", "--no-tags", "origin", ref], workTree, { signal });
+    const fetched = await git(["fetch", "--no-tags", "--refmap=", "origin", ref], workTree, {
+      signal,
+    });
     if (fetched.exitCode !== 0) {
       const error = gitError("fetch", fetched);
       merges.push({ pr, head: null, conflicts: [], error });
@@ -93,43 +97,61 @@ async function mergeHeads({ workTree, order, signal, label }) {
   return { merges, clean };
 }
 
-/** Runs the optional setup command, then the test command. Returns passed, failed, or skipped. */
+/**
+ * Runs the optional setup command, then the test command, through the test-slot runner.
+ * Returns passed, failed, or skipped. No test command runs no setup.
+ */
 async function runTests(options) {
-  const { workTree, setupCmd, setupTimeout, testCmd, testCmdTimeout, signal, deps, label } =
-    options;
-  if (setupCmd) {
-    const setupOk = await runSetup({
-      command: setupCmd,
-      workTree,
-      timeoutSeconds: setupTimeout ?? DEFAULT_TIMEOUT_SECONDS,
+  const { workTree, setupCmd, setupTimeout, testCmd, testCmdTimeout, signal, label } = options;
+  if (testCmd === null || testCmd === undefined) return "skipped";
+  try {
+    if (setupCmd) {
+      const setup = await runTestCmd({
+        command: setupCmd,
+        timeoutSeconds: setupTimeout ?? DEFAULT_TIMEOUT_SECONDS,
+        cwd: workTree,
+        signal,
+      });
+      if (setup.status !== "pass") {
+        logWarn("trial merge " + label + ": the setup command " + setup.status);
+        return "failed";
+      }
+    }
+    const test = await runTestCmd({
+      command: testCmd,
+      timeoutSeconds: testCmdTimeout ?? DEFAULT_TIMEOUT_SECONDS,
+      cwd: workTree,
       signal,
-      deps,
     });
-    if (!setupOk) {
-      logWarn("trial merge " + label + ": the setup command failed");
+    if (test.status !== "pass") {
+      logWarn("trial merge " + label + ": the test command " + test.status);
       return "failed";
     }
+    return "passed";
+  } catch (err) {
+    if (signal?.aborted) return "skipped";
+    logWarn("trial merge " + label + ": the test command failed: " + (err?.message ?? err));
+    return "failed";
   }
-  if (testCmd === null || testCmd === undefined) return "skipped";
-  const passed = await runSetup({
-    command: testCmd,
-    workTree,
-    timeoutSeconds: testCmdTimeout ?? DEFAULT_TIMEOUT_SECONDS,
-    signal,
-    deps,
-  });
-  if (!passed) logWarn("trial merge " + label + ": the test command failed");
-  return passed ? "passed" : "failed";
 }
 
 /**
- * Removes the detached work tree and its registration. A removal failure logs one warning and
- * never throws, so cleanup also runs after a cancel.
+ * Removes the detached work tree, its registration, and the allocated directory. A removal failure
+ * logs one warning and never throws, so cleanup also runs after a cancel or a partial add.
  */
 async function removeTrialWorkTree(repo, workTree) {
   try {
     await git(["worktree", "remove", "--force", workTree], repo);
     await git(["worktree", "prune"], repo);
+  } catch (err) {
+    logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
+  }
+  try {
+    await rm(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (err) {
+    logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
+  }
+  try {
     const identity = await pathIdentity(workTree);
     const listed = (await git(["worktree", "list", "--porcelain"], repo)).stdout
       .split("\n")
@@ -142,7 +164,7 @@ async function removeTrialWorkTree(repo, workTree) {
       logWarn("trial merge: the temporary work tree " + workTree + " remains after removal");
     }
   } catch (err) {
-    logWarn("trial merge: the temporary work tree removal failed: " + (err?.message ?? err));
+    logWarn("trial merge: the work tree check failed: " + (err?.message ?? err));
   }
 }
 
@@ -198,6 +220,7 @@ export async function trialMergeGroupsOf(options) {
   const results = [];
   for (const group of options.groups) {
     results.push(await trialMergeGroup({ ...options, group }));
+    if (options.signal?.aborted) break;
   }
   return results;
 }

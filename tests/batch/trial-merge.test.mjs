@@ -56,6 +56,8 @@ async function trialRepo() {
   await commit(12, { "common.txt": "same\n", "right.txt": "right\n" });
   await commit(13, { "shared.txt": "left\n" });
   await commit(14, { "shared.txt": "right\n" });
+  await commit(15, { " leading.txt": "left\n" });
+  await commit(16, { " leading.txt": "right\n" });
   setup = { main, base, remote, heads };
   return setup;
 }
@@ -142,6 +144,26 @@ test("a conflicted head lists its paths and skips the tests", async () => {
   expect(await readdir(root)).toEqual([]);
 });
 
+// Usefulness: a conflicted path that starts with a space keeps the space in the reported path.
+test("a leading space in a conflicted path survives the read", async () => {
+  const { main, base, heads } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [15, 16], paths: [" leading.txt"] }],
+    loops: [loop(15), loop(16)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(result[0].trialMerge.merges).toEqual([
+    { pr: 15, head: heads.get(15), conflicts: [] },
+    { pr: 16, head: heads.get(16), conflicts: [" leading.txt"] },
+  ]);
+});
+
 // Usefulness: a group with a failing test command reports failed instead of passed.
 test("a failing test command reports failed", async () => {
   const { main, base } = await trialRepo();
@@ -158,8 +180,8 @@ test("a failing test command reports failed", async () => {
   expect(result[0].trialMerge.tests).toBe("failed");
 });
 
-// Usefulness: an absent test command reports skipped so a clean merge never reads as tested.
-test("no test command reports skipped", async () => {
+// Usefulness: an absent test command reports skipped and runs no setup, as ADR 0191 states.
+test("no test command reports skipped and runs no setup", async () => {
   const { main, base } = await trialRepo();
   const root = await workTreeRoot();
   const result = await trialMergeGroupsOf({
@@ -168,8 +190,108 @@ test("no test command reports skipped", async () => {
     repo: main,
     base,
     workTreeRoot: root,
+    setupCmd: FAIL,
+    setupTimeout: 60,
     testCmd: null,
     testCmdTimeout: null,
   });
   expect(result[0].trialMerge.tests).toBe("skipped");
+});
+
+// Usefulness: a missing base records the failure and leaves no folder or registration.
+test("a missing base leaves no work tree behind", async () => {
+  const { main } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base: "missing-base",
+    workTreeRoot: root,
+    testCmd: null,
+    testCmdTimeout: null,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(result[0].trialMerge.error).toContain("worktree add");
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a cancel during the first of two groups removes its folder and starts no second group.
+test("a cancel during the first group leaves no work tree behind", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const controller = new AbortController();
+  controller.abort();
+  const result = await trialMergeGroupsOf({
+    groups: [
+      { pulls: [11, 12], paths: ["common.txt"] },
+      { pulls: [13, 14], paths: ["shared.txt"] },
+    ],
+    loops: [loop(11), loop(12), loop(13), loop(14)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+    signal: controller.signal,
+  });
+  expect(result).toHaveLength(1);
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a mapping fetch refspec creates no local branch when the trial fetches a PR head.
+test("a PR fetch refspec mapping creates no local ref", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const before = (await execa("git", ["for-each-ref"], { cwd: main })).stdout;
+  const previous = (await execa("git", ["config", "--get", "remote.origin.fetch"], { cwd: main }))
+    .stdout;
+  await execa("git", ["config", "remote.origin.fetch", "+refs/pull/*/head:refs/heads/pr/*"], {
+    cwd: main,
+  });
+  try {
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: null,
+      testCmdTimeout: null,
+    });
+    expect(result[0].trialMerge.tests).toBe("skipped");
+    const after = (await execa("git", ["for-each-ref"], { cwd: main })).stdout;
+    expect(after).toBe(before);
+  } finally {
+    await execa("git", ["config", "remote.origin.fetch", previous], { cwd: main });
+  }
+});
+
+// Usefulness: an invalid slot setting refuses the test run and the trial reports failed.
+test("an invalid test slot setting reports failed", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const saved = process.env.AGENT_LOOP_TEST_SLOTS;
+  process.env.AGENT_LOOP_TEST_SLOTS = "zero";
+  try {
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      testCmdTimeout: 60,
+    });
+    expect(result[0].trialMerge.tests).toBe("failed");
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
+    else process.env.AGENT_LOOP_TEST_SLOTS = saved;
+  }
 });

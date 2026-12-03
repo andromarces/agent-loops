@@ -1,6 +1,6 @@
 // The changed-file overlap of a finished batch (adr/0176-report-batch-pull-requests-that-change-the-same-files.md,
 // adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md).
-// It only reports the groups: the batch never merges, combines, or tests the pull requests.
+// It only reports the groups. The opt-in trial merge merges and tests them separately.
 import { ghApi, pagedRead } from "../lib/checks/gh-api.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";

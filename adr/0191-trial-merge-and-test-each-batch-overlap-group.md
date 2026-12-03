@@ -41,16 +41,17 @@ The overlap report named the group but gave no merge or test signal.
    The next head then merges.
    A fetch or merge failure with no conflicted path records an error and skips the tests.
 7. When every merge is clean, the step runs `--setup-cmd` first and then `--test-cmd`.
-   A setup failure reads as failed tests.
-   With no `--test-cmd`, tests are `skipped`.
+   Both run through the test-slot runner, so a slot refusal reads as failed tests.
+   With no `--test-cmd`, the step runs no setup and tests are `skipped`.
 8. The manifest stores `trialMergeGroups`, one entry per group.
    Each entry holds `pulls`, `paths`, and `trialMerge`.
    `trialMerge` holds `merges` and `tests`.
 9. Each merge entry holds `pr`, `head`, and `conflicts`.
    An `error` string appears only on a failure.
    `tests` is `passed`, `failed`, or `skipped`.
-10. The work tree is removed with `git worktree remove --force` and `git worktree prune` on every exit path.
-    A removal failure logs one warning.
+10. The finally path removes the allocated directory and any registration on every exit.
+    It covers a failed or partial add and a cancel before or between groups.
+    Each group gets its own directory.
     The step pushes nothing and writes no remote ref.
 11. A cancel during the trial drops the overlap and trial reports and exits 130.
     The next resume computes both again.
@@ -64,6 +65,7 @@ The overlap report named the group but gave no merge or test signal.
 - The step starts no branch, writes no remote ref, and removes its work tree on every path.
 - A default batch makes no extra Git read, merge, or test process.
 - A failed trial never fails the batch.
+- Known limit: a trial work tree left by a killed process is not reaped, because a concurrent finalizer can hold it. Remove the folder, then run `git worktree prune`.
 
 ## Alternatives
 
@@ -76,6 +78,7 @@ The overlap report named the group but gave no merge or test signal.
 ## Links
 
 - [Issue #2134: Trial-merge and test each batch overlap group before the owner merges](https://github.com/andromarces/agent-loops/issues/2134)
+- [PR #2145: Trial-merge each overlap group when opted in](https://github.com/andromarces/agent-loops/pull/2145)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [Implementation: trial merge](../src/batch/trial-merge.mjs)
 - [Implementation: batch finalization](../src/batch/supervisor.mjs)
