@@ -244,12 +244,19 @@ test("every documented setting parses", () => {
     "gpt-5",
     "--reviewer-effort",
     "low",
+    "--trial-merge",
   ]);
   expect(options.loops).toBe(2);
   expect(options.maxSteps).toBe(10);
   expect(options.taskTemplate).toBe("{issue} {title} {branch} {repo}");
   expect(options.workerModel).toBe("claude-sonnet-5-5");
   expect(options.reviewerSandbox).toBe("read-only");
+  expect(options.trialMerge).toBe(true);
+});
+
+// Usefulness: trial merge is off unless the owner opts in, so a default batch merges nothing.
+test("--trial-merge is off by default", () => {
+  expect(parseBatchArgs(BASE).trialMerge).toBe(false);
 });
 
 // Usefulness: the default template names the issue, the branch push, and the closing PR.

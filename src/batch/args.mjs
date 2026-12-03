@@ -134,6 +134,7 @@ export function parseBatchArgs(argv) {
     workTreeRoot: null,
     taskTemplate: DEFAULT_TASK_TEMPLATE,
     requireSpecification: false,
+    trialMerge: false,
     setupCmd: null,
     setupTimeout: DEFAULT_SETUP_TIMEOUT,
     testCmd: null,
@@ -180,6 +181,9 @@ export function parseBatchArgs(argv) {
           break;
         case "--require-specification":
           options.requireSpecification = true;
+          break;
+        case "--trial-merge":
+          options.trialMerge = true;
           break;
         case "--from-audit":
           options.fromAudit = read(flag);

@@ -60,10 +60,14 @@ An issue keeps its own branch and eligibility. A pull request runs on its head b
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
 review-first it delivers through a pull request with no closing keyword.
-Settings: --base, --work-tree-root, --task-template, --require-specification, --setup-cmd,
---setup-timeout, --test-cmd, --test-cmd-timeout, --timeout, --reviewer-sandbox,
+Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
+--setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout, --reviewer-sandbox,
 --reviewer-workspace-write, --report-format markdown|json (default markdown), and the
 --<role>-model and --<role>-effort flags.
+
+--trial-merge trial-merges each overlap group on the base in a detached work tree. It runs
+--setup-cmd and --test-cmd when every merge is clean, and pushes nothing. It is off by
+default, and batch status shows the stored result.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -174,6 +178,7 @@ async function preparedForResume(manifest) {
     maxSteps: settings.maxSteps,
     taskTemplate: settings.taskTemplate,
     requireSpecification: settings.requireSpecification === true,
+    trialMerge: settings.trialMerge === true,
     setupCmd: settings.setupCmd ?? null,
     setupTimeout: settings.setupTimeout,
     testCmd: settings.testCmd ?? null,

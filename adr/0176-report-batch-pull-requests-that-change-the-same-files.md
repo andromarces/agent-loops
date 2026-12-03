@@ -5,7 +5,9 @@
 partially-superseded
 
 The superseded part is decision 1's clause that a loop without an integer pull request number is
-not read ([ADR 0177](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)). Every
+not read ([ADR 0177](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)). The
+superseded part is also decision 10's clause that the batch never merges, combines, or tests the
+pull requests. Alternative 8 is replaced too ([ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md)). Every
 other decision, consequence, and alternative stays in force.
 
 ## Superseded by
@@ -14,6 +16,11 @@ other decision, consequence, and alternative stays in force.
 partially supersedes this ADR. The replaced part is decision 1's clause that a loop without an
 integer pull request number is not read. A succeeded loop now names its pull request as `pr`,
 else `prUndeclared`, and one with neither number is named in a warning. Every other decision,
+consequence, and alternative stays in force.
+
+[adr/0191-trial-merge-and-test-each-batch-overlap-group.md](0191-trial-merge-and-test-each-batch-overlap-group.md)
+partially supersedes this ADR. The replaced parts are decision 10's clause that the batch never
+merges, combines, or tests the pull requests, and alternative 8. Every other decision,
 consequence, and alternative stays in force.
 
 ## Date
@@ -105,7 +112,7 @@ and a pull request can change more, so a single reply cannot prove a complete li
   when none is stored, so no completed batch lacks its report.
 - A cancel of the original command exits 130 and leaves a batch that another process already
   completed in place, with that process's report.
-- The groups are a report only, so no merge, test, or branch state depends on them.
+- Without `--trial-merge`, the groups are a report only, so no merge, test, or branch state depends on them.
 
 ## Alternatives
 
