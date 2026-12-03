@@ -127,16 +127,16 @@ const gitReplay = vi.hoisted(() => {
   };
   return state;
 });
-// Makes each matching `git config` call exit with `configExit.code` when set, and lets other
-// calls reach real git.
-const configExit = vi.hoisted(() => ({ code: null, signals: [], matches: null }));
-// Records each `git config` call of a read, with its exit and cancel signal, so a failed read
-// reruns only failed calls.
-const gitConfigCalls = vi.hoisted(() => ({ list: [] }));
+// Makes each matching `git` call exit with `gitExit.code` when set, and lets other calls reach
+// real git. A match defaults to `git config`, so a config failure stays the common case.
+const gitExit = vi.hoisted(() => ({ code: null, signals: [], matches: null, rerun: null }));
+// Records each `git` call of a read, with its exit and cancel signal, so a failed read reruns only
+// failed calls.
+const gitCalls = vi.hoisted(() => ({ list: [] }));
 vi.mock("execa", async (importOriginal) => {
   const real = await importOriginal();
-  const recordConfig = (command, args, options, exitCode) => {
-    if (command !== "git" || args[0] !== "config") return null;
+  const recordCall = (command, args, options, exitCode) => {
+    if (command !== "git") return null;
     const record = {
       command,
       args: [...args],
@@ -145,22 +145,27 @@ vi.mock("execa", async (importOriginal) => {
       signal: options?.cancelSignal ?? null,
       exitCode,
     };
-    gitConfigCalls.list.push(record);
+    gitCalls.list.push(record);
     return record;
   };
   return {
     ...real,
     execa: (command, args, options) => {
-      if (options?.cancelSignal) configExit.signals.push(options.cancelSignal);
+      if (options?.cancelSignal) gitExit.signals.push(options.cancelSignal);
       if (gitReplay.calls !== null) {
         const call = gitReplay.take(command, args, options);
-        recordConfig(command, args, options, call.exitCode);
+        recordCall(command, args, options, call.exitCode);
         return { exitCode: call.exitCode, stdout: call.stdout, stderr: call.stderr };
       }
-      const record = recordConfig(command, args, options, null);
-      if (record && configExit.code !== null && (configExit.matches?.(args, options) ?? true)) {
-        record.exitCode = configExit.code;
-        return { exitCode: configExit.code, stdout: "", stderr: "fatal: bad config line 1" };
+      const record = recordCall(command, args, options, null);
+      if (
+        record &&
+        gitExit.code !== null &&
+        (gitExit.matches?.(args, options) ?? args[0] === "config")
+      ) {
+        record.exitCode = gitExit.code;
+        gitExit.rerun?.(record);
+        return { exitCode: gitExit.code, stdout: "", stderr: "fatal: bad config line 1" };
       }
       const result = real.execa(command, args, options);
       if (record) {
@@ -199,6 +204,7 @@ import {
   diffSharedGit,
   readSharedGit as readSharedGitRaw,
 } from "../../../src/lib/evidence/shared-git.mjs";
+import { SnapshotError } from "../../../src/lib/git-read.mjs";
 import { removePath, trackedTempDir } from "../../fs-helpers.mjs";
 import { createLinkedWorkTree, createTempRepo } from "../../git-helpers.mjs";
 import { pollUntil } from "../../wait-helpers.mjs";
@@ -229,10 +235,11 @@ function resetFailureState() {
 }
 
 afterEach(async () => {
-  configExit.code = null;
-  configExit.signals.length = 0;
-  configExit.matches = null;
-  gitConfigCalls.list.length = 0;
+  gitExit.code = null;
+  gitExit.signals.length = 0;
+  gitExit.matches = null;
+  gitExit.rerun = null;
+  gitCalls.list.length = 0;
   traceDir = undefined;
   traceSeq = 0;
   resetFailureState();
@@ -293,12 +300,12 @@ async function gitConfig(args, options = {}) {
 }
 
 // Milliseconds that one diagnostic rerun waits before it ends the git child. The bound keeps a
-// hanging `git config` from holding the case to the test timeout.
+// hanging `git` call from holding the case to the test timeout.
 const DIAGNOSTIC_RERUN_TIMEOUT_MS = 3000;
 
-// Reruns one recorded `git config` call with a trace file, and prints the exit code, the stderr,
-// and the trace. The rerun is diagnostic only, so the failing read keeps its own error.
-async function printGitConfigDiagnostics(call) {
+// Reruns one recorded `git` call with a trace file, and prints the exit code, the stderr, and the
+// trace. The rerun is diagnostic only, so the failing read keeps its own error.
+async function printGitCallDiagnostics(call) {
   const { execa: realExeca } = await vi.importActual("execa");
   traceDir ??= await trackedTempDir("agent-loops-git-trace-", dirs);
   const traceFile = join(traceDir, `read-${(traceSeq += 1)}.log`);
@@ -316,38 +323,38 @@ async function printGitConfigDiagnostics(call) {
   });
   if (result.timedOut) {
     console.log(
-      `shared Git read diagnostics: git config ${call.args.slice(1).join(" ")} timed out after ${DIAGNOSTIC_RERUN_TIMEOUT_MS} ms`,
+      `shared Git read diagnostics: ${call.command} ${call.args.join(" ")} timed out after ${DIAGNOSTIC_RERUN_TIMEOUT_MS} ms`,
     );
     return;
   }
   const trace = await readFile(traceFile, "utf8").catch(() => "");
   const stdoutBytes = Buffer.byteLength(result.stdout ?? "");
   console.log(
-    `shared Git read diagnostics: git config ${call.args.slice(1).join(" ")}\n` +
+    `shared Git read diagnostics: ${call.command} ${call.args.join(" ")}\n` +
       `recorded exit: ${call.exitCode}\nexit: ${result.exitCode}\nstdout bytes: ${stdoutBytes}\n` +
       `stderr:\n${result.stderr}\ntrace:\n${trace}`,
   );
 }
 
-// Runs a shared read, and prints diagnostics for each `git config` call that exited non-zero before
-// the read's own error reaches the case.
+// Runs a shared read, and prints diagnostics for each `git` call that exited non-zero before the
+// read's own error reaches the case.
 async function withGitDiagnostics(read) {
-  const start = gitConfigCalls.list.length;
+  const start = gitCalls.list.length;
   try {
     return await read();
   } catch (error) {
     // A stopped read kills its calls, and on Windows a killed call can report a non-zero exit.
-    const failed = gitConfigCalls.list
+    const failed = gitCalls.list
       .slice(start)
       .filter(
         (call) =>
           typeof call.exitCode === "number" && call.exitCode !== 0 && call.signal?.aborted !== true,
       );
     if (failed.length === 0) {
-      console.log("shared Git read diagnostics: no git config call exited non-zero");
+      console.log("shared Git read diagnostics: no git call exited non-zero");
     }
     for (const call of failed) {
-      await printGitConfigDiagnostics(call).catch((err) => {
+      await printGitCallDiagnostics(call).catch((err) => {
         console.log(`shared Git read diagnostics failed: ${err}`);
       });
     }
@@ -898,8 +905,8 @@ test("the deadline aborts the git calls with the default abort reason", async ()
   const { linked } = await createRepoWithLinkedWorkTree();
   fsFailure.stallReaddir = true;
   await expect(readSharedGit(linked, { deadlineMs: 500 })).rejects.toThrow(/500 ms/);
-  expect(configExit.signals.length).toBeGreaterThan(0);
-  for (const signal of configExit.signals) {
+  expect(gitExit.signals.length).toBeGreaterThan(0);
+  for (const signal of gitExit.signals) {
     expect(signal.aborted).toBe(true);
     expect(signal.reason).toMatchObject({
       name: "AbortError",
@@ -1044,7 +1051,7 @@ test("a canceled turn signal stops a read that also has a deadline", async () =>
 // (issue #984 review): an empty state read before or after a turn would report a false change.
 test("a git config read that exits unexpectedly rejects", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
-  configExit.code = 128;
+  gitExit.code = 128;
   await expect(readSharedGit(linked)).rejects.toThrow(/config/);
 });
 
@@ -1083,8 +1090,8 @@ test("a failed second read of changedBy prints its git config diagnostics", asyn
 // Usefulness: verifies only the failing git config call of a read is rerun, not the first call.
 test("a failing git config call that is not the first is the one rerun", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
-  configExit.code = 128;
-  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  gitExit.code = 128;
+  gitExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   let printed;
   try {
@@ -1094,7 +1101,7 @@ test("a failing git config call that is not the first is the one rerun", async (
     log.mockRestore();
   }
   expect(printed).toContain("recorded exit: 128");
-  expect(printed.split("shared Git read diagnostics: git config ")).toHaveLength(2);
+  expect(printed.split("shared Git read diagnostics: git ")).toHaveLength(2);
 });
 
 // Usefulness: verifies a config value in stdout never reaches the printed diagnostics.
@@ -1103,8 +1110,8 @@ test("a diagnostic rerun keeps a config value in stdout out of the log", async (
   const { env } = await tempGlobalConfig();
   const value = "synthetic-stdout-4821";
   await writeFile(env.GIT_CONFIG_GLOBAL, `[user]\n\tname = ${value}\n`);
-  configExit.code = 128;
-  configExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
+  gitExit.code = 128;
+  gitExit.matches = (args, options) => Boolean(options?.env?.GIT_DIR);
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   let printed;
   try {
@@ -1122,7 +1129,7 @@ test("a diagnostic rerun keeps a config value in stdout out of the log", async (
 test("a hanging diagnostic rerun ends at its bound and keeps the read error", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   await withGitHangingAfter(1, async ({ env }) => {
-    configExit.code = 128;
+    gitExit.code = 128;
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const started = performance.now();
     let printed;
@@ -1141,12 +1148,12 @@ test("a hanging diagnostic rerun ends at its bound and keeps the read error", as
   });
 }, 15_000);
 
-// Usefulness: verifies a stopped read reruns no git config call, so a killed call cannot hang it.
-test("a stopped read reruns no git config call", async () => {
+// Usefulness: verifies a stopped read reruns no git call, so a killed call cannot hang it.
+test("a stopped read reruns no git call", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
   const controller = new AbortController();
   controller.abort();
-  configExit.code = 128;
+  gitExit.code = 128;
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   let printed;
   try {
@@ -1155,7 +1162,7 @@ test("a stopped read reruns no git config call", async () => {
   } finally {
     log.mockRestore();
   }
-  expect(printed).toContain("no git config call exited non-zero");
+  expect(printed).toContain("no git call exited non-zero");
   expect(printed).not.toContain("recorded exit: 128");
 });
 
@@ -1178,11 +1185,40 @@ test("a failed product read prints its git config diagnostics and still rejects"
   expect(printed).toContain("trace: built-in: git config");
 });
 
+// Usefulness: verifies a forced git rev-parse failure prints its stderr, exit code, and trace, without leaking stderr.
+test("a forced git rev-parse failure prints its diagnostics and keeps stderr out of the error", async () => {
+  const { linked } = await createRepoWithLinkedWorkTree();
+  const empty = await trackedTempDir("agent-loops-shared-git-rerun-", dirs);
+  gitExit.code = 128;
+  gitExit.matches = (args) => args[0] === "rev-parse";
+  gitExit.rerun = (record) => {
+    record.cwd = empty;
+  };
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  let printed;
+  let failure;
+  try {
+    failure = await readSharedGit(linked).catch((err) => err);
+    printed = log.mock.calls.map((args) => args.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+  }
+  expect(printed).toContain("shared Git read diagnostics: git rev-parse --git-common-dir");
+  expect(printed.split("shared Git read diagnostics: git ")).toHaveLength(2);
+  expect(printed).toContain("recorded exit: 128");
+  expect(printed).toMatch(/^exit: 128$/m);
+  expect(printed).toContain("fatal: not a git repository");
+  expect(printed).toContain("trace: built-in: git rev-parse");
+  expect(failure).toBeInstanceOf(SnapshotError);
+  expect(failure.message).toMatch(/rev-parse/);
+  expect(failure.message).not.toMatch(/fatal|not a git repository/);
+});
+
 // Usefulness: verifies "a Git without `--show-scope` fails the read", so the caller warns and
 // reports no change instead of a false one (issue #1387).
 test("a git without --show-scope rejects the read", async () => {
   const { linked } = await createRepoWithLinkedWorkTree();
-  configExit.code = 129;
+  gitExit.code = 129;
   await expect(readSharedGit(linked)).rejects.toThrow(/config/);
 });
 
