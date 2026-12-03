@@ -50,7 +50,8 @@ The overlap report named the group but gave no merge or test signal.
    An `error` string appears only on a failure.
    `tests` is `passed`, `failed`, or `skipped`.
    A cleanup failure adds `cleanupError` to the group.
-10. The finally path removes the allocated directory and any registration on every exit.
+10. The finally path tries to remove the allocated directory and any registration on every exit path, and records `cleanupError` on the group when it cannot confirm the removal.
+    A killed or force-stopped process can skip or interrupt the cleanup, so it can leave the trial work tree folder, its Git registration, or both. When `git worktree list --porcelain` shows the trial work tree as locked, run `git worktree unlock <path>` first. Then remove any leftover folder and run `git worktree prune`. After unlock and prune, delete a metadata folder under `<common git dir>/worktrees/` (`git rev-parse --git-common-dir`) only when `git worktree list` omits it, it has no `gitdir` file, its name is the trial work tree folder name with an optional numeric suffix, and no other batch run or `git worktree add` is running in that repository. Otherwise leave it in place.
     It covers a failed or partial add and a cancel before or between groups.
     A read-only leftover gets owner write permission on its directories only.
     A link is never followed, and the fallback changes no file mode.
@@ -66,10 +67,11 @@ The overlap report named the group but gave no merge or test signal.
 - A clean group reports `conflicts: []` for each head and the test outcome.
 - A conflicted head is listed with its paths, and the step skips the test run.
 - The owner sees the merge and test signal in the summary and in `batch status`.
-- The step starts no branch, writes no remote ref, and removes its work tree on every path.
+- The step starts no branch, writes no remote ref, and tries to remove its work tree on every exit path.
+  A removal it cannot confirm is recorded as `cleanupError` on the group.
 - A default batch makes no extra Git read, merge, or test process.
 - A failed trial never fails the batch.
-- Known limit: a trial work tree left by a killed process is not reaped, because a concurrent finalizer can hold it. Remove the folder, then run `git worktree prune`.
+- Known limit: a trial work tree left by a killed process is not reaped, because a concurrent finalizer can hold it. Manual cleanup: unlock a listed locked entry, remove any leftover folder, run `git worktree prune`, then delete a metadata folder under `<common git dir>/worktrees/` (`git rev-parse --git-common-dir`) only when `git worktree list` omits it, it has no `gitdir` file, its name is the trial work tree folder name with an optional numeric suffix, and no other batch run or `git worktree add` is running in that repository. Otherwise leave it in place.
 
 ## Alternatives
 

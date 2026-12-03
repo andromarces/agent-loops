@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0196: Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md). The replaced part is the consequence that a per-item task with a literal brace pair "is now refused, as the template already was. A task that needs such text must rephrase it." A doubled brace now renders one literal brace. Every decision, other consequence, and acceptance check stays in force.
 
 ## Supersedes
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0194: Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the sentence "The OpenCode pass also covers a record split across parts." in decision 11 is replaced. The test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs` meets the split-record check. Every other part stays in force: the five-CLI pass gate of decision 11, including the worker, accept, and reject turns, and decisions 1 to 10 and 12.
 
 ## Supersedes
 
@@ -55,7 +57,7 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 9. **Keep the value checks.** `outsideBlockReportLabels` (ADRs 0134, 0135, 0139) reads the record values, and the text before the opening line is the outside text. `copiedTaskReportLabels` (ADR 0137) compares against the record of an init task that holds a tagged opening line, and otherwise against the Markdown fold of the task until removal.
 10. **Keep the envelopes.** The interactive envelope carries `report`. It carries `raw` only when `report` is null, as today. The record must hold every result the parent needs, and the report prompt says so. `result.response` keeps the original response, so the headless result prompt and `state.lastResult` still carry it.
 11. **Cut over in two steps.**
-    - The default becomes `json` after issue #710 records a pass on Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode, and Antigravity CLI. Each pass covers a worker turn, a reviewer `accept` turn, and a reviewer `reject` turn with `--report-format json`. The OpenCode pass also covers a record split across parts.
+    - The default becomes `json` after issue #710 records a pass on Claude Code, Codex CLI, GitHub Copilot CLI, OpenCode, and Antigravity CLI. Each pass covers a worker turn, a reviewer `accept` turn, and a reviewer `reject` turn with `--report-format json`. The OpenCode pass also covers a record split across parts. Superseded by [ADR 0194](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the split-record check is met by the test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs`.
     - A later change removes the Markdown parser, the Markdown prompt rules, and the `markdown` value. After that change:
       - `--continue-from` and `--resume-interrupted` refuse a `markdown` state or transcript with a message that names the format.
       - The batch report of a `markdown` transcript reads the stored `report` and `verdict` fields only. A missing verdict reads as `unknown`, and no response is parsed again.
@@ -67,7 +69,7 @@ The parent stays an agent, and the gate stays in code. The headless result promp
 - A Markdown list, emphasis, blank-line, or table shape no longer decides the report. A JSON escape error still yields a null report.
 - A null report in a `json` run costs one more step of the same role, where a `markdown` run first takes a repair turn inside the charged step. The envelope gains no field.
 - An OpenCode `accept` record split across parts with no message id fails the turn, as a Markdown block does today.
-- The OpenCode multi-part join in a `json` run stays unverified until the issue #710 check runs.
+- The OpenCode multi-part join in a `json` run stays unverified until the issue #710 check runs. Superseded by [ADR 0194](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the check is met by the test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs`.
 - After removal, the copied-task check no longer covers a Markdown init task, and old transcripts report only their stored fields.
 - Both formats run side by side until removal, so the report code grows before it shrinks.
 - Live emission of the record by each adapter is unverified.

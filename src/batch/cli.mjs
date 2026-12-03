@@ -53,9 +53,11 @@ The item list is explicit --issue entries, a JSON --items-file list, or the froz
 set of a created audit with --from-audit; exactly one source is required.
 An items-file entry is { kind, number | text, mode, task, id }: kind is issue, pr, or
 task; mode is work-first, review-first, or review-only; task replaces the template for
-that item and renders {issue}, {title}, {branch}, and {repo}, with an unknown placeholder
-refused; id is required for a task item only. The default mode is work-first for an
-issue and a task, and review-first for a pull request.
+that item and renders {issue}, {title}, {branch}, and {repo}. A doubled brace renders one
+literal brace in the template and in a task, so {{mg}} renders {mg}; an unknown
+single-brace placeholder is refused, and the message names the escape. An escaped
+{{issue}} is literal text. id is required for a task item only. The default mode is
+work-first for an issue and a task, and review-first for a pull request.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
@@ -74,6 +76,12 @@ A needs-owner loop becomes a pending decision and releases its slot. \`batch sta
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
 A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-unresolved\`.
 Its status names the pull request and the next action.
+
+\`batch status\` also reads the base advance of each loop that holds an open pull request.
+It reads the pull request through the REST pulls endpoint on the batch repository host.
+An advanced base reports baseAdvanced with from, to, and overlappingPaths, and a shared path
+marks the loop needsCombinedValidation. A failed read reports baseAdvanceError for that loop
+only, and the other loops and fields still print.
 
 The audit runs two or more read-only reviewers on one revision, then one consolidation
 worker. It then creates one issue per finding that no open or closed issue covers.
@@ -359,7 +367,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
         console.log(JSON.stringify(await listBatches(runsRoot), null, 2));
         return 0;
       }
-      console.log(JSON.stringify(await readBatchStatus({ runsRoot, id }), null, 2));
+      console.log(JSON.stringify(await readBatchStatus({ runsRoot, id, gh: runGh }), null, 2));
       return 0;
     }
     if (command === "answer") {

@@ -214,6 +214,32 @@ test("a task template without {issue} is a usage error", () => {
   );
 });
 
+// Usefulness: the doubled brace is the escape that lets a template quote a literal brace word, so
+// the parser must not read it as an unknown placeholder.
+test("a doubled brace in a task template is accepted", () => {
+  const options = parseBatchArgs([
+    ...BASE,
+    "--task-template",
+    "Do {issue} with {{mg}} and \\d{{2,4}}",
+  ]);
+  expect(options.taskTemplate).toBe("Do {issue} with {{mg}} and \\d{{2,4}}");
+});
+
+// Usefulness: the refusal must tell the parent how to write the literal brace word it wanted.
+test("the unknown task placeholder refusal names the doubled-brace escape", () => {
+  expect(() => parseBatchArgs([...BASE, "--task-template", "Do {issue} for {owner}"])).toThrow(
+    "{{owner}}",
+  );
+});
+
+// Usefulness: an escaped {issue} is literal text, so a template that relies on it cannot identify
+// the issue.
+test("a task template whose only issue placeholder is escaped is a usage error", () => {
+  expect(() => parseBatchArgs([...BASE, "--task-template", "Do {{issue}}"])).toThrow(
+    "The task template must hold {issue}.",
+  );
+});
+
 // Usefulness: the CLI accepts every documented setting and records the default template.
 test("every documented setting parses", () => {
   const options = parseBatchArgs([
