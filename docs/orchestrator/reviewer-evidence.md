@@ -50,6 +50,8 @@ too
 ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
 The `--pr` refusal and every finish gate keep their behavior.
 
+A resumed reviewer turn carries one extra rule. The turn continues an earlier session, and the work tree can differ from what earlier turns saw. It reads each assessed file again from disk and relies on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime sets the rule only on a turn that resumes a stored session.
+
 ## The runtime supplies the required-check status
 
 A run that names its PR with `--pr <pr>`, or gates it with `--require-ci <pr>`,

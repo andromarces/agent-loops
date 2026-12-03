@@ -1,0 +1,54 @@
+# 0193. Re-read each assessed file on a resumed reviewer turn
+
+## Status
+
+accepted
+
+## Date
+
+2026-12-03
+
+## Context
+
+A reviewer CLI can resume its stored session on a later turn. The resumed model then sees the conversation, including a file view from an earlier turn.
+
+Issue #2139 reports that a Copilot reviewer accepted a defect on a later turn. The turn reused an earlier file view and did not read the changed file again.
+
+The work tree can change between turns. A worker turn can fix or break a file after the reviewer last read it. The prompt carried no rule that named this change.
+
+Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt` in `src/prompts/reviewer.mjs`. A first turn carries no such rule. It reads every file for the first time.
+
+## Decision
+
+1. **Add a `resumed` option.** `reviewerPrompt` takes `resumed`, default false. With false, the prompt is byte-identical to the prompt of origin/main.
+2. **State the re-read rule in one paragraph.** With true, the prompt carries this paragraph before the review scope:
+
+   > This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.
+
+3. **Set the option from the session state.** In `src/child-turn.mjs`, the reviewer builder passes `resumed: !first`. The `first` flag is false only when the turn resumes a stored session. A first turn, and a rerun after a missing session, carry no paragraph.
+4. **Keep the task-only turn plain.** The task-only reviewer turn of a replaced conversation keeps its prompt and its `OK` reply. It carries no re-read paragraph.
+5. **Keep the audit prompt unchanged.** The audit reviewer prompt in `src/batch/audit.mjs` keeps its text.
+
+## Consequences
+
+- A resumed reviewer of every CLI reads each assessed file again. A stale view cannot hide a defect that a worker turn introduced.
+- A resumed reviewer runs the covering tests again, or names them as not run in Checks.
+- The prompt grows by four sentences on a resumed turn only. A first turn keeps the earlier text.
+- Live model behavior is unverified until the Copilot rerun in issue #710.
+
+## Alternatives
+
+1. **Fix only the Copilot adapter.** Not taken. The stale view belongs to the resumed session of every CLI.
+2. **Clear the session before every reviewer turn.** Not taken. The session carries the review history and the init task.
+3. **Invalidate a file view in the runtime.** Not taken. The runtime cannot see what the model remembers.
+4. **Repeat the rule on a first turn.** Not taken. A first turn reads every file from disk and the extra text widens the prompt.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2139](https://github.com/andromarces/agent-loops/issues/2139)
+- [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
+- Code: `src/prompts/reviewer.mjs`, `src/child-turn.mjs`

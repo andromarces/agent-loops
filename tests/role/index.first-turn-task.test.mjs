@@ -86,6 +86,27 @@ test("the first reviewer turn shows the init task under its own label and a late
   expect(second).not.toContain("Fix the flaky test.");
 });
 
+// The paragraph every resumed reviewer turn carries (issue #2139).
+const RESUMED_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+// Usefulness: verifies #2139 — only a reviewer dispatch that resumes the stored session re-reads
+// each assessed file, not a first turn.
+test("a resumed reviewer dispatch carries the re-read rule and the first does not", async () => {
+  const repo = await newCleanRepo();
+  const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
+  const agents = { fake1: recordingAdapter([]), fake2: reviewer };
+
+  await workerTurn(repo, agents, INIT_OVERRIDES);
+  await reviewerTurn(repo, agents);
+  await reviewerTurn(repo, agents);
+
+  const [first, second] = reviewer.recorded.map((call) => call.prompt);
+  expect(reviewer.recorded.map((call) => call.incomingSessionId)).toEqual([null, "sess-1"]);
+  expect(first).not.toContain("This turn continues an earlier review session");
+  expect(second).toContain(RESUMED_RULE);
+});
+
 for (const role of ["worker", "reviewer"]) {
   // Usefulness: a resume that fails with a missing session reruns the turn as a first turn
   // (ADR 0016), and the new conversation has never seen the task, so each rerun prompt must carry

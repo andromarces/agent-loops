@@ -496,12 +496,14 @@ export async function runChild(options) {
               reviewed = reviewedState(before);
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
+              // Only a turn that resumes a stored session carries the re-read rule (ADR 0193).
               return runFn((first, turnTask) =>
                 reviewerPrompt({
                   prompt,
                   pr: reviewerPr ?? pr,
                   prChecks,
                   testRun,
+                  resumed: !first,
                   sandboxMode: sandbox,
                   task: turnTask,
                   scratchDir,
