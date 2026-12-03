@@ -1,4 +1,4 @@
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -226,6 +226,84 @@ test("a runs root inside the repository is refused before any write", async () =
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
     await removePath(remote);
     await removePath(main);
+  }
+});
+
+// Usefulness: an unknown single-brace placeholder in --task-template exits 2 through the
+// in-process batch CLI and names the doubled-brace escape, before any runs state appears. The
+// refusal point is unchanged from origin/main, and the escape wording is new.
+test("an unknown task-template placeholder exits 2 with the escape before any state write", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "batch-template-escape-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const runsRoot = join(parent, "runs");
+  try {
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const { code, err } = await runQuiet([
+      "start",
+      "--repo",
+      parent,
+      "--issue",
+      "1",
+      "--task-template",
+      "Do {issue} for {owner}",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "2",
+    ]);
+    expect(code).toBe(2);
+    expect(err.flat().join("\n")).toContain("{{owner}}");
+    await expect(stat(runsRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(parent);
+  }
+});
+
+// Usefulness: an unknown single-brace placeholder in a per-item task exits 2 through the in-process
+// batch CLI and names the doubled-brace escape, before any runs state appears.
+test("an unknown per-item task placeholder exits 2 with the escape before any state write", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "batch-item-escape-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const runsRoot = join(parent, "runs");
+  const file = join(parent, "items.json");
+  try {
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    await writeFile(
+      file,
+      JSON.stringify([{ kind: "issue", number: 1, task: "Do {issue} for {owner}" }]),
+    );
+    const { code, err } = await runQuiet([
+      "start",
+      "--repo",
+      parent,
+      "--items-file",
+      file,
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "2",
+    ]);
+    expect(code).toBe(2);
+    expect(err.flat().join("\n")).toContain("{{owner}}");
+    await expect(stat(runsRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(parent);
   }
 });
 

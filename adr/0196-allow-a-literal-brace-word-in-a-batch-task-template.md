@@ -59,12 +59,14 @@ ADR 0165 renders the placeholders in a per-item task, so the same refusal applie
   the input string that the task names.
 - A template that writes `{{issue}}` for a literal example no longer satisfies the issue
   requirement. It must also name `{issue}`.
-- An existing template with a doubled known name renders literal text where it rendered a value
-  before. The default templates hold no doubled brace and do not change.
+- An existing template with a doubled known name breaks. `--task-template 'Work {{issue}}'`
+  was accepted on main and is now refused for a missing `{issue}`. A doubled known name that
+  appears beside a real `{issue}` renders its literal name where it rendered the value before.
+  The default templates hold no doubled brace and do not change.
 - An unknown single-brace placeholder is still refused, with the same exit code 2 and the same
   point before any state write.
-- A brace with no pair keeps its earlier literal text, so no template that parses today becomes
-  invalid.
+- A lone `{` or `}` with no pair keeps its earlier literal text. A template that holds a doubled
+  known name changes or is refused, as the two bullets above state.
 
 ## Alternatives
 

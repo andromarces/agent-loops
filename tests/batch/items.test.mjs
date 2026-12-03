@@ -22,7 +22,7 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
   };
 });
 
-import { parseBatchArgs } from "../../src/batch/args.mjs";
+import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -1108,31 +1108,41 @@ test("a rendered value that holds a brace word is not read again as a placeholde
   }
 });
 
-// Usefulness: a lone brace with no pair keeps the current behavior, so a task may quote one brace.
-test("a lone brace with no pair stays literal in a per-item task", async () => {
-  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
-  const items = [
-    {
-      kind: "issue",
-      number: 1,
-      key: 1,
-      mode: "work-first",
-      task: "Quote { alone and } alone for {issue}",
-    },
-  ];
-  const prepared = preparedWith(items);
-  const child = childDouble();
+// Usefulness: a single { with no closing brace and a single } with no opening brace keep the
+// literal text they render on origin/main, through the parse and render path of a real batch start.
+// Origin/main's regex and replacement leave a lone brace untouched, so this passes before the code.
+test("a lone brace with no pair stays literal through validation and rendering", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-lone-brace-"));
+  const file = join(dir, "items.json");
+  await writeFile(
+    file,
+    JSON.stringify([
+      { kind: "issue", number: 1, task: "Fix {issue}: x { y" },
+      { kind: "issue", number: 2, task: "Fix {issue}: x } y" },
+    ]),
+  );
   try {
-    await runBatch({
-      prepared,
-      runsRoot,
-      gh: mixedGh(),
-      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
-    });
-    const first = child.calls.find((call) => call.cwd.endsWith("issue-1"));
-    expect(first.args[first.args.indexOf("--task") + 1]).toBe("Quote { alone and } alone for 1");
+    const options = parseBatchArgs([
+      ...ROLE_ARGS,
+      "--task-template",
+      "Fix {issue}: x { y",
+      "--items-file",
+      file,
+    ]);
+    const values = { issue: 1, title: "t", branch: "b", repo: "r" };
+    expect(renderTask(options.taskTemplate, values)).toBe("Fix 1: x { y");
+    expect(renderTask(options.items[0].task, values)).toBe("Fix 1: x { y");
+    expect(renderTask(options.items[1].task, { ...values, issue: 2 })).toBe("Fix 2: x } y");
+    const closing = parseBatchArgs([
+      ...ROLE_ARGS,
+      "--issue",
+      "1",
+      "--task-template",
+      "Fix {issue}: x } y",
+    ]);
+    expect(renderTask(closing.taskTemplate, values)).toBe("Fix 1: x } y");
   } finally {
-    await removePath(runsRoot);
+    await removePath(dir);
   }
 });
 
