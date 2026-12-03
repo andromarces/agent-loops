@@ -127,9 +127,15 @@ const gitReplay = vi.hoisted(() => {
   };
   return state;
 });
-// Makes each matching `git` call exit with `gitExit.code` when set, and lets other calls reach
-// real git. A match defaults to `git config`, so a config failure stays the common case.
-const gitExit = vi.hoisted(() => ({ code: null, signals: [], matches: null, rerun: null }));
+// Makes each matching `<gitExit.subcommand>` call exit with `gitExit.code` when set, and lets
+// other calls reach real git. `gitExit.matches` narrows the calls that it forces.
+const gitExit = vi.hoisted(() => ({
+  code: null,
+  subcommand: "config",
+  signals: [],
+  matches: null,
+  rerun: null,
+}));
 // Records each `git` call of a read, with its exit and cancel signal, so a failed read reruns only
 // failed calls.
 const gitCalls = vi.hoisted(() => ({ list: [] }));
@@ -161,7 +167,8 @@ vi.mock("execa", async (importOriginal) => {
       if (
         record &&
         gitExit.code !== null &&
-        (gitExit.matches?.(args, options) ?? args[0] === "config")
+        args[0] === gitExit.subcommand &&
+        (gitExit.matches?.(args, options) ?? true)
       ) {
         record.exitCode = gitExit.code;
         gitExit.rerun?.(record);
@@ -236,6 +243,7 @@ function resetFailureState() {
 
 afterEach(async () => {
   gitExit.code = null;
+  gitExit.subcommand = "config";
   gitExit.signals.length = 0;
   gitExit.matches = null;
   gitExit.rerun = null;
@@ -336,8 +344,8 @@ async function printGitCallDiagnostics(call) {
   );
 }
 
-// Runs a shared read, and prints diagnostics for each `git` call that exited non-zero before the
-// read's own error reaches the case.
+// Runs a shared read, and prints diagnostics for each non-zero `git` call whose signal is not
+// aborted. The read's own error still reaches the case.
 async function withGitDiagnostics(read) {
   const start = gitCalls.list.length;
   try {
@@ -1101,6 +1109,7 @@ test("a failing git config call that is not the first is the one rerun", async (
     log.mockRestore();
   }
   expect(printed).toContain("recorded exit: 128");
+  expect(printed.split("shared Git read diagnostics: git config ")).toHaveLength(2);
   expect(printed.split("shared Git read diagnostics: git ")).toHaveLength(2);
 });
 
@@ -1190,7 +1199,7 @@ test("a forced git rev-parse failure prints its diagnostics and keeps stderr out
   const { linked } = await createRepoWithLinkedWorkTree();
   const empty = await trackedTempDir("agent-loops-shared-git-rerun-", dirs);
   gitExit.code = 128;
-  gitExit.matches = (args) => args[0] === "rev-parse";
+  gitExit.subcommand = "rev-parse";
   gitExit.rerun = (record) => {
     record.cwd = empty;
   };
