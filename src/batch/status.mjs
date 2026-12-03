@@ -1,8 +1,10 @@
-// The `batch status` read: one stored batch as a status view with its decisions and next action.
+// The `batch status` read: one stored batch as a status view with its decisions, next action, and
+// the live base advance of each open pull request (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { readAnswer, readDecision } from "./decisions.mjs";
 import { batchPaths, readLoop, readManifest } from "./store.mjs";
 import { loopEntry, queuedLoop } from "./loop-records.mjs";
+import { baseAdvanceOf, repoLocationOf } from "./overlap.mjs";
 
 async function decisionView(runsRoot, batchId, loop) {
   if (typeof loop.decision !== "string") return null;
@@ -39,6 +41,36 @@ async function decisionView(runsRoot, batchId, loop) {
   return view;
 }
 
+/**
+ * Reads the base advance of each loop that holds an open pull request and adds it to the loop.
+ * A shared path marks the loop as needing combined validation. A failed read reports the reason on
+ * that loop only, so the other loops and fields still print.
+ */
+async function addBaseAdvances(loops, { gh, repo }) {
+  let location = null;
+  const readLocation = async () => {
+    if (location !== null) return location;
+    const resolved = await repoLocationOf(gh, repo);
+    if (resolved === null) {
+      throw new Error("the repository name read named no readable owner, name, and host");
+    }
+    location = resolved;
+    return location;
+  };
+  for (const loop of loops) {
+    const pr = Number.isInteger(loop.pr) ? loop.pr : loop.prUndeclared;
+    if (!Number.isInteger(pr)) continue;
+    try {
+      const advance = await baseAdvanceOf({ gh, repo, readLocation, pr });
+      if (advance === null) continue;
+      loop.baseAdvanced = advance;
+      if (advance.overlappingPaths.length > 0) loop.needsCombinedValidation = true;
+    } catch (err) {
+      loop.baseAdvanceError = err?.message ?? String(err);
+    }
+  }
+}
+
 /** The next action of a loop that needs its owner, or null when no named action exists. */
 function nextActionOf(loop) {
   if (loop.status !== "needs-owner" || loop.reason !== "pr-head-unresolved") return null;
@@ -50,7 +82,7 @@ function nextActionOf(loop) {
 }
 
 /** Reads one batch for `batch status`. A live-owner checkpoint that is gone reads `stale`. */
-export async function readBatchStatus({ runsRoot, id }) {
+export async function readBatchStatus({ runsRoot, id, gh = null }) {
   const manifest = await readManifest(runsRoot, id);
   if (manifest === null) throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
   const loops = [];
@@ -100,6 +132,7 @@ export async function readBatchStatus({ runsRoot, id }) {
       });
     } else loops.push({ ...loopEntry(loop), ...waitDetails, nextAction: nextActionOf(loop) });
   }
+  if (gh !== null) await addBaseAdvances(loops, { gh, repo: manifest.repo });
   return {
     ...manifest,
     overlapGroups: manifest.overlapGroups ?? [],
