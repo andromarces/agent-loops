@@ -202,7 +202,7 @@ test("reviewer prompt names an Enterprise PR with its host", () => {
 const RESUMED_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
 
-// Usefulness: verifies #2139 — a resumed reviewer turn reads each assessed file again, so an earlier file view cannot hide a defect.
+// Usefulness: verifies #2139 — the prompt carries the resumed-session paragraph when resumed is true and omits it by default.
 test("reviewer prompt carries the resumed-session rule only on a resumed turn", () => {
   const resumed = reviewerPrompt({ prompt: "check the fix", resumed: true });
   expect(resumed).toContain(RESUMED_RULE);

@@ -16,7 +16,7 @@ Issue #2139 reports that a Copilot reviewer accepted a defect on a later turn. T
 
 The work tree can change between turns. A worker turn can fix or break a file after the reviewer last read it. The prompt carried no rule that named this change.
 
-Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt` in `src/prompts/reviewer.mjs`. A first turn carries no such rule. It reads every file for the first time.
+Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt` in `src/prompts/reviewer.mjs`. A first turn carries no such rule. The prompt assumes that a first turn reads every file for the first time.
 
 ## Decision
 
@@ -26,7 +26,7 @@ Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt
    > This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.
 
 3. **Set the option from the session state.** In `src/child-turn.mjs`, the reviewer builder passes `resumed: role.sessionId !== null` at build time. A first turn holds no session id, so it carries no paragraph. A rerun after a missing session clears the id first, so it carries no paragraph. A stored id, a canceled-turn resume included, gives the paragraph.
-4. **Keep the task-only turn plain.** The task-only reviewer turn of a replaced conversation keeps its prompt and its `OK` reply. It carries no re-read paragraph.
+4. **Keep the task-only turn plain.** The task-only reviewer turn of a replaced conversation keeps its prompt, which asks for the single word OK. It carries no re-read paragraph.
 5. **Keep the audit prompt unchanged.** The audit reviewer prompt in `src/batch/audit.mjs` keeps its text.
 
 ## Consequences
@@ -41,7 +41,7 @@ Every reviewer CLI takes the same prompt, so the rule belongs in `reviewerPrompt
 1. **Fix only the Copilot adapter.** Not taken. The stale view belongs to the resumed session of every CLI.
 2. **Clear the session before every reviewer turn.** Not taken. The session carries the review history and the init task.
 3. **Invalidate a file view in the runtime.** Not taken. The runtime cannot see what the model remembers.
-4. **Repeat the rule on a first turn.** Not taken. A first turn reads every file from disk and the extra text widens the prompt.
+4. **Repeat the rule on a first turn.** Not taken. A first turn starts without an earlier file view, so the extra text only widens the prompt.
 
 ## Authors
 

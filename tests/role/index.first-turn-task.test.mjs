@@ -90,7 +90,7 @@ test("the first reviewer turn shows the init task under its own label and a late
 const RESUMED_RULE =
   "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
 
-// Usefulness: verifies #2139 — only a resumed reviewer dispatch re-reads each assessed file, not a first turn.
+// Usefulness: verifies #2139 — a resumed dispatch prompt carries the re-read paragraph and a first dispatch prompt does not.
 test("a resumed reviewer dispatch carries the re-read rule and the first does not", async () => {
   const repo = await newCleanRepo();
   const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
