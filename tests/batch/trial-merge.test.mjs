@@ -208,6 +208,7 @@ test("a hard-linked outside file keeps its mode and content", async () => {
   expect(result[0].trialMerge.tests).toBe("passed");
   expect(result[0].cleanupError).toBeUndefined();
   expect(await readFile(outside, "utf8")).toBe("outside\n");
+  // Git for Windows can clear the read-only attribute through a hard link.
   if (process.platform !== "win32") {
     expect((await lstat(outside)).mode & 0o777).toBe(0o444);
   }
