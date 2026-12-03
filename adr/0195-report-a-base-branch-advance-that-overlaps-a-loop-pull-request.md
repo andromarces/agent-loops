@@ -66,6 +66,7 @@ the local main work tree, not the remote base, and it does not name the overlapp
 ## Links
 
 - [Issue #2140: Report base-branch advances that overlap a loop's pull request](https://github.com/andromarces/agent-loops/issues/2140)
+- [PR #2152: Report base-branch advances that overlap a loop's pull request](https://github.com/andromarces/agent-loops/pull/2152)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [ADR 0177: Read the undeclared pull request in the batch overlap report](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)
 - [Implementation: changed-file groups and base advance](../src/batch/overlap.mjs)
