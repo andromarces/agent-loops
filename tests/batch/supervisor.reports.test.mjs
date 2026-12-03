@@ -512,3 +512,60 @@ test("two finalizers keep trial groups with the saved overlap groups", async () 
     await cleanupRepo();
   }
 });
+
+// Usefulness: a saved report without a trial result is never given a later finalizer's trial.
+test("a saved report without a trial keeps no later trial result", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/handler.mjs"]],
+    [12, ["src/handler.mjs"]],
+  ]);
+  const reached = deferred();
+  const gate = deferred();
+  const trialA = [
+    {
+      pulls: [11, 12],
+      paths: ["src/handler.mjs"],
+      trialMerge: { merges: [], tests: "skipped" },
+    },
+  ];
+  const overlapB = [{ pulls: [11, 12], paths: ["other.mjs"] }];
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => {
+          reached.resolve();
+          await gate.promise;
+          return trialA;
+        },
+      },
+    });
+    await reached.promise;
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      overlapGroups: overlapB,
+      overlapIncomplete: [],
+    }));
+    gate.resolve();
+    const { summary } = await run;
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.overlapGroups).toEqual(overlapB);
+    expect(manifest.trialMergeGroups).toBeUndefined();
+    expect(summary.overlapGroups).toEqual(overlapB);
+    expect(summary.trialMergeGroups).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});

@@ -67,7 +67,8 @@ Settings: --base, --work-tree-root, --task-template, --require-specification, --
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree. It runs
 --setup-cmd and --test-cmd when every merge is clean, and pushes nothing. It is off by
-default, and batch status shows the stored result.
+default, and batch status shows the stored result. With no --test-cmd, no setup runs and
+tests are skipped.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.

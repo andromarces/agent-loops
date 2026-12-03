@@ -1,6 +1,6 @@
 // Trial-merges each batch overlap group in a detached work tree
 // (adr/0191-trial-merge-and-test-each-batch-overlap-group.md). It pushes nothing.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
@@ -104,26 +104,29 @@ async function mergeHeads({ workTree, order, signal, label }) {
 async function runTests(options) {
   const { workTree, setupCmd, setupTimeout, testCmd, testCmdTimeout, signal, label } = options;
   if (testCmd === null || testCmd === undefined) return "skipped";
+  const run = options.deps?.runTestCmd ?? runTestCmd;
   try {
     if (setupCmd) {
-      const setup = await runTestCmd({
+      const setup = await run({
         command: setupCmd,
         timeoutSeconds: setupTimeout ?? DEFAULT_TIMEOUT_SECONDS,
         cwd: workTree,
         signal,
       });
       if (setup.status !== "pass") {
+        if (signal?.aborted) return "skipped";
         logWarn("trial merge " + label + ": the setup command " + setup.status);
         return "failed";
       }
     }
-    const test = await runTestCmd({
+    const test = await run({
       command: testCmd,
       timeoutSeconds: testCmdTimeout ?? DEFAULT_TIMEOUT_SECONDS,
       cwd: workTree,
       signal,
     });
     if (test.status !== "pass") {
+      if (signal?.aborted) return "skipped";
       logWarn("trial merge " + label + ": the test command " + test.status);
       return "failed";
     }
@@ -135,9 +138,62 @@ async function runTests(options) {
   }
 }
 
+/** True when the trial folder or its work-tree registration still exists. */
+async function trialWorkTreeRemains(repo, workTree) {
+  try {
+    const identity = await pathIdentity(workTree);
+    const listed = (await git(["worktree", "list", "--porcelain"], repo)).stdout
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length));
+    const wanted = await canonicalPath(workTree);
+    for (const path of listed) {
+      if (samePath(await canonicalPath(path), wanted)) return true;
+    }
+    return identity !== null;
+  } catch (err) {
+    logWarn("trial merge: the work tree check failed: " + (err?.message ?? err));
+    return true;
+  }
+}
+
 /**
- * Removes the detached work tree, its registration, and the allocated directory. A removal failure
- * logs one warning and never throws, so cleanup also runs after a cancel or a partial add.
+ * Adds owner write permission below the trial folder. A symbolic link is skipped, and no path
+ * outside the trial folder is touched.
+ */
+async function addOwnerWrite(path) {
+  let found;
+  try {
+    found = await lstat(path);
+  } catch {
+    return;
+  }
+  if (found.isSymbolicLink()) return;
+  if (!found.isDirectory()) {
+    try {
+      await chmod(path, (found.mode & 0o777) | 0o600);
+    } catch {
+      // A file that cannot change mode can still be removed.
+    }
+    return;
+  }
+  try {
+    await chmod(path, (found.mode & 0o777) | 0o700);
+  } catch {
+    // A directory that cannot change mode is still walked.
+  }
+  let entries;
+  try {
+    entries = await readdir(path);
+  } catch {
+    return;
+  }
+  for (const entry of entries) await addOwnerWrite(join(path, entry));
+}
+
+/**
+ * Removes the detached work tree, its registration, and the allocated directory. A read-only
+ * leftover gets owner write permission, then node removes it. Returns a cleanup error or null.
  */
 async function removeTrialWorkTree(repo, workTree) {
   try {
@@ -146,26 +202,24 @@ async function removeTrialWorkTree(repo, workTree) {
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
   }
-  try {
-    await rm(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  } catch (err) {
-    logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
-  }
-  try {
-    const identity = await pathIdentity(workTree);
-    const listed = (await git(["worktree", "list", "--porcelain"], repo)).stdout
-      .split("\n")
-      .filter((line) => line.startsWith("worktree "))
-      .map((line) => line.slice("worktree ".length));
-    const wanted = await canonicalPath(workTree);
-    const registered = [];
-    for (const path of listed) registered.push(await canonicalPath(path));
-    if (identity !== null || registered.some((path) => samePath(path, wanted))) {
-      logWarn("trial merge: the temporary work tree " + workTree + " remains after removal");
+  if (await trialWorkTreeRemains(repo, workTree)) {
+    await addOwnerWrite(workTree);
+    try {
+      await rm(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch (err) {
+      logWarn("trial merge: the directory removal failed: " + (err?.message ?? err));
     }
-  } catch (err) {
-    logWarn("trial merge: the work tree check failed: " + (err?.message ?? err));
+    try {
+      await git(["worktree", "prune"], repo);
+    } catch (err) {
+      logWarn("trial merge: the work tree prune failed: " + (err?.message ?? err));
+    }
   }
+  if (await trialWorkTreeRemains(repo, workTree)) {
+    logWarn("trial merge: the temporary work tree " + workTree + " remains after removal");
+    return { error: "the temporary work tree remains after cleanup" };
+  }
+  return { error: null };
 }
 
 /** Trial-merges one group and removes its work tree on every exit path. */
@@ -177,6 +231,7 @@ async function trialMergeGroup(options) {
   let merges = [];
   let tests = "skipped";
   let failure = null;
+  let cleanupError = null;
   try {
     await mkdir(workTreeRoot, { recursive: true });
     workTree = await mkdtemp(join(workTreeRoot, "trial-merge-"));
@@ -198,11 +253,15 @@ async function trialMergeGroup(options) {
     failure = err?.message ?? String(err);
     logWarn("trial merge group " + label + ": " + failure);
   } finally {
-    if (workTree !== null) await removeTrialWorkTree(repo, workTree);
+    if (workTree !== null) {
+      cleanupError = (await removeTrialWorkTree(repo, workTree)).error;
+    }
   }
   logInfo("trial merge group " + label + ": finished with tests " + tests);
   return {
     ...group,
+    ...(cleanupError === null ? {} : { cleanupError }),
+    ...(signal?.aborted ? { canceled: true } : {}),
     trialMerge: { merges, tests, ...(failure === null ? {} : { error: failure }) },
   };
 }

@@ -9,6 +9,8 @@ import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
+const LOCKED =
+  "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.writeFileSync('locked/file.txt','x');fs.chmodSync('locked',0o555)\"";
 
 // One repository and bare remote for the file. Each case gets a fresh work-tree root.
 let setup;
@@ -164,6 +166,27 @@ test("a leading space in a conflicted path survives the read", async () => {
   ]);
 });
 
+// Usefulness: a test command that leaves a read-only directory still leaves no work tree.
+test("a read-only leftover is removed", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: LOCKED,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("passed");
+  expect(result[0].cleanupError).toBeUndefined();
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
 // Usefulness: a group with a failing test command reports failed instead of passed.
 test("a failing test command reports failed", async () => {
   const { main, base } = await trialRepo();
@@ -224,7 +247,7 @@ test("a cancel during the first group leaves no work tree behind", async () => {
   const { main, base } = await trialRepo();
   const root = await workTreeRoot();
   const controller = new AbortController();
-  controller.abort();
+  let runs = 0;
   const result = await trialMergeGroupsOf({
     groups: [
       { pulls: [11, 12], paths: ["common.txt"] },
@@ -237,8 +260,18 @@ test("a cancel during the first group leaves no work tree behind", async () => {
     testCmd: PASS,
     testCmdTimeout: 60,
     signal: controller.signal,
+    deps: {
+      runTestCmd: async () => {
+        runs += 1;
+        controller.abort();
+        return { status: "canceled" };
+      },
+    },
   });
+  expect(runs).toBe(1);
   expect(result).toHaveLength(1);
+  expect(result[0].canceled).toBe(true);
+  expect(result[0].trialMerge.tests).toBe("skipped");
   expect(await readdir(root)).toEqual([]);
   expect(
     (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,

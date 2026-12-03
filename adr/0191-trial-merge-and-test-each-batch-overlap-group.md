@@ -33,7 +33,7 @@ The overlap report named the group but gave no merge or test signal.
 3. One detached work tree on `origin/<base>` is added under the batch work-tree root.
    The step creates no branch.
 4. The heads merge in the order of the loops in the manifest.
-   Each head comes from `git fetch --no-tags origin refs/pull/<n>/head` and `FETCH_HEAD`.
+   Each head comes from `git fetch --no-tags --refmap= origin refs/pull/<n>/head` and `FETCH_HEAD`.
 5. A merge uses `git merge --no-ff --no-edit` with a fixed identity.
    The identity is passed with `-c user.name` and `-c user.email` on that command only.
    Hooks stay enabled and no config is written.
@@ -49,11 +49,14 @@ The overlap report named the group but gave no merge or test signal.
 9. Each merge entry holds `pr`, `head`, and `conflicts`.
    An `error` string appears only on a failure.
    `tests` is `passed`, `failed`, or `skipped`.
+   A cleanup failure adds `cleanupError` to the group.
 10. The finally path removes the allocated directory and any registration on every exit.
     It covers a failed or partial add and a cancel before or between groups.
+    A read-only leftover gets owner write permission before node removes it.
     Each group gets its own directory.
     The step pushes nothing and writes no remote ref.
 11. A cancel during the trial drops the overlap and trial reports and exits 130.
+    A canceled group result carries `canceled: true`.
     The next resume computes both again.
     A finalizer never replaces a stored `trialMergeGroups` field.
 
