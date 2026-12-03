@@ -1,6 +1,7 @@
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
+import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
   closingBlockRepairPrompt,
   initTaskBlock,
@@ -8,6 +9,7 @@ import {
   reportBlock,
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
+import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 // The full-suite rule of every worker and reviewer turn (issue #848, ADR 0040).
 
@@ -365,6 +367,23 @@ test("the closing-block rule puts quoted or multi-paragraph text before the bloc
     "Deferred: none",
   ].join("\n");
   expect(parseReportBlock(response)).toBeNull();
+});
+
+// Usefulness: issue #2135 — each json prompt leaves the fence tag line empty after the tag, so a child copies no trailing text.
+test("the json report rule ends the fence tag line with the tag", () => {
+  const tag = "```agent-loop-report";
+  const prompts = {
+    "worker first turn": workerPrompt("do the task", true, null, {}, "json"),
+    "worker later turn": workerPrompt("fix the finding", false, null, {}, "json"),
+    reviewer: reviewerPrompt({ prompt: "check the fix", reportFormat: "json" }),
+  };
+  for (const [name, prompt] of Object.entries(prompts)) {
+    const line = prompt.split("\n").find((value) => value.includes(tag));
+    expect(line, name).toBeTruthy();
+    const index = line.indexOf(tag);
+    expect(line.slice(index + tag.length), name).toBe("");
+    expect(prompt, name).toMatch(/column 0/);
+  }
 });
 
 // Usefulness: verifies requirement "the repair prompt states that Conclusion and Why come first"
