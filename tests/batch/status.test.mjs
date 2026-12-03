@@ -28,7 +28,7 @@ function statusGh({
   omitMergeBase = false,
   omitAdvanceMergeBase = false,
   advanceMergeBase = null,
-  advanceBaseCommit = null,
+  advanceUrlTo = null,
 } = {}) {
   const calls = [];
   const gh = async (args) => {
@@ -54,12 +54,17 @@ function statusGh({
       const range = endpoint.slice(prefix.length).split("?")[0];
       const [from, to] = range.split("...");
       if (from === baseHead && to === head) {
-        const reply = { base_commit: { sha: from }, files: [] };
+        const reply = {
+          url: `https://api.github.com/repos/owner/repo/compare/${from}...${to}`,
+          base_commit: { sha: from },
+          files: [],
+        };
         if (!omitMergeBase) reply.merge_base_commit = { sha: mergeBase };
         return json(reply);
       }
       const reply = {
-        base_commit: { sha: advanceBaseCommit ?? from },
+        url: `https://api.github.com/repos/owner/repo/compare/${from}...${advanceUrlTo ?? to}`,
+        base_commit: { sha: from },
         files: compareFiles.map((filename) => ({ filename })),
       };
       if (!omitAdvanceMergeBase) reply.merge_base_commit = { sha: advanceMergeBase ?? from };
@@ -204,7 +209,7 @@ test("a file-list compare reply with another merge base reports the read failure
 // Usefulness: a file-list compare reply for another range is unprovable, so it reports a read
 // failure instead of a file list from another comparison.
 test("a file-list compare reply for another range reports the read failure", async () => {
-  const { gh } = statusGh({ advanceBaseCommit: sha("e") });
+  const { gh } = statusGh({ advanceUrlTo: sha("e") });
   const { status } = await statusOf({ gh });
   expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
   expect(status.loops[0].baseAdvanceError).toBeTruthy();
