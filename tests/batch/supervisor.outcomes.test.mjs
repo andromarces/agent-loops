@@ -1769,3 +1769,172 @@ test("a malformed reference repository is not closing evidence", async () => {
     errorSpy.mockRestore();
   }
 });
+
+// Usefulness: an opted-in batch stores the per-group trial result and batch status shows it.
+test("a batch with trial merge on stores the group result in the summary and status", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/handler.mjs"]],
+    [12, ["src/handler.mjs"]],
+  ]);
+  const trial = [
+    {
+      pulls: [11, 12],
+      paths: ["src/handler.mjs"],
+      trialMerge: {
+        merges: [
+          { pr: 11, head: "head-11", conflicts: [] },
+          { pr: 12, head: "head-12", conflicts: [] },
+        ],
+        tests: "passed",
+      },
+    },
+  ];
+  const calls = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) => {
+          calls.push(options);
+          return trial;
+        },
+      },
+    });
+    expect(summary.trialMergeGroups).toEqual(trial);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].groups).toEqual([{ pulls: [11, 12], paths: ["src/handler.mjs"] }]);
+    expect(calls[0].testCmd).toBe("pnpm test");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeGroups).toEqual(trial);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a default batch runs no trial merge, so the opt-in step stays off.
+test("a batch without trial merge runs no trial and stores no field", async () => {
+  const prepared = await waitPrepared([1, 2]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/handler.mjs"]],
+    [12, ["src/handler.mjs"]],
+  ]);
+  let calls = 0;
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => {
+          calls += 1;
+          throw new Error("the trial merge must not run");
+        },
+      },
+    });
+    expect(calls).toBe(0);
+    expect(summary.trialMergeGroups).toBeUndefined();
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.trialMergeGroups).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a cancel during the trial drops both reports, and the resume computes them again.
+test("a stop during the trial keeps the interrupt result and the resume reports it", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/handler.mjs"]],
+    [12, ["src/handler.mjs"]],
+  ]);
+  const trial = [
+    {
+      pulls: [11, 12],
+      paths: ["src/handler.mjs"],
+      trialMerge: {
+        merges: [
+          { pr: 11, head: "head-11", conflicts: [] },
+          { pr: 12, head: "head-12", conflicts: [] },
+        ],
+        tests: "skipped",
+      },
+    },
+  ];
+  const reached = deferred();
+  const gate = deferred();
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async () => {
+          reached.resolve();
+          await gate.promise;
+          return trial;
+        },
+      },
+    });
+    await reached.promise;
+    controller.abort();
+    gate.resolve();
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("interrupted");
+    expect(manifest.overlapGroups).toBeUndefined();
+    expect(manifest.trialMergeGroups).toBeUndefined();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => trial,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([
+      { pulls: [11, 12], paths: ["src/handler.mjs"] },
+    ]);
+    expect(resumed.summary.trialMergeGroups).toEqual(trial);
+  } finally {
+    await cleanupRepo();
+  }
+});

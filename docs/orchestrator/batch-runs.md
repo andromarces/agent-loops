@@ -4,7 +4,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 When the user asks to work several items as one batch, the skill resolves the request into explicit flags. It runs one `agent-loop batch start` command. It passes every setting as a flag. The settings are the repository, the selection, the agents, models, and efforts. They also include `--max-steps`, `--loops`, the base branch, the work-tree root, and the task template.
 
-The last settings are the setup command, the test command, the timeout, and the reviewer sandbox. It shows the resolved settings and item identities before it starts. The runtime prompts for nothing and reads no request.
+The last settings are the trial-merge opt-in, the setup command, the test command, the timeout, and the reviewer sandbox. It shows the resolved settings and item identities before it starts. The runtime prompts for nothing and reads no request.
 
 A batch item is a GitHub issue, a GitHub pull request, or a free-text task. The selection is explicit `--issue <n>` entries in launch order. It is also one `--from-audit <audit id>` for the frozen issue set of a finished audit, or one `--items-file <path>` JSON list. The runtime adds no selector such as "all open pull requests". The skill lists the pull requests itself and turns each one into a `pr` item. Each item carries `work-first`, `review-first`, or `review-only`.
 
@@ -32,7 +32,7 @@ Do not choose a revision or select issues. Read an audit with `agent-loop batch 
 
 Resolve the named work tree state, then run `batch audit resume`. When the user asks to remove a finished audit, run `agent-loop batch audit remove --audit <id>`. Never delete an audit work tree or store by hand.
 
-After a batch ends, name each group in `overlapGroups` before the user merges: its pull requests need combined validation. Name each pull request in `overlapIncomplete` too: its file list was unread or unprovable, so the report may miss an overlap. Name a warning that a succeeded loop has no pull request number: the report leaves that loop out. The batch only reports the overlap, so it merges, combines, and tests nothing itself.
+After a batch ends, name each group in `overlapGroups` before the user merges: its pull requests need combined validation. Name each pull request in `overlapIncomplete` too: its file list was unread or unprovable, so the report can miss an overlap. Name a warning that a succeeded loop has no pull request number: the report leaves that loop out. With `--trial-merge` on at `batch start`, name each group in `trialMergeGroups` too: the batch merges its heads and runs the test command. The trial step pushes nothing and leaves no work tree. Without the flag, the batch only reports the overlap and merges, combines, and tests nothing itself.
 
 After a batch ends, list each loop's `report.summary` items: `deferred`, `notDone`, `open`, and `notes`. List a `review-only` report's `reviewerFindings`, `reviewerBlockers`, `reviewerNotes`, and `reviewerDeferred` too. A `read` report with no finish summary also holds `lastTurnItems`. Name each loop whose `report.state` is not `read`, and name its `transcript`. Name each loop with `partial: true` and its `partialReasons` as a loop that did not deliver its item, and name its `report.summary.notDone`. A delivery reason names a missing pull request, a pull request that does not close the issue, or closing evidence that could not be read, and unreadable closing evidence is unverified delivery: never report that loop as delivered.
 

@@ -80,6 +80,8 @@ files.
 | `--test-cmd <command>`   | Run a test command before each reviewer turn.       |
 | `--worker-model <model>` | Pick a model. Each role has `-model` and `-effort`. |
 
+For a batch, `agent-loop batch start --trial-merge` merges each overlap group in a detached work tree before the owner merges. It is off by default.
+
 See all options: `agent-loop --help`.
 
 ## Exit codes

@@ -27,6 +27,7 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
+import { trialMergeGroupsOf } from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
@@ -123,6 +124,9 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     status: manifest.status,
     overlapGroups: manifest.overlapGroups ?? [],
     overlapIncomplete: manifest.overlapIncomplete ?? [],
+    ...(manifest.trialMergeGroups === undefined
+      ? {}
+      : { trialMergeGroups: manifest.trialMergeGroups }),
     loops: keys.map((key) => loopEntry(loops.get(key) ?? skipped.get(key))),
   };
 }
@@ -421,12 +425,36 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // keeps the stored report.
     let cancelled = interrupted;
     let overlap = null;
+    let trial = null;
     if ((status === "completed" || status === "failed") && !terminalAtStart) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
+      if (!interrupted && manifest.settings?.trialMerge === true && overlap.groups.length > 0) {
+        const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
+        try {
+          trial = await runTrialMerge({
+            groups: overlap.groups,
+            loops: [...loops.values()],
+            repo: manifest.repo,
+            base: manifest.base,
+            workTreeRoot: manifest.workTreeRoot,
+            setupCmd: manifest.settings.setupCmd ?? null,
+            setupTimeout: manifest.settings.setupTimeout ?? null,
+            testCmd: manifest.settings.testCmd ?? null,
+            testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
+            signal: controller.signal,
+            deps,
+          });
+        } catch (err) {
+          logWarn(`the trial merge failed: ${err?.message ?? err}`);
+        }
+      }
+      // A cancel during the read or the trial drops both reports, so the next resume computes
+      // them again.
       if (interrupted) {
         cancelled = true;
         status = "interrupted";
         overlap = null;
+        trial = null;
       }
     }
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
@@ -436,14 +464,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const recorded = value.status === "completed" || value.status === "failed";
       if (recorded && value.status !== status) return undefined;
       // Only the first finalizer saves a report. A stored report, a failed or slower read included,
-      // is never replaced.
+      // is never replaced. A trial result is saved only with the overlap report of this finalizer.
+      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
       return {
         ...value,
         status,
         ...(pausedReason === null ? {} : { pauseReason: pausedReason }),
-        ...(overlap === null || value.overlapGroups !== undefined
-          ? {}
-          : { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }),
+        ...(savesOverlap
+          ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
+          : {}),
+        ...(savesOverlap && trial !== null ? { trialMergeGroups: trial } : {}),
       };
     });
     manifest = updated.manifest;
@@ -659,6 +689,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         maxSteps: prepared.maxSteps,
         taskTemplate: prepared.taskTemplate,
         requireSpecification: prepared.requireSpecification === true,
+        trialMerge: prepared.trialMerge === true,
         setupCmd: prepared.setupCmd,
         setupTimeout: prepared.setupTimeout,
         testCmd: prepared.testCmd,

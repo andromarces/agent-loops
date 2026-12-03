@@ -11,18 +11,19 @@ const GIT_TIMEOUT_MS = 120_000;
 /**
  * Runs one Git command and returns its exit code and trimmed output. `env` adds to the inherited
  * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
- * from refreshing the index.
+ * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
  */
-export async function git(args, cwd, { signal = null, env } = {}) {
+export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
   const result = await execBounded("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
     ...(env === undefined ? {} : { env }),
   });
+  const stdout = String(result.stdout ?? "");
   return {
     exitCode: result.exitCode,
-    stdout: String(result.stdout ?? "").trim(),
+    stdout: raw ? stdout : stdout.trim(),
     stderr: String(result.stderr ?? "").trim(),
     timedOut: Boolean(result.timedOut),
   };

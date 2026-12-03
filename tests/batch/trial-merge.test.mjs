@@ -1,0 +1,390 @@
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { execa } from "execa";
+import { afterAll, expect, test } from "vite-plus/test";
+import { removePath } from "../fs-helpers.mjs";
+import { createTempRepo } from "../git-helpers.mjs";
+import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
+
+const PASS = 'node -e "process.exit(0)"';
+const FAIL = 'node -e "process.exit(1)"';
+const LOCKED =
+  "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.writeFileSync('locked/file.txt','x');fs.chmodSync('locked',0o555)\"";
+const HARD_LINK =
+  "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.linkSync('../outside.txt','locked/link.txt');fs.chmodSync('locked',0o555)\"";
+
+// One repository and bare remote for the file. Each case gets a fresh work-tree root.
+let setup;
+const roots = [];
+
+async function trialRepo() {
+  if (setup) return setup;
+  const main = await createTempRepo();
+  const base = (await execa("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: main })).stdout;
+  const remote = await mkdtemp(join(tmpdir(), "trial-merge-remote-"));
+  await execa("git", ["init", "--bare", "-q"], { cwd: remote });
+  await execa("git", ["remote", "add", "origin", remote], { cwd: main });
+  await execa("git", ["push", "-q", "-u", "origin", base], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: main });
+  await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`], {
+    cwd: main,
+  });
+  const heads = new Map();
+  const commit = async (number, files) => {
+    await execa("git", ["checkout", "-q", "-B", `pr-${number}`, base], { cwd: main });
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(main, path)), { recursive: true });
+      await writeFile(join(main, path), text);
+    }
+    await execa("git", ["add", "-A"], { cwd: main });
+    await execa(
+      "git",
+      [
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        `pr ${number}`,
+      ],
+      { cwd: main },
+    );
+    await execa("git", ["push", "-q", "origin", `HEAD:refs/pull/${number}/head`], { cwd: main });
+    heads.set(number, (await execa("git", ["rev-parse", "HEAD"], { cwd: main })).stdout);
+    await execa("git", ["checkout", "-q", base], { cwd: main });
+  };
+  await commit(11, { "common.txt": "same\n", "left.txt": "left\n" });
+  await commit(12, { "common.txt": "same\n", "right.txt": "right\n" });
+  await commit(13, { "shared.txt": "left\n" });
+  await commit(14, { "shared.txt": "right\n" });
+  await commit(15, { " leading.txt": "left\n" });
+  await commit(16, { " leading.txt": "right\n" });
+  setup = { main, base, remote, heads };
+  return setup;
+}
+
+async function workTreeRoot() {
+  const root = await mkdtemp(join(tmpdir(), "trial-merge-root-"));
+  roots.push(root);
+  return root;
+}
+
+const loop = (pr) => ({ status: "succeeded", pr });
+
+function conflictGroup() {
+  return [{ pulls: [13, 14], paths: ["shared.txt"] }];
+}
+
+afterAll(async () => {
+  for (const root of roots.splice(0)) await removePath(root);
+  if (setup) await removePath(setup.remote);
+  if (setup) await removePath(setup.main);
+  setup = undefined;
+});
+
+// Usefulness: a clean group merges every head and reports the test outcome and no conflict.
+test("a clean group reports an empty conflict list for each head and passed tests", async () => {
+  const { main, base, heads, remote } = await trialRepo();
+  const root = await workTreeRoot();
+  const before = (await execa("git", ["ls-remote", "origin"], { cwd: main })).stdout;
+  const branchesBefore = (await execa("git", ["branch", "--format=%(refname)"], { cwd: main }))
+    .stdout;
+  const groups = [{ pulls: [11, 12], paths: ["common.txt"] }];
+  const result = await trialMergeGroupsOf({
+    groups,
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+  });
+  expect(result).toEqual([
+    {
+      pulls: [11, 12],
+      paths: ["common.txt"],
+      trialMerge: {
+        merges: [
+          { pr: 11, head: heads.get(11), conflicts: [] },
+          { pr: 12, head: heads.get(12), conflicts: [] },
+        ],
+        tests: "passed",
+      },
+    },
+  ]);
+  const after = (await execa("git", ["ls-remote", "origin"], { cwd: main })).stdout;
+  expect(after).toBe(before);
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+  const branchesAfter = (await execa("git", ["branch", "--format=%(refname)"], { cwd: main }))
+    .stdout;
+  expect(branchesAfter).toBe(branchesBefore);
+  expect(remote).toBeDefined();
+});
+
+// Usefulness: a conflicted head reports its conflicted paths and skips the test run.
+test("a conflicted head lists its paths and skips the tests", async () => {
+  const { main, base, heads } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: conflictGroup(),
+    loops: [loop(13), loop(14)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(result[0].trialMerge.merges).toEqual([
+    { pr: 13, head: heads.get(13), conflicts: [] },
+    { pr: 14, head: heads.get(14), conflicts: ["shared.txt"] },
+  ]);
+  expect(await readdir(root)).toEqual([]);
+});
+
+// Usefulness: a conflicted path that starts with a space keeps the space in the reported path.
+test("a leading space in a conflicted path survives the read", async () => {
+  const { main, base, heads } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [15, 16], paths: [" leading.txt"] }],
+    loops: [loop(15), loop(16)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(result[0].trialMerge.merges).toEqual([
+    { pr: 15, head: heads.get(15), conflicts: [] },
+    { pr: 16, head: heads.get(16), conflicts: [" leading.txt"] },
+  ]);
+});
+
+// Usefulness: a test command that leaves a read-only directory still leaves no work tree.
+test("a read-only leftover is removed", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: LOCKED,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("passed");
+  expect(result[0].cleanupError).toBeUndefined();
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a hard-linked outside file keeps its mode and content after cleanup.
+test("a hard-linked outside file keeps its mode and content", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const outside = join(root, "outside.txt");
+  await writeFile(outside, "outside\n");
+  await chmod(outside, 0o444);
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: HARD_LINK,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("passed");
+  expect(result[0].cleanupError).toBeUndefined();
+  expect(await readFile(outside, "utf8")).toBe("outside\n");
+  // Git for Windows can clear the read-only attribute through a hard link.
+  if (process.platform !== "win32") {
+    expect((await lstat(outside)).mode & 0o777).toBe(0o444);
+  }
+  expect(await readdir(root)).toEqual(["outside.txt"]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a failed, timed-out, or empty work-tree listing records a cleanup error.
+test("a failed listing records a cleanup error", async () => {
+  const { main, base } = await trialRepo();
+  const cases = [
+    [
+      async () => ({ exitCode: 1, stdout: "", stderr: "listing failed", timedOut: false }),
+      "failed",
+    ],
+    [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: true }), "timed out"],
+    [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), "named no work tree"],
+  ];
+  for (const [listWorkTrees, reason] of cases) {
+    const root = await workTreeRoot();
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      testCmdTimeout: 60,
+      deps: { listWorkTrees },
+    });
+    expect(result[0].trialMerge.tests).toBe("passed");
+    expect(result[0].cleanupError).toContain(reason);
+    expect(await readdir(root)).toEqual([]);
+  }
+});
+
+// Usefulness: a group with a failing test command reports failed instead of passed.
+test("a failing test command reports failed", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: FAIL,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("failed");
+});
+
+// Usefulness: an absent test command reports skipped and runs no setup, as ADR 0191 states.
+test("no test command reports skipped and runs no setup", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    setupCmd: FAIL,
+    setupTimeout: 60,
+    testCmd: null,
+    testCmdTimeout: null,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+});
+
+// Usefulness: a missing base records the failure and leaves no folder or registration.
+test("a missing base leaves no work tree behind", async () => {
+  const { main } = await trialRepo();
+  const root = await workTreeRoot();
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base: "missing-base",
+    workTreeRoot: root,
+    testCmd: null,
+    testCmdTimeout: null,
+  });
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(result[0].trialMerge.error).toContain("worktree add");
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a cancel during the first of two groups removes its folder and starts no second group.
+test("a cancel during the first group leaves no work tree behind", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const controller = new AbortController();
+  let runs = 0;
+  const result = await trialMergeGroupsOf({
+    groups: [
+      { pulls: [11, 12], paths: ["common.txt"] },
+      { pulls: [13, 14], paths: ["shared.txt"] },
+    ],
+    loops: [loop(11), loop(12), loop(13), loop(14)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: PASS,
+    testCmdTimeout: 60,
+    signal: controller.signal,
+    deps: {
+      runTestCmd: async () => {
+        runs += 1;
+        controller.abort();
+        return { status: "canceled" };
+      },
+    },
+  });
+  expect(runs).toBe(1);
+  expect(result).toHaveLength(1);
+  expect(result[0].canceled).toBe(true);
+  expect(result[0].trialMerge.tests).toBe("skipped");
+  expect(await readdir(root)).toEqual([]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a mapping fetch refspec creates no local branch when the trial fetches a PR head.
+test("a PR fetch refspec mapping creates no local ref", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const before = (await execa("git", ["for-each-ref"], { cwd: main })).stdout;
+  const previous = (await execa("git", ["config", "--get", "remote.origin.fetch"], { cwd: main }))
+    .stdout;
+  await execa("git", ["config", "remote.origin.fetch", "+refs/pull/*/head:refs/heads/pr/*"], {
+    cwd: main,
+  });
+  try {
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: null,
+      testCmdTimeout: null,
+    });
+    expect(result[0].trialMerge.tests).toBe("skipped");
+    const after = (await execa("git", ["for-each-ref"], { cwd: main })).stdout;
+    expect(after).toBe(before);
+  } finally {
+    await execa("git", ["config", "remote.origin.fetch", previous], { cwd: main });
+  }
+});
+
+// Usefulness: an invalid slot setting refuses the test run and the trial reports failed.
+test("an invalid test slot setting reports failed", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const saved = process.env.AGENT_LOOP_TEST_SLOTS;
+  process.env.AGENT_LOOP_TEST_SLOTS = "zero";
+  try {
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      testCmdTimeout: 60,
+    });
+    expect(result[0].trialMerge.tests).toBe("failed");
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_LOOP_TEST_SLOTS;
+    else process.env.AGENT_LOOP_TEST_SLOTS = saved;
+  }
+});
