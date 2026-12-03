@@ -1252,7 +1252,8 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
 // Usefulness: verifies the repeated-wait rule renders under both shell command forms (issue #2137).
 test("the repeated wait renders under the POSIX and Windows command forms", () => {
   for (const platform of ["linux", "win32"]) {
-    const waitCommand = waitChecksCommand({ cwd: process.cwd(), platform });
+    const cwd = platform === "win32" ? "C:/repo/tree" : "/repo/tree";
+    const waitCommand = waitChecksCommand({ cwd, platform });
     expect(waitCommand).not.toBeNull();
     const prompt = initialPrompt({
       task: "Implement feature X",
