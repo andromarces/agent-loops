@@ -19,6 +19,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
+  headlessWaitCount,
   initialPrompt,
   refusalPrompt,
   repairPrompt,
@@ -1125,13 +1126,225 @@ test("initialPrompt states that a wait can end the run at the turn timeout", () 
   expect(prompt).toMatch(/exit 1/);
 });
 
-// Usefulness: verifies the prompt names the timeout outcome: a wait that reached
-// its bound is a completed read that leaves the check pending, so the run acts on
-// it inside the turn instead of waiting again (issue #348).
+// Usefulness: verifies a turn that fits one wait keeps the single-read rule (issue #348).
 test("the headless wait names the timedOut outcome as a pending check", () => {
-  const prompt = gatedPrompt("claude").replace(/\s+/g, " ");
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 600,
+  }).replace(/\s+/g, " ");
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
+  expect(prompt).toContain("run the same command once with --all added");
+  expect(prompt).toContain("run the same --all command once, as for noRequiredChecks");
+  expect(prompt).toContain("run the --all command once.");
+  expect(prompt).not.toContain("Run the same command again for up to");
+});
+
+// Usefulness: verifies the wait budget derives from half the turn: five waits at 3600, two at 1220, one at 1219 (issue #2137).
+test("headlessWaitCount fits the waits in half the turn timeout", () => {
+  expect(headlessWaitCount(3600)).toBe(5);
+  expect(headlessWaitCount(1220)).toBe(2);
+  expect(headlessWaitCount(1219)).toBe(1);
+  expect(headlessWaitCount(8)).toBeNull();
+});
+
+// Usefulness: verifies the gated prompt repeats any timedOut wait and names the total bound and stops (issue #2137).
+test("the default headless prompt repeats any timedOut wait up to its total bound", () => {
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    requireCi: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+    timeout: 3600,
+  }).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
+  );
+  expect(prompt).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(prompt).toContain(
+    "The count and the total bound cover every wait of the turn, the required wait and any --all wait.",
+  );
+  expect(prompt).toContain(
+    "Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait.",
+  );
+  expect(prompt).toContain(
+    'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
+  );
+  expect(prompt).toContain(
+    'Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.',
+  );
+  expect(prompt).toContain(
+    'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.',
+  );
+  expect(prompt).toContain(
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
+  );
+  expect(prompt).toContain('Repeat that --all command on a "timedOut": true result');
+  expect(prompt).toContain('repeat it on a "timedOut": true result');
+  expect(prompt).not.toContain("once with --all added");
+  expect(prompt).not.toContain(
+    '"timedOut": true means the bound was reached with a required check still pending',
+  );
+  expect(prompt).not.toContain("Do not wait again in the same turn");
+});
+
+// Usefulness: verifies the compare-head and undeclared-PR waits retry and name the final pending case (issue #2137).
+test("the compare-head and undeclared-PR waits repeat to the total bound", () => {
+  const base = {
+    task: "Implement feature X",
+    maxSteps: 10,
+    compareHead: 42,
+    orchestratorKind: "claude",
+    reviewerKind: "claude",
+  };
+  const prompt = initialPrompt({ ...base, timeout: 3600 }).replace(/\s+/g, " ");
+  expect(prompt).toContain('"timedOut": true is a completed read that is never a pass.');
+  expect(prompt).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(prompt).toContain(
+    "The count and the total bound cover every wait of the turn, the required wait and any --all wait.",
+  );
+  expect(prompt).toContain(
+    "Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.",
+  );
+  expect(prompt).toContain(
+    'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
+  );
+  expect(prompt).toContain(
+    'Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.',
+  );
+  expect(prompt).toContain(
+    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+  );
+  expect(prompt).toContain(
+    "A timeout with no pending check entry names the timed-out wait in notDone.",
+  );
+  const single = initialPrompt({ ...base, timeout: 600 }).replace(/\s+/g, " ");
+  expect(single).not.toContain("Run the same command again for up to");
+
+  const undeclared = resultPrompt({
+    result: { role: "worker", status: "ok", response: "opened PR #42" },
+    stepsUsed: 1,
+    maxSteps: 5,
+    undeclaredPr: 42,
+    orchestratorKind: "claude",
+    timeout: 3600,
+  }).replace(/\s+/g, " ");
+  expect(undeclared).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(undeclared).toContain(
+    'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
+  );
+  expect(undeclared).toContain(
+    "A timeout with no pending check entry names the timed-out wait in notDone.",
+  );
+});
+
+// Usefulness: verifies the repeated-wait rule renders and meets sentence limits under both shell forms (issue #2137).
+test("the repeated wait renders within sentence limits under both command forms", () => {
+  const topRuleLine = (line) =>
+    /^  - ("timedOut": true is a completed read|"noRequiredChecks": true means the branch has no required check|On the required wait, the exact no-checks-yet reply)/.test(
+      line,
+    );
+  for (const platform of ["linux", "win32"]) {
+    const cwd = platform === "win32" ? "C:\\repo\\tree" : "/repo/tree";
+    const execPath =
+      platform === "win32" ? "C:\\Program Files\\nodejs\\node.exe" : "/usr/local/bin/node";
+    const cliPath =
+      platform === "win32" ? "C:\\repo\\agent-loop\\src\\cli.mjs" : "/repo/agent-loop/src/cli.mjs";
+    const waitCommand = waitChecksCommand({ execPath, cliPath, cwd, platform });
+    expect(waitCommand).not.toBeNull();
+    const raw = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout: 3600,
+      cwd,
+      waitCommand,
+    });
+    const prompt = raw.replace(/\s+/g, " ");
+    expect(prompt).toContain(
+      "Run the same command again for up to 5 waits and 1500 seconds in total.",
+    );
+    expect(prompt).toContain("any --all wait");
+    expect(prompt).toContain("another head");
+    expect(prompt).toContain("the last allowed wait");
+    expect(prompt).toContain("each name in");
+    expect(prompt).toContain("target head");
+    const newLines = raw
+      .split("\n")
+      .filter((line) => line.startsWith("    - ") || topRuleLine(line))
+      .map((line) => line.trim());
+    expect(newLines.length).toBeGreaterThan(0);
+    for (const line of newLines) {
+      const sentences = line
+        .replace(/^-\s+/, "")
+        .split(/(?<=[.!?])\s+/)
+        .filter(Boolean);
+      expect(sentences.length).toBeLessThanOrEqual(6);
+      for (const sentence of sentences) {
+        expect(sentence.split(/\s+/).length).toBeLessThanOrEqual(25);
+      }
+    }
+  }
+});
+
+// Usefulness: verifies a null wait command renders no-wait text at every wait count (issue #2137).
+test("a null wait command renders the no-wait text at every wait count", () => {
+  for (const timeout of [600, 3600]) {
+    const waiting = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout,
+      waitCommand: null,
+    });
+    expect(waiting).toContain("You cannot wait for the required checks in this run.");
+    expect(waiting).not.toContain("Run the same command again for up to");
+    for (const orchestratorKind of ["codex", "copilot"]) {
+      const prompt = initialPrompt({
+        task: "Implement feature X",
+        maxSteps: 10,
+        requireCi: 42,
+        orchestratorKind,
+        reviewerKind: "codex",
+        timeout,
+        waitCommand: null,
+      });
+      expect(prompt).toContain("--require-ci finish gate is the only check read");
+      expect(prompt).not.toContain("Run the same command again for up to");
+    }
+  }
+});
+
+// Usefulness: verifies a null wait command renders the compare-head no-wait text (issue #2137).
+test("a null wait command renders the compare-head no-wait text", () => {
+  for (const timeout of [600, 3600]) {
+    const prompt = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      compareHead: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout,
+      waitCommand: null,
+    });
+    expect(prompt).toContain("This run cannot wait for the checks.");
+    expect(prompt).not.toContain("Run the same command again for up to");
+  }
 });
 
 // Usefulness: verifies the status-read exception covers the wait command as well
