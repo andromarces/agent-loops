@@ -204,19 +204,26 @@ continues to judge that check:
 ```
 
 It is not a read error and not a pass. Do not run the required wait again. On
-`noRequiredChecks`, run `agent-loop role wait-checks --all` once, then dispatch the
-reviewer, which reads the CI status of the PR head itself, and never record the CI
-status as passed from the `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish; it reads the same
-sources, so it does not refuse a `noRequiredChecks` branch for an unreadable source.
+`noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer
+and never record the CI status as passed. In a headless turn, repeat that `--all`
+wait on `timedOut: true` under the rule below.
+
+The reviewer reads the CI status of the PR head itself. The `noRequiredChecks`
+envelope is never a pass. The `--require-ci` gate still decides the finish. It
+reads the same sources, so it does not refuse a `noRequiredChecks` branch for an
+unreadable source.
 
 When no source can state the required checks, the required wait cannot say whether the
-PR holds a required check, so it refuses with exit 1 and `status: "error"`. The error
-says that a source `settled nothing`, that a source `could not be read`, or that a source
-`did not state that it holds no required check`, and that the required checks of the PR
-are unresolved. The 403 of a private repository on the GitHub Free plan is that
-case. Do not run the required wait again. Run the
-`--all` wait below once, as after `noRequiredChecks`, then dispatch the reviewer, which
-reads the CI status of the PR head itself.
+PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
+names one of three source outcomes: `settled nothing`, `could not be read`, or
+`did not state that it holds no required check`. It also says that the required checks
+of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
+that case.
+
+Do not run the required wait again. Run the `--all` wait below, as after
+`noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR
+head itself. In a headless turn, repeat that `--all` wait on `timedOut: true` under the
+rule below.
 
 - An `--all` pass is never a required-check
   pass: never record the CI status as passed from it, from this refusal, or from a
@@ -349,17 +356,22 @@ A required check still pending after a wait, whether it failed or the bound
 elapsed, is not a finish condition. The `--require-ci` gate refuses a finish
 while a required check is pending, so a finish summary cannot carry it.
 
-On `timedOut: true` with a check still pending, run the same command again on the
-same head. Stop at a pass, a failing check, a conflict, an error, or the last
-allowed wait. Stop too at `childExitUnconfirmed: true` when the earlier `gh`
-process stays unsettled.
+On `timedOut: true`, run the same command again. The result is never a pass,
+whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
+error, another head, or the last allowed wait. Stop too at
+`childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
+when both results name a `head` and the later `head` differs from the first.
 
 A headless turn allows as many waits as fit in half its `--timeout`. Each wait
 costs its bound plus the five-second child-exit ceiling. At the default
 3600-second turn that is five waits of 300 seconds, 1500 seconds in total. A
-shorter turn that fits one wait keeps the single wait. After the last allowed
-wait, dispatch the reviewer again, wait again on a later turn, or `abort` with
-the pending check named in the reason.
+shorter turn that fits one wait keeps the single wait. The count and the total
+bound cover the required wait and any `--all` wait.
+
+After the last allowed wait, dispatch the reviewer again, wait again on a later
+turn, or `abort` with the pending check named in the reason. A finish names
+each still pending check, optional checks included, in `notDone`. When the
+timeout holds with no pending check entry, name the timed-out wait in `notDone`.
 
 ## A required check that fails on a known flaky test
 

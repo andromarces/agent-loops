@@ -18,11 +18,11 @@ A batch loop waits once for the required checks, and once more with `--all` when
 
 ## Decision
 
-1. **Count the waits from the turn timeout.** `headlessWaitCount` returns the most waits one turn may run. Each wait costs its bound plus the five-second child-exit ceiling. All waits together fit in half the turn timeout. The count is `floor(floor(timeout / 2) / (bound + ceiling))`, at least one when a bound exists. A turn that fits no bound returns `null`.
+1. **Count the waits from the turn timeout.** `headlessWaitCount` returns the most waits one turn can run. Each wait costs its bound plus the five-second child-exit ceiling. All waits together fit in half the turn timeout. The count is `floor(floor(timeout / 2) / (bound + ceiling))`, at least one when a bound exists. A turn that fits no bound returns `null`.
 2. **State the count and total bound.** At the default 3600-second turn the prompt names five waits of 300 seconds, which totals 1500 seconds. The prompt renders the count and the total bound in seconds.
-3. **Repeat the same wait after a timeout.** When a wait returns `timedOut: true` with a check still pending, the orchestrator runs the same command on the same head again. The rule covers the required wait and the `--all` wait.
-4. **Stop on a settled outcome.** The orchestrator stops at a pass, a failing check, a conflict, an error, or the last allowed wait. It also stops at `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled.
-5. **Keep the pending rule after the last wait.** A check still pending then goes into `notDone`. The orchestrator dispatches the reviewer again, waits again on a later turn, or aborts with the check named.
+3. **Repeat the same wait after a timeout.** When a wait returns `timedOut: true`, the orchestrator runs the same command again. The result is never a pass, whatever its check list holds. The rule covers the required wait and the `--all` wait. The gated `--all` fallback repeats that command on a timeout. The count and the total bound cover every wait together.
+4. **Stop on a settled outcome.** The orchestrator stops at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. It also stops at `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. It stops when both results name a head and the later head differs from the first.
+5. **Keep the pending rule after the last wait.** The orchestrator dispatches the reviewer again, waits again on a later turn, or aborts with the pending check named. A finish names each still pending check, optional checks included, in `notDone`. When the timeout holds with no pending check entry, the finish names the timed-out wait in `notDone`.
 6. **Keep the single-wait wording.** A turn that allows one wait keeps the current no-repeat sentence byte for byte.
 7. **State the same rule in the reference docs.** `docs/orchestrator/waiting-for-checks.md` states the repeated wait, the stop conditions, and the total bound. Add no batch setting and no envelope field.
 
@@ -50,6 +50,7 @@ Andro Marces
 
 - [Issue #2137: A batch loop is partial when its one --all CI wait reaches the 300 s bound while CI still runs](https://github.com/andromarces/agent-loops/issues/2137)
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
+- [PR #2144](https://github.com/andromarces/agent-loops/pull/2144)
 - Implementation: `headlessWaitCount` and the wait rule in `src/prompts/orchestrator.mjs`
 - Documented in [Waiting for required checks](../docs/orchestrator/waiting-for-checks.md#waiting-for-required-checks)
 - Test: `tests/prompts/orchestrator.test.mjs`

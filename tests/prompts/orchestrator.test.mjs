@@ -1138,6 +1138,10 @@ test("the headless wait names the timedOut outcome as a pending check", () => {
   }).replace(/\s+/g, " ");
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
+  expect(prompt).toContain("run the same command once with --all added");
+  expect(prompt).toContain("run the same --all command once, as for noRequiredChecks");
+  expect(prompt).toContain("run the --all command once.");
+  expect(prompt).not.toContain("Run the same command again for up to");
 });
 
 // Usefulness: verifies the wait budget derives from half the turn: five waits at 3600, two at 1220, one at 1219 (issue #2137).
@@ -1148,8 +1152,8 @@ test("headlessWaitCount fits the waits in half the turn timeout", () => {
   expect(headlessWaitCount(8)).toBeNull();
 });
 
-// Usefulness: verifies the default prompt repeats the wait up to five times and states the 1500-second total (issue #2137).
-test("the default headless prompt repeats the wait up to its total bound", () => {
+// Usefulness: verifies the gated prompt repeats any timedOut wait and names the total bound and stops (issue #2137).
+test("the default headless prompt repeats any timedOut wait up to its total bound", () => {
   const prompt = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
@@ -1158,21 +1162,41 @@ test("the default headless prompt repeats the wait up to its total bound", () =>
     reviewerKind: "claude",
     timeout: 3600,
   }).replace(/\s+/g, " ");
-  expect(prompt).toContain("up to 5 waits and 1500 seconds in total");
   expect(prompt).toContain(
-    "Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.",
+    '"timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.',
+  );
+  expect(prompt).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(prompt).toContain(
+    "The count and the total bound cover every wait of the turn, the required wait and any --all wait.",
+  );
+  expect(prompt).toContain(
+    "Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait.",
   );
   expect(prompt).toContain(
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
   );
   expect(prompt).toContain(
-    "After the last allowed wait, dispatch the reviewer, or abort with the pending check named in the reason.",
+    'Stop when both results name a "head" and the later "head" differs from the first.',
+  );
+  expect(prompt).toContain(
+    "After the last allowed wait, name each still pending check, optional checks included, in notDone.",
+  );
+  expect(prompt).toContain(
+    "When the timeout holds with no pending check entry, name the timed-out wait in notDone.",
+  );
+  expect(prompt).toContain('repeat that --all command on a "timedOut": true result');
+  expect(prompt).toContain('repeat it on a "timedOut": true result');
+  expect(prompt).not.toContain("once with --all added");
+  expect(prompt).not.toContain(
+    '"timedOut": true means the bound was reached with a required check still pending',
   );
   expect(prompt).not.toContain("Do not wait again in the same turn");
 });
 
-// Usefulness: verifies the compare-head wait rule repeats up to the same total bound (issue #2137).
-test("the compare-head wait repeats up to the total bound", () => {
+// Usefulness: verifies the compare-head and undeclared-PR waits retry and name the final pending case (issue #2137).
+test("the compare-head and undeclared-PR waits repeat to the total bound", () => {
   const base = {
     task: "Implement feature X",
     maxSteps: 10,
@@ -1181,9 +1205,39 @@ test("the compare-head wait repeats up to the total bound", () => {
     reviewerKind: "claude",
   };
   const prompt = initialPrompt({ ...base, timeout: 3600 }).replace(/\s+/g, " ");
-  expect(prompt).toContain("This turn allows up to 5 waits and 1500 seconds across them.");
+  expect(prompt).toContain('"timedOut": true is a completed read that is never a pass.');
+  expect(prompt).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(prompt).toContain(
+    "The count and the total bound cover every wait of the turn, the required wait and any --all wait.",
+  );
+  expect(prompt).toContain(
+    "Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.",
+  );
+  expect(prompt).toContain(
+    'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
+  );
+  expect(prompt).toContain(
+    "A pending check after the last wait goes into notDone, and a timeout with no pending check entry names the timed-out wait.",
+  );
   const single = initialPrompt({ ...base, timeout: 600 }).replace(/\s+/g, " ");
-  expect(single).not.toContain("This turn allows up to");
+  expect(single).not.toContain("Run the same command again for up to");
+
+  const undeclared = resultPrompt({
+    result: { role: "worker", status: "ok", response: "opened PR #42" },
+    stepsUsed: 1,
+    maxSteps: 5,
+    undeclaredPr: 42,
+    orchestratorKind: "claude",
+    timeout: 3600,
+  }).replace(/\s+/g, " ");
+  expect(undeclared).toContain(
+    "Run the same command again for up to 5 waits and 1500 seconds in total.",
+  );
+  expect(undeclared).toContain(
+    "A pending check after the last wait goes into notDone, and a timeout with no pending check entry names the timed-out wait.",
+  );
 });
 
 // Usefulness: verifies the repeated-wait rule renders under both shell command forms (issue #2137).
@@ -1200,7 +1254,11 @@ test("the repeated wait renders under the POSIX and Windows command forms", () =
       timeout: 3600,
       waitCommand,
     }).replace(/\s+/g, " ");
-    expect(prompt).toContain("up to 5 waits and 1500 seconds in total");
+    expect(prompt).toContain(
+      "Run the same command again for up to 5 waits and 1500 seconds in total.",
+    );
+    expect(prompt).toContain("any --all wait");
+    expect(prompt).toContain("another head");
     expect(prompt).toContain("the last allowed wait");
   }
 });
