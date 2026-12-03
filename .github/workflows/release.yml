@@ -32,7 +32,7 @@ jobs:
       # 24.x release that bundles it, and Node 26.13.0 bundles npm 11.20.0. A
       # runner can cache an older release of either line, so the next step checks
       # the version. The package supports Node 24 and Node 26 or later.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           registry-url: https://registry.npmjs.org
