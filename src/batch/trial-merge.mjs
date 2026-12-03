@@ -138,28 +138,43 @@ async function runTests(options) {
   }
 }
 
-/** True when the trial folder or its work-tree registration still exists. */
-async function trialWorkTreeRemains(repo, workTree) {
+/** The folder and registration state. A failed read reports an error and counts as remaining. */
+async function trialWorkTreeState(repo, workTree, deps) {
   try {
     const identity = await pathIdentity(workTree);
-    const listed = (await git(["worktree", "list", "--porcelain"], repo)).stdout
+    const list = deps?.listWorkTrees
+      ? await deps.listWorkTrees(repo)
+      : await git(["worktree", "list", "--porcelain"], repo);
+    if (list.timedOut || list.exitCode !== 0 || list.stdout.trim() === "") {
+      const reason = list.timedOut
+        ? "git worktree list timed out"
+        : list.exitCode !== 0
+          ? "git worktree list failed: " + (list.stderr || "exit " + list.exitCode)
+          : "git worktree list named no work tree";
+      logWarn("trial merge: " + reason);
+      return { remains: true, error: reason };
+    }
+    const listed = list.stdout
       .split("\n")
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length));
     const wanted = await canonicalPath(workTree);
     for (const path of listed) {
-      if (samePath(await canonicalPath(path), wanted)) return true;
+      if (samePath(await canonicalPath(path), wanted)) {
+        return { remains: true, error: null };
+      }
     }
-    return identity !== null;
+    return { remains: identity !== null, error: null };
   } catch (err) {
-    logWarn("trial merge: the work tree check failed: " + (err?.message ?? err));
-    return true;
+    const reason = "the work tree check failed: " + (err?.message ?? err);
+    logWarn("trial merge: " + reason);
+    return { remains: true, error: reason };
   }
 }
 
 /**
- * Adds owner write permission below the trial folder. A symbolic link is skipped, and no path
- * outside the trial folder is touched.
+ * Adds owner write permission to directories below the trial folder. A symbolic link, a file, and
+ * every path outside the trial folder stay unchanged.
  */
 async function addOwnerWrite(path) {
   let found;
@@ -168,15 +183,7 @@ async function addOwnerWrite(path) {
   } catch {
     return;
   }
-  if (found.isSymbolicLink()) return;
-  if (!found.isDirectory()) {
-    try {
-      await chmod(path, (found.mode & 0o777) | 0o600);
-    } catch {
-      // A file that cannot change mode can still be removed.
-    }
-    return;
-  }
+  if (found.isSymbolicLink() || !found.isDirectory()) return;
   try {
     await chmod(path, (found.mode & 0o777) | 0o700);
   } catch {
@@ -193,16 +200,20 @@ async function addOwnerWrite(path) {
 
 /**
  * Removes the detached work tree, its registration, and the allocated directory. A read-only
- * leftover gets owner write permission, then node removes it. Returns a cleanup error or null.
+ * leftover gets owner write permission on its directories, then node removes it. A failed listing
+ * fails closed. Returns a cleanup error or null.
  */
-async function removeTrialWorkTree(repo, workTree) {
+async function removeTrialWorkTree(repo, workTree, deps) {
+  let cleanupError = null;
   try {
     await git(["worktree", "remove", "--force", workTree], repo);
     await git(["worktree", "prune"], repo);
   } catch (err) {
     logWarn("trial merge: the work tree removal failed: " + (err?.message ?? err));
   }
-  if (await trialWorkTreeRemains(repo, workTree)) {
+  let state = await trialWorkTreeState(repo, workTree, deps);
+  if (state.error !== null) cleanupError = state.error;
+  if (state.remains) {
     await addOwnerWrite(workTree);
     try {
       await rm(workTree, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -214,10 +225,13 @@ async function removeTrialWorkTree(repo, workTree) {
     } catch (err) {
       logWarn("trial merge: the work tree prune failed: " + (err?.message ?? err));
     }
+    state = await trialWorkTreeState(repo, workTree, deps);
+    if (state.error !== null) cleanupError = state.error;
+    else if (state.remains) cleanupError = "the temporary work tree remains after cleanup";
   }
-  if (await trialWorkTreeRemains(repo, workTree)) {
-    logWarn("trial merge: the temporary work tree " + workTree + " remains after removal");
-    return { error: "the temporary work tree remains after cleanup" };
+  if (cleanupError !== null) {
+    logWarn("trial merge: " + cleanupError);
+    return { error: cleanupError };
   }
   return { error: null };
 }
@@ -254,7 +268,7 @@ async function trialMergeGroup(options) {
     logWarn("trial merge group " + label + ": " + failure);
   } finally {
     if (workTree !== null) {
-      cleanupError = (await removeTrialWorkTree(repo, workTree)).error;
+      cleanupError = (await removeTrialWorkTree(repo, workTree, options.deps)).error;
     }
   }
   logInfo("trial merge group " + label + ": finished with tests " + tests);

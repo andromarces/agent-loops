@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
@@ -11,6 +11,8 @@ const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
 const LOCKED =
   "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.writeFileSync('locked/file.txt','x');fs.chmodSync('locked',0o555)\"";
+const HARD_LINK =
+  "node -e \"const fs=require('fs');fs.mkdirSync('locked');fs.linkSync('../outside.txt','locked/link.txt');fs.chmodSync('locked',0o555)\"";
 
 // One repository and bare remote for the file. Each case gets a fresh work-tree root.
 let setup;
@@ -185,6 +187,63 @@ test("a read-only leftover is removed", async () => {
   expect(
     (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
   ).not.toContain(root);
+});
+
+// Usefulness: a hard-linked outside file keeps its mode and content after cleanup.
+test("a hard-linked outside file keeps its mode and content", async () => {
+  const { main, base } = await trialRepo();
+  const root = await workTreeRoot();
+  const outside = join(root, "outside.txt");
+  await writeFile(outside, "outside\n");
+  await chmod(outside, 0o444);
+  const result = await trialMergeGroupsOf({
+    groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+    loops: [loop(11), loop(12)],
+    repo: main,
+    base,
+    workTreeRoot: root,
+    testCmd: HARD_LINK,
+    testCmdTimeout: 60,
+  });
+  expect(result[0].trialMerge.tests).toBe("passed");
+  expect(result[0].cleanupError).toBeUndefined();
+  expect(await readFile(outside, "utf8")).toBe("outside\n");
+  if (process.platform !== "win32") {
+    expect((await lstat(outside)).mode & 0o777).toBe(0o444);
+  }
+  expect(await readdir(root)).toEqual(["outside.txt"]);
+  expect(
+    (await execa("git", ["worktree", "list", "--porcelain"], { cwd: main })).stdout,
+  ).not.toContain(root);
+});
+
+// Usefulness: a failed, timed-out, or empty work-tree listing records a cleanup error.
+test("a failed listing records a cleanup error", async () => {
+  const { main, base } = await trialRepo();
+  const cases = [
+    [
+      async () => ({ exitCode: 1, stdout: "", stderr: "listing failed", timedOut: false }),
+      "failed",
+    ],
+    [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: true }), "timed out"],
+    [async () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false }), "named no work tree"],
+  ];
+  for (const [listWorkTrees, reason] of cases) {
+    const root = await workTreeRoot();
+    const result = await trialMergeGroupsOf({
+      groups: [{ pulls: [11, 12], paths: ["common.txt"] }],
+      loops: [loop(11), loop(12)],
+      repo: main,
+      base,
+      workTreeRoot: root,
+      testCmd: PASS,
+      testCmdTimeout: 60,
+      deps: { listWorkTrees },
+    });
+    expect(result[0].trialMerge.tests).toBe("passed");
+    expect(result[0].cleanupError).toContain(reason);
+    expect(await readdir(root)).toEqual([]);
+  }
 });
 
 // Usefulness: a group with a failing test command reports failed instead of passed.

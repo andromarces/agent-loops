@@ -52,9 +52,10 @@ The overlap report named the group but gave no merge or test signal.
    A cleanup failure adds `cleanupError` to the group.
 10. The finally path removes the allocated directory and any registration on every exit.
     It covers a failed or partial add and a cancel before or between groups.
-    A read-only leftover gets owner write permission before node removes it.
-    Each group gets its own directory.
-    The step pushes nothing and writes no remote ref.
+    A read-only leftover gets owner write permission on its directories only.
+    A link is never followed and a file mode is never changed.
+    On Windows, a read-only file is left to `fs.rm`.
+    Each group gets its own directory, and the step writes no remote ref.
 11. A cancel during the trial drops the overlap and trial reports and exits 130.
     A canceled group result carries `canceled: true`.
     The next resume computes both again.
