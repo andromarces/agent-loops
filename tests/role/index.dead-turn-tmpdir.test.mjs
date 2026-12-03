@@ -273,6 +273,37 @@ const PROCESS_TABLE_READ =
   "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress";
 
 /**
+ * Maps one reader outcome and its output to `{ value }` or `{ error }`. As the product's
+ * process-table read does, an error event, a signal exit, a nonzero exit, or output that is not
+ * JSON is a failed read, never a table with no descendants.
+ */
+function descendantReadResult(outcome, stdout, rootPid) {
+  if (outcome.error !== undefined) {
+    return {
+      error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+    };
+  }
+  if (outcome.signal !== null && outcome.signal !== undefined) {
+    return { error: `the process-table read was killed by ${outcome.signal}` };
+  }
+  if (outcome.code !== 0) {
+    return { error: `the process-table read exited with code ${outcome.code}` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.trim() || "[]");
+  } catch {
+    return { error: "the process-table read returned output that is not JSON" };
+  }
+  const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
+    pid: Number(row?.ProcessId),
+    ppid: Number(row?.ParentProcessId),
+    name: String(row?.Name ?? ""),
+  }));
+  return { value: liveBelow(rootPid, rows) };
+}
+
+/**
  * Starts one Windows process-table read as a child that the test owns. `result` settles with
  * `{ value }` or `{ error }` on the child's close or error; `stop` force-kills the child and
  * awaits that same settlement, so the wait can end the reader at its stop time.
@@ -292,33 +323,11 @@ function readBelow(turn) {
     stdout += chunk;
   });
   const settled = new Promise((resolve) => {
-    child.once("close", (code) => resolve({ code }));
+    child.once("close", (code, signal) => resolve({ code, signal }));
     child.once("error", (error) => resolve({ error }));
   });
-  const result = settled.then((outcome) => {
-    if (outcome.error !== undefined) {
-      return {
-        error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-      };
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(stdout.trim() || "[]");
-    } catch {
-      return { error: "the process-table read returned output that is not JSON" };
-    }
-    if (outcome.code !== 0 && stdout.trim() === "") {
-      return { error: `the process-table read exited with code ${outcome.code}` };
-    }
-    const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
-      pid: Number(row?.ProcessId),
-      ppid: Number(row?.ParentProcessId),
-      name: String(row?.Name ?? ""),
-    }));
-    return { value: liveBelow(turn.child.pid, rows) };
-  });
   return {
-    result,
+    result: settled.then((outcome) => descendantReadResult(outcome, stdout, turn.child.pid)),
     stop: async () => {
       try {
         child.kill("SIGKILL");
@@ -1039,13 +1048,19 @@ test("the dead-turn wait reports a live descendant at its bound", async () => {
 });
 
 // Usefulness: verifies issue #2148 finding 1, that the wait ends a timed-out descendant read at
-// the stop time fixed from its deadline, force-kills it, and awaits its settlement before the wait
-// settles. Not redundant: no other case leaves a descendant read pending at the stop time.
-// In-process: the injected clock and reader settle only from the reader's stop, with no process.
+// the stop time fixed from its deadline, force-kills it, and does not settle until the reader
+// settles asynchronously. Not redundant: no other case leaves a descendant read pending after its
+// stop.
+// In-process: the injected clock and deferred reader settle only after the test observes the stop.
 test("the dead-turn wait ends a timed-out descendant read inside its bound", async () => {
   let clock = 0;
   let stopCalled = false;
   let readSettledAt = 0;
+  let settleReader;
+  let stopped;
+  const stopReached = new Promise((resolve) => {
+    stopped = resolve;
+  });
   const reads = async () => ({
     lock: { value: false },
     child: { value: false },
@@ -1058,16 +1073,20 @@ test("the dead-turn wait ends a timed-out descendant read inside its bound", asy
     });
     return {
       result,
-      stop: async () => {
+      stop: () => {
         stopCalled = true;
-        clock += 5;
-        readSettledAt = clock;
-        resolveResult({ value: null });
+        stopped();
+        settleReader = () => {
+          clock += 5;
+          readSettledAt = clock;
+          resolveResult({ value: null });
+        };
       },
     };
   };
 
-  const failure = await waitForKilledTurn(waitTurn, {
+  let waitSettled = false;
+  const wait = waitForKilledTurn(waitTurn, {
     dispatcherExited: () => true,
     boundMs: 100,
     pollMs: 10,
@@ -1079,15 +1098,71 @@ test("the dead-turn wait ends a timed-out descendant read inside its bound", asy
     sleep: async (ms) => {
       clock += ms;
     },
-  }).catch((error) => error);
+  })
+    .catch((error) => error)
+    .finally(() => {
+      waitSettled = true;
+    });
+
+  await stopReached;
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(stopCalled).toBe(true);
+  expect(waitSettled).toBe(false);
+  settleReader();
+  const failure = await wait;
   const waitSettledAt = clock;
 
   expect(failure).toBeInstanceOf(Error);
   expect(failure.message).toContain("read timed out");
-  expect(stopCalled).toBe(true);
   expect(readSettledAt).toBeGreaterThan(0);
   expect(waitSettledAt).toBeGreaterThanOrEqual(readSettledAt);
   expect(waitSettledAt).toBeLessThanOrEqual(100);
+});
+
+// Usefulness: verifies issue #2148 finding 1, that a reader which exits nonzero with a valid
+// process table is a failed read and never reads as no descendants, as the product rejects every
+// nonzero exit. Not redundant: no other case drives a nonzero reader exit.
+// In-process: the reader result is built from an injected close outcome; no process is started.
+test("the dead-turn wait keeps a nonzero descendant read from counting as gone", async () => {
+  let clock = 0;
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = () => {
+    return {
+      result: Promise.resolve(
+        descendantReadResult(
+          { code: 1, signal: null },
+          JSON.stringify([{ ProcessId: 4567, ParentProcessId: 1234, Name: "conhost.exe" }]),
+          1234,
+        ),
+      ),
+      stop: async () => {},
+    };
+  };
+
+  const failure = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 100,
+    pollMs: 10,
+    reads,
+    below,
+    platform: "win32",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "descendants not read (the process-table read exited with code 1)",
+  );
+  expect(failure.message).toContain("bound");
 });
 
 // Usefulness: verifies issue #2148 finding 3, that the failure report keeps the last completed
