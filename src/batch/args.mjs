@@ -105,14 +105,57 @@ function loopCount(value) {
   return number;
 }
 
+/**
+ * Splits a task template into text and placeholder tokens in one left-to-right pass, so the text a
+ * doubled brace renders is never read again. A doubled brace is literal text; a single-brace
+ * `{name}` is a placeholder for a known name and an unknown token otherwise; a brace with no pair
+ * stays in the text. Validation and rendering share this tokenizer.
+ */
+function tokenizeTemplate(template) {
+  const tokens = [];
+  let text = "";
+  const flush = () => {
+    if (text !== "") tokens.push({ type: "text", value: text });
+    text = "";
+  };
+  for (let index = 0; index < template.length; index += 1) {
+    const char = template[index];
+    if ((char === "{" || char === "}") && template[index + 1] === char) {
+      text += char;
+      index += 1;
+      continue;
+    }
+    if (char === "{") {
+      const end = template.indexOf("}", index + 1);
+      const name = end === -1 ? null : template.slice(index + 1, end);
+      if (name !== null && !name.includes("{")) {
+        flush();
+        const raw = template.slice(index, end + 1);
+        tokens.push(
+          PLACEHOLDERS.has(name) ? { type: "placeholder", name } : { type: "unknown", name, raw },
+        );
+        index = end;
+        continue;
+      }
+    }
+    text += char;
+  }
+  flush();
+  return tokens;
+}
+
 /** Throws a usage error for an unknown placeholder, or for a template with no {issue} when required. */
 function validateTemplate(template, { requireIssue = true } = {}) {
-  for (const match of template.matchAll(/\{([^{}]*)\}/g)) {
-    if (!PLACEHOLDERS.has(match[1])) {
-      throw usage(`Unknown task placeholder: ${match[0]}.`);
+  const tokens = tokenizeTemplate(template);
+  for (const token of tokens) {
+    if (token.type === "unknown") {
+      throw usage(
+        `Unknown task placeholder: ${token.raw}. Write {{${token.name}}} for a literal ${token.raw}.`,
+      );
     }
   }
-  if (requireIssue && !template.includes("{issue}")) {
+  const holdsIssue = tokens.some((token) => token.type === "placeholder" && token.name === "issue");
+  if (requireIssue && !holdsIssue) {
     throw usage("The task template must hold {issue}.");
   }
 }
@@ -520,10 +563,17 @@ export async function prepareBatch(options, { gitRun = gitOrThrow } = {}) {
   };
 }
 
+/**
+ * Renders a template in one pass, so a substituted value that holds braces is not read again as an
+ * escape or a placeholder. An unknown placeholder stays literal; validation refuses it first.
+ */
 export function renderTask(template, { issue, title, branch, repo }) {
-  return template
-    .replaceAll("{issue}", String(issue))
-    .replaceAll("{title}", title)
-    .replaceAll("{branch}", branch)
-    .replaceAll("{repo}", repo);
+  const values = { issue: String(issue), title, branch, repo };
+  return tokenizeTemplate(template)
+    .map((token) => {
+      if (token.type === "text") return token.value;
+      if (token.type === "placeholder") return values[token.name];
+      return token.raw;
+    })
+    .join("");
 }
