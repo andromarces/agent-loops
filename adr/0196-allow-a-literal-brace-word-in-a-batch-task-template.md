@@ -84,6 +84,7 @@ Andro Marces
 ## Links
 
 - [Issue #2141: Allow a literal brace word in a batch task template](https://github.com/andromarces/agent-loops/issues/2141)
+- [Pull request #2153: Allow a literal brace word in a batch task template](https://github.com/andromarces/agent-loops/pull/2153)
 - [ADR 0165: Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md)
 - Implementation: `src/batch/args.mjs`, `src/batch/worker.mjs`
 - [ADR Index](README.md)
