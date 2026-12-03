@@ -204,10 +204,9 @@ continues to judge that check:
 ```
 
 It is not a read error and not a pass. Do not run the required wait again. On
-`noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer
-and never record the CI status as passed. Never record the CI status as passed from
-the `noRequiredChecks` envelope or the `--all` result. In a headless turn, repeat
-that `--all` wait on `timedOut: true` under the rule below.
+`noRequiredChecks`, run `agent-loop role wait-checks --all`: dispatch the reviewer,
+and never record the CI status as passed from the `noRequiredChecks` envelope. In a
+headless turn, repeat that `--all` wait on `timedOut: true` under the rule below.
 
 The reviewer reads the CI status of the PR head itself. The `noRequiredChecks`
 envelope is never a pass. The `--require-ci` gate still decides the finish. It
@@ -216,7 +215,7 @@ unreadable source.
 
 When no source can state the required checks, the required wait cannot say whether the
 PR holds a required check. It refuses with exit 1 and `status: "error"`. The error
-names one of three source outcomes: `settled nothing`, `failed to read`, or
+names one of three source outcomes: `settled nothing`, `could not be read`, or
 `did not state that it holds no required check`. It also says that the required checks
 of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is
 that case.
@@ -226,12 +225,12 @@ Do not run the required wait again. Run the `--all` wait below, as after
 head itself. In a headless turn, repeat that `--all` wait on `timedOut: true` under the
 rule below.
 
-- An `--all` pass is never a required-check
-  pass: never record the CI status as passed from it, from this refusal, or from a
-  `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it
-  refuses a declared run there. Any other `status: "error"` stays an unresolved read,
-  including a reply that cannot be parsed and a failed read of the required check names:
-  do not run `--all` for it.
+- An `--all` pass is never a required-check pass. Never record the CI status as
+  passed from it, from this refusal, or from a `noRequiredChecks` envelope. The
+  `--require-ci` gate still decides the finish, and it
+  refuses a declared run there. Any other `status: "error"` stays an unresolved read.
+  That includes a reply that `could not be parsed` and a failed read of the required check names.
+  Do not run `--all` for it.
 
 ```bash
 agent-loop role wait-checks --all --cwd <dir> --pr <n> --head <sha> --timeout <seconds>
@@ -361,8 +360,8 @@ On `timedOut: true`, run the same command again. The result is never a pass,
 whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
 error, another head, or the last allowed wait. Stop too at
 `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
-when a result names a non-null `head` that differs from the PR head of the latest
-worker result.
+when a result names a non-null `head` that differs from the target head. The target
+head is the latest worker result head, or the reviewed head before any worker turn.
 
 A headless turn allows as many waits as fit in half its `--timeout`. Each wait
 costs its bound plus the five-second child-exit ceiling. At the default

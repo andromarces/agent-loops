@@ -197,52 +197,51 @@ function prGateLines({
     ? "run the same --all command"
     : "run the same --all command once";
   const requiredAllEnd = repeats ? "run the --all command." : "run the --all command once.";
-  const allCommandItems =
-    waitCommand === null
-      ? ""
-      : waitCommand
-          .map(
-            ({ shell, command }) =>
-              `\n      - ${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}.`,
-          )
-          .join("");
-  if (rule === "wait" && (bound === null || waitCommand === null)) {
-    const why =
-      bound === null
-        ? `The turn --timeout (${timeout} seconds) is too short for a wait that ends, with its ${CEILING_WORD}-second child-exit window, inside the turn`
-        : "The runtime cannot render a command for this install and work tree that every shell reads the same way";
-    return [
-      gate,
-      `- You cannot wait for the required checks in this run. ${why}. Do not run gh pr checks, and do not run agent-loop role wait-checks.`,
-      `- The --require-ci finish gate is the only check read you can rely on. The runtime applies it outside every read-only turn.${PENDING_CHECK_RULE}`,
-    ];
-  }
+  if (rule === "wait") {
+    const allCommandItems =
+      waitCommand === null
+        ? ""
+        : waitCommand
+            .map(
+              ({ shell, command }) =>
+                `\n      - ${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}.`,
+            )
+            .join("");
+    if (rule === "wait" && (bound === null || waitCommand === null)) {
+      const why =
+        bound === null
+          ? `The turn --timeout (${timeout} seconds) is too short for a wait that ends, with its ${CEILING_WORD}-second child-exit window, inside the turn`
+          : "The runtime cannot render a command for this install and work tree that every shell reads the same way";
+      return [
+        gate,
+        `- You cannot wait for the required checks in this run. ${why}. Do not run gh pr checks, and do not run agent-loop role wait-checks.`,
+        `- The --require-ci finish gate is the only check read you can rely on. The runtime applies it outside every read-only turn.${PENDING_CHECK_RULE}`,
+      ];
+    }
 
-  const noRequiredChecksLine = repeats
-    ? `  - "noRequiredChecks": true means the branch has no required check, so nothing is required to wait for, and it is no pass.
+    const noRequiredChecksLine = repeats
+      ? `  - "noRequiredChecks": true means the branch has no required check, so nothing is required to wait for, and it is no pass.
     - Run the same command with --all added:${allCommandItems}
     - It waits on every check of the PR head inside the same bound.
-    - On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record a pass.
-    - Never record the CI status as passed from the noRequiredChecks envelope or the --all result.
+    - On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.
     - Repeat that --all command on a "timedOut": true result under the wait rule below.
     - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source.
-    - The outcomes are settled nothing, failed to read, and did not state that it holds no required check.
+    - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check.
     - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does.
     - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below.
     - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal.
     - Any other error stays an unresolved read, with no --all run.
-    - That includes a reply that cannot be parsed and a failed read of the required check names.`
-    : `  - "noRequiredChecks": true means the branch has no required check, so there is nothing required to wait for and it is no pass: run the same command ${allIntro}, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}`).join(" or ")}, so it waits on every check of the PR head inside the same bound${allRepeat}, then dispatch the reviewer, which reads the CI status itself, and never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" whose error says that a required-check source settled nothing, could not be read, or did not state that it holds no required check, so the required checks are unresolved, as the 403 of a private repository on the GitHub Free plan does, is a refusal and not a read failure: ${allRefusalIntro}, as for noRequiredChecks${allRefusalRepeat}, then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. Any other error, such as a reply that could not be parsed or a failed read of the required check names, stays an unresolved read with no --all run.`;
-  const requiredWaitLine = repeats
-    ? `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks.
+    - That includes a reply that "could not be parsed" and a failed read of the required check names.`
+      : `  - "noRequiredChecks": true means the branch has no required check, so there is nothing required to wait for and it is no pass: run the same command ${allIntro}, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}`).join(" or ")}, so it waits on every check of the PR head inside the same bound${allRepeat}, then dispatch the reviewer, which reads the CI status itself, and never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" whose error says that a required-check source settled nothing, could not be read, or did not state that it holds no required check, so the required checks are unresolved, as the 403 of a private repository on the GitHub Free plan does, is a refusal and not a read failure: ${allRefusalIntro}, as for noRequiredChecks${allRefusalRepeat}, then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. Any other error, such as a reply that could not be parsed or a failed read of the required check names, stays an unresolved read with no --all run.`;
+    const requiredWaitLine = repeats
+      ? `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks.
     - When both sources settle nothing and no source names a check, the required wait refuses at once on the first poll with the unresolved-source error.
     - Treat that reply as the same error and run the --all command.
     - A readable source keeps the required wait running to its bound, whatever the other source returned.
     - A server error of a gh pr read or a source read is retried on the next poll.
     - A transport failure with no HTTP status is retried too.`
-    : `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks: when the rulesets and the classic protection both settle nothing and no source names a check, the required wait refuses at once on the first poll with the same unresolved-source error, so treat it as that refusal and ${requiredAllEnd} A readable source keeps the required wait running to its bound, whatever the other source returned. A server error of a gh pr read or a source read is retried on the next poll. A transport failure with no HTTP status is retried too.`;
+      : `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks: when the rulesets and the classic protection both settle nothing and no source names a check, the required wait refuses at once on the first poll with the same unresolved-source error, so treat it as that refusal and ${requiredAllEnd} A readable source keeps the required wait running to its bound, whatever the other source returned. A server error of a gh pr read or a source read is retried on the next poll. A transport failure with no HTTP status is retried too.`;
 
-  if (rule === "wait") {
     return [
       gate,
       "- This run excepts one read from the role rule above: you may read the pull request check status yourself. A status read is not a review, not a test, not an edit, and not a remote write, and agent-loop role wait-checks is the only command it covers.",
@@ -261,7 +260,7 @@ function prGateLines({
     - The count and the total bound cover every wait of the turn, the required wait and any --all wait.
     - Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait.
     - Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.
-    - Stop when a result names a non-null "head" that differs from the PR head of the latest worker result.
+    - Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.
     - After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.
     - When the timeout holds with no pending check entry, name the timed-out wait in notDone.`,
       `  - "conflicting": true means GitHub reports a merge conflict on either wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait again on the new head. With --head, a conflict settles the wait only when the reply head equals --head. A conflict on another commit keeps the wait, and the bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
@@ -426,7 +425,7 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
     agentHas(orchestratorKind, "waitsForChecks") && waitCommand !== null && bound !== null;
   const repeatRule =
     waits !== null && waits > 1
-      ? `\n  - "timedOut": true is a completed read that is never a pass. Run the same command again for up to ${waits} waits and ${waits * bound} seconds in total.\n  - The count and the total bound cover every wait of the turn, the required wait and any --all wait.\n  - Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.\n  - Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.\n  - Stop when a result names a non-null "head" that differs from <reviewed.head>.\n  - A pending check after the last wait goes into notDone, and so does each name in "awaiting". A timeout with no pending check entry names the timed-out wait in notDone.`
+      ? `\n  - "timedOut": true is a completed read that is never a pass. Run the same command again for up to ${waits} waits and ${waits * bound} seconds in total.\n  - The count and the total bound cover every wait of the turn, the required wait and any --all wait.\n  - Stop at a pass, a failing check, a conflict, an error, or the last allowed wait.\n  - Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.\n  - Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.\n  - A pending check after the last wait goes into notDone, and so does each name in "awaiting". A timeout with no pending check entry names the timed-out wait in notDone.`
       : "";
   const requiredWait = canWait
     ? waitCommand

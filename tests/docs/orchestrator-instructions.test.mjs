@@ -557,11 +557,7 @@ test("the parent surfaces state the action for a wait with no required check", a
   for (const text of [prompt, waitDoc, core]) {
     expectRule(
       text,
-      /never record the CI status as passed/i,
-      /noRequiredChecks/,
-      /envelope/i,
-      /--all/,
-      /result/i,
+      /never record the CI status as passed from the \x60?noRequiredChecks\x60? envelope/i,
     );
   }
 });
@@ -774,15 +770,15 @@ function passageAcrossParagraphs(text, startMarker, endMarker) {
 // The refusal rule as each parent surface states it, from its fixed start to the end of its
 // exclusion sentence. A reworded rule must update these passages.
 const DOCS_REFUSAL_PASSAGE =
-  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `failed to read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. In a headless turn, repeat that `--all` wait on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass: never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read, including a reply that cannot be parsed and a failed read of the required check names: do not run `--all` for it.';
+  'When no source can state the required checks, the required wait cannot say whether the PR holds a required check. It refuses with exit 1 and `status: "error"`. The error names one of three source outcomes: `settled nothing`, `could not be read`, or `did not state that it holds no required check`. It also says that the required checks of the PR are unresolved. The 403 of a private repository on the GitHub Free plan is that case. Do not run the required wait again. Run the `--all` wait below, as after `noRequiredChecks`, then dispatch the reviewer, which reads the CI status of the PR head itself. In a headless turn, repeat that `--all` wait on `timedOut: true` under the rule below. - An `--all` pass is never a required-check pass. Never record the CI status as passed from it, from this refusal, or from a `noRequiredChecks` envelope. The `--require-ci` gate still decides the finish, and it refuses a declared run there. Any other `status: "error"` stays an unresolved read. That includes a reply that `could not be parsed` and a failed read of the required check names. Do not run `--all` for it.';
 const PROMPT_REFUSAL_PASSAGE =
-  ', then dispatch the reviewer, and never record a pass. - Never record the CI status as passed from the noRequiredChecks envelope or the --all result. - Repeat that --all command on a "timedOut": true result under the wait rule below. - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. - The outcomes are settled nothing, failed to read, and did not state that it holds no required check. - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below. - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. - Any other error stays an unresolved read, with no --all run. - That includes a reply that cannot be parsed and a failed read of the required check names. -';
+  ', then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope. - Repeat that --all command on a "timedOut": true result under the wait rule below. - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. - The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. - That refusal leaves the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. - Run the same --all command, as for noRequiredChecks, and repeat it on a "timedOut": true result under the wait rule below. - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. - Any other error stays an unresolved read, with no --all run. - That includes a reply that "could not be parsed" and a failed read of the required check names. -';
 
 // Usefulness: verifies both parent surfaces name the `--all` wait for the required wait's refusal
 // when no required-check source can state the required checks (issue #1018).
 // A parent on a private Free-plan repository (#301) otherwise has no wait it can run.
 // `--all` was allowed only after `noRequiredChecks`, and the required wait can no longer return that.
-// The scope is a source that `settled nothing`, `failed to read`, or `did not state that it holds no required check`.
+// The scope is a source that `settled nothing`, `could not be read`, or `did not state that it holds no required check`.
 // Scope, action, and exclusions are compared word for word.
 // No added, removed, or changed word inside the passage passes.
 test("the parent surfaces name the --all wait for a refusal of every required-check source", async () => {
@@ -799,7 +795,7 @@ test("the parent surfaces name the --all wait for a refusal of every required-ch
   const docsPassage = passageAcrossParagraphs(
     instructions,
     "When no source can state the required checks",
-    "do not run `--all` for it.",
+    "Do not run `--all` for it.",
   );
   const promptPassage = textBetween(
     prompt,

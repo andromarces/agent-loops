@@ -1178,7 +1178,7 @@ test("the default headless prompt repeats any timedOut wait up to its total boun
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
   );
   expect(prompt).toContain(
-    'Stop when a result names a non-null "head" that differs from the PR head of the latest worker result.',
+    'Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.',
   );
   expect(prompt).toContain(
     'After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.',
@@ -1219,7 +1219,7 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
     'Stop too at "childExitUnconfirmed": true when the earlier gh process stays unsettled.',
   );
   expect(prompt).toContain(
-    'Stop when a result names a non-null "head" that differs from <reviewed.head>.',
+    'Stop when a result names a non-null "head" that differs from the target head. The target head is the reviewed head.',
   );
   expect(prompt).toContain(
     'A pending check after the last wait goes into notDone, and so does each name in "awaiting".',
@@ -1270,7 +1270,54 @@ test("the repeated wait renders under the POSIX and Windows command forms", () =
     expect(prompt).toContain("another head");
     expect(prompt).toContain("the last allowed wait");
     expect(prompt).toContain("each name in");
-    expect(prompt).toContain("PR head of the latest worker result");
+    expect(prompt).toContain("target head");
+  }
+});
+
+// Usefulness: verifies a null wait command renders no-wait text at every wait count (issue #2137).
+test("a null wait command renders the no-wait text at every wait count", () => {
+  for (const timeout of [600, 3600]) {
+    const waiting = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      requireCi: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout,
+      waitCommand: null,
+    });
+    expect(waiting).toContain("You cannot wait for the required checks in this run.");
+    expect(waiting).not.toContain("Run the same command again for up to");
+    for (const orchestratorKind of ["codex", "copilot"]) {
+      const prompt = initialPrompt({
+        task: "Implement feature X",
+        maxSteps: 10,
+        requireCi: 42,
+        orchestratorKind,
+        reviewerKind: "codex",
+        timeout,
+        waitCommand: null,
+      });
+      expect(prompt).toContain("--require-ci finish gate is the only check read");
+      expect(prompt).not.toContain("Run the same command again for up to");
+    }
+  }
+});
+
+// Usefulness: verifies a null wait command renders the compare-head no-wait text (issue #2137).
+test("a null wait command renders the compare-head no-wait text", () => {
+  for (const timeout of [600, 3600]) {
+    const prompt = initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      compareHead: 42,
+      orchestratorKind: "claude",
+      reviewerKind: "claude",
+      timeout,
+      waitCommand: null,
+    });
+    expect(prompt).toContain("This run cannot wait for the checks.");
+    expect(prompt).not.toContain("Run the same command again for up to");
   }
 });
 
