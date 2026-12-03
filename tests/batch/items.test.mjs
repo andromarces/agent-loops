@@ -939,6 +939,203 @@ test("a per-item task with an unknown placeholder is a usage error", async () =>
   }
 });
 
+// Usefulness: a per-item task that quotes a literal brace word is accepted, so an items file can
+// carry the exact input string a worker must test.
+test("a per-item task with a doubled brace is accepted", async () => {
+  const { dir, file } = await itemsFile([
+    { kind: "issue", number: 1, task: "Test {{mg}} for {issue}" },
+  ]);
+  try {
+    expect(() => parseBatchArgs([...ROLE_ARGS, "--items-file", file])).not.toThrow();
+  } finally {
+    await removePath(dir);
+  }
+});
+
+// Usefulness: the per-item refusal names the doubled-brace escape, as the template refusal does.
+test("a per-item task refusal names the doubled-brace escape", async () => {
+  const { dir, file } = await itemsFile([
+    { kind: "issue", number: 1, task: "Do {issue} for {owner}" },
+  ]);
+  try {
+    expect(() => parseBatchArgs([...ROLE_ARGS, "--items-file", file])).toThrow("{{owner}}");
+  } finally {
+    await removePath(dir);
+  }
+});
+
+// Usefulness: a task template that quotes a brace word must reach each item's task with one brace.
+test("a doubled brace in the task template renders one literal brace in each item's task", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    { kind: "issue", number: 1, key: 1, mode: "work-first", task: null },
+    { kind: "issue", number: 2, key: 2, mode: "work-first", task: null },
+  ];
+  const prepared = {
+    ...preparedWith(items),
+    taskTemplate: "Work {issue} on {branch} with {{mg}} and \\d{{2,4}}",
+  };
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    for (const number of [1, 2]) {
+      const call = child.calls.find((entry) => entry.cwd.endsWith(`issue-${number}`));
+      expect(call.args[call.args.indexOf("--task") + 1]).toBe(
+        `Work ${number} on batch/${prepared.id}/${number} with {mg} and \\d{2,4}`,
+      );
+    }
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a per-item task that quotes a brace word must reach its item's task with one brace.
+test("a doubled brace in a per-item task renders one literal brace", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    {
+      kind: "issue",
+      number: 1,
+      key: 1,
+      mode: "work-first",
+      task: "Keep {{mg}} and \\d{{2,4}} for {issue}",
+    },
+  ];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const first = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    expect(first.args[first.args.indexOf("--task") + 1]).toBe("Keep {mg} and \\d{2,4} for 1");
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: every doubled known name is literal text, so an escaped {issue} renders its own name
+// instead of the issue number.
+test("a doubled known placeholder in the task template renders its literal name", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const prepared = {
+    ...preparedWith(items),
+    taskTemplate: "Issue {issue}, escaped {{issue}}, branch {branch}",
+  };
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const first = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    expect(first.args[first.args.indexOf("--task") + 1]).toBe(
+      `Issue 1, escaped {issue}, branch batch/${prepared.id}/1`,
+    );
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a per-item task doubles a known name for literal text and needs no single {issue}.
+test("a doubled known placeholder in a per-item task renders its literal name", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    {
+      kind: "issue",
+      number: 1,
+      key: 1,
+      mode: "work-first",
+      task: "Review {{issue}} for {issue}",
+    },
+  ];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const first = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    expect(first.args[first.args.indexOf("--task") + 1]).toBe("Review {issue} for 1");
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: one render pass keeps braces in a substituted value literal, so a task text that
+// quotes {branch} is not replaced a second time.
+test("a rendered value that holds a brace word is not read again as a placeholder", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    {
+      kind: "task",
+      text: "Fix {branch} braces",
+      id: "fix-braces",
+      key: "task-fix-braces",
+      mode: "work-first",
+      task: "{title} on {branch}",
+    },
+  ];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const first = child.calls.find((call) => call.cwd.endsWith("task-fix-braces"));
+    expect(first.args[first.args.indexOf("--task") + 1]).toBe(
+      `Fix {branch} braces on batch/${prepared.id}/task-fix-braces`,
+    );
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a lone brace with no pair keeps the current behavior, so a task may quote one brace.
+test("a lone brace with no pair stays literal in a per-item task", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [
+    {
+      kind: "issue",
+      number: 1,
+      key: 1,
+      mode: "work-first",
+      task: "Quote { alone and } alone for {issue}",
+    },
+  ];
+  const prepared = preparedWith(items);
+  const child = childDouble();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: mixedGh(),
+      deps: { ...workTreeDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const first = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    expect(first.args[first.args.indexOf("--task") + 1]).toBe("Quote { alone and } alone for 1");
+  } finally {
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: a free-text item has no issue number or pull request title, so a per-item task renders
 // its identity and its own text rather than a null title.
 test("a per-item task on a free-text item renders its identity and text", async () => {
