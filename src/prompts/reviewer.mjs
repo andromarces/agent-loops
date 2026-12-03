@@ -43,6 +43,11 @@ A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accep
 const NO_READABLE_CHECKS_RULE =
   "When no readable required-check status covers the reviewed head, an accept needs more than a targeted test run. Run a full test suite through the test slot wrapper, or read every check on the reviewed head. A targeted test run alone does not support an accept. Report CI that is pending in Checks.";
 
+// A resumed session can reuse a file view from an earlier turn. The rule tells the reviewer to
+// read each assessed file from disk again, and the work tree can change between turns.
+const RESUMED_SESSION_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
 // The task prompt can name only an issue. A prompt that names the PR number keeps both PR rules in
 // force, so each rule condition names the prompt too.
 const prCondition = (pr) =>
@@ -248,12 +253,10 @@ const sandboxNotes = {
 // The runtime does not detect a breach.
 /**
  * Builds a reviewer turn prompt from one options object.
- * `pr` names the run's PR; it adds the PR body accuracy check when set.
- * `prChecks` adds the runtime-read required-check status.
- * `sandboxMode` adds the sandbox note for "none", "read-only", or "workspace-write".
- * `task` adds the init task block.
- * `testRun` adds the operator test-command result.
- * `reportFormat` selects the Markdown closing block or the tagged JSON record (ADR 0190).
+ * `pr` names the run's PR and adds the PR body accuracy check when set.
+ * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
+ * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
+ * `testRun` adds the operator test-command result, and `reportFormat` selects the report shape.
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
@@ -261,6 +264,7 @@ export function reviewerPrompt({
   pr = null,
   prChecks = null,
   testRun = null,
+  resumed = false,
   sandboxMode = null,
   task = null,
   scratchDir = null,
@@ -273,6 +277,7 @@ export function reviewerPrompt({
   const prWork = named !== null || prChecks !== null;
   const namedPr = named !== null && prChecks === null ? namedPrLine(named) : null;
   const tests = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
+  const resumedRule = resumed ? `${RESUMED_SESSION_RULE}\n\n` : "";
   const sandbox =
     sandboxMode === null
       ? ""
@@ -289,7 +294,7 @@ ${processRule}
 ${secretFileRule}
 ${testSlotRule()}
 
-${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
+${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
 ${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
 

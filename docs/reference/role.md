@@ -81,6 +81,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
   - When the run names a PR, that prompt also checks the pull request body and title against the reviewed head, under the worker body scope. A contradicted claim is a blocker (issue #2000).
   - A worker-opened PR that stays undeclared also reaches the reviewer prompt, which names its number and checks its body and title (issue #2090). A later worker turn that reads no PR clears it. The run declares nothing, and every finish gate keeps its behavior ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)). A `--compare-head` run names its PR the same way.
   - `--require-ci` still enforces that read (issues #313 and #317).
+  - A resumed reviewer turn carries one extra paragraph. The paragraph tells the reviewer to read each assessed file again from disk. It also tells the reviewer to rely on no earlier file view, diff, or test result (issue #2139, [ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). Only a turn that resumes a stored session carries it.
 - A run that declares `--pr` also gets a runtime-read advisory status before each reviewer turn (issues #320, #349, and #350).
 - A required check that is still pending after a wait is not a finish condition (issue #319).
 - The wait is a status read that changes nothing.

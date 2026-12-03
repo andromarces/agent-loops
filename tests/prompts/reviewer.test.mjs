@@ -198,6 +198,20 @@ test("reviewer prompt names an Enterprise PR with its host", () => {
   expect(prompt).toContain("Pass --repo ghe.example.com/owner/repo to each gh pr read for it.");
 });
 
+// The paragraph every resumed reviewer turn carries (issue #2139).
+const RESUMED_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+// Usefulness: verifies #2139 — the prompt carries the resumed-session paragraph when resumed is true and omits it by default.
+test("reviewer prompt carries the resumed-session rule only on a resumed turn", () => {
+  const resumed = reviewerPrompt({ prompt: "check the fix", resumed: true });
+  expect(resumed).toContain(RESUMED_RULE);
+  expect(reviewerPrompt({ prompt: "check the fix" })).not.toContain("This turn continues");
+  expect(reviewerPrompt({ prompt: "check the fix", resumed: false })).toBe(
+    reviewerPrompt({ prompt: "check the fix" }),
+  );
+});
+
 const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/i.test(text);
 
 // The fixed review scope as rendered, from the scope header to the closing
