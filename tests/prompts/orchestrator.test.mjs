@@ -1249,21 +1249,31 @@ test("the compare-head and undeclared-PR waits repeat to the total bound", () =>
   );
 });
 
-// Usefulness: verifies the repeated-wait rule renders under both shell command forms (issue #2137).
-test("the repeated wait renders under the POSIX and Windows command forms", () => {
+// Usefulness: verifies the repeated-wait rule renders and meets sentence limits under both shell forms (issue #2137).
+test("the repeated wait renders within sentence limits under both command forms", () => {
+  const topRuleLine = (line) =>
+    /^  - ("timedOut": true is a completed read|"noRequiredChecks": true means the branch has no required check|On the required wait, the exact no-checks-yet reply)/.test(
+      line,
+    );
   for (const platform of ["linux", "win32"]) {
-    const cwd = platform === "win32" ? "C:/repo/tree" : "/repo/tree";
-    const waitCommand = waitChecksCommand({ cwd, platform });
+    const cwd = platform === "win32" ? "C:\\repo\\tree" : "/repo/tree";
+    const execPath =
+      platform === "win32" ? "C:\\Program Files\\nodejs\\node.exe" : "/usr/local/bin/node";
+    const cliPath =
+      platform === "win32" ? "C:\\repo\\agent-loop\\src\\cli.mjs" : "/repo/agent-loop/src/cli.mjs";
+    const waitCommand = waitChecksCommand({ execPath, cliPath, cwd, platform });
     expect(waitCommand).not.toBeNull();
-    const prompt = initialPrompt({
+    const raw = initialPrompt({
       task: "Implement feature X",
       maxSteps: 10,
       requireCi: 42,
       orchestratorKind: "claude",
       reviewerKind: "claude",
       timeout: 3600,
+      cwd,
       waitCommand,
-    }).replace(/\s+/g, " ");
+    });
+    const prompt = raw.replace(/\s+/g, " ");
     expect(prompt).toContain(
       "Run the same command again for up to 5 waits and 1500 seconds in total.",
     );
@@ -1272,6 +1282,21 @@ test("the repeated wait renders under the POSIX and Windows command forms", () =
     expect(prompt).toContain("the last allowed wait");
     expect(prompt).toContain("each name in");
     expect(prompt).toContain("target head");
+    const newLines = raw
+      .split("\n")
+      .filter((line) => line.startsWith("    - ") || topRuleLine(line))
+      .map((line) => line.trim());
+    expect(newLines.length).toBeGreaterThan(0);
+    for (const line of newLines) {
+      const sentences = line
+        .replace(/^-\s+/, "")
+        .split(/(?<=[.!?])\s+/)
+        .filter(Boolean);
+      expect(sentences.length).toBeLessThanOrEqual(6);
+      for (const sentence of sentences) {
+        expect(sentence.split(/\s+/).length).toBeLessThanOrEqual(25);
+      }
+    }
   }
 });
 
