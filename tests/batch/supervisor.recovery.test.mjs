@@ -1463,6 +1463,22 @@ test("a retry whose setup fails again stays setup-failed and releases its claim"
     await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
       code: "ENOENT",
     });
+    expect(resumed.summary.status).toBe("failed");
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("failed");
+
+    const later = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: failingSetup,
+      },
+    });
+    expect(later.summary.status).toBe("failed");
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("failed");
   } finally {
     await cleanupRepo(repo);
   }
