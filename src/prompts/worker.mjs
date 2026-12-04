@@ -4,11 +4,13 @@ import {
   hookTestSlotRule,
   initTaskBlock,
   jsonReportBlock,
+  jsonReportKeys,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
   redRunRule,
   reportBlock,
+  reportLabelOrder,
   secretFileRule,
   tempPathRule,
   tempRemovalRule,
@@ -130,12 +132,31 @@ const laterTurnTmpdirRule =
 const laterTurnTempRemovalRule =
   "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files. The runtime removes only the private turn directory that it created.";
 
+// A resumed turn restates the labels and their order in one sentence before the block, because a
+// child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The
+// order comes from the first-turn template, so the sentence adds no second copy of the rule.
+const listWithAnd = (items) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+
+const resumedReportLead = (reportFormat) => {
+  const body =
+    reportFormat === "json"
+      ? `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
+          jsonReportKeys.map((key) => `\`${key}\``),
+        )}`
+      : `the closing block, with the labels in this order: ${listWithAnd(
+          reportLabelOrder.map((label) => `\`${label}:\``),
+        )}`;
+  return `This turn continues an earlier worker session. End your response with ${body}.`;
+};
+
 /**
  * Builds a worker turn prompt. `firstTurn` adds the full preamble. A later turn gets a shorter
  * prompt with the rules that its conversation still needs. `task` adds the init task block.
  * `slotOptions` overrides the Node and CLI paths of the slot rules, as `testSlotRule`
  * accepts. `reportFormat` selects the report prompt: the Markdown block for `markdown`, and the
- * tagged JSON record for `json` (ADR 0190, decision 5).
+ * tagged JSON record for `json` (ADR 0190, decision 5). A resumed turn restates the report label
+ * order from the same template, and a first turn or a rerun as a first turn carries no restatement.
  */
 export function workerPrompt(
   prompt,
@@ -164,7 +185,7 @@ ${reportBlock}`;
     // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
     // temporary-removal, and closing-block rules. It repeats the closing block because a worker
     // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
-    // its first line.
+    // its first line, and the lead restates the label order before the block (issue #2156).
     return escapeLineSeparators(`${prompt}
 
 ${fullSuiteRule(slotOptions)}
@@ -174,6 +195,8 @@ ${prTurnRules.join("\n\n")}
 ${laterTurnTmpdirRule}
 
 ${laterTurnTempRemovalRule}
+
+${resumedReportLead(reportFormat)}
 
 ${reportRules}`);
   }
