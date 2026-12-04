@@ -61,8 +61,8 @@ and the topic finds no ADR to cite or supersede.
    and the reviewer reads the same task and worker report.
 2. **Reject for the unrun live check itself.** Not taken. The existing rule sends a check the turn
    cannot run to Checks and Deferred. The gate rejects only the missing tracking edit.
-3. **Accept a worker judgment that no item is needed.** Not taken. That judgment let both live loops
-   end without the tracking edit.
+3. **Accept a worker judgment that no item is needed.** Not taken. The loop for issue 516 recorded
+   that judgment and ended without the tracking edit.
 4. **Render the gate only when the task names a tracking location.** Not taken. The prompt takes no
    tracking-location option, and the conditional wording is inert without one.
 
