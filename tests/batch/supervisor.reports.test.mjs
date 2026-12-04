@@ -700,3 +700,231 @@ test("an older finalizer cannot win over a retry clear", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: a refused finalizer derives its result from the current persisted manifest and loop
+// records, so it does not report a failed loop after the newer finalizer completed. Not redundant:
+// it covers the newer finalizer finishing first.
+test("a refused finalizer reports the current completed state", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const reached = deferred();
+  const gate = deferred();
+  let gated = false;
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      !gated &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "11" &&
+      args.some((arg) => String(arg).startsWith("changedFiles"))
+    ) {
+      gated = true;
+      reached.resolve();
+      await gate.promise;
+    }
+    return inner(args, cwd);
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh({ files }), deps });
+
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "failed",
+      reason: "exit-1",
+      pr: null,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "running",
+      overlapGroups: [],
+      overlapIncomplete: [],
+      trialMergeGroups: undefined,
+    }));
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    await reached.promise;
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      reason: null,
+      pr: 12,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps,
+    });
+    expect(newer.summary.status).toBe("completed");
+    gate.resolve();
+    const refused = await older;
+
+    expect(refused.exitCode).toBe(0);
+    expect(refused.summary.status).toBe("completed");
+    expect(refused.summary.loops.map((loop) => loop.status)).toEqual([
+      "succeeded",
+      "succeeded",
+      "succeeded",
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an older finalizer that awaits its notification cannot mark the newer epoch as
+// notified, so the newer finalizer still sends its completion notification once. Not redundant:
+// it covers an epoch advance during the notification write.
+test("a refused finalizer cannot suppress the newer completion notification", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const notified = [];
+  const reached = deferred();
+  const gate = deferred();
+  const notifier = async (event) => {
+    notified.push(event.kind);
+    if (notified.length === 1) {
+      reached.resolve();
+      await gate.promise;
+    }
+    return { spawned: false, ok: true };
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier: noNotify },
+    });
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      delete next.completionNotified;
+      return next;
+    });
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier },
+    });
+    await reached.promise;
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 2,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+    gate.resolve();
+    await older;
+    expect(notified).toHaveLength(1);
+    const afterOlder = await readManifest(runsRoot, prepared.id);
+    expect(afterOlder.completionNotified).toBeUndefined();
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier },
+    });
+    expect(newer.summary.status).toBe("completed");
+    expect(notified).toHaveLength(2);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});

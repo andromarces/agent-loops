@@ -2992,6 +2992,89 @@ test("a crash between the retry clear and the loop success recomputes on resume"
   }
 });
 
+// Usefulness: a retry success advances the completion epoch even when the report was already
+// cleared, so a finalizer that read the cleared epoch cannot save over the next success. Not
+// redundant: it covers the second retry success on one cleared manifest.
+test("a retry success advances the epoch on an already cleared manifest", async () => {
+  const prepared = await waitPrepared([1, 2], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  let retryPhase = false;
+  const spawn = (options) =>
+    String(options.cwd).endsWith("issue-1") ? first.spawn(options) : second.spawn(options);
+  const execBounded = async (file, args, options) => {
+    const cwd = String(options.cwd);
+    if (!retryPhase && cwd.endsWith("issue-2")) return { exitCode: 1, isCanceled: false };
+    return { exitCode: 0, isCanceled: false };
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  try {
+    const firstRun = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(firstRun.summary.status).toBe("failed");
+
+    // The state after one retry success cleared the report. A second retry success must still
+    // advance the epoch.
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.completionEpoch).toBe(2);
+    expect(manifest.completionCleared).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a head update removes the last overlap, so the recomputed completion stores an
 // empty report and no trial. Not redundant: it covers a changed existing pull request.
 test("a retried head change clears an old trial with the new empty report", async () => {

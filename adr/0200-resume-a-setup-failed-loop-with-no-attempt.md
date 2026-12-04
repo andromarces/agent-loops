@@ -88,15 +88,18 @@ the same kept work tree is enough.
    and trial result in one manifest write and mark the completion state cleared. Persist that
    clear before the loop success checkpoint, so no crash point leaves a recorded success beside an
    uncleared report; a crash between the two leaves only the marker, and the next resume records
-   the success and recomputes. The clear bumps `completionEpoch`. A finalizer that read the
-   manifest before that bump refuses its report and status, so an older read cannot save a report
-   that excludes the retried pull request or block the newer finalizer with a stale status. The
-   next completion then runs main's normal first-completion path unchanged: it reads the current
-   pull requests, computes the overlap report and trial with main's head reads, cancel handling,
-   timeout handling, and concurrent-finalizer guard, and saves both because none is stored. A
-   retry that fails or delivers no pull request clears nothing and writes nothing extra, so a
-   resume after it behaves as main does for the stored state. A cancel during the recomputed
-   completion leaves the cleared state for the next resume.
+   the success and recomputes. Every retry success bumps `completionEpoch`, including a success
+   when an earlier success already cleared the report. A finalizer that read the manifest before
+   that bump refuses every write, including the completion-notified mark, so an older read cannot
+   save a report that excludes the retried pull request, block the newer finalizer with a stale
+   status, or suppress its notification. A refused finalizer reads the persisted manifest and the
+   current loop records again and reports that state. The next completion then runs main's normal
+   first-completion path unchanged: it reads the current pull requests, computes the overlap
+   report and trial with main's head reads, cancel handling, timeout handling, and
+   concurrent-finalizer guard, and saves both because none is stored. A retry that fails or
+   delivers no pull request clears nothing and writes nothing extra, so a resume after it behaves
+   as main does for the stored state. A cancel during the recomputed completion leaves the cleared
+   state for the next resume.
 10. **No second implementation.** The claim, setup, work-tree verification, reconciliation,
     completion report, and child start use the existing helpers.
 
