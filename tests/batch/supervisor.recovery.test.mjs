@@ -22,6 +22,7 @@ import {
   batchRepo,
   childDouble,
   cleanupRepo,
+  deferred,
   fakeGh,
   fakeGitDeps,
   noNotify,
@@ -1657,6 +1658,199 @@ test("a setup retry acquires a stale same-batch claim again", async () => {
     expect(observed?.record?.pid).toBe(process.pid);
     expect(child.calls).toHaveLength(1);
     expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 1 });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a cancel during re-setup keeps the loop retryable with no attempt and releases the
+// claim, so the next resume reruns setup. Not redundant: no other test interrupts a retry.
+test("a cancel during re-setup keeps the loop retryable and releases its claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    const setupStarted = deferred();
+    const controller = new AbortController();
+    const running = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        signal: controller.signal,
+        execBounded: async (file, args, options) => {
+          setupStarted.resolve();
+          await new Promise((resolve) => {
+            if (options.signal?.aborted) {
+              resolve();
+              return;
+            }
+            options.signal?.addEventListener("abort", resolve, { once: true });
+          });
+          return { exitCode: 130, isCanceled: true };
+        },
+        spawn: childDouble().spawn,
+      },
+    });
+    await setupStarted.promise;
+    controller.abort();
+    const cancelled = await running;
+    expect(cancelled.summary.status).toBe("interrupted");
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+      attempts: 0,
+      setupDone: false,
+    });
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    const child = childDouble();
+    const retried = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+        spawn: child.spawn,
+      },
+    });
+    expect(child.calls).toHaveLength(1);
+    expect(retried.summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 1 });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a closed issue leaves a setup retry exactly as main leaves a failed loop, with no
+// checkpoint write, no manifest write, and the failed exit code. Not redundant: no other test
+// closes the issue before a retry.
+test("a closed issue leaves a setup retry untouched and writes nothing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const setupCalls = [];
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
+    const beforeCheckpoint = await stat(checkpoint, { bigint: true });
+    const beforeManifest = await stat(manifestFile, { bigint: true });
+    const child = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ closed: new Set([1]) }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async (file, args, options) => {
+          setupCalls.push({ file, args, cwd: options.cwd });
+          return { exitCode: 0, isCanceled: false };
+        },
+        spawn: child.spawn,
+      },
+    });
+    expect(setupCalls).toHaveLength(0);
+    expect(child.calls).toHaveLength(0);
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("failed");
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+      attempts: 0,
+    });
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(beforeCheckpoint.mtimeNs);
+    expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a retry that cannot use its kept work tree leaves the failed loop and its report
+// untouched, releases the retry claim, and writes nothing. Not redundant: it covers the work-tree
+// verification error path beside the eligibility refusal.
+test("a retry that cannot use its kept work tree writes nothing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const setupCalls = [];
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
+    const beforeCheckpoint = await stat(checkpoint, { bigint: true });
+    const beforeManifest = await stat(manifestFile, { bigint: true });
+    const child = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        verifyWorkTree: async () => "the recorded work tree is missing",
+        execBounded: async (file, args, options) => {
+          setupCalls.push({ file, args, cwd: options.cwd });
+          return { exitCode: 0, isCanceled: false };
+        },
+        spawn: child.spawn,
+      },
+    });
+    expect(setupCalls).toHaveLength(0);
+    expect(child.calls).toHaveLength(0);
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("failed");
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+      attempts: 0,
+    });
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(beforeCheckpoint.mtimeNs);
+    expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await cleanupRepo(repo);
   }

@@ -15,6 +15,13 @@ the setup in the kept work tree after it takes the claim again. Every other deci
 and acceptance check of ADR 0106 stays in force, including the no-automatic-retry rule and the
 claim release for every other failed loop.
 
+This ADR also partially supersedes
+[ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md).
+The replaced part is decision 11's sentence that a finalizer never replaces a stored
+`trialMergeGroups` field, for the changed group that a setup retry delivers. A resumed completion
+never reruns an identical stored group, and it replaces the stored trial only when the group
+changed. Every other decision, consequence, and alternative of ADR 0191 stays in force.
+
 ## Date
 
 2026-12-04
@@ -35,9 +42,10 @@ the same kept work tree is enough.
 
 ## Decision
 
-1. **One retry condition.** `batch resume` retries a loop only when its status is `failed`, its
-   reason is `setup-failed`, and its `attempts` is 0. Every other failed loop keeps the current
-   resume behavior and starts nothing.
+1. **One retry condition.** `batch resume` retries a loop only when its reason is
+   `setup-failed` and its `attempts` is 0, and its status is `failed` or the `queued` state that an
+   interrupted retry left after it recorded the retry launch. Every other failed loop keeps the
+   current resume behavior and starts nothing.
 2. **Take the claim again through normal acquisition.** The setup failure released the claim, so
    the retry acquires it again with the existing claim helper before any setup runs. It never
    trusts a stored claim that names this batch: a stale claim that the failed process left after it
@@ -46,30 +54,39 @@ the same kept work tree is enough.
    stays `failed` with reason `setup-failed`, no checkpoint rewrite changes its status, and the
    foreign claim is not released.
 3. **Write nothing when the retry cannot start.** A resume whose only work is this retry keeps the
-   stored batch status until the claim is acquired. A blocked retry therefore rewrites no manifest
-   and no checkpoint, as the no-op resume rule requires.
+   stored batch status until the retry actually starts work. An eligibility refusal, including a
+   live foreign claim, a closed issue, a blocked issue, or an unread eligibility read, therefore
+   rewrites no manifest and no checkpoint, as the no-op resume rule requires. A work-tree
+   verification refusal and a reconciliation that needs its owner do the same. Main's result for
+   the failed loop stays, including its exit code and batch report.
 4. **Rerun the setup in the kept work tree.** The retry runs the recorded `--setup-cmd` in the
    recorded work-tree path through the existing setup helper. It creates no new work tree and does
-   not change the branch. This replaces decision 4's setup-once rule for this loop.
+   not change the branch. This replaces decision 4's setup-once rule for this loop. A cancel or
+   interruption during the re-setup writes the loop back as `failed` with reason `setup-failed`,
+   `setupDone: false`, and `attempts: 0`, and releases the claim. A stop after the setup succeeded
+   leaves the recorded queued retry state and releases the claim, so the next resume starts the
+   child without rerunning setup.
 5. **Launch after a successful setup.** A successful setup records `setupDone` and starts the
    first attempt, so `attempts` becomes 1. From then on the loop uses the normal attempt and
    finish paths.
 6. **Keep the current failure handling for a second setup failure.** When the setup fails again,
    the loop stays `failed` with reason `setup-failed` and releases the claim that the retry took.
    It starts no child and keeps its work tree, branch, transcript path, and log.
-7. **Accept the loop's own kept work tree and unpublished branch.** The remote branch was never
-   pushed before the setup failure, so its absence is the expected state and never turns into a
-   remote-branch read refusal. A pull request item accepts the branch checkout of this loop's own
-   recorded canonical work-tree path. A checkout of that branch at any other canonical path is
-   still `pr-branch-checked-out`.
+7. **Accept the loop's own kept work tree and a confirmed absent branch.** A pull request item
+   accepts the branch checkout of this loop's own recorded canonical work-tree path. A checkout of
+   that branch at any other canonical path is still `pr-branch-checked-out`. The remote branch was
+   never pushed before the setup failure, but its absence is accepted only when a successful
+   remote read confirms that the ref does not exist. A failed fetch, network, or other remote read
+   keeps main's error handling.
 8. **Reuse the launch path.** The retry runs the existing launch sequence: eligibility, claim,
    work-tree verification, reconciliation, setup, and child start. The only added branch keeps a
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
-9. **Reach the normal completion report.** When a retry delivers a pull request, the completed
-   batch recomputes its overlap report and runs a requested trial merge over the delivered loops,
-   even when the batch had already recorded `failed` before the resume. A stored report from the
-   earlier terminal status does not suppress that completion work.
+9. **Reach the normal completion report without replacing a stored overlap report.** When a retry
+   delivers a pull request, the completed batch reads the current overlap groups for its trial
+   plan, but it never replaces a stored `overlapGroups` or `overlapIncomplete` field. It runs a
+   requested trial merge only when the retry changed the trial group. It records the changed
+   group's trial result, and it never reruns or replaces an identical stored group.
 10. **No second implementation.** The claim, setup, work-tree verification, reconciliation,
     completion report, and child start use the existing helpers.
 
@@ -79,15 +96,17 @@ the same kept work tree is enough.
   without a new batch and without hand cleanup of its work tree or branch.
 - A loop that never reached an attempt keeps its recorded work tree and spends no step on the
   setup failure.
-- A lost claim race leaves the batch and its checkpoint unchanged, because the retry starts no
-  setup and writes no state.
+- A lost claim race or an eligibility refusal leaves the batch and its checkpoint unchanged,
+  because the retry starts no setup and writes no state.
 - A stale claim left by the failed process is acquired again, so only one owner can run setup.
+- A cancel during re-setup leaves the loop retry-eligible and releases its claim, so the next
+  resume reruns setup.
 - A repeated setup failure leaves the same `failed` report as before, with no child and no claim
   held by the batch.
 - A pull request item can retry on its kept checkout, while another work tree that holds the same
-  branch is still refused.
-- A retry that delivers its pull request reaches the normal completion report and the requested
-  trial merge.
+  branch is still refused. A failed remote read is still a read error.
+- A retry that delivers its pull request reaches the normal completion report. A stored overlap
+  report is kept, and a trial runs only for a changed group.
 - Every other failed loop is still not retried by `batch resume`.
 
 ## Alternatives
@@ -110,6 +129,7 @@ Andro Marces
 - [Issue #2165: A setup-failed loop has no recovery path inside its batch](https://github.com/andromarces/agent-loops/issues/2165)
 - [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
+- [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - Code:
   - Retry condition: `isSetupRetry` in `src/batch/loop-records.mjs`
   - Resume routing and completion: `runBatch` in `src/batch/supervisor.mjs`

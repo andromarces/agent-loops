@@ -114,6 +114,10 @@ export function createLoopLauncher({
       try {
         closures = await refreshOpenPr();
       } catch (err) {
+        // A setup retry that cannot read eligibility leaves the failed loop untouched, as main
+        // leaves it, and reads again on the next resume
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        if (retrySetup) return null;
         setPausedReason(err.message);
         await changeLoop(issue, {
           status: "queued",
@@ -123,6 +127,7 @@ export function createLoopLauncher({
         throw err;
       }
       if (closures.incompletePr !== null) {
+        if (retrySetup) return null;
         const reason = `pull request ${closures.incompletePr} returned a 250-commit page`;
         setPausedReason(reason);
         await changeLoop(issue, {
@@ -146,9 +151,10 @@ export function createLoopLauncher({
       requireSpecification: prepared.requireSpecification === true,
     });
     if (!eligibility.ok) {
-      // A setup retry keeps its failed checkpoint when another run holds the claim, so it never
-      // turns a lost claim into a skip (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      if (retrySetup && eligibility.reason === "claimed") return null;
+      // A setup retry that cannot proceed leaves the failed loop untouched, with no checkpoint or
+      // manifest write, as main leaves it. A live foreign claim, a closed issue, and a blocked
+      // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      if (retrySetup) return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
         const changed = await changeLoop(issue, {
@@ -188,6 +194,7 @@ export function createLoopLauncher({
           ownWorkTree: retrySetup ? (loop.workTree?.canonicalPath ?? null) : null,
         });
       } catch (err) {
+        if (retrySetup && PR_BRANCH_REFUSALS.has(err?.code)) return null;
         if (!PR_BRANCH_REFUSALS.has(err?.code)) {
           throw err;
         }
@@ -241,13 +248,12 @@ export function createLoopLauncher({
       });
       return false;
     }
-    if (retrySetup) await onRetryClaim();
     return true;
   };
 
   // The work tree step builds the task, creates or verifies the work tree, and marks the loop
   // queued. It returns the updated loop and the continuation facts.
-  const launchWorkTree = async (issue, { item, loop, itemTitle }) => {
+  const launchWorkTree = async (issue, { item, loop, itemTitle, retrySetup }) => {
     let title = item.kind === "issue" ? `issue ${item.number}` : `pull request ${item.number}`;
     if (item.kind === "pr" && typeof loop.prTitle === "string" && loop.prTitle.trim() !== "") {
       title = loop.prTitle;
@@ -310,6 +316,13 @@ export function createLoopLauncher({
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
+        // A retry that cannot use its kept work tree leaves the failed loop untouched, as main
+        // leaves it, and releases the claim it just took
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        if (retrySetup) {
+          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+          return null;
+        }
         await markNeedsOwner(issue, refused, {
           evidence: refused,
           extra: { prUndeclared: loop.prUndeclared ?? null },
@@ -333,6 +346,10 @@ export function createLoopLauncher({
           return null;
         }
         if (decision.status === "needs-owner") {
+          if (retrySetup) {
+            await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+            return null;
+          }
           await markNeedsOwner(issue, decision.reason, {
             evidence: decision.reason,
             extra: { prUndeclared: loop.prUndeclared ?? null },
@@ -355,7 +372,10 @@ export function createLoopLauncher({
   };
 
   // The start step continues a transcript, runs the setup, or spawns the child.
-  const launchStart = async (issue, { loop, continuation, freshRecovery, recovery }) => {
+  const launchStart = async (
+    issue,
+    { loop, continuation, freshRecovery, recovery, retrySetup = false },
+  ) => {
     if (recovery !== null) {
       if (isStopped()) return;
       return startChild(issue, loop, { resume: recovery });
@@ -364,6 +384,14 @@ export function createLoopLauncher({
       await continueLoop(issue, loop);
       return;
     }
+    if (isStopped()) {
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return;
+    }
+    // Mark the batch running only when the retry actually starts work. A lost claim, an
+    // ineligible item, or a work-tree refusal then leaves the failed batch untouched
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    if (retrySetup) await onRetryClaim();
     if (prepared.setupCmd && loop.setupDone !== true) {
       const ok = await runSetup({
         command: prepared.setupCmd,
@@ -372,7 +400,24 @@ export function createLoopLauncher({
         signal,
         deps,
       });
-      if (!ok && isStopped()) return;
+      if (!ok && isStopped()) {
+        // A canceled retry must stay retry-eligible. Main leaves a canceled setup queued, which
+        // would lose the retry; write the setup failure back and release the claim
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        if (retrySetup) {
+          await changeLoop(issue, {
+            status: "failed",
+            reason: "setup-failed",
+            skipReason: null,
+            setupDone: false,
+            attempts: 0,
+            pid: null,
+            startTime: null,
+          });
+          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+        }
+        return;
+      }
       if (!ok) {
         await changeLoop(issue, { status: "failed", reason: "setup-failed" });
         await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
@@ -381,8 +426,11 @@ export function createLoopLauncher({
       }
       await changeLoop(issue, { setupDone: true });
     }
-    if (isStopped()) return;
-    return startChild(issue, loop, { resume: freshRecovery });
+    if (isStopped()) {
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return;
+    }
+    return startChild(issue, loop, { resume: freshRecovery, retrySetup });
   };
 
   const launchIssue = async (issue, { recovery = null, retrySetup = false } = {}) => {
@@ -406,6 +454,7 @@ export function createLoopLauncher({
         item,
         loop,
         itemTitle: eligibility.itemTitle,
+        retrySetup,
       });
       if (launched === null) return;
       loop = launched.loop;
@@ -414,12 +463,13 @@ export function createLoopLauncher({
         continuation: launched.continuation,
         freshRecovery: launched.freshRecovery,
         recovery: null,
+        retrySetup,
       });
     }
     return launchStart(issue, { loop, continuation: false, freshRecovery: null, recovery });
   };
 
-  const startChild = async (issue, loop, { resume }) => {
+  const startChild = async (issue, loop, { resume, retrySetup = false }) => {
     // A child that declares a PR whose rulesets cannot be read compares that head instead.
     const compareHead = await compareHeadFallback({
       pr: childPr({ loop, resume }),
@@ -428,12 +478,16 @@ export function createLoopLauncher({
       gh,
     });
     // A cancel here records no attempt, so a resume starts the loop again.
-    if (isStopped()) return;
+    if (isStopped()) {
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return;
+    }
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
     // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
     if (isStopped()) {
       await changeLoop(issue, { attempts: attempt - 1 });
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
     loop = loops.get(issue);
@@ -469,6 +523,7 @@ export function createLoopLauncher({
         report: loop.report ?? null,
         attempts: attempt - 1,
       });
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
     let child;

@@ -62,11 +62,16 @@ export function isIssueLoop(loop) {
 }
 
 /**
- * Whether a failed loop ended at `--setup-cmd` before any attempt started. `batch resume` retries
- * this loop and leaves every other failed loop alone (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+ * Whether a loop ended at `--setup-cmd` before any attempt started, or a retry of it was interrupted
+ * after it recorded the retry launch. `batch resume` retries this loop and leaves every other
+ * failed loop alone (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
  */
 export function isSetupRetry(loop) {
-  return loop?.status === "failed" && loop.reason === "setup-failed" && loop.attempts === 0;
+  return (
+    (loop?.status === "failed" || loop?.status === "queued") &&
+    loop.reason === "setup-failed" &&
+    loop.attempts === 0
+  );
 }
 
 /**

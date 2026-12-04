@@ -2,7 +2,20 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 11's sentence that a finalizer never replaces a stored
+`trialMergeGroups` field, for the changed group that a setup retry delivers
+([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). Every other decision,
+consequence, and alternative stays in force.
+
+## Superseded by
+
+[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md)
+partially supersedes this ADR. The replaced part is decision 11's sentence that a finalizer never
+replaces a stored `trialMergeGroups` field, for a changed group that a setup retry delivers. The
+resumed completion records that changed group and never reruns an identical stored group. Every
+other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

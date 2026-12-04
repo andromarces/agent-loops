@@ -125,6 +125,36 @@ function trialMergePlanFor({ trialMerge, trialMergeAll, groups = [], loops = [] 
   return trialMergePlanOf({ groups, loops, all });
 }
 
+/** Whether two stored JSON values are equal, including both being absent. */
+function sameStoredValue(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** Whether a stored trial holds the same groups as the planned trial. */
+function sameTrialGroupShape(planned, stored) {
+  if (!Array.isArray(planned) || !Array.isArray(stored) || planned.length !== stored.length) {
+    return false;
+  }
+  return planned.every((group, index) => {
+    const other = stored[index];
+    const pulls = group?.pulls;
+    const otherPulls = other?.pulls;
+    const paths = group?.paths ?? [];
+    const otherPaths = other?.paths ?? [];
+    return (
+      Array.isArray(pulls) &&
+      Array.isArray(otherPulls) &&
+      pulls.length === otherPulls.length &&
+      pulls.every((pr, at) => pr === otherPulls[at]) &&
+      Array.isArray(paths) &&
+      Array.isArray(otherPaths) &&
+      paths.length === otherPaths.length &&
+      paths.every((path, at) => path === otherPaths[at]) &&
+      (group?.allPulls === true) === (other?.allPulls === true)
+    );
+  });
+}
+
 function summaryOf(manifest, loops, skipped = new Map()) {
   const keys = Array.isArray(manifest.items)
     ? manifest.items.map((item) => item.key)
@@ -439,6 +469,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
       status = "failed";
     } else status = "completed";
+    // The stored report this command saw before it read or ran anything. A finalizer never
+    // replaces a value that another process saved while this command ran
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    const storedOverlapBefore = manifest.overlapGroups;
+    const storedTrialBefore = manifest.trialMergeGroups;
     // A completed or failed batch reports the pull requests of its succeeded loops that change a
     // common file (adr/0176-report-batch-pull-requests-that-change-the-same-files.md). The read
     // runs before the completion is recorded, so a stop during the read keeps an interrupted batch
@@ -448,6 +483,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
+    let plannedTrialGroups = null;
     const refreshedCompletion = !terminalAtStart || setupRetryStarted;
     if ((status === "completed" || status === "failed") && refreshedCompletion) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
@@ -457,7 +493,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         groups: overlap.groups,
         loops: [...loops.values()],
       });
-      if (!interrupted && plan !== null) {
+      plannedTrialGroups = plan?.groups ?? null;
+      // A resume runs a trial only when the group changed and the result can be recorded without
+      // replacing a stored overlap report. An all-pull-request group needs no overlap report, so
+      // it is independent. An identical stored group is never rerun
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      const trialCanBeRecorded =
+        manifest.overlapGroups === undefined || manifest.settings?.trialMergeAll === true;
+      const trialChanged =
+        plan !== null &&
+        trialCanBeRecorded &&
+        !sameTrialGroupShape(plan.groups, manifest.trialMergeGroups);
+      if (!interrupted && plan !== null && trialChanged) {
         if (plan.groups.length > 0) {
           const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
           try {
@@ -494,12 +541,22 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // the batch lock, on the value the write would replace.
       const recorded = value.status === "completed" || value.status === "failed";
       if (recorded && value.status !== status) return undefined;
-      // Only the first finalizer saves a report. A stored report, a failed or slower read included,
-      // is never replaced, except when a setup retry did new work and the completion report must
-      // include its delivered pull request
+      // Only the first finalizer saves the overlap report. A stored report, a failed or slower read
+      // included, is never replaced. A trial result is saved with a new overlap report, or alone
+      // when a setup retry changed its group. An identical stored group is left in place
       // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const savesOverlap =
-        overlap !== null && (value.overlapGroups === undefined || setupRetryStarted);
+      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
+      const trialChanged =
+        plannedTrialGroups !== null &&
+        !sameTrialGroupShape(plannedTrialGroups, value.trialMergeGroups);
+      // A concurrent finalizer may have saved either field after this command read it. Those
+      // values stay. A setup retry may replace only its own earlier stored trial, and only when
+      // its group changed
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      const overlapUnchanged = sameStoredValue(value.overlapGroups, storedOverlapBefore);
+      const trialUnchanged = sameStoredValue(value.trialMergeGroups, storedTrialBefore);
+      const savesTrial =
+        trial !== null && trialUnchanged && (savesOverlap || (trialChanged && overlapUnchanged));
       return {
         ...value,
         status,
@@ -507,7 +564,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(savesOverlap
           ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
           : {}),
-        ...(savesOverlap ? { trialMergeGroups: trial ?? undefined } : {}),
+        ...(savesTrial ? { trialMergeGroups: trial } : {}),
       };
     });
     manifest = updated.manifest;
