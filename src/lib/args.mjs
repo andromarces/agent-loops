@@ -434,6 +434,8 @@ function applyCommonFlag(args, arg, readInline) {
   switch (arg) {
     case "--cwd":
       args.cwd = resolve(readInline(arg));
+      // Only a caller that collects repeated work trees, such as `role overlap`, keeps every value.
+      if (Array.isArray(args.cwds)) args.cwds.push(args.cwd);
       break;
     case "--task":
       args.task = readInline(arg);

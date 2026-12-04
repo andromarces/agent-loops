@@ -1,9 +1,9 @@
-// `agent-loop role`: run one worker or reviewer turn, or one of seven other
-// subcommands: finish, abort, extend, declare-pr, refresh-local, set-model, or
-// wait-checks. It runs through the same guards as the headless loop, driven by a lifecycle state
-// file instead of an in-process orchestrator. Stdout carries exactly one JSON
-// envelope per invocation, except `--help`, which prints plain usage. All logs go
-// to stderr.
+// `agent-loop role`: run one worker or reviewer turn, or one of eight other
+// subcommands: finish, abort, extend, declare-pr, refresh-local, set-model,
+// wait-checks, or overlap. All but overlap run through the same guards as the headless loop,
+// driven by a lifecycle state file instead of an in-process orchestrator; overlap reads work trees
+// and writes nothing. Stdout carries exactly one JSON envelope per invocation, except `--help`,
+// which prints plain usage. All logs go to stderr.
 import { defaultAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import { CHILD_ROLE_KINDS, openCodeOptionsError, reviewerSandboxError } from "../lib/args.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "../lib/gate-refusal.mjs";
@@ -37,6 +37,7 @@ import {
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
 import { finishRun } from "./finish.mjs";
+import { overlapReportOf } from "./overlap.mjs";
 import { readStdin, refuseUnreadableGate, releaseWorkTreeLock, requireState } from "./state.mjs";
 
 // Every operation of `agent-loop role`, in default-first usage order. `runEnding` marks an
@@ -51,22 +52,25 @@ const ROLE_OPERATIONS = [
   { name: "refresh-local", runEnding: true, run: refreshLocal },
   { name: "set-model", runEnding: true, run: setModel },
   { name: "wait-checks", runEnding: false, run: waitChecksOperation },
+  { name: "overlap", runEnding: false, run: overlap },
 ];
 
-const OPERATION_SYNTAX = ROLE_OPERATIONS.map((operation) => operation.name).join("|");
+const OPERATION_NAMES = ROLE_OPERATIONS.map((operation) => operation.name);
+const OPERATION_SYNTAX = OPERATION_NAMES.join("|");
+const LAST_OPERATION = OPERATION_NAMES.at(-1);
 
 const ROLE_USAGE = [
   `Usage: agent-loop role [${OPERATION_SYNTAX}] [flags]`,
   "",
-  `Runs ${ROLE_OPERATIONS.slice(0, -1)
-    .map((operation) => operation.name)
-    .join(", ")}, or`,
-  `${ROLE_OPERATIONS.at(-1).name} on a run, from a lifecycle state file. One JSON object on stdout,`,
-  "except this help; logs on stderr.",
+  `Runs ${OPERATION_NAMES.slice(0, -1).join(", ")}, or ${LAST_OPERATION}.`,
+  `All but ${LAST_OPERATION} act on a run, from a lifecycle state file. ${LAST_OPERATION} reads two or`,
+  "more work trees and writes nothing. One JSON object on stdout, except this help; logs on stderr.",
   "",
   "Dispatch: agent-loop role dispatch --role worker|reviewer --prompt-file <path>",
   "Init task: --task <text> or --task-file <path|-> (- reads stdin; then pass --prompt-file).",
   "Init option: --report-format markdown|json (default markdown).",
+  "Overlap: agent-loop role overlap --cwd <work tree> --cwd <work tree> ... [--base <ref>]",
+  "Overlap envelope: {status, groups: [{cwds, paths}], unknown}.",
   "",
   "-h, --help  Show this help. Run agent-loop --help for every role flag.",
 ].join("\n");
@@ -503,6 +507,21 @@ function requireStoredParentSession(args, state) {
   if (args.parentSession !== state.parentSession) {
     throw new RoleError("--parent-session does not match the run's parent session.");
   }
+}
+
+/**
+ * `overlap`: prints the changed-file groups of two or more work trees, each head against the merge
+ * base with the base branch that the runs share. It takes no `--parent-session` and reads no run
+ * state or lock. A work tree whose read fails logs one warning that names it and is reported in
+ * `unknown`, never as no overlap. It merges, combines, tests, and writes nothing.
+ */
+async function overlap(args, { warn, signal } = {}) {
+  rejectMisplacedFlags(args, "overlap");
+  if (args.cwds.length < 2) {
+    throw new RoleError("overlap requires two or more --cwd work trees.");
+  }
+  const report = await overlapReportOf({ cwds: args.cwds, base: args.base, warn, signal });
+  return { exitCode: 0, payload: { status: "ok", ...report } };
 }
 
 /**

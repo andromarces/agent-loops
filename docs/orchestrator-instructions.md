@@ -597,27 +597,16 @@ Exclude every issue that a commit message closes. The commits endpoint returns a
 
 ## Several runs at once
 
-- Interleave: dispatch one turn per run in turn, and read each envelope before
-  the next dispatch.
-- Background: run each dispatch as a background shell command where the harness
-  supports it, and read each envelope when it completes.
+- Interleave: one turn per run in turn, and read each envelope before the next dispatch.
+- Background: run each dispatch as a background shell command where supported, and read each envelope when it completes.
 
-Every command for a run passes that run's `--cwd`. Each run ends with its own
-`finish` or `abort`, and the guard releases only after every run is terminal.
+Every command passes that run's `--cwd`. Each run ends with its own `finish` or `abort`, and the guard releases only after every run is terminal. Before the last `finish` of concurrent runs in one repository, run `agent-loop role overlap` with each run's `--cwd`, and name each group under `open` in the finish summary as needing combined validation, and each unknown work tree too.
 
-A turn runs one test command at a time, with no concurrent copy of a test run and no test run in the background.
+A turn runs one test command at a time, with no concurrent or background run.
 
-Runs on one host share the test slot table, whose default count is 1.
-A targeted test run with `--if-held` waits while any slot is held. When a
-reviewer turn has no local test run, the required CI checks are its only test evidence, as
-[Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
-A parent that starts concurrent runs can raise `AGENT_LOOP_TEST_SLOTS` before the
-first dispatch.
+Runs on one host share the test slot table (default 1). A targeted test run with `--if-held` waits while any slot is held. Without a local test run, a reviewer turn's only test evidence is the required CI checks ([Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md)). A parent can raise `AGENT_LOOP_TEST_SLOTS` before dispatch.
 
-When two workers of concurrent runs can edit the body of the same issue, put the read-write-read
-rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each worker
-prompt of a concurrent run, and state its limit there: that rule narrows the race and does not
-remove it.
+When two worker prompts of concurrent runs can edit one issue body, put the read-write-read rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; it narrows the race and does not remove it.
 
 ## Loop policy
 

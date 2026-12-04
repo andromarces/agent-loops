@@ -272,9 +272,9 @@ export async function baseAdvanceOf({ gh, repo, readLocation, pr }) {
 /**
  * The groups of two or more pull requests that change at least one common path, with every path
  * changed by at least two members. A chain of shared paths joins one group. Each group is
- * `{ pulls, paths }`, both sorted.
+ * `{ pulls, paths }`, both sorted. The interactive overlap caller reuses it with an index in `pr`.
  */
-function groupEntries(entries) {
+export function groupEntries(entries) {
   const parent = new Map(entries.map(({ pr }) => [pr, pr]));
   const find = (pr) => {
     while (parent.get(pr) !== pr) pr = parent.get(pr);
