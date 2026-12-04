@@ -157,3 +157,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0199 — [Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md) — accepted
 - 0200 — [Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md) — accepted
 - 0201 — [Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md) — accepted
+- 0202 — [Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md) — accepted
