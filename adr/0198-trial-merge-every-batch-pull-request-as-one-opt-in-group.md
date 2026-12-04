@@ -45,8 +45,9 @@ summary gave no hint that the pull requests were never tested together.
    stored trial-merge setting, `trialMergeGroups`, `overlapGroups`, and the succeeded loops that
    hold a pull request, so a stored batch written before the field existed shows the same reason.
    The reason is `no overlap group` for `--trial-merge`, or `fewer than two succeeded loops
-   hold a pull request` for `--trial-merge-all`. A batch that stopped before the trial merge step
-   names that stop. A cancel during the trial still drops its trial reports, as ADR 0191 states.
+   hold a pull request` for `--trial-merge-all`. An interrupt before the trial merge step names
+   that stop. A cancel during the trial names that the trial merge was canceled and its results
+   were discarded, and it still drops its trial reports, as ADR 0191 states.
    The preflight path that skips every selected item stores no batch state, so its summary names
    the reason and `batch status` has no record. An absent or empty `trialMergeGroups` alone never
    stands for a pass.

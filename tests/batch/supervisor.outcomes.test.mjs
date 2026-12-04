@@ -2166,6 +2166,54 @@ test("an interrupt during preflight states that the batch stopped before the tri
   }
 });
 
+// Usefulness: a cancel during the trial must not claim that the trial merge never started.
+test("a cancel during the trial does not report a stop before the trial merge", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const controller = new AbortController();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async (options) => {
+          controller.abort();
+          return options.groups.map((group) => ({
+            ...group,
+            canceled: true,
+            trialMerge: { merges: [], tests: "skipped" },
+          }));
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).not.toBe("the batch stopped before the trial merge step");
+    expect(summary.trialMergeNotRun).toBe(
+      "the trial merge was canceled and its results were discarded",
+    );
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: issue #2158 requires a batch completed on main to show the reason in status and
 // resume even though its stored state holds no trialMergeNotRun field.
 test("a stored batch completed on main shows the reason in status and resume", async () => {

@@ -60,7 +60,7 @@ const TRIAL_MERGE_ENDED = new Set(["completed", "failed", "interrupted"]);
  * stored setting, the stored result, the overlap report, and the succeeded loops, so a batch
  * written before this field existed and every exit path read the same rule.
  * @param {{ settings?: object, status?: string, trialMergeGroups?: Array<object>,
- *   overlapGroups?: Array<object>, loops?: Array<object> }} state
+ *   overlapGroups?: Array<object>, loops?: Array<object>, stoppedBeforeTrial?: boolean }} state
  * @returns {string | null}
  */
 export function trialMergeNotRunOf({
@@ -69,12 +69,17 @@ export function trialMergeNotRunOf({
   trialMergeGroups,
   overlapGroups = [],
   loops = [],
+  stoppedBeforeTrial = false,
 }) {
   const all = settings?.trialMergeAll === true;
   if (!all && settings?.trialMerge !== true) return null;
   if (!TRIAL_MERGE_ENDED.has(status)) return null;
   if (Array.isArray(trialMergeGroups) && trialMergeGroups.length > 0) return null;
-  if (status === "interrupted") return "the batch stopped before the trial merge step";
+  if (status === "interrupted") {
+    return stoppedBeforeTrial
+      ? "the batch stopped before the trial merge step"
+      : "the trial merge was canceled and its results were discarded";
+  }
   const plan = trialMergePlanOf({ groups: overlapGroups, loops, all });
   return plan.notRun ?? "the trial merge did not run";
 }
