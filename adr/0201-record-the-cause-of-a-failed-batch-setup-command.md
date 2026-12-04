@@ -74,6 +74,7 @@ Andro Marces
 ## Links
 
 - [Issue #2164: Record the cause of a failed batch setup command](https://github.com/andromarces/agent-loops/issues/2164)
+- [Pull request #2167: Record the cause of a failed batch setup command](https://github.com/andromarces/agent-loops/pull/2167)
 - [ADR 0115: Report each loop's final report in the batch summary](0115-batch-loop-final-report.md)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
