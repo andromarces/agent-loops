@@ -7,6 +7,8 @@ import { processStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactAndClean } from "../lib/redact.mjs";
+import { TAIL_CHARS } from "../lib/test-cmd.mjs";
 
 /** The PR that a child declares, or null. A resumed loop carries the PR that the batch recorded. */
 export function childPr({ loop, resume }) {
@@ -85,17 +87,88 @@ function shellCommand(command) {
     : ["/bin/sh", ["-c", command]];
 }
 
-/** Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound. */
+/**
+ * Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound.
+ * Returns `{ ok: true }`, or `{ ok: false, exitCode, timedOut, isCanceled, stderrTail }` with the
+ * cause. The tail is redacted and bounded to the captured-output tail of a test command, in UTF-8
+ * bytes.
+ */
 export async function runSetup({ command, workTree, timeoutSeconds, signal = null, deps = {} }) {
-  if (signal?.aborted) return false;
+  if (signal?.aborted) return setupFailure({ isCanceled: true });
   const run = deps.execBounded ?? execBounded;
   const [file, args] = shellCommand(command);
   const result = await run(file, args, {
     cwd: workTree,
     timeoutMs: timeoutSeconds * 1000,
     signal,
+    // Execa strips one final newline by default. A secret value that ends in a newline matches the
+    // exact-value redaction (ADR 0017) only verbatim, so the newline stays until redaction runs.
+    stripFinalNewline: false,
   });
-  return result.exitCode === 0 && !result.isCanceled && !signal?.aborted;
+  const ok = result.exitCode === 0 && !result.isCanceled && !result.timedOut && !signal?.aborted;
+  if (ok) return { ok: true };
+  return setupFailure({
+    exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
+    timedOut: result.timedOut === true,
+    isCanceled: result.isCanceled === true || signal?.aborted === true,
+    stderr: result.stderr,
+  });
+}
+
+// The leading bits of a UTF-8 continuation byte.
+const UTF8_CONTINUATION = 0b10_000_000;
+
+/** `text` cut to at most `maxBytes` UTF-8 bytes, starting on a character boundary. */
+function utf8Tail(text, maxBytes) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return text;
+  let start = bytes.length - maxBytes;
+  while (start < bytes.length && (bytes[start] & 0b11_000_000) === UTF8_CONTINUATION) {
+    start += 1;
+  }
+  return bytes.subarray(start).toString("utf8");
+}
+
+/**
+ * The stored stderr tail. Redaction runs before the cut, because a cut first can leave a suffix of
+ * a secret that exact-value redaction no longer finds. The second redaction covers text that the
+ * cut joined into a value, and the final cut keeps the byte cap after it.
+ */
+function setupStderrTail(stderr) {
+  if (typeof stderr !== "string" || stderr.trim() === "") return "";
+  const redacted = redactAndClean(stderr);
+  return utf8Tail(redactAndClean(utf8Tail(redacted, TAIL_CHARS)), TAIL_CHARS);
+}
+
+function setupFailure({ exitCode = null, timedOut = false, isCanceled = false, stderr = "" }) {
+  return {
+    ok: false,
+    exitCode,
+    timedOut,
+    isCanceled,
+    stderrTail: setupStderrTail(stderr),
+  };
+}
+
+/** The short cause of a failed setup command for a progress line: `exit 127`, `timed out`, or `canceled`. */
+export function setupFailureLine({ exitCode, timedOut, isCanceled }) {
+  if (isCanceled) return "canceled";
+  if (timedOut) return "timed out";
+  return exitCode === null ? "did not exit" : `exit ${exitCode}`;
+}
+
+/** The report error of a failed setup command: its cause, then the redacted stderr tail. */
+export function setupFailureText({ exitCode, timedOut, isCanceled, stderrTail }, timeoutSeconds) {
+  const heading = isCanceled
+    ? "the setup command was canceled"
+    : timedOut
+      ? typeof timeoutSeconds === "number" && timeoutSeconds > 0
+        ? `the setup command timed out after ${timeoutSeconds} seconds`
+        : "the setup command timed out"
+      : exitCode === null
+        ? "the setup command did not exit"
+        : `the setup command exited with code ${exitCode}`;
+  return [heading, stderrTail].filter(Boolean).join("\n");
 }
 
 function cliPath() {

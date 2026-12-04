@@ -8,12 +8,15 @@ import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress } from "./loop-records.mjs";
+import { setupFailureReport } from "./report.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
 import {
   childArguments,
   childPr,
   compareHeadFallback,
   runSetup,
+  setupFailureLine,
+  setupFailureText,
   spawnHeadless,
   taskTextFor,
 } from "./worker.mjs";
@@ -394,14 +397,14 @@ export function createLoopLauncher({
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (retrySetup) await onRetryClaim(issue);
     if (prepared.setupCmd && loop.setupDone !== true) {
-      const ok = await runSetup({
+      const setup = await runSetup({
         command: prepared.setupCmd,
         workTree: loop.workTree.path,
         timeoutSeconds: prepared.setupTimeout,
         signal,
         deps,
       });
-      if (!ok && isStopped()) {
+      if (!setup.ok && isStopped()) {
         // A canceled retry must stay retry-eligible. Main leaves a canceled setup queued, which
         // would lose the retry; write the setup failure back and release the claim
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
@@ -419,10 +422,15 @@ export function createLoopLauncher({
         }
         return;
       }
-      if (!ok) {
-        await changeLoop(issue, { status: "failed", reason: "setup-failed" });
+      if (!setup.ok) {
+        const cause = setupFailureText(setup, prepared.setupTimeout);
+        await changeLoop(issue, {
+          status: "failed",
+          reason: "setup-failed",
+          report: setupFailureReport(cause),
+        });
         await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-        logError(`issue ${issue}: failed (setup-failed)`);
+        logError(`issue ${issue}: failed (setup-failed: ${setupFailureLine(setup)})`);
         return;
       }
       await changeLoop(issue, { setupDone: true });

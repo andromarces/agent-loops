@@ -24,6 +24,14 @@ function emptyLoopReport() {
   };
 }
 
+/**
+ * The report of a loop that failed before its first attempt, with the cause of the setup failure as
+ * its error. The error is redacted here, at the reporting boundary (ADR 0017).
+ */
+export function setupFailureReport(error) {
+  return { ...emptyLoopReport(), error: redactAndClean(error) };
+}
+
 /** The report of a stored loop whose checkpoint holds no report, such as a pre-change record. */
 export function missingLoopReport() {
   return {
