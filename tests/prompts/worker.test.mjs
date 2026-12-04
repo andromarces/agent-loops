@@ -190,6 +190,50 @@ test("later worker turns state the closing block format", () => {
   expect(report.deferred).toBe("none");
 });
 
+// Usefulness: verifies issue #2156 — a resumed Claude worker turn dropped Conclusion and Why
+// although the prompt still carried the long block. The resumed turn now restates the label order
+// from the first-turn template before the block, so the labels come first and in one order.
+test("a resumed worker turn restates the closing block labels in order", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  const lead = "This turn continues an earlier worker session.";
+  expect(prompt).toContain(lead);
+  const restatement = prompt.slice(prompt.indexOf(lead));
+  const labels = ["`Conclusion:`", "`Why:`", "`Blockers:`", "`Checks:`", "`Notes:`", "`Deferred:`"];
+  let previous = -1;
+  for (const label of labels) {
+    const at = restatement.indexOf(label);
+    expect(at, `${label} is absent or out of order`).toBeGreaterThan(previous);
+    previous = at;
+  }
+});
+
+// Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
+// order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
+test("a resumed worker turn restates the json report record keys in order", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json");
+  // Read only the restatement line, so the keys in the template below cannot satisfy the check.
+  const restatement = prompt
+    .split("\n")
+    .find((line) => line.startsWith("This turn continues an earlier worker session."));
+  expect(restatement, "the resumed json restatement is absent").toBeDefined();
+  expect(prompt).toContain("```agent-loop-report");
+  const keys = ["`conclusion`", "`why`", "`blockers`", "`checks`", "`notes`", "`deferred`"];
+  let previous = -1;
+  for (const key of keys) {
+    const at = restatement.indexOf(key);
+    expect(at, `${key} is absent from the restatement or out of order`).toBeGreaterThan(previous);
+    previous = at;
+  }
+});
+
+// Usefulness: verifies issue #2156 — a turn rerun as a first turn after a missing session keeps
+// its preamble and gets no resumed restatement, so the format is stated once.
+test("a worker turn rerun as a first turn gets no resumed restatement", () => {
+  const prompt = workerPrompt("do the task", true);
+  expect(prompt).toContain("You are the implementation agent (worker)");
+  expect(prompt).not.toContain("This turn continues an earlier worker session.");
+});
+
 // Usefulness: verifies the issue #1380 rule reaches the first worker turn and every later one. A
 // Claude worker indented a list under a label and repeated the label, so the block parsed to null.
 // The later turn repeats reportBlock, so the next prompt to that child carries the rule again.

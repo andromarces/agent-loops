@@ -51,6 +51,31 @@ The record must hold every result the parent needs. Keep each finding, decision,
 `.trim();
 
 /**
+ * The report labels in the order that `reportBlock` states them. A resumed turn
+ * restates that order from this list, so the labels have one source.
+ */
+export const reportLabelOrder = Object.freeze(
+  reportBlock
+    .split("\n")
+    .filter((line) => /^[A-Z][A-Za-z]*:\s/.test(line))
+    .map((line) => line.slice(0, line.indexOf(":"))),
+);
+
+/**
+ * The keys of the JSON record in the order that `jsonReportBlock` states them.
+ * A resumed turn restates that order from this list, so the keys have one source.
+ */
+export const jsonReportKeys = Object.freeze(
+  [
+    ...jsonReportBlock
+      .split("\n")
+      .find((line) => line.startsWith("The object holds"))
+      .split(". ")[0]
+      .matchAll(/`([a-z]+)`/g),
+  ].map((match) => match[1]),
+);
+
+/**
  * Prompt of the one closing-block repair turn that follows a null report. The turn
  * asks for formatting only, so it repeats no work and changes no work product. The same session
  * holds the original response, so the prompt never quotes it.
