@@ -70,6 +70,7 @@ summary gave no hint that the pull requests were never tested together.
 ## Links
 
 - [Issue #2158: Trial-merge pull requests that share no file path when the batch asks for it](https://github.com/andromarces/agent-loops/issues/2158)
+- [PR #2161: Trial-merge every batch pull request as one opt-in group](https://github.com/andromarces/agent-loops/pull/2161)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - [Implementation: trial merge](../src/batch/trial-merge.mjs)
 - [Implementation: batch finalization](../src/batch/supervisor.mjs)
