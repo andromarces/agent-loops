@@ -83,6 +83,7 @@ Andro Marces
 ## Links
 
 - [Issue #2165: A setup-failed loop has no recovery path inside its batch](https://github.com/andromarces/agent-loops/issues/2165)
+- [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - Code:
   - Retry condition: `isSetupRetry` in `src/batch/loop-records.mjs`
