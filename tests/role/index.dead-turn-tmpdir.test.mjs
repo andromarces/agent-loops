@@ -31,7 +31,6 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
-import { KILL_GRACE_MS } from "../../src/lib/exec.mjs";
 import { ownerAlive, processStartTime } from "../../src/lib/process-identity.mjs";
 import { readProcessCommands, readProcessTable } from "../../src/lib/process-ancestry.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
@@ -214,12 +213,13 @@ const STATE_READ_RESERVE_MS = 1000;
 // below keeps that bound instead of a share of the 5 s liveness bound, because the Windows
 // process-table read did not complete in the about 4 s that the liveness bound left (issue #2170).
 const DESCENDANT_READ_BOUND_MS = 30_000;
-// The product settles a read at its timeout plus KILL_GRACE_MS even when the child's exit event
-// has not fired (giveUp in settleWithin, src/lib/exec.mjs). A read started in the descendant
-// phase keeps that whole settlement inside the phase, taken from the phase bound.
-const DESCENDANT_SETTLE_RESERVE_MS = KILL_GRACE_MS;
-// The shortest read timeout, in ms. The product reads a timeout in whole seconds, so a shorter
-// budget cannot be expressed and no read starts with it.
+// The wait reserves this much of the phase to kill a read that reached its budget and await its
+// close or error, as main did.
+const DESCENDANT_SETTLE_RESERVE_MS = 1000;
+// The read budget is sampled before the spawn call, so it also covers that call and the child
+// launch. One second is the same reserve that main gives a process step.
+const DESCENDANT_LAUNCH_ALLOWANCE_MS = 1000;
+// The least read budget that is worth starting.
 const DESCENDANT_MIN_READ_MS = 1000;
 
 /** Races one liveness read against the time left in the wait, without a loose rejection. */
@@ -276,23 +276,78 @@ function liveBelow(rootPid, table) {
   return { pid, name: table.find((row) => row.pid === pid)?.name ?? "unknown" };
 }
 
+const PROCESS_TABLE_READ =
+  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress";
+
 /**
- * Reads the live process below the recorded child through the product's own process-table read,
- * `readProcessTable`, which the removal uses and which ADR 0036 bounds at 30 s. `budgetMs` is the
- * read timeout that the wait took from the phase, so the read's timeout and its post-timeout
- * settlement both end inside the phase. The call settles with `{ value }` or `{ error }`.
- * known-limit: the product settles at the timeout plus KILL_GRACE_MS even when the child's exit
- * event has not fired (`giveUp` in `settleWithin`, src/lib/exec.mjs), so the wait awaits the
- * product call and not the child's `close`; the product unrefs such a child and ends its tree.
+ * Maps one reader outcome and its output to `{ value }` or `{ error }`. As the product's
+ * process-table read does, an error event, a signal exit, a nonzero exit, or output that is not
+ * JSON is a failed read, never a table with no descendants.
+ */
+function descendantReadResult(outcome, stdout, rootPid) {
+  if (outcome.error !== undefined) {
+    return {
+      error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+    };
+  }
+  if (outcome.signal !== null && outcome.signal !== undefined) {
+    return { error: `the process-table read was killed by ${outcome.signal}` };
+  }
+  if (outcome.code !== 0) {
+    return { error: `the process-table read exited with code ${outcome.code}` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.trim() || "[]");
+  } catch {
+    return { error: "the process-table read returned output that is not JSON" };
+  }
+  const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
+    pid: Number(row?.ProcessId),
+    ppid: Number(row?.ParentProcessId),
+    name: String(row?.Name ?? ""),
+  }));
+  return { value: liveBelow(rootPid, rows) };
+}
+
+/**
+ * Starts one Windows process-table read as a child that the test owns, as main did. `result`
+ * settles with `{ value }` or `{ error }` on the child's close or error. `budgetMs` is the read's
+ * own timeout: a timer force-kills the child at that budget, and `stop` force-kills it at the
+ * wait's decision. Neither kill waits, so the wait bounds the settlement itself.
  */
 function readBelow(turn, budgetMs) {
   if (process.platform !== "win32") {
-    return Promise.resolve({ value: null });
+    return { result: Promise.resolve({ value: null }), stop: () => {} };
   }
-  return readProcessTable({ timeout: Math.max(1, Math.floor(budgetMs / 1000)) }).then(
-    (table) => ({ value: liveBelow(turn.child.pid, table) }),
-    (error) => ({ error: error instanceof Error ? error.message : String(error) }),
+  const child = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", PROCESS_TABLE_READ],
+    { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
   );
+  let stdout = "";
+  child.stdout?.setEncoding?.("utf8");
+  child.stdout?.on?.("data", (chunk) => {
+    stdout += chunk;
+  });
+  const settled = new Promise((resolve) => {
+    child.once("close", (code, signal) => resolve({ code, signal }));
+    child.once("error", (error) => resolve({ error }));
+  });
+  const kill = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // The reader ended between the kill and the signal.
+    }
+  };
+  const timer = setTimeout(kill, Math.max(1, budgetMs));
+  return {
+    result: settled
+      .then((outcome) => descendantReadResult(outcome, stdout, turn.child.pid))
+      .finally(() => clearTimeout(timer)),
+    stop: kill,
+  };
 }
 
 // The pids, recorded start times, liveness reads, and elapsed time of a killed-turn failure.
@@ -313,11 +368,13 @@ function describeTurn(
   const descendant = (read) =>
     read === undefined
       ? "not read"
-      : read.error !== undefined
-        ? `not read (${read.error})`
-        : read.value
-          ? `alive (pid ${read.value.pid} ${read.value.name})`
-          : "gone";
+      : read.timedOut === true
+        ? `read timed out (${read.error ?? "no result"})`
+        : read.error !== undefined
+          ? `not read (${read.error})`
+          : read.value
+            ? `alive (pid ${read.value.pid} ${read.value.name})`
+            : "gone";
   const identityRead = identityMs === undefined ? "not recorded" : `${Math.round(identityMs)} ms`;
   return (
     `the turn directory is ${existsSync(turnDir) ? "present" : "absent"} ${Math.round(elapsedMs)} ms after the kill; ` +
@@ -333,14 +390,14 @@ function describeTurn(
  * Waits, with one bound fixed at the start, until the killed turn reads gone by the rule the next
  * call uses. On Windows, when `below` is given, it then reads the process table until no live
  * process is below the recorded child. The descendant phase keeps the product's process-table read
- * bound, `descendantBoundMs` (ADR 0036 decision 2), instead of a share of the liveness bound, and
- * each read gets the time left in the phase minus the product's worst-case settlement after its
- * timeout, `descendantReserveMs`. A read whose timeout and settlement cannot both end inside the
- * phase never starts. Another platform starts no descendant read and keeps main's bound. The
- * liveness read keeps main's 5 s cutoff: one that finishes after it fails on every platform. No
- * read starts after its own deadline, from one clock sample. `reads`, `below`, `platform`, `now`,
- * and `sleep` are injectable so a test drives the wait itself. Resolves with the last reads;
- * rejects with the pids, the reads, and the elapsed time.
+ * bound, `descendantBoundMs` (ADR 0036 decision 2), and ends at the earlier of its own bound and
+ * the absolute case deadline. One clock sample before the read's spawn gives both the guard and the
+ * read budget: the phase time left minus the settlement reserve and the launch allowance. A read
+ * that does not settle before the phase deadline is killed and fails the wait. Another platform
+ * starts no descendant read and keeps main's bound. The liveness read keeps main's 5 s cutoff: one
+ * that finishes after it fails on every platform. No read starts after its own deadline. `reads`,
+ * `below`, `platform`, `now`, and `sleep` are injectable so a test drives the wait itself. Resolves
+ * with the last reads; rejects with the pids, the reads, and the elapsed time.
  */
 async function waitForKilledTurn(
   turn,
@@ -355,6 +412,7 @@ async function waitForKilledTurn(
     platform = process.platform,
     descendantBoundMs = DESCENDANT_READ_BOUND_MS,
     descendantReserveMs = 0,
+    descendantLaunchMs = 0,
     descendantMinReadMs = 0,
     now = () => performance.now(),
     sleep = delay,
@@ -366,6 +424,7 @@ async function waitForKilledTurn(
   const elapsed = () => now() - startedAt;
   const windowsBelow = platform === "win32" ? below : null;
   const reserveMs = platform === "win32" ? descendantReserveMs : 0;
+  const launchMs = platform === "win32" ? descendantLaunchMs : 0;
   // One absolute deadline for every step after the kill, taken from the case budget the caller
   // passes from the case start. The descendant phase ends at the earlier of its own product bound
   // and that deadline.
@@ -404,7 +463,7 @@ async function waitForKilledTurn(
       }
       belowDeadline = Math.min(caseDeadline, finishedAt + descendantBoundMs);
     }
-    // One clock sample gives the read its timeout and decides whether it starts at all.
+    // One clock sample before the read's spawn gives the guard and the read its budget.
     const sampledAt = now();
     const remainingMs = belowDeadline - sampledAt;
     if (remainingMs <= 0) {
@@ -412,7 +471,7 @@ async function waitForKilledTurn(
         `the wait reached its ${descendantBoundMs} ms descendant read bound before the read`,
       );
     }
-    const readBudgetMs = remainingMs - reserveMs;
+    const readBudgetMs = remainingMs - reserveMs - launchMs;
     if (readBudgetMs < descendantMinReadMs) {
       throw stopped(
         `the wait has ${Math.round(remainingMs)} ms left of its ${descendantBoundMs} ms descendant read bound and no read can settle inside it`,
@@ -428,16 +487,34 @@ async function waitForKilledTurn(
       };
       throw stopped("the descendant read failed");
     }
-    const result = await Promise.resolve(reader).then(
-      (value) => value,
-      (error) => ({ error: error instanceof Error ? error.message : String(error) }),
+    let settled = false;
+    let result;
+    Promise.resolve(reader.result).then(
+      (value) => {
+        settled = true;
+        result = value;
+      },
+      (error) => {
+        settled = true;
+        result = { error: error instanceof Error ? error.message : String(error) };
+      },
     );
+    // Let a read that already settled land before the wait decides that it is late.
+    await Promise.resolve();
+    while (!settled && now() < belowDeadline) {
+      await sleep(Math.min(pollMs, Math.max(0, belowDeadline - now())));
+    }
     const settledAt = now();
-    if (settledAt > belowDeadline) {
-      last = { ...last, below: result };
-      throw stopped(
-        `the descendant read settled ${Math.round(settledAt - belowDeadline)} ms past its ${descendantBoundMs} ms bound`,
-      );
+    if (!settled || settledAt > belowDeadline) {
+      reader.stop?.();
+      last = {
+        ...last,
+        below: {
+          timedOut: true,
+          error: settled ? "the read settled past its bound" : "the read did not settle",
+        },
+      };
+      throw stopped("the descendant read did not settle before its bound");
     }
     last = { ...last, below: result };
     if (result.error !== undefined) {
@@ -455,9 +532,6 @@ async function waitForKilledTurn(
       }
       await sleep(Math.min(pollMs, Math.max(0, belowDeadline - now())));
       continue;
-    }
-    if (settledAt > caseDeadline) {
-      throw stopped(`the wait passed after its ${Math.round(caseDeadline - startedAt)} ms bound`);
     }
     return last;
   }
@@ -601,10 +675,11 @@ async function killedDispatch({
     dispatcherExited: () => dispatcherExited,
     waitForFake: !keepChild,
     // The removal keeps the directory while a process below the recorded child may run, and the
-    // console host of the cmd shim is one, so the wait applies that rule before the next call. The
-    // reserve is the product's post-timeout settlement, taken from the descendant phase bound.
+    // console host of the cmd shim is one, so the wait applies that rule before the next call. Both
+    // the settlement reserve and the launch allowance are taken from the descendant phase bound.
     below: keepChild ? null : readBelow,
     descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
     descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     budgetMs: Math.max(0, deadline - Date.now()),
   });
@@ -939,7 +1014,7 @@ test("the dead-turn wait reports a liveness read that reaches its bound", async 
 });
 
 // A descendant read that has already settled, for the cases that need no pending read.
-const completedBelow = (result) => Promise.resolve(result);
+const completedBelow = (result) => ({ result: Promise.resolve(result), stop: () => {} });
 
 // Usefulness: verifies issue #2148, that the dead-turn wait applies the removal's Windows
 // process-table rule and resolves only after the last process below the recorded child is gone,
@@ -1014,10 +1089,8 @@ test("the dead-turn wait reports a live descendant at its bound", async () => {
   expect(belowCalls).toBe(1);
 });
 
-// Usefulness: verifies issue #2170 blocker 1, that a descendant read which settles after the phase
-// bound is reported and never accepted as a fresh table, so a read whose worst-case settlement
-// would pass the deadline cannot resolve the wait. Not redundant: no other case settles a read
-// after the phase bound.
+// Usefulness: verifies issue #2170 rule 2, that a read which settles after the phase deadline is
+// never accepted as a fresh table. Not redundant: no other case settles a read past the bound.
 // In-process: the injected reader advances the clock past the phase bound before it resolves.
 test("the dead-turn wait fails a descendant read that settles past its phase bound", async () => {
   let clock = 0;
@@ -1039,7 +1112,9 @@ test("the dead-turn wait fails a descendant read that settles past its phase bou
     reads,
     below,
     platform: "win32",
-    descendantReserveMs: KILL_GRACE_MS,
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
+    descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -1047,15 +1122,63 @@ test("the dead-turn wait fails a descendant read that settles past its phase bou
   }).catch((error) => error);
 
   expect(failure).toBeInstanceOf(Error);
-  expect(failure.message).toContain("past its 30000 ms bound");
+  expect(failure.message).toContain("did not settle before its bound");
+  expect(failure.message).toContain("read timed out (the read settled past its bound)");
   expect(failure.message).toContain("20001 ms after the kill");
 });
 
+// Usefulness: verifies issue #2170 rule 2, that a read which never settles after its kill fails the
+// wait at the phase deadline with its diagnostics instead of holding the case. Not redundant: no
+// other case leaves a descendant read pending after its kill.
+// In-process: the injected reader never settles and its stop only records the call.
+test("the dead-turn wait fails a descendant read that does not settle", async () => {
+  let clock = 0;
+  let stopCalled = false;
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = () => ({
+    result: new Promise(() => {}),
+    stop: () => {
+      stopCalled = true;
+    },
+  });
+
+  const failure = await within(
+    waitForKilledTurn(waitTurn, {
+      dispatcherExited: () => true,
+      boundMs: 100,
+      budgetMs: 20_000,
+      pollMs: 10,
+      reads,
+      below,
+      platform: "win32",
+      descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+      descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
+      descendantMinReadMs: DESCENDANT_MIN_READ_MS,
+      now: () => clock,
+      sleep: async () => {
+        clock += 1000;
+      },
+    }).catch((error) => error),
+    1500,
+    "the dead-turn wait",
+  ).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain("did not settle before its bound");
+  expect(failure.message).toContain("read timed out (the read did not settle)");
+  expect(failure.message).toContain("20000 ms after the kill");
+  expect(stopCalled).toBe(true);
+});
+
 // Usefulness: verifies issue #2148 finding 1, that a descendant read which fails is never read as
-// a table with no descendants. The product's read rejects a nonzero exit with `process table read
-// exited with code 1`, so the wait receives an error and not a table. Not redundant: no other case
-// fails a descendant read and then reaches the bound.
-// In-process: the injected reader rejects as the product's read does on a nonzero exit.
+// a table with no descendants. The read maps a nonzero exit to an error, so the wait receives an
+// error and not a table. Not redundant: no other case fails a descendant read and then reaches the
+// bound.
+// In-process: the injected reader settles with the error that a nonzero exit maps to.
 test("the dead-turn wait keeps a nonzero descendant read from counting as gone", async () => {
   let clock = 0;
   const reads = async () => ({
@@ -1063,7 +1186,7 @@ test("the dead-turn wait keeps a nonzero descendant read from counting as gone",
     child: { value: false },
     fake: { value: false },
   });
-  const below = () => completedBelow({ error: "process table read exited with code 1" });
+  const below = () => completedBelow({ error: "the process-table read exited with code 1" });
 
   const failure = await waitForKilledTurn(waitTurn, {
     dispatcherExited: () => true,
@@ -1079,14 +1202,16 @@ test("the dead-turn wait keeps a nonzero descendant read from counting as gone",
   }).catch((error) => error);
 
   expect(failure).toBeInstanceOf(Error);
-  expect(failure.message).toContain("descendants not read (process table read exited with code 1)");
+  expect(failure.message).toContain(
+    "descendants not read (the process-table read exited with code 1)",
+  );
   expect(failure.message).toContain("bound");
 });
 
 // Usefulness: verifies issue #2148 finding 3 and issue #2170, that the failure report keeps the
 // last completed descendant read when no later read can settle inside the phase bound. Not
 // redundant: no other case reports a completed error and then runs out of read budget.
-// In-process: the injected reader returns one error and advances the clock to the phase bound.
+// In-process: the injected reader returns one error and consumes its whole budget.
 test("the dead-turn wait keeps a completed descendant error at the read bound", async () => {
   let clock = 0;
   let belowCalls = 0;
@@ -1097,7 +1222,7 @@ test("the dead-turn wait keeps a completed descendant error at the read bound", 
   });
   const below = () => {
     belowCalls += 1;
-    clock += 9_999;
+    clock += 18_000;
     return completedBelow({ error: "the process table could not be read" });
   };
 
@@ -1109,7 +1234,8 @@ test("the dead-turn wait keeps a completed descendant error at the read bound", 
     reads,
     below,
     platform: "win32",
-    descendantReserveMs: KILL_GRACE_MS,
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
     descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     now: () => clock,
     sleep: async (ms) => {
@@ -1164,12 +1290,55 @@ test("the dead-turn wait gives the descendant read the budget of one clock sampl
   expect(belowCalls).toBe(1);
 });
 
+// Usefulness: verifies issue #2170 rule 3, that one clock sample gives both the "budget left" guard
+// and the read's budget: a second sample past the phase deadline cannot start a read. Not
+// redundant: no other case makes the clock jump after the guard sample.
+// In-process: the injected clock returns 0 for the guard and the phase deadline for later calls.
+test("the dead-turn wait samples the clock once for the descendant read", async () => {
+  let calls = 0;
+  let belowCalls = 0;
+  let readBudget;
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = (_turn, budget) => {
+    belowCalls += 1;
+    readBudget = budget;
+    return completedBelow({ value: null });
+  };
+  const now = () => {
+    calls += 1;
+    return calls <= 5 ? 0 : 20_000;
+  };
+
+  const last = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 100,
+    budgetMs: 20_000,
+    pollMs: 10,
+    reads,
+    below,
+    platform: "win32",
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
+    descendantMinReadMs: DESCENDANT_MIN_READ_MS,
+    now,
+    sleep: async () => {},
+  });
+
+  expect(belowCalls).toBe(1);
+  expect(readBudget).toBe(20_000 - DESCENDANT_SETTLE_RESERVE_MS - DESCENDANT_LAUNCH_ALLOWANCE_MS);
+  expect(last.below).toEqual({ value: null });
+});
+
 // Usefulness: verifies issue #2170, that the Windows descendant read keeps the product's 30 s
-// phase bound rather than the liveness bound and reserves the product's post-timeout settlement:
-// the read gets the phase minus KILL_GRACE_MS. Not redundant: every other descendant case gives
-// the wait a budget that its case budget already caps.
+// phase bound rather than the liveness bound and reserves the settlement and the launch from it:
+// the read gets the phase minus DESCENDANT_SETTLE_RESERVE_MS and DESCENDANT_LAUNCH_ALLOWANCE_MS.
+// Not redundant: every other descendant case gives the wait a budget that its case budget caps.
 // In-process: an injected clock and reader record the budget the wait passes.
-test("the dead-turn wait gives the Windows descendant read the product bound minus its settlement", async () => {
+test("the dead-turn wait gives the Windows descendant read the product bound minus its reserves", async () => {
   let clock = 0;
   let readBudget;
   const reads = async () => ({
@@ -1190,7 +1359,8 @@ test("the dead-turn wait gives the Windows descendant read the product bound min
     reads,
     below,
     platform: "win32",
-    descendantReserveMs: KILL_GRACE_MS,
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
     descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     now: () => clock,
     sleep: async (ms) => {
@@ -1199,14 +1369,18 @@ test("the dead-turn wait gives the Windows descendant read the product bound min
   });
 
   expect(last.below).toEqual({ value: null });
-  expect(readBudget).toBe(DESCENDANT_READ_BOUND_MS - KILL_GRACE_MS);
-  expect(readBudget + KILL_GRACE_MS).toBeLessThanOrEqual(DESCENDANT_READ_BOUND_MS);
+  expect(readBudget).toBe(
+    DESCENDANT_READ_BOUND_MS - DESCENDANT_SETTLE_RESERVE_MS - DESCENDANT_LAUNCH_ALLOWANCE_MS,
+  );
   expect(readBudget).toBeGreaterThan(DEAD_TURN_WAIT_MS);
+  expect(
+    readBudget + DESCENDANT_SETTLE_RESERVE_MS + DESCENDANT_LAUNCH_ALLOWANCE_MS,
+  ).toBeLessThanOrEqual(DESCENDANT_READ_BOUND_MS);
 });
 
-// Usefulness: verifies issue #2170 blocker 2, that a liveness read which finishes after main's
-// 5000 ms bound fails on a platform with no descendant read, as it did on main. Not redundant:
-// every other case's liveness read finishes inside the bound.
+// Usefulness: verifies issue #2170, that a liveness read which finishes after main's 5000 ms bound
+// fails on a platform with no descendant read, as it did on main. Not redundant: every other
+// case's liveness read finishes inside the bound.
 // In-process: an injected clock advances past the bound inside the liveness read.
 test("the dead-turn wait fails a liveness read that finishes after its bound", async () => {
   let clock = 0;
@@ -1232,10 +1406,10 @@ test("the dead-turn wait fails a liveness read that finishes after its bound", a
   expect(failure.message).toContain("5001 ms after the kill");
 });
 
-// Usefulness: verifies issue #2170 blockers 1 and 3, that the wait starts no descendant read whose
-// timeout plus the product's settlement would pass the phase bound. Not redundant: the retry case
+// Usefulness: verifies issue #2170 rules 1 and 4, that the wait starts no descendant read whose
+// budget cannot cover the launch and the settlement of its kill. Not redundant: the retry case
 // starts one read and refuses the next.
-// In-process: an injected clock leaves the phase one millisecond short of the shortest read.
+// In-process: an injected clock leaves the phase one millisecond short of the least read budget.
 test("the dead-turn wait starts no descendant read that cannot settle inside its bound", async () => {
   let clock = 0;
   let belowCalls = 0;
@@ -1252,12 +1426,14 @@ test("the dead-turn wait starts no descendant read that cannot settle inside its
   const failure = await waitForKilledTurn(waitTurn, {
     dispatcherExited: () => true,
     boundMs: 100,
-    budgetMs: KILL_GRACE_MS + DESCENDANT_MIN_READ_MS - 1,
+    budgetMs:
+      DESCENDANT_SETTLE_RESERVE_MS + DESCENDANT_LAUNCH_ALLOWANCE_MS + DESCENDANT_MIN_READ_MS - 1,
     pollMs: 10,
     reads,
     below,
     platform: "win32",
-    descendantReserveMs: KILL_GRACE_MS,
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
     descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     now: () => clock,
     sleep: async (ms) => {
@@ -1270,9 +1446,9 @@ test("the dead-turn wait starts no descendant read that cannot settle inside its
   expect(belowCalls).toBe(0);
 });
 
-// Usefulness: verifies issue #2170 blocker 3, that a retry after a live descendant starts only
-// while its timeout and settlement fit inside the phase bound. Not redundant: the first-read case
-// never reaches a retry.
+// Usefulness: verifies issue #2170 rule 4, that a retry after a live descendant starts only while
+// its budget can cover the launch and the settlement of its kill. Not redundant: the first-read
+// case never reaches a retry.
 // In-process: the first injected read returns a live descendant and leaves too little of the
 // phase for another read.
 test("the dead-turn wait starts no descendant retry that cannot settle inside its bound", async () => {
@@ -1285,7 +1461,7 @@ test("the dead-turn wait starts no descendant retry that cannot settle inside it
   });
   const below = () => {
     belowCalls += 1;
-    clock += 10_500;
+    clock += 12_000;
     return completedBelow({ value: { pid: 4567, name: "conhost.exe" } });
   };
 
@@ -1297,7 +1473,8 @@ test("the dead-turn wait starts no descendant retry that cannot settle inside it
     reads,
     below,
     platform: "win32",
-    descendantReserveMs: KILL_GRACE_MS,
+    descendantReserveMs: DESCENDANT_SETTLE_RESERVE_MS,
+    descendantLaunchMs: DESCENDANT_LAUNCH_ALLOWANCE_MS,
     descendantMinReadMs: DESCENDANT_MIN_READ_MS,
     now: () => clock,
     sleep: async (ms) => {
