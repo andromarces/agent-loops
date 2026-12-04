@@ -17,21 +17,11 @@ claim release for every other failed loop.
 
 This ADR also partially supersedes
 [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
-The replaced parts are decision 8's rule that a finalizer never replaces a stored overlap report,
-and decision 9's rule that a resume of an already completed or failed batch reads no pull request.
-For a batch with a setup retry, the completion state is keyed by the delivered pull request set,
-meaning its numbers and head SHAs. When that set differs from the stored set, the resumed
-completion rereads the overlap and replaces the report, trial, and set together. When the set
-matches, it reads no pull request and keeps the stored fields. Every other decision, consequence,
-and alternative of ADR 0176 stays in force.
-
-This ADR also partially supersedes
-[ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md).
-The replaced part is decision 11's sentence that a finalizer never replaces a stored
-`trialMergeGroups` field, for a setup-retry batch whose delivered pull request set differs from
-the stored set. The resumed completion replaces the trial with the report and set, and it runs no
-trial when the set matches. Every other decision, consequence, and alternative of ADR 0191 stays
-in force.
+The replaced part is decision 9's rule that a resume of an already completed or failed batch keeps
+the stored fields and reads no pull request. A setup retry whose success delivers a pull request
+clears the stored completion state, and the resumed completion recomputes it on main's
+first-completion path. Decision 8's rule that a finalizer saves a report only when none is stored
+stays in force. Every other decision, consequence, and alternative of ADR 0176 stays in force.
 
 ## Date
 
@@ -93,16 +83,15 @@ the same kept work tree is enough.
    work-tree verification, reconciliation, setup, and child start. The only added branch keeps a
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
-9. **Key the stored completion state to the delivered pull request set.** The stored state is
-   the overlap report, the trial result, and the delivered pull request set. The set holds each
-   succeeded loop's pull request number and head SHA, stored in `completionPullRequests`. At a
-   retry batch's completion, a set equal to the stored set reuses the stored state and runs no
-   trial. A different set recomputes the overlap report and the trial for the whole current set,
-   exactly as a first completion with that set would, and replaces the report, trial, and set
-   together, so no old trial survives beside a new report. A cancel or crash before that write
-   leaves the old set, so the next resume recomputes. A resume that delivers no new pull request
-   and changes no head has a matching set and never runs a trial. A concurrent finalizer's stored
-   value is not replaced.
+9. **Clear the stored completion state when a retried loop delivers a pull request.** When a
+   retried setup-failed loop succeeds and records a pull request, clear the stored overlap report
+   and trial result in one manifest write and mark the completion state cleared. The next
+   completion then runs main's normal first-completion path unchanged: it reads the current pull
+   requests, computes the overlap report and trial with main's head reads, cancel handling,
+   timeout handling, and concurrent-finalizer guard, and saves both because none is stored. A
+   retry that fails or delivers no pull request clears nothing and writes nothing extra, so a
+   resume after it behaves as main does for the stored state. A cancel during the recomputed
+   completion leaves the cleared state for the next resume.
 10. **No second implementation.** The claim, setup, work-tree verification, reconciliation,
     completion report, and child start use the existing helpers.
 
@@ -121,8 +110,9 @@ the same kept work tree is enough.
   held by the batch.
 - A pull request item can retry on its kept checkout, while another work tree that holds the same
   branch is still refused. A failed remote read is still a read error.
-- A retry batch's completion reuses its stored overlap and trial while the delivered pull request
-  set matches, and replaces all three together when the set differs.
+- A successful retry that delivers a pull request clears the stored overlap and trial, so the
+  normal completion recomputes them from the current pull requests. A retry that delivers none
+  leaves the stored state untouched.
 - Every other failed loop is still not retried by `batch resume`.
 
 ## Alternatives
@@ -146,7 +136,6 @@ Andro Marces
 - [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
-- [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - Code:
   - Retry condition: `isSetupRetry` in `src/batch/loop-records.mjs`
   - Resume routing and completion: `runBatch` in `src/batch/supervisor.mjs`

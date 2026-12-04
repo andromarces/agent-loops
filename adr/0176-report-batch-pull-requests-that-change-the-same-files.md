@@ -8,10 +8,10 @@ The superseded part is decision 1's clause that a loop without an integer pull r
 not read ([ADR 0177](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)). The
 superseded part is also decision 10's clause that the batch never merges, combines, or tests the
 pull requests. Alternative 8 is replaced too ([ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md)).
-Decision 8's rule that a finalizer never replaces a stored overlap report, and decision 9's rule
-that a resume of an already completed or failed batch reads no pull request, are replaced for a
-batch with a setup retry whose delivered pull request set differs from the stored set
-([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). Every other decision,
+Decision 9's rule that a resume of an already completed or failed batch keeps the stored fields
+and reads no pull request is replaced for a setup retry whose success clears the stored completion
+state ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). Decision 8's rule that a
+finalizer saves a report only when none is stored stays in force. Every other decision,
 consequence, and alternative stays in force.
 
 ## Superseded by
@@ -28,12 +28,11 @@ merges, combines, or tests the pull requests, and alternative 8. Every other dec
 consequence, and alternative stays in force.
 
 [adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md)
-partially supersedes this ADR. The replaced parts are decision 8's rule that a finalizer never
-replaces a stored overlap report, and decision 9's rule that a resume of an already completed or
-failed batch reads no pull request, for a setup-retry batch whose delivered pull request set
-differs from the stored set. The resumed completion rereads the overlap over the new set and
-replaces the report, trial, and set together. When the set matches, it reads no pull request and
-keeps the stored fields. Every other decision, consequence, and alternative stays in force.
+partially supersedes this ADR. The replaced part is decision 9's rule that a resume of an already
+completed or failed batch keeps the stored fields and reads no pull request, for a setup retry
+whose success clears the stored completion state. Decision 8's rule that a finalizer saves a
+report only when none is stored stays in force. Every other decision, consequence, and
+alternative stays in force.
 
 ## Date
 

@@ -2773,10 +2773,10 @@ test("a retry that delivers no pull request never reruns a stored trial group", 
   }
 });
 
-// Usefulness: a cancel during a refreshed trial leaves the old identity, so the next resume
-// recomputes the overlap and trial and stores both. Not redundant: it covers the interrupted
-// replacement path.
-test("a cancel during a refreshed trial is recomputed by the next resume", async () => {
+// Usefulness: a cancel during the trial that follows a retried success keeps the cleared
+// completion state, so the next resume recomputes the overlap and trial and stores both. Not
+// redundant: it covers the interrupted clear-then-recompute path.
+test("a cancel during the post-retry trial is recomputed by the next resume", async () => {
   const prepared = await waitPrepared([1, 2], {
     trialMerge: true,
     setupCmd: "install the deps",
@@ -2873,95 +2873,8 @@ test("a cancel during a refreshed trial is recomputed by the next resume", async
   }
 });
 
-// Usefulness: a crashed retry after a missing trial result has a matching stored identity, so a
-// later failed retry that delivers no pull request runs no trial. Not redundant: it covers the
-// crash-during-re-setup state.
-test("a crashed retry with no new pull request runs no trial", async () => {
-  const prepared = await waitPrepared([1, 2, 3], {
-    trialMergeAll: true,
-    setupCmd: "install the deps",
-  });
-  const runsRoot = join(prepared.workTreeRoot, "runs");
-  const first = childDouble({ pr: 11 });
-  const second = childDouble({ pr: 12 });
-  const third = childDouble({ pr: 13 });
-  const spawn = (options) => {
-    const cwd = String(options.cwd);
-    if (cwd.endsWith("issue-1")) return first.spawn(options);
-    if (cwd.endsWith("issue-2")) return second.spawn(options);
-    return third.spawn(options);
-  };
-  const execBounded = async (file, args, options) =>
-    String(options.cwd).endsWith("issue-3")
-      ? { exitCode: 1, isCanceled: false }
-      : { exitCode: 0, isCanceled: false };
-  const files = new Map([
-    [11, ["src/one.mjs"]],
-    [12, ["src/two.mjs"]],
-  ]);
-  const trialCalls = [];
-  const trialMergeGroupsOf = async (options) => {
-    trialCalls.push(options.groups);
-    return options.groups.map((group) => ({
-      ...group,
-      trialMerge: { merges: [], tests: "skipped" },
-    }));
-  };
-  try {
-    await runBatch({
-      prepared,
-      runsRoot,
-      gh: fakeGh({ files }),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn,
-        installSignal: false,
-        execBounded,
-        trialMergeGroupsOf,
-      },
-    });
-    expect(trialCalls).toHaveLength(1);
-    await updateManifest(runsRoot, prepared.id, (value) => {
-      const rest = { ...value, status: "running", setupRetryRan: true };
-      delete rest.trialMergeGroups;
-      rest.completionPullRequests = [
-        { pr: 11, head: "head-11" },
-        { pr: 12, head: "head-12" },
-      ];
-      return rest;
-    });
-    await updateLoop(runsRoot, prepared.id, 3, (loop) => ({
-      ...loop,
-      status: "queued",
-      reason: "setup-failed",
-      setupDone: false,
-      attempts: 0,
-    }));
-
-    const resumed = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh({ files }),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn,
-        installSignal: false,
-        execBounded,
-        trialMergeGroupsOf,
-      },
-    });
-    expect(trialCalls).toHaveLength(1);
-    expect(resumed.summary.status).toBe("failed");
-    expect(resumed.summary.trialMergeGroups).toBeUndefined();
-  } finally {
-    await cleanupRepo();
-  }
-});
-
-// Usefulness: a head update removes the last overlap, so the replacement stores an empty report
-// and removes the old trial together. Not redundant: it covers a changed existing pull request.
+// Usefulness: a head update removes the last overlap, so the recomputed completion stores an
+// empty report and no trial. Not redundant: it covers a changed existing pull request.
 test("a retried head change clears an old trial with the new empty report", async () => {
   const prepared = await waitPrepared([1, 2, 3], {
     trialMerge: true,
@@ -3139,6 +3052,60 @@ test("two retries recompute every trial group", async () => {
       { pulls: [13, 14], paths: ["src/b.mjs"] },
     ]);
     expect(resumed.summary.trialMergeGroups).toHaveLength(2);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a pull request metadata timeout on a batch without a retry keeps main's completion,
+// leaving the report incomplete and running no trial. Not redundant: it covers the no-retry
+// timeout path that must stay untouched.
+test("a PR metadata timeout on a batch without a retry keeps main's completion", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "12" &&
+      args.some((arg) => arg.startsWith("changedFiles"))
+    ) {
+      const error = new Error("the pull request metadata read timed out");
+      error.code = "ETIMEDOUT";
+      throw error;
+    }
+    return inner(args, cwd);
+  };
+  const trialCalls = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) => {
+          trialCalls.push(options.groups);
+          return [];
+        },
+      },
+    });
+    expect(summary.status).toBe("completed");
+    expect(summary.overlapIncomplete).toEqual([12]);
+    expect(trialCalls).toHaveLength(0);
+    expect((await readManifest(runsRoot, prepared.id)).trialMergeGroups).toBeUndefined();
   } finally {
     await cleanupRepo();
   }

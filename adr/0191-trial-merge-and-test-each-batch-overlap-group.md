@@ -2,21 +2,7 @@
 
 ## Status
 
-partially-superseded
-
-The superseded part is decision 11's sentence that a finalizer never replaces a stored
-`trialMergeGroups` field, for a setup-retry batch whose delivered pull request set differs from
-the stored set ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). Every other
-decision, consequence, and alternative stays in force.
-
-## Superseded by
-
-[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md)
-partially supersedes this ADR. The replaced part is decision 11's sentence that a finalizer never
-replaces a stored `trialMergeGroups` field, for a setup-retry batch whose delivered pull request
-set differs from the stored set. The resumed completion records the whole current set and never
-reruns a trial when the set matches. Every other decision, consequence, and alternative stays in
-force.
+accepted
 
 ## Supersedes
 

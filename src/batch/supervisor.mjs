@@ -115,23 +115,6 @@ function pullRequestOf(loop, transcript) {
   return { declaredPr, prUndeclared: declaredPr !== null ? null : undeclaredPrOf(loop, data) };
 }
 
-/** The pull request number that a loop records, or null. A declared number wins. */
-function recordedPullRequestNumber(loop) {
-  if (Number.isInteger(loop?.pr)) return loop.pr;
-  if (Number.isInteger(loop?.prUndeclared)) return loop.prUndeclared;
-  return null;
-}
-
-/** The pull request numbers of the succeeded loops. */
-function succeededPullNumbers(loops) {
-  return new Set(
-    [...loops.values()]
-      .filter((loop) => loop.status === "succeeded")
-      .map(recordedPullRequestNumber)
-      .filter(Number.isInteger),
-  );
-}
-
 /**
  * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
  * to merge, or the reason none runs (adr/0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md).
@@ -460,70 +443,50 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
       status = "failed";
     } else status = "completed";
-    // The stored report this command saw before it read or ran anything. A finalizer never
-    // replaces a value that another process saved while this command ran
-    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    const storedOverlapBefore = manifest.overlapGroups;
     const storedTrialBefore = manifest.trialMergeGroups;
-    const storedIdentityBefore = manifest.completionPullRequests;
-    // The stored completion state is the overlap report plus the trial result, and both describe
-    // the delivered pull request set (numbers and head SHAs). A retry batch recomputes that whole
-    // state when the set differs and reuses it when the set matches
+    // A successful setup retry clears the stored completion state. The normal first-completion
+    // path below then computes the report and trial again from the current pull requests
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    const retryCompletion = manifest.setupRetryRan === true;
+    const completionCleared = manifest.completionCleared === true;
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
-    let completionPullRequests;
-    let refreshCompletion = false;
-    if (status === "completed" || status === "failed") {
-      if (retryCompletion) {
-        const identity = await pullRequestIdentityOf();
-        const matches =
-          identity !== null && sameStoredValue(identity, manifest.completionPullRequests);
-        if (!matches) {
-          refreshCompletion = true;
-          completionPullRequests = identity ?? undefined;
+    const refreshedCompletion = !terminalAtStart || completionCleared;
+    if ((status === "completed" || status === "failed") && refreshedCompletion) {
+      overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
+      const plan = trialMergePlanFor({
+        trialMerge: manifest.settings?.trialMerge === true,
+        trialMergeAll: manifest.settings?.trialMergeAll === true,
+        groups: overlap.groups,
+        loops: [...loops.values()],
+      });
+      if (!interrupted && plan !== null && plan.groups.length > 0) {
+        const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
+        try {
+          trial = await runTrialMerge({
+            groups: plan.groups,
+            loops: [...loops.values()],
+            repo: manifest.repo,
+            base: manifest.base,
+            workTreeRoot: manifest.workTreeRoot,
+            setupCmd: manifest.settings.setupCmd ?? null,
+            setupTimeout: manifest.settings.setupTimeout ?? null,
+            testCmd: manifest.settings.testCmd ?? null,
+            testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
+            signal: controller.signal,
+            deps,
+          });
+        } catch (err) {
+          logWarn(`the trial merge failed: ${err?.message ?? err}`);
         }
-      } else if (!terminalAtStart) {
-        refreshCompletion = true;
       }
-      if (refreshCompletion) {
-        overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
-        const plan = trialMergePlanFor({
-          trialMerge: manifest.settings?.trialMerge === true,
-          trialMergeAll: manifest.settings?.trialMergeAll === true,
-          groups: overlap.groups,
-          loops: [...loops.values()],
-        });
-        if (!interrupted && plan !== null && plan.groups.length > 0) {
-          const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
-          try {
-            trial = await runTrialMerge({
-              groups: plan.groups,
-              loops: [...loops.values()],
-              repo: manifest.repo,
-              base: manifest.base,
-              workTreeRoot: manifest.workTreeRoot,
-              setupCmd: manifest.settings.setupCmd ?? null,
-              setupTimeout: manifest.settings.setupTimeout ?? null,
-              testCmd: manifest.settings.testCmd ?? null,
-              testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
-              signal: controller.signal,
-              deps,
-            });
-          } catch (err) {
-            logWarn(`the trial merge failed: ${err?.message ?? err}`);
-          }
-        }
-        // A cancel during the read or the trial keeps the old identity, so the next resume
-        // recomputes the whole state.
-        if (interrupted) {
-          cancelled = true;
-          status = "interrupted";
-          overlap = null;
-          trial = null;
-        }
+      // A cancel during the read or the trial keeps the cleared state, so the next resume
+      // computes the report and trial again.
+      if (interrupted) {
+        cancelled = true;
+        status = "interrupted";
+        overlap = null;
+        trial = null;
       }
     }
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
@@ -532,35 +495,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // the batch lock, on the value the write would replace.
       const recorded = value.status === "completed" || value.status === "failed";
       if (recorded && value.status !== status) return undefined;
-      // A retry batch replaces the overlap report, the trial result, and the identity together, so
-      // no old trial survives beside a new report. A concurrent finalizer's value stays. All other
-      // batches keep main's first-report-only behavior
+      // Main's first-completion rule: save the report only when none is stored, and save the trial
+      // with it. A concurrent finalizer's trial stays. A cleared retry batch has no stored report,
+      // so this path recomputes it and removes the clear marker
       // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const retryRefresh =
-        retryCompletion &&
-        refreshCompletion &&
-        overlap !== null &&
-        !cancelled &&
-        sameStoredValue(value.completionPullRequests, storedIdentityBefore) &&
-        sameStoredValue(value.overlapGroups, storedOverlapBefore) &&
-        sameStoredValue(value.trialMergeGroups, storedTrialBefore);
-      const savesOverlap = retryCompletion
-        ? retryRefresh
-        : overlap !== null && value.overlapGroups === undefined;
-      const savesTrial = retryCompletion
-        ? retryRefresh
-        : trial !== null &&
-          sameStoredValue(value.trialMergeGroups, storedTrialBefore) &&
-          savesOverlap;
+      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
+      const trialUnchanged = sameStoredValue(value.trialMergeGroups, storedTrialBefore);
+      const clearsMarker = completionCleared && !cancelled;
       return {
         ...value,
         status,
         ...(pausedReason === null ? {} : { pauseReason: pausedReason }),
         ...(savesOverlap
-          ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
+          ? {
+              overlapGroups: overlap.groups,
+              overlapIncomplete: overlap.incomplete,
+              ...(trialUnchanged ? { trialMergeGroups: trial ?? undefined } : {}),
+            }
           : {}),
-        ...(savesTrial ? { trialMergeGroups: trial ?? undefined } : {}),
-        ...(retryRefresh ? { completionPullRequests: completionPullRequests ?? undefined } : {}),
+        ...(clearsMarker ? { completionCleared: undefined } : {}),
       };
     });
     manifest = updated.manifest;
@@ -1065,6 +1018,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
       { transcript },
     );
+    if (manifest.setupRetryRan === true && Number.isInteger(finalPr)) {
+      await clearRetryCompletionState();
+    }
     const updated = loops.get(issue);
     const cleanup = await cleanupWorkTree({ manifest, loop: updated, runsRoot, gh }).catch(
       (err) => ({
@@ -1286,52 +1242,30 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   }
 
   /**
-   * The delivered pull request set of the succeeded loops, as numbers with their head SHAs, or
-   * null when a head cannot be read. The set identifies the stored completion report and trial
+   * Clears the stored overlap report and trial result after a retried loop delivers a pull request.
+   * The next completion then takes main's first-completion path over the current pull requests
    * (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
    */
-  async function pullRequestIdentityOf() {
-    const numbers = [...succeededPullNumbers(loops)].sort((left, right) => left - right);
-    const pullRequests = [];
-    for (const pr of numbers) {
-      try {
-        const view = await readGhJson(
-          gh,
-          ["pr", "view", String(pr), "--json", "headRefOid"],
-          manifest.repo,
-        );
-        if (
-          view === null ||
-          typeof view !== "object" ||
-          typeof view.headRefOid !== "string" ||
-          view.headRefOid === ""
-        ) {
-          return null;
-        }
-        pullRequests.push({ pr, head: view.headRefOid });
-      } catch (err) {
-        logWarn(`pull request ${pr}: the head read failed: ${err?.message ?? err}`);
-        return null;
-      }
-    }
-    return pullRequests;
+  async function clearRetryCompletionState() {
+    manifest = (
+      await updateManifestReturning(runsRoot, id, (value) => {
+        const next = { ...value, completionCleared: true };
+        delete next.overlapGroups;
+        delete next.overlapIncomplete;
+        delete next.trialMergeGroups;
+        return next;
+      })
+    ).manifest;
   }
 
-  /**
-   * Marks a real retry run and records the pull request set that the stored completion state
-   * describes. A batch with no retry never gets this marker or identity.
-   */
+  /** Marks a real retry run. A batch with no retry never gets this marker. */
   async function markSetupRetry() {
-    const identity = await pullRequestIdentityOf();
     manifest = (
       await updateManifestReturning(runsRoot, id, (value) => ({
         ...value,
         status: "running",
         pauseReason: null,
         setupRetryRan: true,
-        ...(value.completionPullRequests === undefined && identity !== null
-          ? { completionPullRequests: identity }
-          : {}),
       }))
     ).manifest;
   }
