@@ -85,26 +85,27 @@ the same kept work tree is enough.
    decision 2 states.
 9. **Reset the stored completion state when a retried loop ends.** The retry marker names the
    loop that was retried from setup-failed, so only that loop's outcome changes the batch state;
-   an ordinary loop success in the same batch keeps main's behavior. Every success of a retried
-   loop, whether or not it delivers a pull request, resets a terminal batch status to running and
-   clears its pause reason, bumps `completionEpoch`, and resets `completionNotified` in one
-   manifest write before the loop success checkpoint. The new epoch sends its own completion
-   notification. A delivered pull request also clears the stored overlap report and trial result
-   and marks the completion state cleared, so the next completion recomputes both. A success
-   without a pull request keeps the stored report and trial, and the completion reruns no trial
-   for an identical group. Persist the reset before the loop success, so no crash point leaves a
+   an ordinary loop success in the same batch keeps main's behavior. The retry launch marks the
+   batch running and clears the pause reason, as main's resume does before it launches a loop; it
+   does not advance the epoch, reset the notification flag, or clear the report or trial. One
+   epoch-bumping write runs before a retried loop's success or needs-owner outcome is recorded. It
+   advances `completionEpoch`, resets `completionNotified`, and resets a terminal status written
+   by an older finalizer to running. On a success that delivers a pull request it also clears the
+   stored overlap report and trial result and marks the completion state cleared; on a success
+   without a pull request it keeps them, and the completion reruns no trial for an identical
+   group. The new epoch sends its own completion notification. Persist the reset before the loop
+   success, so no crash point leaves a
    recorded success beside an uncleared report; a crash between the two leaves only the marker,
    and the next resume records the success and recomputes. A retry batch decides whether to
    compute the report and trial from the manifest as it stands under the store lock when the
    completion decides. A stored trial that the retry did not clear is reused by that completion.
    Two concurrent resumes can both pass that decision before either stores the trial and both run
-   it, as main's concurrent finalizers do; this ADR adds no trial lock. The retry launch marks the
-   batch `running` and clears the pause reason, as main's resume does before it launches a loop.
-   The epoch-bumping reset write is the only write that clears the stored completion state and the
-   notification flag. A retried loop that ends needs-owner resets a terminal status
-   and bumps the epoch in its own write before the decision is recorded, so the completion can
-   store waiting. A retry that ends failed keeps main's failed state. The terminal-status guard
-   has no retry exception: only the reset write leaves a terminal status. A finalizer that read the
+   it, as main's concurrent finalizers do; this ADR adds no trial lock. A retried loop that ends
+   needs-owner uses the same epoch-bumping write before its decision is recorded, so the
+   completion can store waiting. A retry that ends failed keeps main's failed state. No other
+   write advances the epoch, resets the notification flag, or clears the report or trial. The
+   terminal-status guard has no retry exception: a finalizer cannot overwrite a terminal status
+   saved in the same epoch. A finalizer that read the
    manifest before that bump refuses every write, including the completion-notified mark, so an
    older read cannot save a report that excludes the retried pull request, block the newer
    finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is
@@ -138,7 +139,8 @@ the same kept work tree is enough.
   branch is still refused. A failed remote read is still a read error.
 - A successful retry that delivers a pull request clears the stored overlap and trial, so the
   normal completion recomputes them from the current pull requests. A retry that delivers none
-  leaves the stored state untouched.
+  keeps the stored overlap and trial, but it advances the epoch and resets the notification flag,
+  so the new completion sends one notification and runs no trial for the stored group.
 - Every other failed loop is still not retried by `batch resume`.
 
 ## Alternatives
