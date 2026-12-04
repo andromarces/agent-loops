@@ -36,11 +36,12 @@ fixture, so the combined branch failed one test. Every pull request passed alone
    spellings of one work tree, such as its 8.3 short path, its macOS `/var` path, or a
    subdirectory, are one entry and never form a group with each other. The envelope names that
    entry by the first `--cwd` spelling.
-3. For each work tree, the read runs from the toplevel with `--no-relative`, so a user's
-   `diff.relative=true` cannot narrow the list and a subdirectory `--cwd` reports the same paths.
-   It takes the merge base of `HEAD` with the base branch that the runs share, then lists the paths
-   changed from that merge base to `HEAD`. It compares the committed head only, so an uncommitted
-   change is not read.
+3. For each work tree, the read runs from the toplevel with `--no-relative`, `--no-renames`, and
+   `--ignore-submodules=none`, so a user's diff config cannot drop or rename a path: a subdirectory
+   `--cwd` reports the same paths, a rename keeps its old path, and a submodule update stays
+   visible. It takes the merge base of `HEAD` with the base branch that the runs share, then lists
+   the paths changed from that merge base to `HEAD`. It compares the committed head only, so an
+   uncommitted change is not read.
 4. The default base is `refs/remotes/origin/HEAD`, with no guessed branch. A work tree where that
    ref does not resolve logs a warning that names it and suggests `--base`, and is reported as
    unknown. `--base` names a branch, tag, or commit. The ref is resolved to a commit SHA in each
@@ -70,8 +71,7 @@ fixture, so the combined branch failed one test. Every pull request passed alone
   without a merge or test.
 - A work tree with an unreadable changed-file list is named as unknown, so a partial report cannot
   hide the gap.
-- The command starts bounded Git reads per work tree and no network read, child process, merge, or
-  write.
+- The command starts bounded Git subprocesses per work tree and no network read, merge, or write.
 - A run whose work is not committed at its head reports only committed changes. A parent that wants
   an uncommitted change in the report must commit it first.
 

@@ -68,9 +68,9 @@ async function baseCommitOf(toplevel, base, signal) {
 
 /**
  * Every path that changed from the merge base of `baseSha` and `HEAD` through `HEAD`, committed
- * head only, from the work tree toplevel. `--no-relative` cancels a user's `diff.relative=true`, so
- * a subdirectory `--cwd` reports the same toplevel paths. Renames stay two paths, so a renamed path
- * still meets a change to either name.
+ * head only, from the work tree toplevel. The explicit options override user diff config:
+ * `--no-relative` keeps a subdirectory path whole, `--no-renames` keeps both names of a rename, and
+ * `--ignore-submodules=none` keeps a submodule update.
  * @returns {Promise<string[]>}
  */
 export async function changedPathsOf(toplevel, { baseSha, signal } = {}) {
@@ -80,7 +80,16 @@ export async function changedPathsOf(toplevel, { baseSha, signal } = {}) {
     throw new Error("no merge base with the base ref");
   }
   const diff = await gitRead(
-    ["diff", "--no-relative", "--no-renames", "--name-only", "-z", mergeBase, "HEAD"],
+    [
+      "diff",
+      "--no-relative",
+      "--no-renames",
+      "--ignore-submodules=none",
+      "--name-only",
+      "-z",
+      mergeBase,
+      "HEAD",
+    ],
     toplevel,
     signal,
   );

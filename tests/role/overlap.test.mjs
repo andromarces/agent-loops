@@ -16,11 +16,12 @@ afterEach(async () => {
 
 /**
  * A temp repository and one linked work tree per name, each branched from the repository's
- * initial head. Returns the base branch name and the work tree paths.
+ * head after `seed`. Returns the base branch name and the work tree paths.
  */
-async function repoWithWorkTrees(names) {
+async function repoWithWorkTrees(names, seed = null) {
   const repo = await createTempRepo();
   dirs.push(repo);
+  if (seed) await seed(repo);
   const base = (
     await execa("git", ["symbolic-ref", "--short", "HEAD"], { cwd: repo })
   ).stdout.trim();
@@ -40,6 +41,19 @@ async function commitFile(tree, path, content) {
   await writeFile(join(tree, path), content);
   await execa("git", ["add", "--", path], { cwd: tree });
   await execa("git", ["commit", "-m", `change ${path}`], { cwd: tree });
+}
+
+/** Commits a gitlink at `sub` that points at a new commit object, without a checked-out submodule. */
+async function commitGitlink(tree, message) {
+  const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree })).stdout.trim();
+  const treeSha = (await execa("git", ["rev-parse", "HEAD^{tree}"], { cwd: tree })).stdout.trim();
+  const target = (
+    await execa("git", ["commit-tree", treeSha, "-p", head, "-m", message], { cwd: tree })
+  ).stdout.trim();
+  await execa("git", ["update-index", "--add", "--cacheinfo", `160000,${target},sub`], {
+    cwd: tree,
+  });
+  await execa("git", ["commit", "-m", message], { cwd: tree });
 }
 
 /** Runs `overlap` in-process and returns its envelope with the captured warnings. */
@@ -162,6 +176,45 @@ test("a subdirectory --cwd reports toplevel paths", async () => {
   expect(payload).toEqual({
     status: "ok",
     groups: [{ cwds: args.cwds, paths: ["root.txt", "src/shared.txt"] }],
+    unknown: [],
+  });
+});
+
+// Usefulness: a rename in one run and an edit of the same old path in another form one group that
+// holds the old path, so rename detection cannot hide the overlap.
+test("a renamed shared path forms one group with the old path", async () => {
+  const { base, trees } = await repoWithWorkTrees(["run-a", "run-b"], async (repo) => {
+    await commitFile(repo, "shared.txt", "base\n");
+    await execa("git", ["config", "diff.renames", "true"], { cwd: repo });
+  });
+  await execa("git", ["mv", "shared.txt", "renamed.txt"], { cwd: trees[0] });
+  await execa("git", ["commit", "-m", "rename shared"], { cwd: trees[0] });
+  await commitFile(trees[1], "shared.txt", "edited\n");
+
+  const { args, exitCode, payload } = await runOverlap(trees, base);
+
+  expect(exitCode).toBe(0);
+  expect(payload).toEqual({
+    status: "ok",
+    groups: [{ cwds: args.cwds, paths: ["shared.txt"] }],
+    unknown: [],
+  });
+});
+
+// Usefulness: a submodule update is not dropped by diff.ignoreSubmodules=all, so two runs that
+// change the same submodule form one group. The gitlink needs no checked-out submodule.
+test("a submodule update forms one group under diff.ignoreSubmodules=all", async () => {
+  const { base, trees } = await repoWithWorkTrees(["run-a", "run-b"]);
+  await commitGitlink(trees[0], "first submodule target");
+  await commitGitlink(trees[1], "second submodule target");
+  await execa("git", ["config", "diff.ignoreSubmodules", "all"], { cwd: trees[0] });
+
+  const { args, exitCode, payload } = await runOverlap(trees, base);
+
+  expect(exitCode).toBe(0);
+  expect(payload).toEqual({
+    status: "ok",
+    groups: [{ cwds: args.cwds, paths: ["sub"] }],
     unknown: [],
   });
 });
