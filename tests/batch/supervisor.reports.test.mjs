@@ -569,3 +569,572 @@ test("a saved report without a trial keeps no later trial result", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: a finalizer that read the manifest before a retry clear cannot persist its stale
+// report or failed status over the cleared state, so the later finalizer stores the fresh report.
+// Not redundant: it covers a clear that lands while another finalizer is computing.
+test("an older finalizer cannot win over a retry clear", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const reached = deferred();
+  const gate = deferred();
+  let gated = false;
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      !gated &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "11" &&
+      args.some((arg) => String(arg).startsWith("changedFiles"))
+    ) {
+      gated = true;
+      reached.resolve();
+      await gate.promise;
+    }
+    return inner(args, cwd);
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh({ files }), deps });
+
+    // The state an older finalizer reads: two loops succeeded, the retried loop failed, the batch
+    // is not terminal, and an old report is stored.
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "failed",
+      reason: "exit-1",
+      pr: null,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "running",
+      overlapGroups: [],
+      overlapIncomplete: [],
+      trialMergeGroups: undefined,
+    }));
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    await reached.promise;
+    // The retry success clears the state while the older finalizer is still reading.
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      reason: null,
+      pr: 12,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+    gate.resolve();
+    await older;
+
+    const afterOlder = await readManifest(runsRoot, prepared.id);
+    expect(afterOlder.status).toBe("running");
+    expect(afterOlder.overlapGroups).toBeUndefined();
+    expect(afterOlder.completionCleared).toBe(true);
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps,
+    });
+    expect(newer.summary.status).toBe("completed");
+    expect(newer.summary.overlapGroups).toEqual([
+      { pulls: [11, 12, 13], paths: ["src/shared.mjs"] },
+    ]);
+    const final = await readManifest(runsRoot, prepared.id);
+    expect(final.status).toBe("completed");
+    expect(final.overlapGroups).toEqual([{ pulls: [11, 12, 13], paths: ["src/shared.mjs"] }]);
+    expect(final.trialMergeGroups).toHaveLength(1);
+    expect(final.completionCleared).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a refused finalizer derives its result from the current persisted manifest and loop
+// records, so it does not report a failed loop after the newer finalizer completed. Not redundant:
+// it covers the newer finalizer finishing first.
+test("a refused finalizer reports the current completed state", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const reached = deferred();
+  const gate = deferred();
+  let gated = false;
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      !gated &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "11" &&
+      args.some((arg) => String(arg).startsWith("changedFiles"))
+    ) {
+      gated = true;
+      reached.resolve();
+      await gate.promise;
+    }
+    return inner(args, cwd);
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh({ files }), deps });
+
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "failed",
+      reason: "exit-1",
+      pr: null,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "running",
+      overlapGroups: [],
+      overlapIncomplete: [],
+      trialMergeGroups: undefined,
+    }));
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    await reached.promise;
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      reason: null,
+      pr: 12,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps,
+    });
+    expect(newer.summary.status).toBe("completed");
+    gate.resolve();
+    const refused = await older;
+
+    expect(refused.exitCode).toBe(0);
+    expect(refused.summary.status).toBe("completed");
+    expect(refused.summary.loops.map((loop) => loop.status)).toEqual([
+      "succeeded",
+      "succeeded",
+      "succeeded",
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an older finalizer that awaits its notification cannot mark the newer epoch as
+// notified, so the newer finalizer still sends its completion notification once. Not redundant:
+// it covers an epoch advance during the notification write.
+test("a refused finalizer cannot suppress the newer completion notification", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const notified = [];
+  const reached = deferred();
+  const gate = deferred();
+  const notifier = async (event) => {
+    notified.push(event.kind);
+    if (notified.length === 1) {
+      reached.resolve();
+      await gate.promise;
+    }
+    return { spawned: false, ok: true };
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier: noNotify },
+    });
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      delete next.completionNotified;
+      return next;
+    });
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier },
+    });
+    await reached.promise;
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 2,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+    gate.resolve();
+    await older;
+    expect(notified).toHaveLength(1);
+    const afterOlder = await readManifest(runsRoot, prepared.id);
+    expect(afterOlder.completionNotified).toBeUndefined();
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: { ...deps, notifier },
+    });
+    expect(newer.summary.status).toBe("completed");
+    expect(notified).toHaveLength(2);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a start finalizer refused at its notification write stops every later side effect
+// and reports the state the retry persisted. Not redundant: it covers the refusal point after the
+// status write.
+test("a start finalizer refused at its notification write reports the newer state", async () => {
+  const prepared = await waitPrepared([1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ pr: 11 });
+  let retryPhase = false;
+  const execBounded = async () =>
+    retryPhase ? { exitCode: 0, isCanceled: false } : { exitCode: 1, isCanceled: false };
+  const reached = deferred();
+  const gate = deferred();
+  const firstNotes = [];
+  const notifier = async (event) => {
+    firstNotes.push(event.kind);
+    reached.resolve();
+    await gate.promise;
+    return { spawned: false, ok: true };
+  };
+  try {
+    const start = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    await reached.promise;
+    expect(firstNotes).toEqual(["batch-completed"]);
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    gate.resolve();
+    const older = await start;
+
+    expect(older.exitCode).toBe(0);
+    expect(older.summary.status).toBe("completed");
+    expect(older.summary.loops.map((loop) => loop.status)).toEqual(["succeeded"]);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a canceled finalizer cannot overwrite a completed status stored in the same epoch,
+// even after the batch retried a loop. Not redundant: it covers the removed retry exception.
+test("a canceled retry finalizer preserves a completed status in its epoch", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const reached = deferred();
+  const gate = deferred();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) =>
+          options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "skipped" },
+          })),
+      },
+    });
+
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionEpoch: 1,
+        completionCleared: true,
+        setupRetryIssues: [2],
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+
+    const controller = new AbortController();
+    const running = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async (options) => {
+          reached.resolve();
+          await gate.promise;
+          return options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "skipped" },
+          }));
+        },
+      },
+    });
+    await reached.promise;
+    // A second resume completes first in the same epoch.
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "completed",
+      completionCleared: undefined,
+      overlapGroups: [{ pulls: [11, 12], paths: ["src/shared.mjs"] }],
+      overlapIncomplete: [],
+      trialMergeGroups: [
+        {
+          pulls: [11, 12],
+          paths: ["src/shared.mjs"],
+          trialMerge: { merges: [], tests: "skipped" },
+        },
+      ],
+    }));
+    controller.abort();
+    gate.resolve();
+    await running;
+
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("completed");
+    expect(manifest.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(manifest.trialMergeGroups).toHaveLength(1);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a loop that fails at setup names the exit code and stderr in the JSON report, in
+// batch status, and on stderr, so the owner acts without rerunning the command (issue 2164).
+test("a failed setup records its cause in the report, status, and stderr", async () => {
+  const prepared = { ...(await preparedReportLoop()), setupCmd: "install", setupTimeout: 600 };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const written = [];
+  const originalWrite = process.stderr.write;
+  const originalError = console.error;
+  process.stderr.write = (chunk, ...rest) => {
+    written.push(String(chunk));
+    return originalWrite.call(process.stderr, chunk, ...rest);
+  };
+  console.error = (...args) => {
+    written.push(args.map(String).join(" "));
+    return originalError.apply(console, args);
+  };
+  try {
+    const started = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded: async () => ({
+          exitCode: 127,
+          timedOut: false,
+          isCanceled: false,
+          stderr: "npm: not found",
+        }),
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    const loop = started.summary.loops[0];
+    expect(loop.status).toBe("failed");
+    expect(loop.reason).toBe("setup-failed");
+    expect(loop.report.state).toBe("no-attempt");
+    expect(loop.report.error).toContain("exit");
+    expect(loop.report.error).toContain("127");
+    expect(loop.report.error).toContain("npm: not found");
+    expect(written.join("")).toContain("setup-failed: exit 127");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.loops[0].report.error).toBe(loop.report.error);
+  } finally {
+    process.stderr.write = originalWrite;
+    console.error = originalError;
+  }
+});

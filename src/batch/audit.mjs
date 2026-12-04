@@ -32,7 +32,7 @@ import {
 import { readGhJson } from "./gh-read.mjs";
 import { identityEqual, pathIdentity } from "./git.mjs";
 import { progress } from "./loop-records.mjs";
-import { runSetup } from "./worker.mjs";
+import { runSetup, setupFailureLine } from "./worker.mjs";
 
 const ISSUE_PAGE_LIMIT = 1000;
 
@@ -450,7 +450,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     await ensureFrozenCheckout();
 
     if (state.setupDone !== true && state.settings.setupCmd) {
-      const ok = await runSetup({
+      const setup = await runSetup({
         command: state.settings.setupCmd,
         workTree: state.workTree.path,
         timeoutSeconds: state.settings.setupTimeout,
@@ -458,7 +458,9 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         deps,
       });
       if (signal?.aborted) throw Object.assign(new Error("interrupted"), { isCanceled: true });
-      if (!ok) throw new Pause("setup-failed", "the setup command failed");
+      if (!setup.ok) {
+        throw new Pause("setup-failed", `the setup command failed (${setupFailureLine(setup)})`);
+      }
       state = { ...state, setupDone: true };
       await writeState(runsRoot, state);
       await ensureFrozenCheckout();
