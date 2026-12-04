@@ -28,30 +28,41 @@ fixture, so the combined branch failed one test. Every pull request passed alone
 ## Decision
 
 1. `agent-loop role overlap --cwd <work tree> --cwd <work tree> ... [--base <ref>]` is a
-   read-only role subcommand. It needs two or more `--cwd`, and fewer is a usage error. It takes
-   no `--parent-session`, needs no init, reads no run state or lock, and merges, combines, tests,
-   and writes nothing.
-2. For each work tree, the read takes the merge base of `HEAD` with the base branch that the runs
-   share, then lists the paths changed from that merge base to `HEAD`. It compares the committed
-   head only, so an uncommitted change is not read.
-3. The default base is the remote default branch, resolved as the batch resolves it:
-   `refs/remotes/origin/HEAD`, else `refs/remotes/origin/main`. `--base` names a branch, tag, or
-   commit instead.
-4. The command reuses the batch grouping, `groupEntries` in `src/batch/overlap.mjs`
+   read-only role subcommand. It needs two or more `--cwd`, and fewer is a usage error. It accepts
+   only `--cwd`, `--base`, `--verbose`, and `--help`; `--parent-session` and every other flag
+   are refused. It needs no init, reads no run state or lock, and merges, combines, tests, and
+   writes nothing.
+2. Each `--cwd` takes the realpath of its `git rev-parse --show-toplevel` as its identity. Two
+   spellings of one work tree, such as its 8.3 short path, its macOS `/var` path, or a
+   subdirectory, are one entry and never form a group with each other. The envelope names that
+   entry by the first `--cwd` spelling.
+3. For each work tree, the read runs from the toplevel with `--no-relative`, so a user's
+   `diff.relative=true` cannot narrow the list and a subdirectory `--cwd` reports the same paths.
+   It takes the merge base of `HEAD` with the base branch that the runs share, then lists the paths
+   changed from that merge base to `HEAD`. It compares the committed head only, so an uncommitted
+   change is not read.
+4. The default base is `refs/remotes/origin/HEAD`, with no guessed branch. A work tree where that
+   ref does not resolve logs a warning that names it and suggests `--base`, and is reported as
+   unknown. `--base` names a branch, tag, or commit. The ref is resolved to a commit SHA in each
+   work tree before any changed-file read, and different SHAs log a warning and report every work
+   tree as unknown, so no read compares against different bases.
+5. The command reuses the batch grouping, `groupEntries` in `src/batch/overlap.mjs`
    ([ADR 0176](0176-report-batch-pull-requests-that-change-the-same-files.md)). The batch output,
    group order, member order, and path order stay equal to main; the new caller keys the members by
    the work tree index and maps each index back to its `--cwd` string.
-5. One JSON envelope on stdout holds each group as `{cwds, paths}` and the work trees whose read
+6. One JSON envelope on stdout holds each group as `{cwds, paths}` and the work trees whose read
    failed as `unknown`. A group holds the work trees that share at least one path and every path
    that at least two of them change; a chain of shared paths joins one group. The report exits 0.
-6. A failed changed-file read, such as a directory that is not a Git work tree, a missing base ref,
-   or no merge base, logs one warning that names the work tree and lists it in `unknown`. It never
-   reads as no overlap. The readable work trees still report their groups.
-7. The "Several runs at once" section of the orchestrator instructions adds one rule: before the
+7. Every Git read runs with `GIT_NO_LAZY_FETCH=1`, so a partial clone fetches nothing and a
+   missing object fails the read. A failed read, such as a directory that is not a Git work tree, a
+   missing base ref, a missing object, or no merge base, logs one warning that names the work tree
+   and lists it in `unknown`. It never reads as no overlap. The readable work trees still report
+   their groups.
+8. The "Several runs at once" section of the orchestrator instructions adds one rule: before the
    last `finish` of concurrent runs in one repository, run the check with every run's work tree,
    and name each group under `open` in the finish summary as needing combined validation, and each
    unknown work tree too.
-8. The headless orchestrator prompt is unchanged, because a headless parent drives one run.
+9. The headless orchestrator prompt is unchanged, because a headless parent drives one run.
 
 ## Consequences
 
@@ -59,8 +70,8 @@ fixture, so the combined branch failed one test. Every pull request passed alone
   without a merge or test.
 - A work tree with an unreadable changed-file list is named as unknown, so a partial report cannot
   hide the gap.
-- The command starts one bounded Git read per work tree and no network read, child process, merge,
-  or write.
+- The command starts bounded Git reads per work tree and no network read, child process, merge, or
+  write.
 - A run whose work is not committed at its head reports only committed changes. A parent that wants
   an uncommitted change in the report must commit it first.
 
@@ -83,4 +94,7 @@ fixture, so the combined branch failed one test. Every pull request passed alone
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - [ADR 0195: Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md)
 - [ADR 0198: Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md)
+- [Implementation: role overlap](../src/role/overlap.mjs)
+- [Implementation: batch grouping](../src/batch/overlap.mjs)
+- [Tests: role overlap](../tests/role/overlap.test.mjs)
 - [ADR Index](README.md)

@@ -421,6 +421,8 @@ export function walkFlags(
  */
 export function parseFlags(argv, args, { start = 0, roleFlagMap, onFlag }) {
   walkFlags(argv, start, (arg, readInline, inline) => {
+    // Only a caller that validates its documented flag set, such as `role overlap`, keeps them.
+    if (Array.isArray(args.providedFlags)) args.providedFlags.push(arg);
     if (Object.hasOwn(roleFlagMap, arg)) {
       args[roleFlagMap[arg]] = readInline(arg);
       return true;

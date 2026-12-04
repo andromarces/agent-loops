@@ -215,7 +215,8 @@ Role flags:
   --role worker|reviewer        Role to dispatch. Required for dispatch.
   --cwd <directory>             Target work tree. Must be inside a Git work tree.
                                 Defaults to the current directory. Repeat it on overlap,
-                                which needs two or more work trees.
+                                which needs two or more; duplicate work trees merge to one
+                                entry, named by the first spelling.
   --parent-session <id>         ${wrapHelp(`Required on the init call, on extend, declare-pr, refresh-local, and set-model. The harness session id is the value that the parent-edit guard matches. Later calls reject a changed value. Extend, declare-pr, refresh-local, and set-model refuse a mismatch. The headless form (no subcommand) is the explicit unguarded path.`)}
   --task / --task-file / --mode / --worker* / --reviewer* / --max-steps / --timeout
   --no-copy-local-files
@@ -224,8 +225,10 @@ Role flags:
 
                                 ${wrapHelp(`So is use with --no-copy-local-files. The refusal happens before any state is written. Every copy rule applies. The init envelope lists the copied files in localFiles.`)}
   --base <ref>                  overlap only: the base branch, tag, or commit that the
-                                runs share. Defaults to the remote default branch of each
-                                work tree (refs/remotes/origin/HEAD, else origin/main).
+                                runs share. Defaults to refs/remotes/origin/HEAD; a work
+                                tree without it is unknown and suggests --base. Every work
+                                tree must resolve it to the same commit. overlap accepts no
+                                --parent-session and refuses every other flag.
   --reason <text>               abort only: the reason recorded on the run. Required for abort.
   --verbose                     Enable debug-level lifecycle logging.
   --prompt-file <path>          Prompt source. Default is stdin.

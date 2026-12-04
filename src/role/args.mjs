@@ -277,6 +277,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     cwd: process.cwd(),
     cwds: [],
     base: null,
+    providedFlags: [],
     role: null,
     task: null,
     taskFile: null,
@@ -447,5 +448,11 @@ export function rejectMisplacedFlags(args, operation) {
   }
   if (operation !== "overlap" && args.base !== null) {
     throw new RoleError(`--base is only valid for overlap, not ${operation}.`);
+  }
+  if (operation === "overlap") {
+    const allowed = new Set(["--cwd", "--base", "--verbose", "--help", "-h"]);
+    for (const flag of args.providedFlags ?? []) {
+      if (!allowed.has(flag)) throw new RoleError(`${flag} is not valid for overlap.`);
+    }
   }
 }
