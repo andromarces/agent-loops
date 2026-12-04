@@ -24,7 +24,7 @@ The later worker prompt already carried the closing-block rules, but the turn st
 4. **Keep a first turn unchanged.** A first turn, and a turn rerun as a first turn after a missing session, carries its preamble and no resumed restatement.
 5. **Re-ask on a null report.** On a worker or reviewer envelope with `report: null`, the parent dispatches one turn of the same role that asks only for the closing block of the previous turn, with the labels in order, and no new work. The interactive parent uses `role dispatch`; the headless parent uses `run_worker` and `run_reviewer`.
 6. **Never read the end of the turn from `raw`.** The parent never uses `raw` as the report and never reads a verdict from it. The rule keys on the envelope field `report: null`, never on the child CLI.
-7. **Credit a reviewer restatement only on the reviewed state it covered.** A reviewer follow-up can run after the work tree or branch head changes, and the runtime attaches the follow-up turn's new `reviewed` snapshot to the restated old verdict. The parent credits the restated verdict only when the follow-up envelope's `reviewed` state holds the same `head` and `digest` as the null-report reviewer turn. When they differ, or either `reviewed` state is absent, the parent treats the restated verdict as void and dispatches a full reviewer turn on the current state. The worker branch keeps its earlier text. This rule is a parent instruction, and `src/child-turn.mjs` is unchanged.
+7. **Credit a reviewer restatement only on the reviewed state it covered.** A reviewer follow-up can run after the work tree or branch head changes, and the runtime attaches the follow-up turn's new `reviewed` snapshot to the restated old verdict. The parent credits the restated verdict only when both the null-report reviewer turn and the follow-up have `reviewed.exact: true` and the same `reviewed.head` and `reviewed.digest`. Otherwise, when an `exact` value is not true, a `head` or `digest` differs, or either `reviewed` state is absent, the parent treats the restated verdict as void and dispatches a full reviewer turn on the current state. The worker branch keeps its earlier text. This rule is a parent instruction, and `src/child-turn.mjs` is unchanged.
 8. **Keep the repair matcher unchanged.** `repairedReportMatches` still lets an absent label gain only `none`. A repair is not widened to fill a label from the prose, and the report parser keeps its accepted shapes.
 
 ## Consequences
@@ -32,7 +32,7 @@ The later worker prompt already carried the closing-block rules, but the turn st
 - A resumed worker turn sees the label order in one sentence beside the long block, so a child that ignores the block still gets a short statement of the required labels.
 - A null report now costs one more turn of the same role that asks for the block alone, in place of a parent that treats only `raw` as the result. The turn charges its own step, as ADR 0190 decision 8 already states for a json run.
 - A first turn keeps its earlier text, and a rerun as a first turn gets no second copy of the rule.
-- A reviewer restatement cannot turn a review of an earlier head into an accept for a changed head. A changed or absent `reviewed` state costs a full reviewer turn on the current state, and the finish gate still reads the state a review covered.
+- A reviewer restatement cannot turn a review of an earlier head into an accept for a changed head or content. A changed, inexact, or absent `reviewed` state costs a full reviewer turn on the current state, and the finish gate still reads the state a review covered. An inexact snapshot can keep the same `head` and `digest` while the content changes, for example an edit inside an already-dirty submodule, so both turns must report `reviewed.exact: true`.
 - The repair matcher can still reject a restatement that moves or invents content, and an absent label still cannot gain a real value from a repair.
 - The label order is a heuristic aid for the model. A resumed child can still omit a label, and the parent then takes the block-only turn.
 
@@ -42,7 +42,7 @@ The later worker prompt already carried the closing-block rules, but the turn st
 2. **Write the restated labels into the worker prompt as a second literal.** Not taken. The order comes from the first-turn template so a later wording change reaches both prompts.
 3. **Use `raw` as the report when it holds a complete response.** Not taken. The parent cannot tell a complete block from a near miss, and the value would bypass the parser and the accept gate.
 4. **Key the follow-up on the child CLI.** Not taken. The envelope field states the parse result for every CLI, and a CLI-specific rule would miss another adapter.
-5. **Credit the restated verdict on the follow-up `reviewed` state alone.** Not taken. That snapshot covers the follow-up turn, not the review the verdict describes, so a maintainer push between the turns would accept a head no reviewer read.
+5. **Credit the restated verdict on the follow-up `reviewed` state alone.** Not taken. That snapshot covers the follow-up turn, not the review the verdict describes, so a maintainer push between the turns would accept a head no reviewer read. An inexact snapshot can keep the same `head` and `digest` while the content changes, so the follow-up state alone cannot establish that the review saw it.
 
 ## Authors
 

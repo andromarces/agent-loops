@@ -376,11 +376,14 @@ test("the headless prompt asks for the closing block alone when report is null",
   );
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
+  // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
   expectRule(
     prompt,
     /reviewer follow-up/i,
     /reviewed/,
-    /same `head` and `digest`/i,
+    /both/i,
+    /reviewed\.exact: true/i,
+    /same `reviewed\.head` and `reviewed\.digest`/i,
     /null-report reviewer turn/i,
   );
   expectRule(
@@ -390,6 +393,7 @@ test("the headless prompt asks for the closing block alone when report is null",
     /full run_reviewer turn/i,
     /current state/i,
   );
+  expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
 });
 
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its
