@@ -444,6 +444,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       status = "failed";
     } else status = "completed";
     const storedTrialBefore = manifest.trialMergeGroups;
+    // The generation a finalizer read. A clear that lands while this command computes invalidates
+    // the read, so its older report and status are never written
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    const completionEpochBefore = manifest.completionEpoch;
     // A successful setup retry clears the stored completion state. The normal first-completion
     // path below then computes the report and trial again from the current pull requests
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
@@ -489,7 +493,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         trial = null;
       }
     }
+    let staleCompletion = false;
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
+      // A retry clear after this command read the manifest invalidates the read. The older
+      // finalizer refuses every field, so the cleared state stays for the next resume
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
+        staleCompletion = true;
+        return undefined;
+      }
       // A finalizer never moves a batch that another process recorded terminal, so a cancel of
       // this command cannot undo a completion that already stored its report. The checks run under
       // the batch lock, on the value the write would replace.
@@ -518,7 +530,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     manifest = updated.manifest;
     const complete = status === "completed" || status === "failed";
-    if (complete && manifest.completionNotified !== true) {
+    if (complete && !staleCompletion && manifest.completionNotified !== true) {
       const counts = { succeeded: 0, failed: 0, skipped: 0 };
       for (const loop of loops.values()) {
         if (loop.status in counts) counts[loop.status] += 1;
@@ -537,7 +549,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     // A batch that was already completed or failed when a resume started is a no-op: its removal
     // already ran or never applied, and a resume must change no file system state.
-    if (complete && !terminalAtStart) await removeDefaultWorkTreeRoot();
+    if (complete && !terminalAtStart && !staleCompletion) await removeDefaultWorkTreeRoot();
     return {
       // A cancel keeps main's interrupt result, whatever another process stored.
       exitCode: cancelled ? 130 : exitCodeOf(manifest, loops),
@@ -1001,6 +1013,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             repository: repositoryIdentity,
           })
       : undefined;
+    // The manifest clear is persisted before the success checkpoint, so no crash point leaves a
+    // recorded success beside an uncleared report. A crash between the two leaves a set marker,
+    // and the next resume recomputes the completion
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    if (manifest.setupRetryRan === true && Number.isInteger(finalPr)) {
+      await clearRetryCompletionState();
+    }
     await changeLoop(
       issue,
       {
@@ -1018,9 +1037,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       },
       { transcript },
     );
-    if (manifest.setupRetryRan === true && Number.isInteger(finalPr)) {
-      await clearRetryCompletionState();
-    }
     const updated = loops.get(issue);
     const cleanup = await cleanupWorkTree({ manifest, loop: updated, runsRoot, gh }).catch(
       (err) => ({
@@ -1243,19 +1259,30 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   /**
    * Clears the stored overlap report and trial result after a retried loop delivers a pull request.
-   * The next completion then takes main's first-completion path over the current pull requests
+   * It bumps `completionEpoch`, so a finalizer that read the manifest before this clear cannot
+   * save its older report or status. The next completion then takes main's first-completion path
+   * over the current pull requests
    * (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
    */
   async function clearRetryCompletionState() {
-    manifest = (
-      await updateManifestReturning(runsRoot, id, (value) => {
-        const next = { ...value, completionCleared: true };
-        delete next.overlapGroups;
-        delete next.overlapIncomplete;
-        delete next.trialMergeGroups;
-        return next;
-      })
-    ).manifest;
+    const { manifest: cleared, changed } = await updateManifestReturning(runsRoot, id, (value) => {
+      if (
+        value.completionCleared === true &&
+        value.overlapGroups === undefined &&
+        value.trialMergeGroups === undefined
+      ) {
+        return value;
+      }
+      const epoch = Number.isInteger(value.completionEpoch) ? value.completionEpoch : 0;
+      const next = { ...value, completionCleared: true, completionEpoch: epoch + 1 };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+    manifest = cleared;
+    // A fault hook for the crash point between the clear and the success checkpoint.
+    if (changed) await deps.afterRetryCompletionClear?.();
   }
 
   /** Marks a real retry run. A batch with no retry never gets this marker. */

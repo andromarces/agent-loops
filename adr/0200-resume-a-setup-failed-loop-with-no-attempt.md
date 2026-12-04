@@ -84,10 +84,15 @@ the same kept work tree is enough.
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
 9. **Clear the stored completion state when a retried loop delivers a pull request.** When a
-   retried setup-failed loop succeeds and records a pull request, clear the stored overlap report
-   and trial result in one manifest write and mark the completion state cleared. The next
-   completion then runs main's normal first-completion path unchanged: it reads the current pull
-   requests, computes the overlap report and trial with main's head reads, cancel handling,
+   retried setup-failed loop succeeds and delivers a pull request, clear the stored overlap report
+   and trial result in one manifest write and mark the completion state cleared. Persist that
+   clear before the loop success checkpoint, so no crash point leaves a recorded success beside an
+   uncleared report; a crash between the two leaves only the marker, and the next resume records
+   the success and recomputes. The clear bumps `completionEpoch`. A finalizer that read the
+   manifest before that bump refuses its report and status, so an older read cannot save a report
+   that excludes the retried pull request or block the newer finalizer with a stale status. The
+   next completion then runs main's normal first-completion path unchanged: it reads the current
+   pull requests, computes the overlap report and trial with main's head reads, cancel handling,
    timeout handling, and concurrent-finalizer guard, and saves both because none is stored. A
    retry that fails or delivers no pull request clears nothing and writes nothing extra, so a
    resume after it behaves as main does for the stored state. A cancel during the recomputed

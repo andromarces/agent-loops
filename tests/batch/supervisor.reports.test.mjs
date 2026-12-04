@@ -569,3 +569,134 @@ test("a saved report without a trial keeps no later trial result", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: a finalizer that read the manifest before a retry clear cannot persist its stale
+// report or failed status over the cleared state, so the later finalizer stores the fresh report.
+// Not redundant: it covers a clear that lands while another finalizer is computing.
+test("an older finalizer cannot win over a retry clear", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/shared.mjs"]],
+  ]);
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  const deps = {
+    ...fakeGitDeps,
+    notifier: noNotify,
+    spawn,
+    installSignal: false,
+    execBounded: async () => ({ exitCode: 0, isCanceled: false }),
+    trialMergeGroupsOf,
+  };
+  const reached = deferred();
+  const gate = deferred();
+  let gated = false;
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      !gated &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "11" &&
+      args.some((arg) => String(arg).startsWith("changedFiles"))
+    ) {
+      gated = true;
+      reached.resolve();
+      await gate.promise;
+    }
+    return inner(args, cwd);
+  };
+  try {
+    await runBatch({ prepared, runsRoot, gh: fakeGh({ files }), deps });
+
+    // The state an older finalizer reads: two loops succeeded, the retried loop failed, the batch
+    // is not terminal, and an old report is stored.
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "failed",
+      reason: "exit-1",
+      pr: null,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "running",
+      overlapGroups: [],
+      overlapIncomplete: [],
+      trialMergeGroups: undefined,
+    }));
+
+    const older = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps,
+    });
+    await reached.promise;
+    // The retry success clears the state while the older finalizer is still reading.
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "succeeded",
+      reason: null,
+      pr: 12,
+      prUndeclared: null,
+      attempts: 1,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionCleared: true,
+        completionEpoch: 1,
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+    gate.resolve();
+    await older;
+
+    const afterOlder = await readManifest(runsRoot, prepared.id);
+    expect(afterOlder.status).toBe("running");
+    expect(afterOlder.overlapGroups).toBeUndefined();
+    expect(afterOlder.completionCleared).toBe(true);
+
+    const newer = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps,
+    });
+    expect(newer.summary.status).toBe("completed");
+    expect(newer.summary.overlapGroups).toEqual([
+      { pulls: [11, 12, 13], paths: ["src/shared.mjs"] },
+    ]);
+    const final = await readManifest(runsRoot, prepared.id);
+    expect(final.status).toBe("completed");
+    expect(final.overlapGroups).toEqual([{ pulls: [11, 12, 13], paths: ["src/shared.mjs"] }]);
+    expect(final.trialMergeGroups).toHaveLength(1);
+    expect(final.completionCleared).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
