@@ -376,6 +376,20 @@ test("the headless prompt asks for the closing block alone when report is null",
   );
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
+  expectRule(
+    prompt,
+    /reviewer follow-up/i,
+    /reviewed/,
+    /same `head` and `digest`/i,
+    /null-report reviewer turn/i,
+  );
+  expectRule(
+    prompt,
+    /differ|absent/i,
+    /restated verdict as void/i,
+    /full run_reviewer turn/i,
+    /current state/i,
+  );
 });
 
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its

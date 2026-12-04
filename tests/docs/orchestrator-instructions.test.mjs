@@ -1660,6 +1660,21 @@ test("the instructions ask for the closing block alone when report is null", asy
     expectRule(text, /never uses? `raw`/i, /report/i, /verdict/i);
     expectRule(text, /report: null/, /never on the child CLI/i);
   }
+  // A reviewer follow-up credits the restated verdict only on the reviewed state it covered.
+  expectRule(
+    detail,
+    /reviewer follow-up/i,
+    /reviewed/,
+    /same `head` and `digest`/i,
+    /null-report reviewer turn/i,
+  );
+  expectRule(
+    detail,
+    /differ|absent/i,
+    /restated verdict as void/i,
+    /full reviewer turn/i,
+    /current state/i,
+  );
 });
 
 // Usefulness: verifies the core and the closing-block detail name the copied task value field, its

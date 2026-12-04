@@ -210,19 +210,18 @@ test("a resumed worker turn restates the closing block labels in order", () => {
 // Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
 // order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
 test("a resumed worker turn restates the json report record keys in order", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json").replace(
-    /\s+/g,
-    " ",
-  );
-  const lead = "This turn continues an earlier worker session.";
-  expect(prompt).toContain(lead);
+  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json");
+  // Read only the restatement line, so the keys in the template below cannot satisfy the check.
+  const restatement = prompt
+    .split("\n")
+    .find((line) => line.startsWith("This turn continues an earlier worker session."));
+  expect(restatement, "the resumed json restatement is absent").toBeDefined();
   expect(prompt).toContain("```agent-loop-report");
-  const restatement = prompt.slice(prompt.indexOf(lead));
   const keys = ["`conclusion`", "`why`", "`blockers`", "`checks`", "`notes`", "`deferred`"];
   let previous = -1;
   for (const key of keys) {
     const at = restatement.indexOf(key);
-    expect(at, `${key} is absent or out of order`).toBeGreaterThan(previous);
+    expect(at, `${key} is absent from the restatement or out of order`).toBeGreaterThan(previous);
     previous = at;
   }
 });
