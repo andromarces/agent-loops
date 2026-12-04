@@ -95,8 +95,9 @@ the same kept work tree is enough.
    older read cannot save a report that excludes the retried pull request, block the newer
    finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is
    refused, or the epoch is observed stale, the finalizer stops every later side effect: no
-   notification and no work-tree root removal, which reads the epoch again right before it removes
-   anything. A refused finalizer reads the persisted manifest and the current loop records again
+   notification and no work-tree root removal. A retry batch reads the epoch again right before
+   the removal; a batch with no retry uses the manifest the final status write returned and adds
+   no read. A refused finalizer reads the persisted manifest and the current loop records again
    and reports that state. The next completion then runs main's normal
    first-completion path unchanged: it reads the current pull requests, computes the overlap
    report and trial with main's head reads, cancel handling, timeout handling, and

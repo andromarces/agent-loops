@@ -581,16 +581,24 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
     }
     // A batch that was already completed or failed when a resume started is a no-op: its removal
-    // already ran or never applied, and a resume must change no file system state. The epoch is
-    // read again right before the removal, so a clear that lands after the status write stops it.
+    // already ran or never applied, and a resume must change no file system state. Only a retry
+    // creates the epoch or the retry marker, so only then is the manifest read again right before
+    // the removal. A no-retry batch uses the value the final status write already returned and
+    // adds no read. A clear that lands after the status write stops the removal
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (complete && !terminalAtStart && !staleCompletion) {
-      const current = await readManifest(runsRoot, id);
-      if (current !== null) manifest = current;
-      if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
-        staleCompletion = true;
-      } else {
-        await removeDefaultWorkTreeRoot();
+      if (
+        completionEpochBefore !== undefined ||
+        manifest.completionCleared === true ||
+        manifest.setupRetryRan === true
+      ) {
+        const current = await readManifest(runsRoot, id);
+        if (current !== null) manifest = current;
+        if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
+          staleCompletion = true;
+        }
       }
+      if (!staleCompletion) await removeDefaultWorkTreeRoot();
     }
     if (staleCompletion) return await currentResult();
     return {
