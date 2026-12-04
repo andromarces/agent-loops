@@ -27,7 +27,7 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
-import { trialMergeGroupsOf } from "./trial-merge.mjs";
+import { trialMergeGroupsOf, trialMergeNotRunOf, trialMergePlanOf } from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
@@ -115,10 +115,28 @@ function pullRequestOf(loop, transcript) {
   return { declaredPr, prUndeclared: declaredPr !== null ? null : undeclaredPrOf(loop, data) };
 }
 
+/**
+ * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
+ * to merge, or the reason none runs (adr/0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md).
+ */
+function trialMergePlanFor({ trialMerge, trialMergeAll, groups = [], loops = [] }) {
+  const all = trialMergeAll === true;
+  if (!all && trialMerge !== true) return null;
+  return trialMergePlanOf({ groups, loops, all });
+}
+
 function summaryOf(manifest, loops, skipped = new Map()) {
   const keys = Array.isArray(manifest.items)
     ? manifest.items.map((item) => item.key)
     : manifest.issues;
+  const entries = keys.map((key) => loops.get(key) ?? skipped.get(key));
+  const trialMergeNotRun = trialMergeNotRunOf({
+    settings: manifest.settings,
+    status: manifest.status,
+    trialMergeGroups: manifest.trialMergeGroups,
+    overlapGroups: manifest.overlapGroups ?? [],
+    loops: entries,
+  });
   return {
     batchId: manifest.id,
     status: manifest.status,
@@ -127,7 +145,8 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     ...(manifest.trialMergeGroups === undefined
       ? {}
       : { trialMergeGroups: manifest.trialMergeGroups }),
-    loops: keys.map((key) => loopEntry(loops.get(key) ?? skipped.get(key))),
+    ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+    loops: entries.map((entry) => loopEntry(entry)),
   };
 }
 
@@ -428,24 +447,32 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let trial = null;
     if ((status === "completed" || status === "failed") && !terminalAtStart) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
-      if (!interrupted && manifest.settings?.trialMerge === true && overlap.groups.length > 0) {
-        const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
-        try {
-          trial = await runTrialMerge({
-            groups: overlap.groups,
-            loops: [...loops.values()],
-            repo: manifest.repo,
-            base: manifest.base,
-            workTreeRoot: manifest.workTreeRoot,
-            setupCmd: manifest.settings.setupCmd ?? null,
-            setupTimeout: manifest.settings.setupTimeout ?? null,
-            testCmd: manifest.settings.testCmd ?? null,
-            testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
-            signal: controller.signal,
-            deps,
-          });
-        } catch (err) {
-          logWarn(`the trial merge failed: ${err?.message ?? err}`);
+      const plan = trialMergePlanFor({
+        trialMerge: manifest.settings?.trialMerge === true,
+        trialMergeAll: manifest.settings?.trialMergeAll === true,
+        groups: overlap.groups,
+        loops: [...loops.values()],
+      });
+      if (!interrupted && plan !== null) {
+        if (plan.groups.length > 0) {
+          const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
+          try {
+            trial = await runTrialMerge({
+              groups: plan.groups,
+              loops: [...loops.values()],
+              repo: manifest.repo,
+              base: manifest.base,
+              workTreeRoot: manifest.workTreeRoot,
+              setupCmd: manifest.settings.setupCmd ?? null,
+              setupTimeout: manifest.settings.setupTimeout ?? null,
+              testCmd: manifest.settings.testCmd ?? null,
+              testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
+              signal: controller.signal,
+              deps,
+            });
+          } catch (err) {
+            logWarn(`the trial merge failed: ${err?.message ?? err}`);
+          }
         }
       }
       // A cancel during the read or the trial drops both reports, so the next resume computes
@@ -649,24 +676,38 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       items.push(item);
     }
+    const preflightSettings = {
+      trialMerge: prepared.trialMerge === true,
+      trialMergeAll: prepared.trialMergeAll === true,
+    };
     if (interrupted) {
       progress(`batch ${id}: interrupted before any state write`);
+      const trialMergeNotRun = trialMergeNotRunOf({
+        settings: preflightSettings,
+        status: "interrupted",
+      });
       return {
         exitCode: 130,
         summary: {
           batchId: id,
           status: "interrupted",
+          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
           loops: skipped.map((loop) => loopEntry(loop)),
         },
       };
     }
     if (items.length === 0) {
       progress(`batch ${id}: every item was refused before any state write`);
+      const trialMergeNotRun = trialMergeNotRunOf({
+        settings: preflightSettings,
+        status: "completed",
+      });
       return {
         exitCode: 0,
         summary: {
           batchId: id,
           status: "completed",
+          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
           loops: skipped.map((loop) => loopEntry(loop)),
         },
       };
@@ -690,6 +731,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         taskTemplate: prepared.taskTemplate,
         requireSpecification: prepared.requireSpecification === true,
         trialMerge: prepared.trialMerge === true,
+        ...(prepared.trialMergeAll === true ? { trialMergeAll: true } : {}),
         setupCmd: prepared.setupCmd,
         setupTimeout: prepared.setupTimeout,
         testCmd: prepared.testCmd,

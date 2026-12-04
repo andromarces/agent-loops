@@ -5,6 +5,7 @@ import { readAnswer, readDecision } from "./decisions.mjs";
 import { batchPaths, readLoop, readManifest } from "./store.mjs";
 import { loopEntry, queuedLoop } from "./loop-records.mjs";
 import { baseAdvanceOf, repoLocationOf } from "./overlap.mjs";
+import { trialMergeNotRunOf } from "./trial-merge.mjs";
 
 async function decisionView(runsRoot, batchId, loop) {
   if (typeof loop.decision !== "string") return null;
@@ -133,8 +134,18 @@ export async function readBatchStatus({ runsRoot, id, gh = null }) {
     } else loops.push({ ...loopEntry(loop), ...waitDetails, nextAction: nextActionOf(loop) });
   }
   if (gh !== null) await addBaseAdvances(loops, { gh, repo: manifest.repo });
+  const trialMergeNotRun = trialMergeNotRunOf({
+    settings: manifest.settings,
+    status: manifest.status,
+    trialMergeGroups: manifest.trialMergeGroups,
+    overlapGroups: manifest.overlapGroups ?? [],
+    loops,
+  });
+  const view = { ...manifest };
+  delete view.trialMergeNotRun;
   return {
-    ...manifest,
+    ...view,
+    ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
     overlapGroups: manifest.overlapGroups ?? [],
     overlapIncomplete: manifest.overlapIncomplete ?? [],
     completion: {

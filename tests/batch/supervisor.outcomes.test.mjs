@@ -7,6 +7,7 @@ import { loopEntry } from "../../src/batch/loop-records.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
   batchPaths,
+  createBatchStore,
   readLoop,
   readManifest,
   updateLoop,
@@ -1818,6 +1819,522 @@ test("a batch with trial merge on stores the group result in the summary and sta
     expect(calls[0].testCmd).toBe("pnpm test");
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     expect(status.trialMergeGroups).toEqual(trial);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires one all-pull-request group even when no path is shared.
+test("trial merge all merges every pull request in one group without a shared path", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMergeAll: true, testCmd: "pnpm test" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/one.mjs"]],
+    [12, ["src/two.mjs"]],
+  ]);
+  const calls = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) => {
+          calls.push(options);
+          return options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "passed" },
+          }));
+        },
+      },
+    });
+    expect(summary.overlapGroups).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].groups).toEqual([{ pulls: [11, 12], paths: [], allPulls: true }]);
+    expect(summary.trialMergeGroups).toEqual([
+      {
+        pulls: [11, 12],
+        paths: [],
+        allPulls: true,
+        trialMerge: { merges: [], tests: "passed" },
+      },
+    ]);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeGroups).toEqual(summary.trialMergeGroups);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires the all group to replace the overlap trial, and the overlap
+// report still to appear.
+test("trial merge all replaces the overlap groups and still reports them", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMergeAll: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const calls = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) => {
+          calls.push(options);
+          return options.groups;
+        },
+      },
+    });
+    expect(summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].groups).toEqual([{ pulls: [11, 12], paths: [], allPulls: true }]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 keeps plain --trial-merge to the overlap group only.
+test("plain trial merge with an overlap group merges only that group", async () => {
+  const prepared = await waitPrepared([1, 2, 3], { trialMerge: true, testCmd: "pnpm test" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const children = [childDouble({ pr: 11 }), childDouble({ pr: 12 }), childDouble({ pr: 13 })];
+  let next = 0;
+  const spawn = (options) => children[next++].spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+    [13, ["src/other.mjs"]],
+  ]);
+  const calls = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) => {
+          calls.push(options);
+          return options.groups;
+        },
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].groups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 makes an empty overlap report say that no trial merge ran and why.
+test("plain trial merge without an overlap group states that no trial merge ran", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/one.mjs"]],
+    [12, ["src/two.mjs"]],
+  ]);
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => {
+          throw new Error("the trial merge must not run without a group");
+        },
+      },
+    });
+    expect(summary.overlapGroups).toEqual([]);
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe("no overlap group");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.trialMergeNotRun).toBeUndefined();
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe("no overlap group");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 makes the all-pull-request mode say that it did not run under two heads.
+test("trial merge all with fewer than two pull requests states that it did not run", async () => {
+  const prepared = await waitPrepared([1], { trialMergeAll: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ pr: 11 });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files: new Map([[11, ["src/one.mjs"]]]) }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => {
+          throw new Error("the trial merge must not run with one pull request");
+        },
+      },
+    });
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe("fewer than two succeeded loops hold a pull request");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe("fewer than two succeeded loops hold a pull request");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires the stored all-pull-request setting to survive a resume.
+test("a stored trial merge all setting survives the resume", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMergeAll: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/one.mjs"]],
+    [12, ["src/two.mjs"]],
+  ]);
+  const reached = deferred();
+  const gate = deferred();
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async () => {
+          reached.resolve();
+          await gate.promise;
+          return [];
+        },
+      },
+    });
+    await reached.promise;
+    controller.abort();
+    gate.resolve();
+    await run;
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("interrupted");
+    expect(manifest.settings.trialMergeAll).toBe(true);
+    const resumed = await runBatch({
+      prepared: { ...prepared, trialMergeAll: false, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) =>
+          options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "skipped" },
+          })),
+      },
+    });
+    expect(resumed.summary.trialMergeGroups).toEqual([
+      {
+        pulls: [11, 12],
+        paths: [],
+        allPulls: true,
+        trialMerge: { merges: [], tests: "skipped" },
+      },
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires the no-trial-merge statement on the preflight-skip path too,
+// for both flags, and that path writes no batch state for batch status to read.
+test("a preflight skip of every item states that no trial merge ran for both flags", async () => {
+  const cases = [
+    [{ trialMerge: true }, "no overlap group"],
+    [{ trialMergeAll: true }, "fewer than two succeeded loops hold a pull request"],
+  ];
+  const item = {
+    kind: "pr",
+    number: 7,
+    key: "pr-7",
+    mode: "review-only",
+    task: null,
+  };
+  for (const [settings, reason] of cases) {
+    const prepared = await waitPrepared([], {
+      ...settings,
+      items: [item],
+      loops: 1,
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    try {
+      const { exitCode, summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh({ closed: new Set([1]) }),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: childDouble().spawn,
+          installSignal: false,
+          trialMergeGroupsOf: async () => {
+            throw new Error("the trial merge must not run");
+          },
+        },
+      });
+      expect(exitCode).toBe(0);
+      expect(summary.status).toBe("completed");
+      expect(summary.loops[0].status).toBe("skipped");
+      expect(summary.trialMergeGroups).toBeUndefined();
+      expect(summary.trialMergeNotRun).toBe(reason);
+      expect(await readManifest(runsRoot, prepared.id)).toBeNull();
+      await expect(readBatchStatus({ runsRoot, id: prepared.id })).rejects.toThrow("No batch");
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});
+
+// Usefulness: an interrupt during preflight uses the neutral reason, not a claim about the trial.
+test("an interrupt during preflight reports the neutral cancel reason", async () => {
+  const prepared = await waitPrepared([1], { trialMergeAll: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        signal: controller.signal,
+        freezeItems: async () => {
+          controller.abort();
+          return [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe(
+      "the batch was canceled before a trial merge result was recorded",
+    );
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a cancel during the trial uses the neutral reason and claims no discard or start.
+test("a cancel during the trial reports the neutral cancel reason", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const controller = new AbortController();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async (options) => {
+          controller.abort();
+          return options.groups.map((group) => ({
+            ...group,
+            canceled: true,
+            trialMerge: { merges: [], tests: "skipped" },
+          }));
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe(
+      "the batch was canceled before a trial merge result was recorded",
+    );
+    expect(summary.trialMergeNotRun).not.toContain("discarded");
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an interrupt during the overlap lookup must use the neutral cancel reason.
+test("an interrupt during the overlap lookup reports the neutral cancel reason", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const baseGh = fakeGh({ files });
+  const controller = new AbortController();
+  const gh = async (args) => {
+    if (args[0] === "api" && String(args[1] ?? "").includes("/pulls/11/files")) {
+      controller.abort();
+    }
+    return baseGh(args);
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async () => {
+          throw new Error("the trial merge must not run after an overlap cancel");
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe(
+      "the batch was canceled before a trial merge result was recorded",
+    );
+    expect(summary.trialMergeNotRun).not.toContain("discarded");
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires a batch completed on main to show the reason in status and
+// resume even though its stored state holds no trialMergeNotRun field.
+test("a stored batch completed on main shows the reason in status and resume", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    createdAt: new Date().toISOString(),
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ key: 1, kind: "issue", number: 1, mode: "work-first", task: null }],
+    skipped: [],
+    status: "completed",
+    completionNotified: true,
+    overlapGroups: [],
+    overlapIncomplete: [],
+    settings: { loops: 1, maxSteps: 10, trialMerge: true },
+  };
+  const stored = {
+    issue: 1,
+    key: 1,
+    kind: "issue",
+    number: 1,
+    mode: "work-first",
+    status: "succeeded",
+    skipReason: null,
+    reason: null,
+    attempts: 1,
+    branch: `batch/${prepared.id}/1`,
+    workTree: null,
+    transcript: null,
+    log: null,
+    pid: null,
+    startTime: null,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    pr: 11,
+    prUndeclared: null,
+    cleanup: { removed: false, reason: "test" },
+    decision: null,
+    blockingIssues: [],
+    report: null,
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [stored]);
+    expect(manifest.trialMergeNotRun).toBeUndefined();
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe("no overlap group");
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.trialMergeGroups).toBeUndefined();
+    expect(resumed.summary.trialMergeNotRun).toBe("no overlap group");
   } finally {
     await cleanupRepo();
   }
