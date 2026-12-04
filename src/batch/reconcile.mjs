@@ -4,6 +4,7 @@
 import { isJsonObject } from "../lib/json.mjs";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { readGhJson } from "./gh-read.mjs";
+import { isSetupRetry } from "./loop-records.mjs";
 import { readFile } from "node:fs/promises";
 import {
   commitsAhead,
@@ -177,8 +178,12 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     return reconcilePullRequest({ loop, repo, gh, git, state, headsOf });
   }
 
+  // A setup failure happens before the first attempt, so this loop's branch was never pushed. An
+  // absent remote branch is the expected state for its retry, and neither the fetch nor the ref
+  // read may stop it (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+  const retrySetup = isSetupRetry(loop);
   const fetched = await git(["fetch", "origin", workTree.branch], repo);
-  let remoteReadFailed = fetched.exitCode !== 0;
+  let remoteReadFailed = fetched.exitCode !== 0 && !retrySetup;
   let remoteHead = null;
   if (!remoteReadFailed) {
     const head = await git(
@@ -186,9 +191,10 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
       repo,
     );
     // A fetch that succeeded proves the ref should resolve, so a failed read is not an absent
-    // branch.
-    if (head.exitCode !== 0) remoteReadFailed = true;
-    else remoteHead = head.stdout === "" ? null : head.stdout;
+    // branch for a loop that already had an attempt.
+    if (head.exitCode !== 0) {
+      if (!retrySetup) remoteReadFailed = true;
+    } else remoteHead = head.stdout === "" ? null : head.stdout;
   }
 
   let pulls;

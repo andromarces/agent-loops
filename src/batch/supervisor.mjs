@@ -276,8 +276,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const loops = new Map();
   let start = true;
   // A resume of a batch that had already reached completed or failed changes no file system
-  // state, so it never runs the root removal (issue #2022 review).
+  // state, so it never runs the root removal (issue #2022 review). A setup retry is the exception
+  // that does new work on a batch that had ended, and it reaches the completion report again
+  // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   let terminalAtStart = false;
+  let setupRetryStarted = false;
   let interrupted = false;
   let hard = false;
   // A second SIGINT releases the throw cleanup from its wait, as decision 9 requires.
@@ -445,7 +448,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
-    if ((status === "completed" || status === "failed") && !terminalAtStart) {
+    const refreshedCompletion = !terminalAtStart || setupRetryStarted;
+    if ((status === "completed" || status === "failed") && refreshedCompletion) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
       const plan = trialMergePlanFor({
         trialMerge: manifest.settings?.trialMerge === true,
@@ -491,8 +495,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const recorded = value.status === "completed" || value.status === "failed";
       if (recorded && value.status !== status) return undefined;
       // Only the first finalizer saves a report. A stored report, a failed or slower read included,
-      // is never replaced. A trial result is saved only with the overlap report of this finalizer.
-      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
+      // is never replaced, except when a setup retry did new work and the completion report must
+      // include its delivered pull request
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      const savesOverlap =
+        overlap !== null && (value.overlapGroups === undefined || setupRetryStarted);
       return {
         ...value,
         status,
@@ -500,7 +507,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(savesOverlap
           ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
           : {}),
-        ...(savesOverlap && trial !== null ? { trialMergeGroups: trial } : {}),
+        ...(savesOverlap ? { trialMergeGroups: trial ?? undefined } : {}),
       };
     });
     manifest = updated.manifest;
@@ -631,15 +638,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return finalizeBatch();
       }
     }
-    if (manifest.status !== "running") {
-      manifest = (
-        await updateManifestReturning(runsRoot, id, (value) => ({
-          ...value,
-          status: "running",
-          pauseReason: null,
-        }))
-      ).manifest;
-    }
+    // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
+    // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
+    // batch running before it runs setup
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    const onlySetupRetries =
+      actionable.length > 0 && actionable.every((issue) => isSetupRetry(loops.get(issue)));
+    if (!onlySetupRetries) await setBatchRunning();
   } else {
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
     const frozenItems = await freezeItems(preparedItems(prepared), {
@@ -1214,6 +1219,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
   };
 
+  // Declared as a function so the resume preflight and the launcher both reach it before this
+  // point in the source.
+  async function setBatchRunning() {
+    if (manifest.status === "running") return;
+    manifest = (
+      await updateManifestReturning(runsRoot, id, (value) => ({
+        ...value,
+        status: "running",
+        pauseReason: null,
+      }))
+    ).manifest;
+  }
+
   const launcher = createLoopLauncher({
     runsRoot,
     batchId: id,
@@ -1241,6 +1259,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     settleChild,
     setPausedReason: (reason) => {
       pausedReason = reason;
+    },
+    onRetryClaim: async () => {
+      setupRetryStarted = true;
+      await setBatchRunning();
     },
   });
 

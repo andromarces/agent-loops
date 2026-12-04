@@ -503,3 +503,16 @@ test("a pull request head moved outside the loop is refused", async () => {
   expect(result.status).toBe("needs-owner");
   expect(result.reason).toContain("head moved");
 });
+
+// Usefulness: a setup failure happens before the first push, so a setup retry must accept an absent
+// remote branch. Not redundant: the failed-fetch test covers a loop that already had an attempt.
+test("a setup retry resumes when the remote branch is absent", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ status: "failed", reason: "setup-failed", attempts: 0 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(baseGit(HEAD, { '["fetch","origin","batch/1/7"]': [1, "", "network down"] })),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});

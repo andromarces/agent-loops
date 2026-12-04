@@ -76,6 +76,7 @@ export function createLoopLauncher({
   continueLoop,
   settleChild,
   setPausedReason,
+  onRetryClaim,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
@@ -184,6 +185,7 @@ export function createLoopLauncher({
           branch: loop.branch,
           head: loop.head,
           number: item.number,
+          ownWorkTree: retrySetup ? (loop.workTree?.canonicalPath ?? null) : null,
         });
       } catch (err) {
         if (!PR_BRANCH_REFUSALS.has(err?.code)) {
@@ -200,9 +202,12 @@ export function createLoopLauncher({
     return { claim, itemTitle };
   };
 
-  // The claim step acquires the item claim unless this batch already holds it.
+  // The claim step acquires the item claim unless a fresh launch by this batch already holds it.
+  // A setup retry always goes through acquisition, because the failed process can have left a
+  // stale own claim after it recorded the failure and before it released it
+  // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const launchClaim = async (issue, { claim, retrySetup }) => {
-    const ownClaim = claim.exists && claim.record?.batchId === batchId;
+    const ownClaim = !retrySetup && claim.exists && claim.record?.batchId === batchId;
     const claimResult = ownClaim
       ? { acquired: true }
       : await acquireClaim(
@@ -236,6 +241,7 @@ export function createLoopLauncher({
       });
       return false;
     }
+    if (retrySetup) await onRetryClaim();
     return true;
   };
 

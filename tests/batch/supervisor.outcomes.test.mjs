@@ -2455,3 +2455,87 @@ test("a stop during the trial keeps the interrupt result and the resume reports 
     await cleanupRepo();
   }
 });
+
+// Usefulness: a setup retry that delivers a second pull request reaches the trial merge as a
+// normal completion does. Not redundant: no other test completes a failed batch through a setup
+// retry with --trial-merge-all.
+test("a setup retry runs the trial merge all after it delivers the second pull request", async () => {
+  const prepared = await waitPrepared([1, 2], {
+    trialMergeAll: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  let retryPhase = false;
+  const spawn = (options) =>
+    String(options.cwd).endsWith("issue-1") ? first.spawn(options) : second.spawn(options);
+  const execBounded = async (file, args, options) => {
+    const cwd = String(options.cwd);
+    if (!retryPhase && cwd.endsWith("issue-2")) {
+      return { exitCode: 1, isCanceled: false };
+    }
+    return { exitCode: 0, isCanceled: false };
+  };
+  const files = new Map([
+    [11, ["src/one.mjs"]],
+    [12, ["src/two.mjs"]],
+  ]);
+  const trialCalls = [];
+  const trialMergeGroupsOf = async (options) => {
+    trialCalls.push(options.groups);
+    return options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  };
+  try {
+    const firstRun = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(firstRun.summary.status).toBe("failed");
+    expect(firstRun.summary.loops.find((loop) => loop.issue === 2)).toMatchObject({
+      status: "failed",
+      reason: "setup-failed",
+      attempts: 0,
+    });
+    expect(trialCalls).toHaveLength(0);
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(trialCalls).toEqual([[{ pulls: [11, 12], paths: [], allPulls: true }]]);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.trialMergeGroups).toEqual([
+      {
+        pulls: [11, 12],
+        paths: [],
+        allPulls: true,
+        trialMerge: { merges: [], tests: "skipped" },
+      },
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});

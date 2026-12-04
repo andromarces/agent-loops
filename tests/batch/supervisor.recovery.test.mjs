@@ -1412,14 +1412,18 @@ test("a resume retries a setup-failed loop that has no attempt", async () => {
   }
 });
 
-// Usefulness: a second setup failure keeps the loop failed with reason setup-failed, launches no
-// child, and releases the retry claim. Not redundant: the success case does not cover the
-// failure branch of the retry.
+// Usefulness: a second setup failure keeps the loop failed with reason setup-failed, reruns setup
+// in the kept work tree, launches no child, and releases the retry claim. Not redundant: the
+// success case does not cover the failure branch of the retry.
 test("a retry whose setup fails again stays setup-failed and releases its claim", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const failingSetup = async () => ({ exitCode: 1, isCanceled: false });
+  const setupCalls = [];
+  const failingSetup = async (file, args, options) => {
+    setupCalls.push({ file, args, cwd: options.cwd });
+    return { exitCode: 1, isCanceled: false };
+  };
   try {
     await runBatch({
       prepared,
@@ -1446,6 +1450,8 @@ test("a retry whose setup fails again stays setup-failed and releases its claim"
       },
     });
     expect(child.calls).toHaveLength(0);
+    expect(setupCalls).toHaveLength(2);
+    expect(setupCalls[1].cwd).toBe(join(prepared.workTreeRoot, "issue-1"));
     expect(resumed.summary.loops[0]).toMatchObject({
       status: "failed",
       reason: "setup-failed",
@@ -1539,9 +1545,10 @@ test("a resume does not retry a setup-failed loop that has an attempt", async ()
   }
 });
 
-// Usefulness: a claim held by another batch stops the retry before any setup runs, and leaves the
-// foreign claim in place. Not redundant: it covers the lost claim race the owner decision names.
-test("a setup retry whose claim is held elsewhere runs no setup", async () => {
+// Usefulness: a claim held by another batch stops the retry before any setup runs, leaves the
+// foreign claim in place, and writes no manifest or checkpoint. Not redundant: it covers the
+// lost claim race and the no-op resume rule the owner decision names.
+test("a setup retry whose claim is held elsewhere runs no setup and writes nothing", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -1566,6 +1573,10 @@ test("a setup retry whose claim is held elsewhere runs no setup", async () => {
       startTime: null,
     });
     expect(claim.acquired).toBe(true);
+    const checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
+    const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
+    const beforeCheckpoint = await stat(checkpoint, { bigint: true });
+    const beforeManifest = await stat(manifestFile, { bigint: true });
     const child = childDouble();
     const resumed = await runBatch({
       prepared: { ...prepared, resume: true },
@@ -1590,6 +1601,62 @@ test("a setup retry whose claim is held elsewhere runs no setup", async () => {
       attempts: 0,
     });
     expect((await readClaim(runsRoot, prepared.repoKey, 1)).record?.batchId).toBe("another-batch");
+    expect((await stat(checkpoint, { bigint: true })).mtimeNs).toBe(beforeCheckpoint.mtimeNs);
+    expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a stale claim left by the dead setup process is acquired again through the normal
+// path, so the retry owns it and no other batch can run setup beside it. Not redundant: no other
+// test covers a same-batch stale claim.
+test("a setup retry acquires a stale same-batch claim again", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const deadPid = 2147483646;
+  let observed = null;
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    const stale = await acquireClaim(runsRoot, prepared.repoKey, 1, {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      workTree: null,
+      pid: deadPid,
+      startTime: null,
+    });
+    expect(stale.acquired).toBe(true);
+    const child = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => {
+          observed = await readClaim(runsRoot, prepared.repoKey, 1);
+          return { exitCode: 0, isCanceled: false };
+        },
+        spawn: child.spawn,
+      },
+    });
+    expect(observed?.record?.batchId).toBe(prepared.id);
+    expect(observed?.record?.pid).toBe(process.pid);
+    expect(child.calls).toHaveLength(1);
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 1 });
   } finally {
     await cleanupRepo(repo);
   }

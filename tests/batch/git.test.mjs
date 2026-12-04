@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { execa } from "execa";
 import {
+  branchCheckedOutElsewhere,
   createPrWorkTree,
   identityEqual,
   pathIdentity,
@@ -250,4 +251,26 @@ test("a PR work tree refuses a branch checked out elsewhere", () => {
 // Usefulness: the worker's documented named push reaches the PR head branch.
 test("a PR work tree pushes a correction with the named push", () => {
   expect(scenarios.pushed.remoteHead).toBe(scenarios.pushed.corrected);
+});
+
+// Usefulness: the kept work tree of the same loop is its own checkout, including a Windows short
+// path. Not redundant: no other test covers a resume planner reading its own checkout.
+test("a kept PR work tree is its own checkout under a Windows short path", async () => {
+  const own = "C:\\work\\runneradmin\\issue-pr-5";
+  const entries = [{ branch: "refs/heads/feature", path: "C:\\work\\RUNNER~1\\issue-pr-5" }];
+  const canonical = async (path) => (path.includes("RUNNER~1") ? own : path);
+  expect(await branchCheckedOutElsewhere(entries, "feature", own, { canonical })).toBe(false);
+});
+
+// Usefulness: a checkout of the same branch in another work tree is still foreign, including a
+// macOS /var path that canonicalizes to /private/var. Not redundant: it guards the own-checkout
+// exception from widening to another loop.
+test("another work tree checkout stays foreign under a macOS canonical path", async () => {
+  const own = "/private/var/folders/x/issue-pr-5";
+  const entries = [
+    { branch: "refs/heads/feature", path: "/var/folders/x/issue-pr-5" },
+    { branch: "refs/heads/feature", path: "/private/var/folders/y/issue-pr-5" },
+  ];
+  const canonical = async (path) => (path.startsWith("/var/") ? "/private" + path : path);
+  expect(await branchCheckedOutElsewhere(entries, "feature", own, { canonical })).toBe(true);
 });
