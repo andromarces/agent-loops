@@ -16,6 +16,15 @@ and acceptance check of ADR 0106 stays in force, including the no-automatic-retr
 claim release for every other failed loop.
 
 This ADR also partially supersedes
+[ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md).
+The replaced parts are decision 8's rule that a finalizer never replaces a stored overlap report,
+and decision 9's rule that a resume of an already completed or failed batch reads no pull request.
+For a setup retry that delivered a new pull request, the resumed completion rereads the overlap
+and replaces the report and trial because the pull request set changed. A retry that delivers no
+new pull request reads no pull request and keeps the stored fields. Every other decision,
+consequence, and alternative of ADR 0176 stays in force.
+
+This ADR also partially supersedes
 [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md).
 The replaced part is decision 11's sentence that a finalizer never replaces a stored
 `trialMergeGroups` field, for the changed group that a setup retry delivers. A resumed completion
@@ -82,11 +91,12 @@ the same kept work tree is enough.
    work-tree verification, reconciliation, setup, and child start. The only added branch keeps a
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
-9. **Reach the normal completion report without replacing a stored overlap report.** When a retry
-   delivers a pull request, the completed batch reads the current overlap groups for its trial
-   plan, but it never replaces a stored `overlapGroups` or `overlapIncomplete` field. It runs a
-   requested trial merge only when the retry changed the trial group. It records the changed
-   group's trial result, and it never reruns or replaces an identical stored group.
+9. **Reach the normal completion report with the delivered pull request set.** When a retry
+   delivers a new pull request, the completed batch rereads the overlap over the new set and
+   replaces the stored `overlapGroups` and `overlapIncomplete` fields with that read. It runs a
+   requested trial merge for the changed group and records the result. A retry that delivers no
+   new pull request reads no pull request, keeps the stored fields, and never runs a trial. An
+   identical stored group is never rerun. A concurrent finalizer's stored value is not replaced.
 10. **No second implementation.** The claim, setup, work-tree verification, reconciliation,
     completion report, and child start use the existing helpers.
 
@@ -105,8 +115,8 @@ the same kept work tree is enough.
   held by the batch.
 - A pull request item can retry on its kept checkout, while another work tree that holds the same
   branch is still refused. A failed remote read is still a read error.
-- A retry that delivers its pull request reaches the normal completion report. A stored overlap
-  report is kept, and a trial runs only for a changed group.
+- A retry that delivers a new pull request reaches the normal completion report with the new
+  overlap and trial. A retry that delivers none reads no pull request and keeps the stored fields.
 - Every other failed loop is still not retried by `batch resume`.
 
 ## Alternatives
@@ -129,6 +139,7 @@ Andro Marces
 - [Issue #2165: A setup-failed loop has no recovery path inside its batch](https://github.com/andromarces/agent-loops/issues/2165)
 - [Pull request #2166: Retry a setup-failed batch loop with no attempt](https://github.com/andromarces/agent-loops/pull/2166)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
+- [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - Code:
   - Retry condition: `isSetupRetry` in `src/batch/loop-records.mjs`

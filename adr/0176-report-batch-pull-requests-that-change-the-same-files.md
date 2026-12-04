@@ -7,8 +7,11 @@ partially-superseded
 The superseded part is decision 1's clause that a loop without an integer pull request number is
 not read ([ADR 0177](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)). The
 superseded part is also decision 10's clause that the batch never merges, combines, or tests the
-pull requests. Alternative 8 is replaced too ([ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md)). Every
-other decision, consequence, and alternative stays in force.
+pull requests. Alternative 8 is replaced too ([ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md)).
+Decision 8's rule that a finalizer never replaces a stored overlap report, and decision 9's rule
+that a resume of an already completed or failed batch reads no pull request, are replaced for a
+setup retry that delivered a new pull request ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)).
+Every other decision, consequence, and alternative stays in force.
 
 ## Superseded by
 
@@ -22,6 +25,14 @@ consequence, and alternative stays in force.
 partially supersedes this ADR. The replaced parts are decision 10's clause that the batch never
 merges, combines, or tests the pull requests, and alternative 8. Every other decision,
 consequence, and alternative stays in force.
+
+[adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md)
+partially supersedes this ADR. The replaced parts are decision 8's rule that a finalizer never
+replaces a stored overlap report, and decision 9's rule that a resume of an already completed or
+failed batch reads no pull request, for a setup retry that delivered a new pull request. The
+resumed completion rereads the overlap over the new pull request set and replaces the report and
+trial. A retry that delivers no new pull request reads no pull request and keeps the stored
+fields. Every other decision, consequence, and alternative stays in force.
 
 ## Date
 

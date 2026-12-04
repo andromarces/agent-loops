@@ -9,7 +9,9 @@ import {
   batchPaths,
   readClaim,
   readLoop,
+  readManifest,
   updateLoop,
+  updateManifest,
 } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
@@ -1851,6 +1853,156 @@ test("a retry that cannot use its kept work tree writes nothing", async () => {
     await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a queued setup retry that finds a closed issue follows main's fresh-launch skip
+// result instead of staying queued. Not redundant: it covers the crash-during-re-setup state.
+test("a queued setup retry on a closed issue follows main's skip", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        execBounded: async () => ({ exitCode: 1, isCanceled: false }),
+      },
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: "setup-failed",
+      setupDone: false,
+      attempts: 0,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({ ...value, status: "running" }));
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ closed: new Set([1]) }),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "skipped",
+      skipReason: "closed",
+    });
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("completed");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: the fresh-launch path at the crash after its launch checkpoint and before the child
+// spawns stops as unverified-steps on the next resume. This is the main comparison for finding 1,
+// not a retry fix.
+test("a fresh launch crash after the launch checkpoint stops as unverified-steps", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble({ pr: 11 }).spawn,
+        installSignal: false,
+      },
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    await removePath(loop.transcript);
+    await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+      ...current,
+      status: "running",
+      reason: null,
+      setupDone: true,
+      attempts: 1,
+      pid: null,
+      startTime: null,
+    }));
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: the fresh-launch path after a crash during setup leaves a queued loop, and a later
+// resume with a closed issue skips it and reports completed. This is the main comparison for
+// finding 2, not a retry fix.
+test("a fresh launch crash during setup follows the closed-issue skip", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const setupStarted = deferred();
+  const controller = new AbortController();
+  try {
+    const running = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        signal: controller.signal,
+        execBounded: async (file, args, options) => {
+          setupStarted.resolve();
+          await new Promise((resolve) => {
+            if (options.signal?.aborted) {
+              resolve();
+              return;
+            }
+            options.signal?.addEventListener("abort", resolve, { once: true });
+          });
+          return { exitCode: 130, isCanceled: true };
+        },
+        spawn: childDouble().spawn,
+      },
+    });
+    await setupStarted.promise;
+    controller.abort();
+    await running;
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "queued",
+      reason: null,
+      setupDone: false,
+      attempts: 0,
+    });
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ closed: new Set([1]) }),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "skipped",
+      skipReason: "closed",
+    });
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("completed");
   } finally {
     await cleanupRepo(repo);
   }
