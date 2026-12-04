@@ -83,18 +83,20 @@ the same kept work tree is enough.
    work-tree verification, reconciliation, setup, and child start. The only added branch keeps a
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
-9. **Clear the stored completion state when a retried loop delivers a pull request.** The retry
-   marker names the loop that was retried from setup-failed, so only that loop's success clears
-   the batch state; an ordinary loop success in the same batch keeps main's behavior. When the
-   retried loop succeeds and delivers a pull request, clear the stored overlap report and trial
-   result in one manifest write and mark the completion state cleared. The same write resets a
-   terminal batch status to running and clears its pause reason, so the newer completion is not
-   rejected by the terminal-status guard. Persist that clear before the loop success checkpoint,
-   so no crash point leaves a recorded success beside an uncleared report; a crash between the two
-   leaves only the marker, and the next resume records the success and recomputes. Every retry
-   success bumps `completionEpoch`, including a success when an earlier success already cleared
-   the report, and resets `completionNotified` in the same write so the new epoch sends its own
-   completion notification. A finalizer that read the
+9. **Reset the stored completion state when a retried loop ends.** The retry marker names the
+   loop that was retried from setup-failed, so only that loop's outcome changes the batch state;
+   an ordinary loop success in the same batch keeps main's behavior. Every success of a retried
+   loop, whether or not it delivers a pull request, resets a terminal batch status to running and
+   clears its pause reason, bumps `completionEpoch`, and resets `completionNotified` in one
+   manifest write before the loop success checkpoint. The new epoch sends its own completion
+   notification. A delivered pull request also clears the stored overlap report and trial result
+   and marks the completion state cleared, so the next completion recomputes both. A success
+   without a pull request keeps the stored report and trial, and the completion reruns no trial
+   for an identical group. Persist the reset before the loop success, so no crash point leaves a
+   recorded success beside an uncleared report; a crash between the two leaves only the marker,
+   and the next resume records the success and recomputes. A retry that ends waiting, paused, or
+   interrupted may correct a terminal status that an older finalizer wrote while it ran. A retry
+   that ends failed keeps main's failed state. A finalizer that read the
    manifest before that bump refuses every write, including the completion-notified mark, so an
    older read cannot save a report that excludes the retried pull request, block the newer
    finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is
@@ -105,10 +107,9 @@ the same kept work tree is enough.
    and reports that state. The next completion then runs main's normal
    first-completion path unchanged: it reads the current pull requests, computes the overlap
    report and trial with main's head reads, cancel handling, timeout handling, and
-   concurrent-finalizer guard, and saves both because none is stored. A retry that fails or
-   delivers no pull request clears nothing and writes nothing extra, so a resume after it behaves
-   as main does for the stored state. A cancel during the recomputed completion leaves the cleared
-   state for the next resume.
+   concurrent-finalizer guard, and saves both because none is stored. A retry that fails keeps the
+   stored report and trial, so a resume after it behaves as main does for the stored state. A
+   cancel during the recomputed completion leaves the cleared state for the next resume.
 10. **No second implementation.** The claim, setup, work-tree verification, reconciliation,
     completion report, and child start use the existing helpers.
 
