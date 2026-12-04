@@ -90,7 +90,8 @@ function shellCommand(command) {
 /**
  * Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound.
  * Returns `{ ok: true }`, or `{ ok: false, exitCode, timedOut, isCanceled, stderrTail }` with the
- * cause. The tail is redacted and bounded to the captured-output tail of a test command.
+ * cause. The tail is redacted and bounded to the captured-output tail of a test command, in UTF-8
+ * bytes.
  */
 export async function runSetup({ command, workTree, timeoutSeconds, signal = null, deps = {} }) {
   if (signal?.aborted) return setupFailure({ isCanceled: true });
@@ -111,16 +112,38 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
   });
 }
 
+// The leading bits of a UTF-8 continuation byte.
+const UTF8_CONTINUATION = 0b10_000_000;
+
+/** `text` cut to at most `maxBytes` UTF-8 bytes, starting on a character boundary. */
+function utf8Tail(text, maxBytes) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return text;
+  let start = bytes.length - maxBytes;
+  while (start < bytes.length && (bytes[start] & 0b11_000_000) === UTF8_CONTINUATION) {
+    start += 1;
+  }
+  return bytes.subarray(start).toString("utf8");
+}
+
+/**
+ * The stored stderr tail. Redaction runs before the cut, because a cut first can leave a suffix of
+ * a secret that exact-value redaction no longer finds. The second redaction covers text that the
+ * cut joined into a value, and the final cut keeps the byte cap after it.
+ */
+function setupStderrTail(stderr) {
+  if (typeof stderr !== "string" || stderr.trim() === "") return "";
+  const redacted = redactAndClean(stderr);
+  return utf8Tail(redactAndClean(utf8Tail(redacted, TAIL_CHARS)), TAIL_CHARS);
+}
+
 function setupFailure({ exitCode = null, timedOut = false, isCanceled = false, stderr = "" }) {
   return {
     ok: false,
     exitCode,
     timedOut,
     isCanceled,
-    stderrTail:
-      typeof stderr === "string" && stderr.trim() !== ""
-        ? redactAndClean(stderr).slice(-TAIL_CHARS)
-        : "",
+    stderrTail: setupStderrTail(stderr),
   };
 }
 

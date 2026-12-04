@@ -37,8 +37,9 @@ the setup command by hand in the work tree to tell them apart (issue #2164).
    code, or the timeout or the cancel, then the stderr tail. The status write and the report are
    the same write.
 3. **The stderr tail is redacted and bounded.** It is redacted with the shared captured-output
-   rule of ADR 0017 and keeps the last `TAIL_CHARS` characters, the existing captured-output
-   tail of a test command (8 KiB).
+   rule of ADR 0017 and keeps the last `TAIL_CHARS` UTF-8 bytes, the existing captured-output
+   tail size of a test command (8 KiB). The cut starts on a character boundary, so a multibyte
+   character at the boundary is dropped whole.
 4. **The cause reaches every reader.** It is `report.error` in the JSON summary and in
    `batch status`. The batch progress line names the short form, for example
    `failed (setup-failed: exit 127)`, `failed (setup-failed: timed out)`, or
@@ -55,7 +56,7 @@ the setup command by hand in the work tree to tell them apart (issue #2164).
 - A loop that failed at setup reads `report.state: "no-attempt"` with a non-null
   `report.error`. A reader that treats a no-attempt state as a clean loop now finds the cause.
 - The cause adds no store write: a failed setup already wrote its failed status.
-- The stderr tail cannot flood the checkpoint. It is bounded to 8 KiB and redacted.
+- The stderr tail cannot flood the checkpoint. It is bounded to 8 KiB of UTF-8 bytes and redacted.
 - A cancel that the batch already handles as an interruption records no setup failure, as before.
 
 ## Alternatives

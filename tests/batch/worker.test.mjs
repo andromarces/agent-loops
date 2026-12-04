@@ -139,6 +139,51 @@ test("a failed setup records the exit code and a redacted stderr tail", async ()
   }
 });
 
+// Usefulness: the stored tail is capped in UTF-8 bytes, so a non-ASCII stderr cannot exceed the
+// documented 8 KiB cap (issue 2164 review).
+test("a long non-ASCII stderr tail stays within the UTF-8 byte cap", async () => {
+  const result = await runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds: 60,
+    deps: {
+      execBounded: async () => ({
+        exitCode: 1,
+        timedOut: false,
+        isCanceled: false,
+        stderr: "é".repeat(TAIL_CHARS * 2),
+      }),
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(Buffer.byteLength(result.stderrTail, "utf8")).toBeLessThanOrEqual(TAIL_CHARS);
+  expect(result.stderrTail).not.toContain("\uFFFD");
+});
+
+// Usefulness: a cut at a 4-byte character drops the whole character, so the stored tail holds no
+// unpaired surrogate or replacement character (issue 2164 review).
+test("an emoji at the cutoff leaves no unpaired surrogate", async () => {
+  const result = await runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds: 60,
+    deps: {
+      execBounded: async () => ({
+        exitCode: 1,
+        timedOut: false,
+        isCanceled: false,
+        stderr: `${"a".repeat(100)}😀😀${"c".repeat(TAIL_CHARS - 3)}`,
+      }),
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(result.stderrTail).not.toMatch(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
+  );
+  expect(result.stderrTail).not.toContain("\uFFFD");
+  expect(Buffer.byteLength(result.stderrTail, "utf8")).toBeLessThanOrEqual(TAIL_CHARS);
+});
+
 // Usefulness: a setup timeout names the timeout, so the owner does not read it as a failed install.
 test("a setup timeout records that the timeout ended it", async () => {
   const result = await runSetup({
