@@ -342,3 +342,31 @@ test("a compare reply without the merge base field reports the read failure", as
   expect(status.loops[0]).not.toHaveProperty("baseAdvanced");
   expect(status.loops[0].baseAdvanceError).toBeTruthy();
 });
+
+// Usefulness: a stored setup failure shows its recorded cause in batch status, so the owner reads
+// it without rerunning the setup command (issue 2164).
+test("a stored setup failure shows its cause", async () => {
+  const error = "the setup command exited with code 127\nnpm: not found";
+  const { status } = await statusOf({
+    gh: statusGh().gh,
+    loops: [
+      loop({
+        status: "failed",
+        reason: "setup-failed",
+        attempts: 0,
+        report: {
+          state: "no-attempt",
+          summary: null,
+          error,
+          failedTurnTest: null,
+          warnings: [],
+          warningsOverflow: 0,
+          transcriptRead: { ok: true },
+        },
+      }),
+    ],
+  });
+  expect(status.loops[0].status).toBe("failed");
+  expect(status.loops[0].reason).toBe("setup-failed");
+  expect(status.loops[0].report.error).toBe(error);
+});

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { childArguments, runSetup, spawnHeadless } from "../../src/batch/worker.mjs";
+import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 // A test never shows a desktop notification.
@@ -101,9 +102,96 @@ test("an aborted setup returns without waiting for the timeout", async () => {
     },
   });
   setTimeout(() => controller.abort(), 20);
-  const ok = await run;
-  expect(ok).toBe(false);
+  const result = await run;
+  expect(result.ok).toBe(false);
   expect(Date.now() - started).toBeLessThan(2000);
+});
+
+// Usefulness: a failed setup names its exit code and the bounded, redacted stderr tail, so the owner
+// can tell a missing tool from a failed install without rerunning the command (issue 2164).
+test("a failed setup records the exit code and a redacted stderr tail", async () => {
+  const name = "BATCH_SETUP_TEST_TOKEN";
+  process.env[name] = "batch-setup-secret-1234";
+  try {
+    const result = await runSetup({
+      command: "setup",
+      workTree: process.cwd(),
+      timeoutSeconds: 60,
+      deps: {
+        execBounded: async () => ({
+          exitCode: 127,
+          timedOut: false,
+          isCanceled: false,
+          stderr: `${"x".repeat(TAIL_CHARS)}${process.env[name]}\n`,
+        }),
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.exitCode).toBe(127);
+    expect(result.timedOut).toBe(false);
+    expect(result.isCanceled).toBe(false);
+    expect(result.stderrTail).not.toContain("batch-setup-secret-1234");
+    expect(result.stderrTail).toContain(`[redacted:${name}]`);
+    expect(result.stderrTail.length).toBe(TAIL_CHARS);
+    expect(result.stderrTail.endsWith("\n")).toBe(true);
+  } finally {
+    delete process.env[name];
+  }
+});
+
+// Usefulness: a setup timeout names the timeout, so the owner does not read it as a failed install.
+test("a setup timeout records that the timeout ended it", async () => {
+  const result = await runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds: 60,
+    deps: {
+      execBounded: async () => ({
+        exitCode: null,
+        timedOut: true,
+        isCanceled: false,
+        stderr: "",
+      }),
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(result.exitCode).toBe(null);
+  expect(result.timedOut).toBe(true);
+  expect(result.isCanceled).toBe(false);
+});
+
+// Usefulness: a canceled setup names the cancel, so the owner does not read it as a failed install.
+test("a canceled setup records the cancel", async () => {
+  const result = await runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds: 60,
+    deps: {
+      execBounded: async () => ({
+        exitCode: null,
+        timedOut: false,
+        isCanceled: true,
+        stderr: "",
+      }),
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(result.exitCode).toBe(null);
+  expect(result.timedOut).toBe(false);
+  expect(result.isCanceled).toBe(true);
+});
+
+// Usefulness: a successful setup records no cause, so an ordinary launch stores no failure detail.
+test("a successful setup records no cause", async () => {
+  const result = await runSetup({
+    command: "setup",
+    workTree: process.cwd(),
+    timeoutSeconds: 60,
+    deps: {
+      execBounded: async () => ({ exitCode: 0, timedOut: false, isCanceled: false, stderr: "" }),
+    },
+  });
+  expect(result).toEqual({ ok: true });
 });
 
 // Usefulness: verifies a batch child receives the run-level report format, so every loop in the

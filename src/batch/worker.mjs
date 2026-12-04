@@ -7,6 +7,8 @@ import { processStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { redactAndClean } from "../lib/redact.mjs";
+import { TAIL_CHARS } from "../lib/test-cmd.mjs";
 
 /** The PR that a child declares, or null. A resumed loop carries the PR that the batch recorded. */
 export function childPr({ loop, resume }) {
@@ -85,9 +87,13 @@ function shellCommand(command) {
     : ["/bin/sh", ["-c", command]];
 }
 
-/** Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound. */
+/**
+ * Runs `--setup-cmd` once in the new work tree through the platform shell, within its bound.
+ * Returns `{ ok: true }`, or `{ ok: false, exitCode, timedOut, isCanceled, stderrTail }` with the
+ * cause. The tail is redacted and bounded to the captured-output tail of a test command.
+ */
 export async function runSetup({ command, workTree, timeoutSeconds, signal = null, deps = {} }) {
-  if (signal?.aborted) return false;
+  if (signal?.aborted) return setupFailure({ isCanceled: true });
   const run = deps.execBounded ?? execBounded;
   const [file, args] = shellCommand(command);
   const result = await run(file, args, {
@@ -95,7 +101,48 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
     timeoutMs: timeoutSeconds * 1000,
     signal,
   });
-  return result.exitCode === 0 && !result.isCanceled && !signal?.aborted;
+  const ok = result.exitCode === 0 && !result.isCanceled && !result.timedOut && !signal?.aborted;
+  if (ok) return { ok: true };
+  return setupFailure({
+    exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
+    timedOut: result.timedOut === true,
+    isCanceled: result.isCanceled === true || signal?.aborted === true,
+    stderr: result.stderr,
+  });
+}
+
+function setupFailure({ exitCode = null, timedOut = false, isCanceled = false, stderr = "" }) {
+  return {
+    ok: false,
+    exitCode,
+    timedOut,
+    isCanceled,
+    stderrTail:
+      typeof stderr === "string" && stderr.trim() !== ""
+        ? redactAndClean(stderr).slice(-TAIL_CHARS)
+        : "",
+  };
+}
+
+/** The short cause of a failed setup command for a progress line: `exit 127`, `timed out`, or `canceled`. */
+export function setupFailureLine({ exitCode, timedOut, isCanceled }) {
+  if (isCanceled) return "canceled";
+  if (timedOut) return "timed out";
+  return exitCode === null ? "did not exit" : `exit ${exitCode}`;
+}
+
+/** The report error of a failed setup command: its cause, then the redacted stderr tail. */
+export function setupFailureText({ exitCode, timedOut, isCanceled, stderrTail }, timeoutSeconds) {
+  const heading = isCanceled
+    ? "the setup command was canceled"
+    : timedOut
+      ? typeof timeoutSeconds === "number" && timeoutSeconds > 0
+        ? `the setup command timed out after ${timeoutSeconds} seconds`
+        : "the setup command timed out"
+      : exitCode === null
+        ? "the setup command did not exit"
+        : `the setup command exited with code ${exitCode}`;
+  return [heading, stderrTail].filter(Boolean).join("\n");
 }
 
 function cliPath() {

@@ -569,3 +569,55 @@ test("a saved report without a trial keeps no later trial result", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: a loop that fails at setup names the exit code and stderr in the JSON report, in
+// batch status, and on stderr, so the owner acts without rerunning the command (issue 2164).
+test("a failed setup records its cause in the report, status, and stderr", async () => {
+  const prepared = { ...(await preparedReportLoop()), setupCmd: "install", setupTimeout: 600 };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  const written = [];
+  const originalWrite = process.stderr.write;
+  const originalError = console.error;
+  process.stderr.write = (chunk, ...rest) => {
+    written.push(String(chunk));
+    return originalWrite.call(process.stderr, chunk, ...rest);
+  };
+  console.error = (...args) => {
+    written.push(args.map(String).join(" "));
+    return originalError.apply(console, args);
+  };
+  try {
+    const started = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded: async () => ({
+          exitCode: 127,
+          timedOut: false,
+          isCanceled: false,
+          stderr: "npm: not found",
+        }),
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    const loop = started.summary.loops[0];
+    expect(loop.status).toBe("failed");
+    expect(loop.reason).toBe("setup-failed");
+    expect(loop.report.state).toBe("no-attempt");
+    expect(loop.report.error).toContain("exit");
+    expect(loop.report.error).toContain("127");
+    expect(loop.report.error).toContain("npm: not found");
+    expect(written.join("")).toContain("setup-failed: exit 127");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.loops[0].report.error).toBe(loop.report.error);
+  } finally {
+    process.stderr.write = originalWrite;
+    console.error = originalError;
+  }
+});

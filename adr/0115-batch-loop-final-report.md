@@ -10,7 +10,9 @@ partially-superseded
 
 [adr/0126-keep-review-only-reviewer-items-in-separate-report-fields.md](0126-keep-review-only-reviewer-items-in-separate-report-fields.md) partially supersedes this ADR. The replaced parts are decision 2's report field list and decision 11's cap rule for copied values.
 
-Decisions 1, 3 to 10, 12, and 13 stay in force, and so does decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
+[adr/0201-record-the-cause-of-a-failed-batch-setup-command.md](0201-record-the-cause-of-a-failed-batch-setup-command.md) partially supersedes this ADR. The replaced part is decision 5's rule that `error` comes from the transcript `error` field. A loop that fails its `--setup-cmd` before any attempt reads `error` from the reported setup cause. Decision 5 stays in force for a loop whose transcript holds its error.
+
+Decisions 1, 3, 4, 6 to 10, 12, and 13 stay in force, and so does decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
 
 ## Supersedes
 

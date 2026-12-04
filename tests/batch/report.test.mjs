@@ -2,7 +2,12 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
-import { buildLoopReport, missingLoopReport, readLoopReport } from "../../src/batch/report.mjs";
+import {
+  buildLoopReport,
+  missingLoopReport,
+  readLoopReport,
+  setupFailureReport,
+} from "../../src/batch/report.mjs";
 import { createTranscriptWriter } from "../../src/lib/transcript.mjs";
 import { recordRunWarning, withRunWarnings } from "../../src/lib/run-warnings.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -673,4 +678,27 @@ test("a json transcript keeps the stored reviewer verdict", () => {
   );
 
   expect(report.verdict).toBe("accept");
+});
+
+// Usefulness: a loop that failed at setup keeps the no-attempt state and reports the cause, so a
+// reader never sees the failure as a clean loop (issue 2164).
+test("a setup failure report keeps the no-attempt state and holds the redacted cause", () => {
+  const name = "BATCH_SETUP_REPORT_TOKEN";
+  process.env[name] = "batch-report-secret-1234";
+  try {
+    const report = setupFailureReport(
+      `the setup command exited with code 127\nnpm: not found ${process.env[name]}`,
+    );
+    expect(report).toMatchObject({
+      state: "no-attempt",
+      summary: null,
+      transcriptRead: { ok: true },
+    });
+    expect(report.error).toContain("exit");
+    expect(report.error).toContain("127");
+    expect(report.error).toContain("npm: not found");
+    expect(report.error).not.toContain("batch-report-secret-1234");
+  } finally {
+    delete process.env[name];
+  }
 });
