@@ -83,14 +83,18 @@ the same kept work tree is enough.
    work-tree verification, reconciliation, setup, and child start. The only added branch keeps a
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
-9. **Clear the stored completion state when a retried loop delivers a pull request.** When a
-   retried setup-failed loop succeeds and delivers a pull request, clear the stored overlap report
-   and trial result in one manifest write and mark the completion state cleared. Persist that
-   clear before the loop success checkpoint, so no crash point leaves a recorded success beside an
-   uncleared report; a crash between the two leaves only the marker, and the next resume records
-   the success and recomputes. Every retry success bumps `completionEpoch`, including a success
-   when an earlier success already cleared the report, and resets `completionNotified` in the same
-   write so the new epoch sends its own completion notification. A finalizer that read the
+9. **Clear the stored completion state when a retried loop delivers a pull request.** The retry
+   marker names the loop that was retried from setup-failed, so only that loop's success clears
+   the batch state; an ordinary loop success in the same batch keeps main's behavior. When the
+   retried loop succeeds and delivers a pull request, clear the stored overlap report and trial
+   result in one manifest write and mark the completion state cleared. The same write resets a
+   terminal batch status to running and clears its pause reason, so the newer completion is not
+   rejected by the terminal-status guard. Persist that clear before the loop success checkpoint,
+   so no crash point leaves a recorded success beside an uncleared report; a crash between the two
+   leaves only the marker, and the next resume records the success and recomputes. Every retry
+   success bumps `completionEpoch`, including a success when an earlier success already cleared
+   the report, and resets `completionNotified` in the same write so the new epoch sends its own
+   completion notification. A finalizer that read the
    manifest before that bump refuses every write, including the completion-notified mark, so an
    older read cannot save a report that excludes the retried pull request, block the newer
    finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is

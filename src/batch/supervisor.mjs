@@ -590,7 +590,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (
         completionEpochBefore !== undefined ||
         manifest.completionCleared === true ||
-        manifest.setupRetryRan === true
+        (manifest.setupRetryIssues?.length ?? 0) > 0
       ) {
         const current = await readManifest(runsRoot, id);
         if (current !== null) manifest = current;
@@ -1065,10 +1065,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           })
       : undefined;
     // The manifest clear is persisted before the success checkpoint, so no crash point leaves a
-    // recorded success beside an uncleared report. A crash between the two leaves a set marker,
-    // and the next resume recomputes the completion
+    // recorded success beside an uncleared report. Only the loop that was actually retried from
+    // setup-failed clears the batch state; an ordinary loop success keeps main's behavior. A crash
+    // between the two leaves a set marker, and the next resume recomputes the completion
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    if (manifest.setupRetryRan === true && Number.isInteger(finalPr)) {
+    const retriedFromSetup =
+      Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.includes(issue);
+    if (retriedFromSetup && Number.isInteger(finalPr)) {
       await clearRetryCompletionState();
     }
     await changeLoop(
@@ -1321,7 +1324,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // report. A finalizer that read the cleared epoch is then refused after the newer success
       // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       const epoch = Number.isInteger(value.completionEpoch) ? value.completionEpoch : 0;
-      const next = { ...value, completionCleared: true, completionEpoch: epoch + 1 };
+      const terminal = value.status === "completed" || value.status === "failed";
+      const next = {
+        ...value,
+        ...(terminal ? { status: "running", pauseReason: null } : {}),
+        completionCleared: true,
+        completionEpoch: epoch + 1,
+      };
       delete next.overlapGroups;
       delete next.overlapIncomplete;
       delete next.trialMergeGroups;
@@ -1336,15 +1345,22 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (changed) await deps.afterRetryCompletionClear?.();
   }
 
-  /** Marks a real retry run. A batch with no retry never gets this marker. */
-  async function markSetupRetry() {
+  /**
+   * Marks a real retry run and the loop that it retried. A batch with no retry never gets this
+   * marker, and an ordinary loop success never clears the completion state
+   * (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+   */
+  async function markSetupRetry(issue) {
     manifest = (
-      await updateManifestReturning(runsRoot, id, (value) => ({
-        ...value,
-        status: "running",
-        pauseReason: null,
-        setupRetryRan: true,
-      }))
+      await updateManifestReturning(runsRoot, id, (value) => {
+        const retried = Array.isArray(value.setupRetryIssues) ? value.setupRetryIssues : [];
+        return {
+          ...value,
+          status: "running",
+          pauseReason: null,
+          setupRetryIssues: retried.includes(issue) ? retried : [...retried, issue],
+        };
+      })
     ).manifest;
   }
 

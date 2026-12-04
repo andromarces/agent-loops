@@ -392,7 +392,7 @@ export function createLoopLauncher({
     // Mark the batch running only when the retry actually starts work. A lost claim, an
     // ineligible item, or a work-tree refusal then leaves the failed batch untouched
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    if (retrySetup) await onRetryClaim();
+    if (retrySetup) await onRetryClaim(issue);
     if (prepared.setupCmd && loop.setupDone !== true) {
       const ok = await runSetup({
         command: prepared.setupCmd,
