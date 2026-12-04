@@ -76,6 +76,7 @@ Andro Marces
 - [Issue #710: Verification checklist: live runs](https://github.com/andromarces/agent-loops/issues/710)
 - [Issue #2103](https://github.com/andromarces/agent-loops/issues/2103)
 - [Pull request #2107](https://github.com/andromarces/agent-loops/pull/2107)
+- [Pull request #2160: Add a reviewer gate for a missing task-required tracking edit](https://github.com/andromarces/agent-loops/pull/2160)
 - Code: `src/prompts/reviewer.mjs`
 - Test: `tests/prompts/reviewer.test.mjs`
 - [ADR Index](README.md)
