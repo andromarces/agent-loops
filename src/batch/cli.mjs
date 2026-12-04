@@ -72,8 +72,8 @@ and the --<role>-model and --<role>-effort flags.
 loop order, whether or not the paths overlap; the overlap report is still stored. Passing both
 flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when every merge is
 clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
-no --test-cmd, no setup runs and tests are skipped. When no trial merge runs, the summary and
-batch status hold trialMergeNotRun with the reason.
+no --test-cmd, no setup runs and tests are skipped. When no trial merge runs, the summary holds
+trialMergeNotRun with the reason, and batch status shows it for a stored batch.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.

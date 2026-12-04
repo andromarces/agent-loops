@@ -40,11 +40,13 @@ summary gave no hint that the pull requests were never tested together.
 5. **One marked entry.** The result is one entry in `trialMergeGroups`, with `allPulls: true`,
    `paths: []`, and its `trialMerge` result. `batch status` and the batch summary show the entry
    and the mark.
-6. **A no-trial-merge statement.** When the trial merge is on and does not run, the manifest, the
-   batch summary, and `batch status` hold `trialMergeNotRun` with the reason. The reason is
-   `no overlap group` for `--trial-merge`, or `fewer than two succeeded loops hold a pull
-   request` for `--trial-merge-all`. An absent or empty `trialMergeGroups` alone never stands for
-   a pass.
+6. **A no-trial-merge statement.** When the trial merge is on and does not run, the batch
+   summary holds `trialMergeNotRun` with the reason. A stored batch also holds it in the manifest,
+   and `batch status` shows it. The reason is `no overlap group` for `--trial-merge`, or
+   `fewer than two succeeded loops hold a pull request` for `--trial-merge-all`. The preflight
+   path that skips every selected item stores no batch state, so its summary names the reason and
+   `batch status` has no record. An absent or empty `trialMergeGroups` alone never stands for a
+   pass.
 7. **The stored setting survives a resume.** `settings.trialMergeAll` is stored only when the flag
    is passed, and a resume reads it from the manifest. A plain `--trial-merge` batch stores no
    `trialMergeAll` field, so its stored state and its overlap-group trial stay as on main.

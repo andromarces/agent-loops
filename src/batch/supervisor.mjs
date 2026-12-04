@@ -115,6 +115,16 @@ function pullRequestOf(loop, transcript) {
   return { declaredPr, prUndeclared: declaredPr !== null ? null : undeclaredPrOf(loop, data) };
 }
 
+/**
+ * The trial-merge plan of a batch, or null when no trial merge is requested. It names the groups
+ * to merge, or the reason none runs (adr/0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md).
+ */
+function trialMergePlanFor({ trialMerge, trialMergeAll, groups = [], loops = [] }) {
+  const all = trialMergeAll === true;
+  if (!all && trialMerge !== true) return null;
+  return trialMergePlanOf({ groups, loops, all });
+}
+
 function summaryOf(manifest, loops, skipped = new Map()) {
   const keys = Array.isArray(manifest.items)
     ? manifest.items.map((item) => item.key)
@@ -432,14 +442,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let trialNotRun = null;
     if ((status === "completed" || status === "failed") && !terminalAtStart) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
-      const allPulls = manifest.settings?.trialMergeAll === true;
-      const trialOn = allPulls || manifest.settings?.trialMerge === true;
-      if (!interrupted && trialOn) {
-        const plan = trialMergePlanOf({
-          groups: overlap.groups,
-          loops: [...loops.values()],
-          all: allPulls,
-        });
+      const plan = trialMergePlanFor({
+        trialMerge: manifest.settings?.trialMerge === true,
+        trialMergeAll: manifest.settings?.trialMergeAll === true,
+        groups: overlap.groups,
+        loops: [...loops.values()],
+      });
+      if (!interrupted && plan !== null) {
         trialNotRun = plan.notRun;
         if (plan.groups.length > 0) {
           const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
@@ -678,11 +687,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (items.length === 0) {
       progress(`batch ${id}: every item was refused before any state write`);
+      const plan = trialMergePlanFor({
+        trialMerge: prepared.trialMerge === true,
+        trialMergeAll: prepared.trialMergeAll === true,
+      });
       return {
         exitCode: 0,
         summary: {
           batchId: id,
           status: "completed",
+          ...(plan?.notRun ? { trialMergeNotRun: plan.notRun } : {}),
           loops: skipped.map((loop) => loopEntry(loop)),
         },
       };

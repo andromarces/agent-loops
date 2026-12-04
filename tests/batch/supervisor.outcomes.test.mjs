@@ -2085,6 +2085,55 @@ test("a stored trial merge all setting survives the resume", async () => {
   }
 });
 
+// Usefulness: issue #2158 requires the no-trial-merge statement on the preflight-skip path too,
+// for both flags, and that path writes no batch state for batch status to read.
+test("a preflight skip of every item states that no trial merge ran for both flags", async () => {
+  const cases = [
+    [{ trialMerge: true }, "no overlap group"],
+    [{ trialMergeAll: true }, "fewer than two succeeded loops hold a pull request"],
+  ];
+  const item = {
+    kind: "pr",
+    number: 7,
+    key: "pr-7",
+    mode: "review-only",
+    task: null,
+  };
+  for (const [settings, reason] of cases) {
+    const prepared = await waitPrepared([], {
+      ...settings,
+      items: [item],
+      loops: 1,
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    try {
+      const { exitCode, summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh({ closed: new Set([1]) }),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: childDouble().spawn,
+          installSignal: false,
+          trialMergeGroupsOf: async () => {
+            throw new Error("the trial merge must not run");
+          },
+        },
+      });
+      expect(exitCode).toBe(0);
+      expect(summary.status).toBe("completed");
+      expect(summary.loops[0].status).toBe("skipped");
+      expect(summary.trialMergeGroups).toBeUndefined();
+      expect(summary.trialMergeNotRun).toBe(reason);
+      expect(await readManifest(runsRoot, prepared.id)).toBeNull();
+      await expect(readBatchStatus({ runsRoot, id: prepared.id })).rejects.toThrow("No batch");
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});
+
 // Usefulness: a default batch runs no trial merge, so the opt-in step stays off.
 test("a batch without trial merge runs no trial and stores no field", async () => {
   const prepared = await waitPrepared([1, 2]);
