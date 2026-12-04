@@ -89,11 +89,15 @@ the same kept work tree is enough.
    clear before the loop success checkpoint, so no crash point leaves a recorded success beside an
    uncleared report; a crash between the two leaves only the marker, and the next resume records
    the success and recomputes. Every retry success bumps `completionEpoch`, including a success
-   when an earlier success already cleared the report. A finalizer that read the manifest before
-   that bump refuses every write, including the completion-notified mark, so an older read cannot
-   save a report that excludes the retried pull request, block the newer finalizer with a stale
-   status, or suppress its notification. A refused finalizer reads the persisted manifest and the
-   current loop records again and reports that state. The next completion then runs main's normal
+   when an earlier success already cleared the report, and resets `completionNotified` in the same
+   write so the new epoch sends its own completion notification. A finalizer that read the
+   manifest before that bump refuses every write, including the completion-notified mark, so an
+   older read cannot save a report that excludes the retried pull request, block the newer
+   finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is
+   refused, or the epoch is observed stale, the finalizer stops every later side effect: no
+   notification and no work-tree root removal, which reads the epoch again right before it removes
+   anything. A refused finalizer reads the persisted manifest and the current loop records again
+   and reports that state. The next completion then runs main's normal
    first-completion path unchanged: it reads the current pull requests, computes the overlap
    report and trial with main's head reads, cancel handling, timeout handling, and
    concurrent-finalizer guard, and saves both because none is stored. A retry that fails or

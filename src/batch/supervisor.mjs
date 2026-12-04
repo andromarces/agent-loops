@@ -530,54 +530,72 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
     manifest = updated.manifest;
     const complete = status === "completed" || status === "failed";
-    if (
-      complete &&
-      !staleCompletion &&
-      manifest.completionNotified !== true &&
-      sameStoredValue(manifest.completionEpoch, completionEpochBefore)
-    ) {
-      const counts = { succeeded: 0, failed: 0, skipped: 0 };
-      for (const loop of loops.values()) {
-        if (loop.status in counts) counts[loop.status] += 1;
-      }
-      await sendNotification({
-        kind: "batch-completed",
-        title: "Batch complete",
-        text: `Batch ${id} finished with status ${status}. Succeeded: ${counts.succeeded}. Failed: ${counts.failed}. Skipped: ${counts.skipped}.`,
-      });
-      // A clear while this command awaited the notification starts a newer epoch. The older
-      // command then refuses this mark, so the newer completion still sends its own notification
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      manifest = (
-        await updateManifestReturning(runsRoot, id, (value) => {
-          if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) return undefined;
-          if (value.completionNotified === true) return undefined;
-          return { ...value, completionNotified: true };
-        })
-      ).manifest;
-    }
-    // A batch that was already completed or failed when a resume started is a no-op: its removal
-    // already ran or never applied, and a resume must change no file system state.
-    if (complete && !terminalAtStart && !staleCompletion) await removeDefaultWorkTreeRoot();
-    // A refused finalizer never mixes its stale loop results into the result. It reads the
-    // persisted manifest and every current loop record again, so its exit code and summary match
-    // the state the newer epoch stored
+    // Every refusal point returns through this one path. It reads the persisted manifest and every
+    // current loop record again, so a stale finalizer never mixes its older loop results into the
+    // result and returns the exit code of the state the newer epoch stored
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-    if (staleCompletion) {
+    const currentResult = async () => {
       manifest = (await readManifest(runsRoot, id)) ?? manifest;
       for (const issue of manifest.issues) {
         const current = await readLoop(runsRoot, id, issue);
         if (current !== null) loops.set(issue, current);
       }
+      return {
+        exitCode: exitCodeOf(manifest, loops),
+        summary: summaryOf(
+          manifest,
+          loops,
+          new Map((manifest.skipped ?? []).map((loop) => [loop.key, loop])),
+        ),
+      };
+    };
+    if (complete && !staleCompletion && manifest.completionNotified !== true) {
+      if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
+        staleCompletion = true;
+      } else {
+        const counts = { succeeded: 0, failed: 0, skipped: 0 };
+        for (const loop of loops.values()) {
+          if (loop.status in counts) counts[loop.status] += 1;
+        }
+        await sendNotification({
+          kind: "batch-completed",
+          title: "Batch complete",
+          text: `Batch ${id} finished with status ${status}. Succeeded: ${counts.succeeded}. Failed: ${counts.failed}. Skipped: ${counts.skipped}.`,
+        });
+        // A clear while this command awaited the notification starts a newer epoch. The older
+        // command then refuses this mark and stops every later side effect, so the newer
+        // completion still sends its own notification
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        let markRefused = false;
+        manifest = (
+          await updateManifestReturning(runsRoot, id, (value) => {
+            if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
+              markRefused = true;
+              return undefined;
+            }
+            if (value.completionNotified === true) return undefined;
+            return { ...value, completionNotified: true };
+          })
+        ).manifest;
+        if (markRefused) staleCompletion = true;
+      }
     }
+    // A batch that was already completed or failed when a resume started is a no-op: its removal
+    // already ran or never applied, and a resume must change no file system state. The epoch is
+    // read again right before the removal, so a clear that lands after the status write stops it.
+    if (complete && !terminalAtStart && !staleCompletion) {
+      const current = await readManifest(runsRoot, id);
+      if (current !== null) manifest = current;
+      if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
+        staleCompletion = true;
+      } else {
+        await removeDefaultWorkTreeRoot();
+      }
+    }
+    if (staleCompletion) return await currentResult();
     return {
-      // A cancel keeps main's interrupt result, whatever another process stored. A refused
-      // finalizer reports the state the newer epoch stored instead.
-      exitCode: staleCompletion
-        ? exitCodeOf(manifest, loops)
-        : cancelled
-          ? 130
-          : exitCodeOf(manifest, loops),
+      // A cancel keeps main's interrupt result, whatever another process stored.
+      exitCode: cancelled ? 130 : exitCodeOf(manifest, loops),
       summary: summaryOf(
         manifest,
         loops,
@@ -1299,6 +1317,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       delete next.overlapGroups;
       delete next.overlapIncomplete;
       delete next.trialMergeGroups;
+      // The new epoch sends its own completion notification, even when the earlier failed run
+      // already marked the batch notified
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      delete next.completionNotified;
       return next;
     });
     manifest = cleared;

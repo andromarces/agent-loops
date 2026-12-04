@@ -928,3 +928,64 @@ test("a refused finalizer cannot suppress the newer completion notification", as
     await cleanupRepo();
   }
 });
+
+// Usefulness: a start finalizer refused at its notification write stops every later side effect
+// and reports the state the retry persisted. Not redundant: it covers the refusal point after the
+// status write.
+test("a start finalizer refused at its notification write reports the newer state", async () => {
+  const prepared = await waitPrepared([1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ pr: 11 });
+  let retryPhase = false;
+  const execBounded = async () =>
+    retryPhase ? { exitCode: 0, isCanceled: false } : { exitCode: 1, isCanceled: false };
+  const reached = deferred();
+  const gate = deferred();
+  const firstNotes = [];
+  const notifier = async (event) => {
+    firstNotes.push(event.kind);
+    reached.resolve();
+    await gate.promise;
+    return { spawned: false, ok: true };
+  };
+  try {
+    const start = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    await reached.promise;
+    expect(firstNotes).toEqual(["batch-completed"]);
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    gate.resolve();
+    const older = await start;
+
+    expect(older.exitCode).toBe(0);
+    expect(older.summary.status).toBe("completed");
+    expect(older.summary.loops.map((loop) => loop.status)).toEqual(["succeeded"]);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});

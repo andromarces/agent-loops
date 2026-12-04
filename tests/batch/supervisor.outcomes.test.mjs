@@ -3075,6 +3075,62 @@ test("a retry success advances the epoch on an already cleared manifest", async 
   }
 });
 
+// Usefulness: a failed start sends its notification, and the retry that later completes sends its
+// own notification in the new epoch. Not redundant: it covers the sequential start-then-resume
+// notification state.
+test("a retry after a failed start notifies in the new epoch", async () => {
+  const prepared = await waitPrepared([1], { setupCmd: "install the deps" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ pr: 11 });
+  let retryPhase = false;
+  const execBounded = async () =>
+    retryPhase ? { exitCode: 0, isCanceled: false } : { exitCode: 1, isCanceled: false };
+  const firstNotes = [];
+  const retryNotes = [];
+  try {
+    const first = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          firstNotes.push(event.kind);
+          return { spawned: false, ok: true };
+        },
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    expect(first.summary.status).toBe("failed");
+    expect(firstNotes).toEqual(["batch-completed"]);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          retryNotes.push(event.kind);
+          return { spawned: false, ok: true };
+        },
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(retryNotes).toEqual(["batch-completed"]);
+    expect((await readManifest(runsRoot, prepared.id)).completionNotified).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a head update removes the last overlap, so the recomputed completion stores an
 // empty report and no trial. Not redundant: it covers a changed existing pull request.
 test("a retried head change clears an old trial with the new empty report", async () => {
