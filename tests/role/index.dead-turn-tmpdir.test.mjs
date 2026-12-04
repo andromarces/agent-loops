@@ -552,14 +552,16 @@ async function waitForKilledTurn(
     }
     if (!settled) {
       reader.stop();
-      const inTime = await within(
-        pending,
-        Math.max(0, belowDeadline - now()),
-        "the descendant read",
-      ).then(
-        () => true,
-        () => false,
-      );
+      // One clock sample decides the settlement wait. A zero or negative wait would schedule a
+      // timer after the deadline, so it is skipped and the read is reported unsettled.
+      const waitMs = belowDeadline - now();
+      const inTime =
+        waitMs > 0
+          ? await within(pending, waitMs, "the descendant read").then(
+              () => true,
+              () => false,
+            )
+          : false;
       if (!inTime) {
         reader.detach?.();
         last = {
@@ -1476,6 +1478,59 @@ test("the reader kills itself at the computed kill time after a launch delay", a
   expect(await result).toEqual({ error: "the process-table read was killed by SIGKILL" });
   expect(settled).toBe(true);
   expect(reader.timedOut).toBe(true);
+});
+
+// Usefulness: verifies issue #2170, that the wait schedules no zero or negative settlement wait at
+// the phase deadline and goes straight to the unsettled-reader path. Not redundant: a zero wait
+// schedules a timer that fires after the deadline.
+// In-process: a zero-delay setTimeout call is observable while the clock reaches the deadline.
+test("the dead-turn wait schedules no settlement wait at the deadline", async () => {
+  let clock = 0;
+  let detached = false;
+  const delays = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fn, ms, ...rest) => {
+    delays.push(ms);
+    return realSetTimeout(fn, ms, ...rest);
+  });
+  const reads = async () => ({
+    lock: { value: false },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = () => ({
+    result: new Promise(() => {}),
+    stop: async () => {},
+    detach: () => {
+      detached = true;
+    },
+  });
+  let failure;
+  try {
+    failure = await waitForKilledTurn(waitTurn, {
+      dispatcherExited: () => true,
+      boundMs: 5000,
+      budgetMs: 200,
+      pollMs: 10,
+      reads,
+      below,
+      platform: "win32",
+      descendantReserveMs: 20,
+      descendantLaunchMs: 20,
+      descendantMinReadMs: 10,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    }).catch((error) => error);
+  } finally {
+    timeoutSpy.mockRestore();
+  }
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain("did not settle");
+  expect(detached).toBe(true);
+  expect(delays.every((ms) => ms > 0)).toBe(true);
 });
 
 // Usefulness: verifies issue #2170, that a live descendant found after the liveness bound still
