@@ -54,16 +54,19 @@ the same kept work tree is enough.
    as a fresh start. A live claim held by another batch stops the retry before setup. The loop
    stays `failed` with reason `setup-failed`, no checkpoint rewrite changes its status, and the
    foreign claim is not released.
-3. **Write nothing when the retry cannot start.** A resume whose only work is this retry keeps the
-   stored batch status until the retry actually starts work. An eligibility refusal, including a
-   live foreign claim, a closed issue, a blocked issue, or an unread eligibility read, therefore
-   rewrites no manifest and no checkpoint, as the no-op resume rule requires. A work-tree
-   verification refusal and a reconciliation that needs its owner do the same. Main's result for
-   the failed loop stays, including its exit code and batch report.
+3. **Write nothing when the retry cannot start, for a loop the resume leaves untouched.** A
+   resume whose only work is this retry keeps the stored batch status until the retry actually
+   starts work. An eligibility refusal, including a live foreign claim, a closed issue, a blocked
+   issue, or an unread eligibility read, therefore rewrites no manifest and no checkpoint for a
+   setup-failed loop that the resume leaves untouched, as the no-op resume rule requires. A
+   work-tree verification refusal and a reconciliation that needs its owner do the same. Main's
+   result for the failed loop stays, including its exit code and batch report. A loop interrupted
+   during re-setup can be left `queued`; the next resume follows main's queued-loop handling,
+   which writes it `skipped` when its issue has closed and then records the batch `completed`.
 4. **Rerun the setup in the kept work tree.** The retry runs the recorded `--setup-cmd` in the
    recorded work-tree path through the existing setup helper. It creates no new work tree and does
-   not change the branch. This replaces decision 4's setup-once rule for this loop. A cancel or
-   interruption during the re-setup writes the loop back as `failed` with reason `setup-failed`,
+   not change the branch. This replaces decision 4's setup-once rule for this loop. A SIGINT
+   cancel during the re-setup writes the loop back as `failed` with reason `setup-failed`,
    `setupDone: false`, and `attempts: 0`, and releases the claim. A stop after the setup succeeded
    leaves the recorded queued retry state and releases the claim, so the next resume starts the
    child without rerunning setup.
@@ -84,25 +87,28 @@ the same kept work tree is enough.
    lost claim from turning the retry into a `claimed` skip, so the loop stays `setup-failed` as
    decision 2 states.
 9. **Reset the stored completion state when a retried loop ends.** The retry marker names the
-   loop that was retried from setup-failed, so only that loop's outcome changes the batch state;
+   loop that was retried from setup-failed, so only that loop's outcome triggers the reset write;
    an ordinary loop success in the same batch keeps main's behavior. The retry launch marks the
    batch running and clears the pause reason, as main's resume does before it launches a loop; it
-   does not advance the epoch, reset the notification flag, or clear the report or trial. One
+   does not advance the epoch, reset the notification flag, or clear the report or trial. An
    epoch-bumping write runs before a retried loop's success or needs-owner outcome is recorded. It
    advances `completionEpoch`, resets `completionNotified`, and resets a terminal status written
    by an older finalizer to running. On a success that delivers a pull request it also clears the
    stored overlap report and trial result and marks the completion state cleared; on a success
    without a pull request it keeps them, and the completion reruns no trial for an identical
-   group. The new epoch sends its own completion notification. Persist the reset before the loop
-   success, so no crash point leaves a
+   group. When the retry reaches a terminal status, the new epoch sends one completion
+   notification; a needs-owner retry sends main's owner-decision notification instead. Persist the
+   reset before the loop success for a delivered pull request, so no crash point leaves a
    recorded success beside an uncleared report; a crash between the two leaves only the marker,
-   and the next resume records the success and recomputes. A retry batch decides whether to
-   compute the report and trial from the manifest as it stands under the store lock when the
-   completion decides. A stored trial that the retry did not clear is reused by that completion.
+   and the next resume records the success and recomputes. A success without a pull request does
+   not set a clear marker; the next resume records the success and keeps the stored report and
+   trial. A retry batch decides whether to compute the report and trial from the manifest as it
+   stands under the store lock when the completion decides. A stored trial that the retry did not clear is reused by that completion.
    Two concurrent resumes can both pass that decision before either stores the trial and both run
    it, as main's concurrent finalizers do; this ADR adds no trial lock. A retried loop that ends
    needs-owner uses the same epoch-bumping write before its decision is recorded, so the
-   completion can store waiting. A retry that ends failed keeps main's failed state. No other
+   completion can store waiting and sends main's owner-decision notification, not a completion
+   notification. A retry that ends failed keeps main's failed state. No other
    write advances the epoch, resets the notification flag, or clears the report or trial. The
    terminal-status guard has no retry exception: a finalizer cannot overwrite a terminal status
    saved in the same epoch. A finalizer that read the
@@ -128,8 +134,10 @@ the same kept work tree is enough.
   without a new batch and without hand cleanup of its work tree or branch.
 - A loop that never reached an attempt keeps its recorded work tree and spends no step on the
   setup failure.
-- A lost claim race or an eligibility refusal leaves the batch and its checkpoint unchanged,
-  because the retry starts no setup and writes no state.
+- A lost claim race or an eligibility refusal leaves the batch and its checkpoint unchanged for a
+  setup-failed loop that the resume leaves untouched, because the retry starts no setup and writes
+  no state. A queued retry left by an exited re-setup follows main's queued-loop handling, which
+  can write a skip and a completed batch.
 - A stale claim left by the failed process is acquired again, so only one owner can run setup.
 - A cancel during re-setup leaves the loop retry-eligible and releases its claim, so the next
   resume reruns setup.
@@ -140,7 +148,8 @@ the same kept work tree is enough.
 - A successful retry that delivers a pull request clears the stored overlap and trial, so the
   normal completion recomputes them from the current pull requests. A retry that delivers none
   keeps the stored overlap and trial, but it advances the epoch and resets the notification flag,
-  so the new completion sends one notification and runs no trial for the stored group.
+  so a terminal completion sends one notification and runs no trial for the stored group; a
+  needs-owner retry sends the owner-decision notification instead.
 - Every other failed loop is still not retried by `batch resume`.
 
 ## Alternatives
