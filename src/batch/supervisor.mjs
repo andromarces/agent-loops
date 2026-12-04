@@ -27,7 +27,7 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
-import { trialMergeGroupsOf, trialMergePlanOf } from "./trial-merge.mjs";
+import { trialMergeGroupsOf, trialMergeNotRunOf, trialMergePlanOf } from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
@@ -129,6 +129,14 @@ function summaryOf(manifest, loops, skipped = new Map()) {
   const keys = Array.isArray(manifest.items)
     ? manifest.items.map((item) => item.key)
     : manifest.issues;
+  const entries = keys.map((key) => loops.get(key) ?? skipped.get(key));
+  const trialMergeNotRun = trialMergeNotRunOf({
+    settings: manifest.settings,
+    status: manifest.status,
+    trialMergeGroups: manifest.trialMergeGroups,
+    overlapGroups: manifest.overlapGroups ?? [],
+    loops: entries,
+  });
   return {
     batchId: manifest.id,
     status: manifest.status,
@@ -137,10 +145,8 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     ...(manifest.trialMergeGroups === undefined
       ? {}
       : { trialMergeGroups: manifest.trialMergeGroups }),
-    ...(manifest.trialMergeNotRun === undefined
-      ? {}
-      : { trialMergeNotRun: manifest.trialMergeNotRun }),
-    loops: keys.map((key) => loopEntry(loops.get(key) ?? skipped.get(key))),
+    ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+    loops: entries.map((entry) => loopEntry(entry)),
   };
 }
 
@@ -439,7 +445,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
-    let trialNotRun = null;
     if ((status === "completed" || status === "failed") && !terminalAtStart) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
       const plan = trialMergePlanFor({
@@ -449,7 +454,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         loops: [...loops.values()],
       });
       if (!interrupted && plan !== null) {
-        trialNotRun = plan.notRun;
         if (plan.groups.length > 0) {
           const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
           try {
@@ -478,7 +482,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         status = "interrupted";
         overlap = null;
         trial = null;
-        trialNotRun = null;
       }
     }
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
@@ -498,7 +501,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
           : {}),
         ...(savesOverlap && trial !== null ? { trialMergeGroups: trial } : {}),
-        ...(savesOverlap && trialNotRun !== null ? { trialMergeNotRun: trialNotRun } : {}),
       };
     });
     manifest = updated.manifest;
@@ -674,29 +676,38 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       items.push(item);
     }
+    const preflightSettings = {
+      trialMerge: prepared.trialMerge === true,
+      trialMergeAll: prepared.trialMergeAll === true,
+    };
     if (interrupted) {
       progress(`batch ${id}: interrupted before any state write`);
+      const trialMergeNotRun = trialMergeNotRunOf({
+        settings: preflightSettings,
+        status: "interrupted",
+      });
       return {
         exitCode: 130,
         summary: {
           batchId: id,
           status: "interrupted",
+          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
           loops: skipped.map((loop) => loopEntry(loop)),
         },
       };
     }
     if (items.length === 0) {
       progress(`batch ${id}: every item was refused before any state write`);
-      const plan = trialMergePlanFor({
-        trialMerge: prepared.trialMerge === true,
-        trialMergeAll: prepared.trialMergeAll === true,
+      const trialMergeNotRun = trialMergeNotRunOf({
+        settings: preflightSettings,
+        status: "completed",
       });
       return {
         exitCode: 0,
         summary: {
           batchId: id,
           status: "completed",
-          ...(plan?.notRun ? { trialMergeNotRun: plan.notRun } : {}),
+          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
           loops: skipped.map((loop) => loopEntry(loop)),
         },
       };

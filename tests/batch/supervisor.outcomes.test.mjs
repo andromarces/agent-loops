@@ -7,6 +7,7 @@ import { loopEntry } from "../../src/batch/loop-records.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
   batchPaths,
+  createBatchStore,
   readLoop,
   readManifest,
   updateLoop,
@@ -1979,7 +1980,7 @@ test("plain trial merge without an overlap group states that no trial merge ran"
     expect(summary.trialMergeGroups).toBeUndefined();
     expect(summary.trialMergeNotRun).toBe("no overlap group");
     const manifest = await readManifest(runsRoot, prepared.id);
-    expect(manifest.trialMergeNotRun).toBe("no overlap group");
+    expect(manifest.trialMergeNotRun).toBeUndefined();
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     expect(status.trialMergeNotRun).toBe("no overlap group");
   } finally {
@@ -2131,6 +2132,108 @@ test("a preflight skip of every item states that no trial merge ran for both fla
     } finally {
       await cleanupRepo();
     }
+  }
+});
+
+// Usefulness: issue #2158 requires the interrupt path to name why no trial merge ran.
+test("an interrupt during preflight states that the batch stopped before the trial merge", async () => {
+  const prepared = await waitPrepared([1], { trialMergeAll: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        signal: controller.signal,
+        freezeItems: async () => {
+          controller.abort();
+          return [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe("the batch stopped before the trial merge step");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: issue #2158 requires a batch completed on main to show the reason in status and
+// resume even though its stored state holds no trialMergeNotRun field.
+test("a stored batch completed on main shows the reason in status and resume", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    createdAt: new Date().toISOString(),
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ key: 1, kind: "issue", number: 1, mode: "work-first", task: null }],
+    skipped: [],
+    status: "completed",
+    completionNotified: true,
+    overlapGroups: [],
+    overlapIncomplete: [],
+    settings: { loops: 1, maxSteps: 10, trialMerge: true },
+  };
+  const stored = {
+    issue: 1,
+    key: 1,
+    kind: "issue",
+    number: 1,
+    mode: "work-first",
+    status: "succeeded",
+    skipReason: null,
+    reason: null,
+    attempts: 1,
+    branch: `batch/${prepared.id}/1`,
+    workTree: null,
+    transcript: null,
+    log: null,
+    pid: null,
+    startTime: null,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    pr: 11,
+    prUndeclared: null,
+    cleanup: { removed: false, reason: "test" },
+    decision: null,
+    blockingIssues: [],
+    report: null,
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [stored]);
+    expect(manifest.trialMergeNotRun).toBeUndefined();
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe("no overlap group");
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.trialMergeGroups).toBeUndefined();
+    expect(resumed.summary.trialMergeNotRun).toBe("no overlap group");
+  } finally {
+    await cleanupRepo();
   }
 });
 

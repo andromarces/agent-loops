@@ -41,12 +41,15 @@ summary gave no hint that the pull requests were never tested together.
    `paths: []`, and its `trialMerge` result. `batch status` and the batch summary show the entry
    and the mark.
 6. **A no-trial-merge statement.** When the trial merge is on and does not run, the batch
-   summary holds `trialMergeNotRun` with the reason. A stored batch also holds it in the manifest,
-   and `batch status` shows it. The reason is `no overlap group` for `--trial-merge`, or
-   `fewer than two succeeded loops hold a pull request` for `--trial-merge-all`. The preflight
-   path that skips every selected item stores no batch state, so its summary names the reason and
-   `batch status` has no record. An absent or empty `trialMergeGroups` alone never stands for a
-   pass.
+   summary and `batch status` derive `trialMergeNotRun` with the reason. The shared rule reads the
+   stored trial-merge setting, `trialMergeGroups`, `overlapGroups`, and the succeeded loops that
+   hold a pull request, so a stored batch written before the field existed shows the same reason.
+   The reason is `no overlap group` for `--trial-merge`, or `fewer than two succeeded loops
+   hold a pull request` for `--trial-merge-all`. A batch that stopped before the trial merge step
+   names that stop. A cancel during the trial still drops its trial reports, as ADR 0191 states.
+   The preflight path that skips every selected item stores no batch state, so its summary names
+   the reason and `batch status` has no record. An absent or empty `trialMergeGroups` alone never
+   stands for a pass.
 7. **The stored setting survives a resume.** `settings.trialMergeAll` is stored only when the flag
    is passed, and a resume reads it from the manifest. A plain `--trial-merge` batch stores no
    `trialMergeAll` field, so its stored state and its overlap-group trial stay as on main.
