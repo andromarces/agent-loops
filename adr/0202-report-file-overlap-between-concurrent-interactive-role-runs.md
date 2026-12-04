@@ -78,6 +78,7 @@ fixture, so the combined branch failed one test. Every pull request passed alone
 ## Links
 
 - [Issue #2169: Report file overlap between concurrent interactive role runs](https://github.com/andromarces/agent-loops/issues/2169)
+- [PR #2171: Report file overlap between concurrent interactive role runs](https://github.com/andromarces/agent-loops/pull/2171)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
 - [ADR 0195: Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md)
