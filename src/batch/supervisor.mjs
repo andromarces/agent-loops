@@ -25,7 +25,7 @@ import {
   readRepositoryIdentity,
 } from "./eligibility.mjs";
 import { loopSegment, preparedItems } from "./items.mjs";
-import { isIssueLoop, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
+import { isIssueLoop, isSetupRetry, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
 import { trialMergeGroupsOf, trialMergeNotRunOf, trialMergePlanOf } from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
@@ -577,7 +577,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const pending = manifest.issues.some((issue) => {
       const loop = loops.get(issue);
-      return !terminal(loop.status) || (loop.status === "succeeded" && loop.cleanup === null);
+      return (
+        isSetupRetry(loop) ||
+        !terminal(loop.status) ||
+        (loop.status === "succeeded" && loop.cleanup === null)
+      );
     });
     if (!pending) {
       return finalizeBatch();
@@ -597,7 +601,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (answer !== null) actionable.push(issue);
       } else if (loop.status === "waiting") {
         actionable.push(issue);
-      } else if (!terminal(loop.status) || (loop.status === "succeeded" && loop.cleanup === null)) {
+      } else if (
+        isSetupRetry(loop) ||
+        !terminal(loop.status) ||
+        (loop.status === "succeeded" && loop.cleanup === null)
+      ) {
         actionable.push(issue);
       }
     }
@@ -1274,7 +1282,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const loop = loops.get(issue);
     if (loop.status === "waiting") waiting.add(issue);
     else if (loop.status === "needs-owner") pendingDecisions.add(issue);
-    else if (!terminal(loop.status) || (loop.status === "succeeded" && loop.cleanup === null)) {
+    else if (
+      isSetupRetry(loop) ||
+      !terminal(loop.status) ||
+      (loop.status === "succeeded" && loop.cleanup === null)
+    ) {
       remaining.add(issue);
     }
   }
@@ -1345,7 +1357,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
           return;
         }
-        if (terminal(current.status)) return;
+        if (terminal(current.status) && !isSetupRetry(current)) return;
         if (current.status === "needs-owner") {
           pendingDecisions.add(issue);
           return;
@@ -1360,14 +1372,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               () => true,
               () => false,
             ));
-          if (hasTranscript || current.attempts > 0 || appliedAnswer) {
+          if (!isSetupRetry(current) && (hasTranscript || current.attempts > 0 || appliedAnswer)) {
             await recover(issue, current);
             return;
           }
         }
         const launch = async () => {
           try {
-            await launcher.launchIssue(issue);
+            await launcher.launchIssue(issue, { retrySetup: isSetupRetry(current) });
           } catch (err) {
             if (!err?.batchWide) throw err;
           }

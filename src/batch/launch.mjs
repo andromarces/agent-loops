@@ -107,7 +107,7 @@ export function createLoopLauncher({
 
   // The eligibility step reads the open pull requests and the item state, and it ends the launch
   // when the item waits or is skipped. It returns the claim read and the issue title.
-  const launchEligibility = async (issue, { item, loop }) => {
+  const launchEligibility = async (issue, { item, loop, retrySetup }) => {
     let closures = null;
     if (item.kind === "issue") {
       try {
@@ -145,6 +145,9 @@ export function createLoopLauncher({
       requireSpecification: prepared.requireSpecification === true,
     });
     if (!eligibility.ok) {
+      // A setup retry keeps its failed checkpoint when another run holds the claim, so it never
+      // turns a lost claim into a skip (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      if (retrySetup && eligibility.reason === "claimed") return null;
       if (eligibility.reason === "blocked") {
         waiting.add(issue);
         const changed = await changeLoop(issue, {
@@ -198,7 +201,7 @@ export function createLoopLauncher({
   };
 
   // The claim step acquires the item claim unless this batch already holds it.
-  const launchClaim = async (issue, { claim }) => {
+  const launchClaim = async (issue, { claim, retrySetup }) => {
     const ownClaim = claim.exists && claim.record?.batchId === batchId;
     const claimResult = ownClaim
       ? { acquired: true }
@@ -222,6 +225,10 @@ export function createLoopLauncher({
           },
         );
     if (!claimResult.acquired) {
+      // A setup retry that loses the claim stays failed with reason setup-failed. It writes no
+      // skip and releases no claim that another run holds
+      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+      if (retrySetup) return false;
       await skipLoop(issue, {
         skipReason: "claimed",
         reason: `claimed by batch ${claimResult.owner ?? "unknown"}`,
@@ -372,7 +379,7 @@ export function createLoopLauncher({
     return startChild(issue, loop, { resume: freshRecovery });
   };
 
-  const launchIssue = async (issue, { recovery = null } = {}) => {
+  const launchIssue = async (issue, { recovery = null, retrySetup = false } = {}) => {
     let loop = loops.get(issue);
     const item = {
       kind: loop.kind ?? "issue",
@@ -386,9 +393,9 @@ export function createLoopLauncher({
       foreign: loop.foreign === true,
     };
     if (recovery === null) {
-      const eligibility = await launchEligibility(issue, { item, loop });
+      const eligibility = await launchEligibility(issue, { item, loop, retrySetup });
       if (eligibility === null) return;
-      if (!(await launchClaim(issue, { claim: eligibility.claim }))) return;
+      if (!(await launchClaim(issue, { claim: eligibility.claim, retrySetup }))) return;
       const launched = await launchWorkTree(issue, {
         item,
         loop,

@@ -62,6 +62,14 @@ export function isIssueLoop(loop) {
 }
 
 /**
+ * Whether a failed loop ended at `--setup-cmd` before any attempt started. `batch resume` retries
+ * this loop and leaves every other failed loop alone (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+ */
+export function isSetupRetry(loop) {
+  return loop?.status === "failed" && loop.reason === "setup-failed" && loop.attempts === 0;
+}
+
+/**
  * The reasons a succeeded loop reads as partial, or an empty list. A finish summary that reports
  * the item not done names one reason. An issue item also names one reason when it holds no pull
  * request, its pull request does not close the issue, or the closing evidence cannot be read

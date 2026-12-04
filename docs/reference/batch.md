@@ -156,6 +156,8 @@ A pending decision with no answer stays pending and keeps its slot free once no 
 
 The eligibility check ignores the loop's own open pull request that closes its issue. Another branch's pull request still skips the loop. The loop's own recorded pull request, declared or undeclared, is never another branch's pull request. A live answer and a `batch resume` answer share one continuation step. The step applies the `step-budget-exhausted` check before it reconciles and launches.
 
+A `failed` loop with reason `setup-failed` and `attempts: 0` is the one failed loop that a resume retries. The retry takes the claim again and runs the setup before it launches. A claim held elsewhere stops it before any setup runs, and a second setup failure leaves the loop `failed` with reason `setup-failed` and releases the claim.
+
 A `waiting` issue is re-checked on the same 15-second poll, and it launches after its blockers close. Both states survive an interrupted session, so `batch resume` keeps them.
 
 ## GitHub reconciliation
@@ -175,7 +177,7 @@ The batch never force-pushes, resets, merges, reopens, or deletes a branch to ma
 
 ## Failure isolation and cleanup
 
-A loop that ends on headless exit 1 or 2 is `failed` with its reason. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. It is not retried, and its failure stops neither another loop nor the queue. It releases its claim and keeps its work tree, branch, transcript, and log.
+A loop that ends on headless exit 1 or 2 is `failed` with its reason. A failed setup (`setup-failed`), a refused finish, or a child error is also `failed`. A `batch resume` retries a `setup-failed` loop that has no attempt: it takes the claim again, reruns the setup command in the kept work tree, and launches the loop. A claim held elsewhere or a second setup failure leaves the loop `failed` with reason `setup-failed`, and the claim is released again. Every other failed loop is not retried. A failure stops neither another loop nor the queue, releases the claim, and keeps the work tree, branch, transcript, and log.
 
 A loop that exits 4 is `needs-owner` with reason `pr-head-unresolved`. It keeps its claim and work tree. Its decision offers `resume` and `abandon`. `resume` reconciles the pull request, so a merged pull request ends the loop `succeeded`. With no remaining step budget, resume fails with `step-budget-exhausted` before reconciliation.
 
