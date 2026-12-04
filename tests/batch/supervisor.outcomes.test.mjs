@@ -2135,8 +2135,8 @@ test("a preflight skip of every item states that no trial merge ran for both fla
   }
 });
 
-// Usefulness: issue #2158 requires the interrupt path to name why no trial merge ran.
-test("an interrupt during preflight states that the batch stopped before the trial merge", async () => {
+// Usefulness: an interrupt during preflight uses the neutral reason, not a claim about the trial.
+test("an interrupt during preflight reports the neutral cancel reason", async () => {
   const prepared = await waitPrepared([1], { trialMergeAll: true });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const controller = new AbortController();
@@ -2160,14 +2160,17 @@ test("an interrupt during preflight states that the batch stopped before the tri
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
     expect(summary.trialMergeGroups).toBeUndefined();
-    expect(summary.trialMergeNotRun).toBe("the batch stopped before the trial merge step");
+    expect(summary.trialMergeNotRun).toBe(
+      "the batch was canceled before a trial merge result was recorded",
+    );
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
   } finally {
     await cleanupRepo();
   }
 });
 
-// Usefulness: a cancel during the trial must not claim that the trial merge never started.
-test("a cancel during the trial does not report a stop before the trial merge", async () => {
+// Usefulness: a cancel during the trial uses the neutral reason and claims no discard or start.
+test("a cancel during the trial reports the neutral cancel reason", async () => {
   const prepared = await waitPrepared([1, 2], { trialMerge: true, testCmd: "pnpm test" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ pr: 11 });
@@ -2203,10 +2206,62 @@ test("a cancel during the trial does not report a stop before the trial merge", 
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
     expect(summary.trialMergeGroups).toBeUndefined();
-    expect(summary.trialMergeNotRun).not.toBe("the batch stopped before the trial merge step");
     expect(summary.trialMergeNotRun).toBe(
-      "the trial merge was canceled and its results were discarded",
+      "the batch was canceled before a trial merge result was recorded",
     );
+    expect(summary.trialMergeNotRun).not.toContain("discarded");
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an interrupt during the overlap lookup must use the neutral cancel reason.
+test("an interrupt during the overlap lookup reports the neutral cancel reason", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const baseGh = fakeGh({ files });
+  const controller = new AbortController();
+  const gh = async (args) => {
+    if (args[0] === "api" && String(args[1] ?? "").includes("/pulls/11/files")) {
+      controller.abort();
+    }
+    return baseGh(args);
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async () => {
+          throw new Error("the trial merge must not run after an overlap cancel");
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(summary.trialMergeGroups).toBeUndefined();
+    expect(summary.trialMergeNotRun).toBe(
+      "the batch was canceled before a trial merge result was recorded",
+    );
+    expect(summary.trialMergeNotRun).not.toContain("discarded");
+    expect(summary.trialMergeNotRun).not.toContain("had not started");
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
   } finally {

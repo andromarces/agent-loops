@@ -685,7 +685,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const trialMergeNotRun = trialMergeNotRunOf({
         settings: preflightSettings,
         status: "interrupted",
-        stoppedBeforeTrial: true,
       });
       return {
         exitCode: 130,
