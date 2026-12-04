@@ -48,6 +48,7 @@ Andro Marces
 ## Links
 
 - [Issue #2156](https://github.com/andromarces/agent-loops/issues/2156)
+- [Pull request #2162](https://github.com/andromarces/agent-loops/pull/2162)
 - [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md)
 - [ADR 0169: Name the outcome of a repair that does not recover a block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md)
 - [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md)
