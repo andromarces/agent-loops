@@ -2772,3 +2772,374 @@ test("a retry that delivers no pull request never reruns a stored trial group", 
     await cleanupRepo();
   }
 });
+
+// Usefulness: a cancel during a refreshed trial leaves the old identity, so the next resume
+// recomputes the overlap and trial and stores both. Not redundant: it covers the interrupted
+// replacement path.
+test("a cancel during a refreshed trial is recomputed by the next resume", async () => {
+  const prepared = await waitPrepared([1, 2], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  let retryPhase = false;
+  const spawn = (options) =>
+    String(options.cwd).endsWith("issue-1") ? first.spawn(options) : second.spawn(options);
+  const execBounded = async (file, args, options) => {
+    const cwd = String(options.cwd);
+    if (!retryPhase && cwd.endsWith("issue-2")) return { exitCode: 1, isCanceled: false };
+    return { exitCode: 0, isCanceled: false };
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const retryTrial = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  try {
+    const firstRun = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf: async () => [],
+      },
+    });
+    expect(firstRun.summary.status).toBe("failed");
+    expect(firstRun.summary.overlapGroups).toEqual([]);
+
+    retryPhase = true;
+    const reached = deferred();
+    const gate = deferred();
+    const controller = new AbortController();
+    const running = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        execBounded,
+        trialMergeGroupsOf: async () => {
+          reached.resolve();
+          await gate.promise;
+          return [];
+        },
+      },
+    });
+    await reached.promise;
+    controller.abort();
+    gate.resolve();
+    const interrupted = await running;
+    expect(interrupted.summary.status).toBe("interrupted");
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf: retryTrial,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(resumed.summary.trialMergeGroups).toEqual([
+      {
+        pulls: [11, 12],
+        paths: ["src/shared.mjs"],
+        trialMerge: { merges: [], tests: "skipped" },
+      },
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a crashed retry after a missing trial result has a matching stored identity, so a
+// later failed retry that delivers no pull request runs no trial. Not redundant: it covers the
+// crash-during-re-setup state.
+test("a crashed retry with no new pull request runs no trial", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMergeAll: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const execBounded = async (file, args, options) =>
+    String(options.cwd).endsWith("issue-3")
+      ? { exitCode: 1, isCanceled: false }
+      : { exitCode: 0, isCanceled: false };
+  const files = new Map([
+    [11, ["src/one.mjs"]],
+    [12, ["src/two.mjs"]],
+  ]);
+  const trialCalls = [];
+  const trialMergeGroupsOf = async (options) => {
+    trialCalls.push(options.groups);
+    return options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(trialCalls).toHaveLength(1);
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const rest = { ...value, status: "running", setupRetryRan: true };
+      delete rest.trialMergeGroups;
+      rest.completionPullRequests = [
+        { pr: 11, head: "head-11" },
+        { pr: 12, head: "head-12" },
+      ];
+      return rest;
+    });
+    await updateLoop(runsRoot, prepared.id, 3, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: "setup-failed",
+      setupDone: false,
+      attempts: 0,
+    }));
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(trialCalls).toHaveLength(1);
+    expect(resumed.summary.status).toBe("failed");
+    expect(resumed.summary.trialMergeGroups).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a head update removes the last overlap, so the replacement stores an empty report
+// and removes the old trial together. Not redundant: it covers a changed existing pull request.
+test("a retried head change clears an old trial with the new empty report", async () => {
+  const prepared = await waitPrepared([1, 2, 3], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const third = childDouble({ pr: 13 });
+  let retryPhase = false;
+  let issue3Setups = 0;
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-1")) return first.spawn(options);
+    if (cwd.endsWith("issue-2")) return second.spawn(options);
+    return third.spawn(options);
+  };
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const execBounded = async (file, args, options) => {
+    const cwd = String(options.cwd);
+    if (cwd.endsWith("issue-3")) {
+      issue3Setups += 1;
+      if (issue3Setups === 1) return { exitCode: 1, isCanceled: false };
+      retryPhase = true;
+      files.set(11, ["src/eleven.mjs"]);
+      files.set(12, ["src/twelve.mjs"]);
+      files.set(13, ["src/thirteen.mjs"]);
+    }
+    return { exitCode: 0, isCanceled: false };
+  };
+  const inner = fakeGh({ files });
+  const gh = async (args, cwd) => {
+    if (
+      retryPhase &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args[2] === "11" &&
+      args.some((arg) => arg.startsWith("headRefOid"))
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ headRefOid: "head-11-new", baseRefOid: "base-11" }),
+        stderr: "",
+      };
+    }
+    return inner(args, cwd);
+  };
+  const trialMergeGroupsOf = async (options) =>
+    options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  try {
+    const firstRun = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(firstRun.summary.overlapGroups).toEqual([
+      { pulls: [11, 12], paths: ["src/shared.mjs"] },
+    ]);
+    expect(firstRun.summary.trialMergeGroups).toHaveLength(1);
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([]);
+    expect(resumed.summary.trialMergeGroups).toBeUndefined();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: two retries add a separate overlap group, so the whole current set is recomputed and
+// both groups are trialed together. Not redundant: it covers more than one retry.
+test("two retries recompute every trial group", async () => {
+  const prepared = await waitPrepared([1, 2, 3, 4], {
+    trialMerge: true,
+    setupCmd: "install the deps",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const children = [
+    childDouble({ pr: 11 }),
+    childDouble({ pr: 12 }),
+    childDouble({ pr: 13 }),
+    childDouble({ pr: 14 }),
+  ];
+  let retryPhase = false;
+  const spawn = (options) => {
+    const cwd = String(options.cwd);
+    const match = /issue-(\d+)$/.exec(cwd);
+    const index = Number(match?.[1] ?? 1) - 1;
+    return children[index].spawn(options);
+  };
+  const execBounded = async (file, args, options) => {
+    const cwd = String(options.cwd);
+    if (!retryPhase && (cwd.endsWith("issue-3") || cwd.endsWith("issue-4"))) {
+      return { exitCode: 1, isCanceled: false };
+    }
+    return { exitCode: 0, isCanceled: false };
+  };
+  const files = new Map([
+    [11, ["src/a.mjs"]],
+    [12, ["src/a.mjs"]],
+    [13, ["src/b.mjs"]],
+    [14, ["src/b.mjs"]],
+  ]);
+  const trialCalls = [];
+  const trialMergeGroupsOf = async (options) => {
+    trialCalls.push(options.groups);
+    return options.groups.map((group) => ({
+      ...group,
+      trialMerge: { merges: [], tests: "skipped" },
+    }));
+  };
+  try {
+    const firstRun = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(firstRun.summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/a.mjs"] }]);
+
+    retryPhase = true;
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        execBounded,
+        trialMergeGroupsOf,
+      },
+    });
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([
+      { pulls: [11, 12], paths: ["src/a.mjs"] },
+      { pulls: [13, 14], paths: ["src/b.mjs"] },
+    ]);
+    expect(trialCalls.at(-1)).toEqual([
+      { pulls: [11, 12], paths: ["src/a.mjs"] },
+      { pulls: [13, 14], paths: ["src/b.mjs"] },
+    ]);
+    expect(resumed.summary.trialMergeGroups).toHaveLength(2);
+  } finally {
+    await cleanupRepo();
+  }
+});
