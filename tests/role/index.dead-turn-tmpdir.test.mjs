@@ -319,8 +319,16 @@ function descendantReadResult(outcome, stdout, rootPid) {
  * `detach`, which removes the listeners this reader added and unrefs a child that did not
  * settle. `stop` kills the child as the wait's backstop.
  */
-function readBelow(turn, killAt, now = () => performance.now(), spawnChild = spawn) {
-  if (process.platform !== "win32") {
+function readBelow(
+  turn,
+  killAt,
+  now = () => performance.now(),
+  spawnChild = spawn,
+  platform = process.platform,
+) {
+  // The PowerShell read and its timer run on Windows only. `platform` lets a test drive this branch
+  // on every host with a fake child.
+  if (platform !== "win32") {
     return {
       result: Promise.resolve({ value: null }),
       timedOut: false,
@@ -1457,6 +1465,7 @@ test("the reader kills itself at the computed kill time after a launch delay", a
         clock += 1300;
         return child;
       },
+      "win32",
     );
   } finally {
     timeoutSpy.mockRestore();
