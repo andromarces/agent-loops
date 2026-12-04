@@ -452,10 +452,32 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // path below then computes the report and trial again from the current pull requests
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     const completionCleared = manifest.completionCleared === true;
+    let staleCompletion = false;
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
-    const refreshedCompletion = !terminalAtStart || completionCleared;
+    // A retry batch decides from the persisted manifest as it stands now, under the store lock.
+    // A stored report or trial that the retry did not clear is reused, so an identical trial never
+    // runs a second time. A batch with no retry keeps main's decision from the resume snapshot
+    // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+    let refreshedCompletion;
+    if (
+      completionEpochBefore !== undefined ||
+      completionCleared ||
+      (manifest.setupRetryIssues?.length ?? 0) > 0
+    ) {
+      const decision = await updateManifestReturning(runsRoot, id, (value) => value);
+      if (decision.manifest !== undefined) manifest = decision.manifest;
+      if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
+        staleCompletion = true;
+      }
+      refreshedCompletion =
+        !staleCompletion &&
+        (manifest.completionCleared === true ||
+          (manifest.overlapGroups === undefined && manifest.trialMergeGroups === undefined));
+    } else {
+      refreshedCompletion = !terminalAtStart;
+    }
     if ((status === "completed" || status === "failed") && refreshedCompletion) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
       const plan = trialMergePlanFor({
@@ -493,7 +515,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         trial = null;
       }
     }
-    let staleCompletion = false;
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
       // A retry clear after this command read the manifest invalidates the read. The older
       // finalizer refuses every field, so the cleared state stays for the next resume
@@ -506,14 +527,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // this command cannot undo a completion that already stored its report. The checks run under
       // the batch lock, on the value the write would replace.
       const recorded = value.status === "completed" || value.status === "failed";
-      // A retry whose loop ends waiting, paused, or interrupted may correct a terminal status that
-      // an older finalizer wrote while it ran. A retry that ends failed or completed reaches the
-      // same status, or resets the terminal state before its success
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const retryOutcome =
-        (value.setupRetryIssues?.length ?? 0) > 0 &&
-        (status === "waiting" || status === "paused" || status === "interrupted");
-      if (recorded && value.status !== status && !retryOutcome) return undefined;
+      if (recorded && value.status !== status) return undefined;
       // Main's first-completion rule: save the report only when none is stored, and save the trial
       // with it. A concurrent finalizer's trial stays. A cleared retry batch has no stored report,
       // so this path recomputes it and removes the clear marker
@@ -904,7 +918,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   const verifyWorkTree = deps.verifyWorkTree ?? verifyRecordedWorkTree;
 
-  const { markNeedsOwner, applyDecisionAnswer } = createOwnerDecisions({
+  const { markNeedsOwner: recordNeedsOwner, applyDecisionAnswer } = createOwnerDecisions({
     runsRoot,
     batchId: id,
     repoKey: prepared.repoKey,
@@ -913,6 +927,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     notify: sendNotification,
     loopOf: (issue) => loops.get(issue),
   });
+
+  // A retried loop that ends needs-owner resets a terminal status in an epoch-bumping write before
+  // the decision is recorded, so the newer finalizer can store waiting without a terminal-status
+  // exception (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+  const markNeedsOwner = async (issue, reason, options) => {
+    if (Array.isArray(manifest.setupRetryIssues) && manifest.setupRetryIssues.includes(issue)) {
+      await resetRetryCompletionState({ clearReport: false });
+    }
+    return recordNeedsOwner(issue, reason, options);
+  };
 
   const markPrHeadUnresolved = async (
     issue,

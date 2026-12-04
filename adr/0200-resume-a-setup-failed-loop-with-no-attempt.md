@@ -94,9 +94,13 @@ the same kept work tree is enough.
    without a pull request keeps the stored report and trial, and the completion reruns no trial
    for an identical group. Persist the reset before the loop success, so no crash point leaves a
    recorded success beside an uncleared report; a crash between the two leaves only the marker,
-   and the next resume records the success and recomputes. A retry that ends waiting, paused, or
-   interrupted may correct a terminal status that an older finalizer wrote while it ran. A retry
-   that ends failed keeps main's failed state. A finalizer that read the
+   and the next resume records the success and recomputes. A retry batch decides whether to
+   compute the report and trial from the manifest as it stands under the store lock when the
+   completion decides. A stored report or trial that the retry did not clear is reused, so an
+   identical trial never runs twice. A retried loop that ends needs-owner resets a terminal status
+   and bumps the epoch in its own write before the decision is recorded, so the completion can
+   store waiting. A retry that ends failed keeps main's failed state. The terminal-status guard
+   has no retry exception: only the reset write leaves a terminal status. A finalizer that read the
    manifest before that bump refuses every write, including the completion-notified mark, so an
    older read cannot save a report that excludes the retried pull request, block the newer
    finalizer with a stale status, or suppress its notification. Once an epoch-conditional write is

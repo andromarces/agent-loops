@@ -989,3 +989,100 @@ test("a start finalizer refused at its notification write reports the newer stat
     await cleanupRepo();
   }
 });
+
+// Usefulness: a canceled finalizer cannot overwrite a completed status stored in the same epoch,
+// even after the batch retried a loop. Not redundant: it covers the removed retry exception.
+test("a canceled retry finalizer preserves a completed status in its epoch", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  const reached = deferred();
+  const gate = deferred();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async (options) =>
+          options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "skipped" },
+          })),
+      },
+    });
+
+    await updateManifest(runsRoot, prepared.id, (value) => {
+      const next = {
+        ...value,
+        status: "running",
+        completionEpoch: 1,
+        completionCleared: true,
+        setupRetryIssues: [2],
+      };
+      delete next.overlapGroups;
+      delete next.overlapIncomplete;
+      delete next.trialMergeGroups;
+      return next;
+    });
+
+    const controller = new AbortController();
+    const running = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        trialMergeGroupsOf: async (options) => {
+          reached.resolve();
+          await gate.promise;
+          return options.groups.map((group) => ({
+            ...group,
+            trialMerge: { merges: [], tests: "skipped" },
+          }));
+        },
+      },
+    });
+    await reached.promise;
+    // A second resume completes first in the same epoch.
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "completed",
+      completionCleared: undefined,
+      overlapGroups: [{ pulls: [11, 12], paths: ["src/shared.mjs"] }],
+      overlapIncomplete: [],
+      trialMergeGroups: [
+        {
+          pulls: [11, 12],
+          paths: ["src/shared.mjs"],
+          trialMerge: { merges: [], tests: "skipped" },
+        },
+      ],
+    }));
+    controller.abort();
+    gate.resolve();
+    await running;
+
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("completed");
+    expect(manifest.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(manifest.trialMergeGroups).toHaveLength(1);
+  } finally {
+    await cleanupRepo();
+  }
+});
