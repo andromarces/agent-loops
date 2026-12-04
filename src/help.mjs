@@ -48,7 +48,8 @@ Subcommands:
 
   agent-loop role               Run dispatch, finish, abort, extend, declare-pr,
                                 refresh-local, set-model, wait-checks, or overlap. All but
-                                overlap act on a run, from a lifecycle state file (see below);
+                                wait-checks and overlap act on a run, from a lifecycle state
+                                file (see below); wait-checks reads required checks, and
                                 overlap compares the changed files of two or more work trees.
                                 One JSON object on stdout, except --help, which prints plain
                                 usage; logs on stderr.
