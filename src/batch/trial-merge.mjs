@@ -28,6 +28,30 @@ function mergeOrderOf(group, loops) {
   return order;
 }
 
+/**
+ * The groups the trial-merge step runs. With `all`, one group holds every succeeded loop pull
+ * request in manifest order, with `allPulls: true`, whether or not paths overlap. Otherwise the
+ * overlap groups are used. `notRun` names the reason no trial merge runs, or null.
+ * @param {{ groups: Array<{ pulls: number[], paths: string[] }>, loops: Array<object>,
+ *   all?: boolean }} options
+ * @returns {{ groups: Array<object>, notRun: string | null }}
+ */
+export function trialMergePlanOf({ groups, loops, all = false }) {
+  if (!all) {
+    return { groups, notRun: groups.length === 0 ? "no overlap group" : null };
+  }
+  const pulls = [];
+  for (const loop of loops) {
+    if (loop.status !== "succeeded") continue;
+    const pr = pullRequestOf(loop);
+    if (Number.isInteger(pr) && !pulls.includes(pr)) pulls.push(pr);
+  }
+  if (pulls.length < 2) {
+    return { groups: [], notRun: "fewer than two succeeded loops hold a pull request" };
+  }
+  return { groups: [{ pulls, paths: [], allPulls: true }], notRun: null };
+}
+
 /** The unmerged paths of a stopped merge, read from the index. */
 async function conflictedPaths(workTree) {
   const result = await git(["diff", "--name-only", "--diff-filter=U", "-z"], workTree, {

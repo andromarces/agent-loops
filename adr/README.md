@@ -152,3 +152,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
 - 0195 — [Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md) — accepted
 - 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — accepted
+- 0198 — [Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md) — accepted

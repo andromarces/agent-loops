@@ -27,7 +27,7 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
-import { trialMergeGroupsOf } from "./trial-merge.mjs";
+import { trialMergeGroupsOf, trialMergePlanOf } from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
@@ -127,6 +127,9 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     ...(manifest.trialMergeGroups === undefined
       ? {}
       : { trialMergeGroups: manifest.trialMergeGroups }),
+    ...(manifest.trialMergeNotRun === undefined
+      ? {}
+      : { trialMergeNotRun: manifest.trialMergeNotRun }),
     loops: keys.map((key) => loopEntry(loops.get(key) ?? skipped.get(key))),
   };
 }
@@ -426,26 +429,37 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let cancelled = interrupted;
     let overlap = null;
     let trial = null;
+    let trialNotRun = null;
     if ((status === "completed" || status === "failed") && !terminalAtStart) {
       overlap = await overlapReportOf({ loops: [...loops.values()], gh, repo: manifest.repo });
-      if (!interrupted && manifest.settings?.trialMerge === true && overlap.groups.length > 0) {
-        const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
-        try {
-          trial = await runTrialMerge({
-            groups: overlap.groups,
-            loops: [...loops.values()],
-            repo: manifest.repo,
-            base: manifest.base,
-            workTreeRoot: manifest.workTreeRoot,
-            setupCmd: manifest.settings.setupCmd ?? null,
-            setupTimeout: manifest.settings.setupTimeout ?? null,
-            testCmd: manifest.settings.testCmd ?? null,
-            testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
-            signal: controller.signal,
-            deps,
-          });
-        } catch (err) {
-          logWarn(`the trial merge failed: ${err?.message ?? err}`);
+      const allPulls = manifest.settings?.trialMergeAll === true;
+      const trialOn = allPulls || manifest.settings?.trialMerge === true;
+      if (!interrupted && trialOn) {
+        const plan = trialMergePlanOf({
+          groups: overlap.groups,
+          loops: [...loops.values()],
+          all: allPulls,
+        });
+        trialNotRun = plan.notRun;
+        if (plan.groups.length > 0) {
+          const runTrialMerge = deps.trialMergeGroupsOf ?? trialMergeGroupsOf;
+          try {
+            trial = await runTrialMerge({
+              groups: plan.groups,
+              loops: [...loops.values()],
+              repo: manifest.repo,
+              base: manifest.base,
+              workTreeRoot: manifest.workTreeRoot,
+              setupCmd: manifest.settings.setupCmd ?? null,
+              setupTimeout: manifest.settings.setupTimeout ?? null,
+              testCmd: manifest.settings.testCmd ?? null,
+              testCmdTimeout: manifest.settings.testCmdTimeout ?? null,
+              signal: controller.signal,
+              deps,
+            });
+          } catch (err) {
+            logWarn(`the trial merge failed: ${err?.message ?? err}`);
+          }
         }
       }
       // A cancel during the read or the trial drops both reports, so the next resume computes
@@ -455,6 +469,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         status = "interrupted";
         overlap = null;
         trial = null;
+        trialNotRun = null;
       }
     }
     const updated = await updateManifestReturning(runsRoot, id, (value) => {
@@ -474,6 +489,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ? { overlapGroups: overlap.groups, overlapIncomplete: overlap.incomplete }
           : {}),
         ...(savesOverlap && trial !== null ? { trialMergeGroups: trial } : {}),
+        ...(savesOverlap && trialNotRun !== null ? { trialMergeNotRun: trialNotRun } : {}),
       };
     });
     manifest = updated.manifest;
@@ -690,6 +706,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         taskTemplate: prepared.taskTemplate,
         requireSpecification: prepared.requireSpecification === true,
         trialMerge: prepared.trialMerge === true,
+        ...(prepared.trialMergeAll === true ? { trialMergeAll: true } : {}),
         setupCmd: prepared.setupCmd,
         setupTimeout: prepared.setupTimeout,
         testCmd: prepared.testCmd,

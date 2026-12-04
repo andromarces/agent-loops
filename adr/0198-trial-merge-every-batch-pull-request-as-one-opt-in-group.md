@@ -1,0 +1,79 @@
+# 0198. Trial-merge every batch pull request as one opt-in group
+
+## Status
+
+accepted
+
+## Relation to ADR 0191
+
+This ADR extends [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md).
+It adds an all-pull-request mode and a statement for a trial merge that does not run.
+Every rule of ADR 0191 stays in force for the all-pull-request group, and nothing in ADR 0191 is
+replaced.
+
+## Date
+
+2026-12-04
+
+## Context
+
+`batch start --trial-merge` trial-merges only overlap groups, and a group needs a changed file path
+shared by two pull requests. Pull requests that change different files can still affect each other.
+In one batch, a pull request changed a shared test helper module and another changed a test file
+that imports it. No path was shared, so `overlapGroups` was empty, no trial merge ran, and the
+summary gave no hint that the pull requests were never tested together.
+
+## Decision
+
+1. **A separate all-pull-request flag.** `batch start` takes `--trial-merge-all`, off by default.
+   `--trial-merge` keeps no value. Passing both flags is accepted and means `--trial-merge-all`.
+2. **One group of every succeeded pull request.** With the flag on, the trial-merge step takes one
+   group that holds every succeeded loop pull request head, in manifest loop order and without
+   repeats. A path overlap is not required. That group replaces the overlap groups for the trial
+   step only.
+3. **The overlap report stays.** `overlapGroups` is still computed, stored, and reported.
+4. **ADR 0191 rules are unchanged.** The all group uses one detached work tree on `origin/<base>`,
+   merges in loop order, runs `--setup-cmd` and `--test-cmd` only on a clean merge, pushes
+   nothing, and tries to remove its work tree on every exit path, with `cleanupError` on an
+   unconfirmed removal. The existing trial-merge path runs the group; no second implementation
+   exists.
+5. **One marked entry.** The result is one entry in `trialMergeGroups`, with `allPulls: true`,
+   `paths: []`, and its `trialMerge` result. `batch status` and the batch summary show the entry
+   and the mark.
+6. **A no-trial-merge statement.** When the trial merge is on and does not run, the manifest, the
+   batch summary, and `batch status` hold `trialMergeNotRun` with the reason. The reason is
+   `no overlap group` for `--trial-merge`, or `fewer than two succeeded loops hold a pull
+   request` for `--trial-merge-all`. An absent or empty `trialMergeGroups` alone never stands for
+   a pass.
+7. **The stored setting survives a resume.** `settings.trialMergeAll` is stored only when the flag
+   is passed, and a resume reads it from the manifest. A plain `--trial-merge` batch stores no
+   `trialMergeAll` field, so its stored state and its overlap-group trial stay as on main.
+
+## Consequences
+
+- A batch can test every pull request head together even when no two pull requests share a path.
+- The owner still sees the overlap groups, because the all-pull-request group does not replace
+  them in the report.
+- A batch that requested a trial merge and ran none says so, with its reason, instead of leaving an
+  empty result that reads as a pass.
+- Plain `--trial-merge` keeps its overlap-group behavior and its stored state.
+
+## Alternatives
+
+1. **A `--trial-merge all` value.** Rejected. A separate flag keeps the existing flag's shape and
+   makes both flags combine without a value rule.
+2. **Always merge every pull request.** Rejected. The owner opts in, because a large batch pays for
+   one more merge and test run.
+3. **Replace the overlap report with the all group.** Rejected. The overlap report names the paths
+   that need combined validation, and the all group does not replace that signal.
+
+## Links
+
+- [Issue #2158: Trial-merge pull requests that share no file path when the batch asks for it](https://github.com/andromarces/agent-loops/issues/2158)
+- [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
+- [Implementation: trial merge](../src/batch/trial-merge.mjs)
+- [Implementation: batch finalization](../src/batch/supervisor.mjs)
+- [Implementation: batch arguments](../src/batch/args.mjs)
+- [Tests: trial merge](../tests/batch/trial-merge.test.mjs)
+- [Tests: batch outcomes](../tests/batch/supervisor.outcomes.test.mjs)
+- [ADR Index](README.md)
