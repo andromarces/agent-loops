@@ -350,6 +350,52 @@ test("resultPrompt carries the repair outcome of a null report", () => {
   expect(prompt).toContain('"reportRepairOutcome": "mismatched"');
 });
 
+// Usefulness: verifies issue #2156 — the headless parent receives the null report so it can key the
+// follow-up turn on `report: null` instead of the response text.
+test("resultPrompt carries the null report of a parse miss", () => {
+  const prompt = resultPrompt({
+    result: { role: "worker", status: "ok", response: "no block here", report: null },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain('"report": null');
+});
+
+// Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
+// run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
+test("the headless prompt asks for the closing block alone when report is null", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expectRule(
+    prompt,
+    /report: null/,
+    /run_worker or run_reviewer/i,
+    /same role/i,
+    /closing block/i,
+    /labels in order/i,
+    /no new work/i,
+  );
+  expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
+  expectRule(prompt, /report: null/, /never on the child CLI/i);
+  // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
+  expectRule(
+    prompt,
+    /reviewer follow-up/i,
+    /reviewed/,
+    /both/i,
+    /reviewed\.exact: true/i,
+    /same `reviewed\.head` and `reviewed\.digest`/i,
+    /null-report reviewer turn/i,
+  );
+  expectRule(
+    prompt,
+    /differ|absent/i,
+    /restated verdict as void/i,
+    /full run_reviewer turn/i,
+    /current state/i,
+  );
+  expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
+});
+
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its
 // restatement turn (issue #1910).
 test("the headless prompt states the outside-block report label rule", () => {

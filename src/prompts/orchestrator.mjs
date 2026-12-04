@@ -684,6 +684,8 @@ Completion:
 - This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns Verdict: accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${testCmdBlock(testCmd)}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
 Each child turn ends with a closing report block. In the block, conclusion, why, and blockers are required; checks, notes, and deferred are optional, and the block stays valid when the child omits them.
 
+A worker or reviewer result with \`report: null\` gets one run_worker or run_reviewer turn of the same role that asks only for the closing block of the previous turn, with the labels in order, and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report, and never read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only when both the null-report reviewer turn and the follow-up result carry \`reviewed.exact: true\` and the same \`reviewed.head\` and \`reviewed.digest\`. Otherwise, when an \`exact\` value is not true, a \`head\` or \`digest\` differs, or either \`reviewed\` state is absent, treat the restated verdict as void and dispatch a full run_reviewer turn on the current state.
+
 A worker or reviewer report whose label points outside the closing block adds \`reportOutsideBlockLabels\`. Dispatch one turn of the same role that asks for the named result inside the closing block.
 
 A worker or reviewer report whose value equals an init task label value adds \`reportCopiedTaskLabels\`. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block.
@@ -813,6 +815,9 @@ export function resultPrompt({
     role: result.role,
     status: result.status,
     ...(result.status === "ok" ? { response: result.response } : { error: result.error }),
+    // The interactive envelope carries the parsed report. The headless parent keys the
+    // closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.
     // They also carry the PR check status, the evidence fields (ADR 0017), and a refused

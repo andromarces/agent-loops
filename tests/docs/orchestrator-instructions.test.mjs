@@ -1641,6 +1641,45 @@ test("the closing-block detail states the same-report pointer rule", async () =>
   expectRule(detail, /whitespace/i, /no field/i);
 });
 
+// Usefulness: verifies issue #2156 — a parent that gets a null report dispatches one turn for the
+// closing block alone, keys the rule on the envelope, and never treats `raw` as the report. The
+// detail names the interactive dispatch route.
+test("the instructions ask for the closing block alone when report is null", async () => {
+  const core = await readFile(instructionsPath, "utf8");
+  const detail = await readFile(join(referenceSectionsDir, "closing-block.md"), "utf8");
+  for (const text of [core, detail]) {
+    expectRule(
+      text,
+      /report: null/,
+      /`role dispatch`/,
+      /same role/i,
+      /closing block/i,
+      /labels in order/i,
+      /no new work/i,
+    );
+    expectRule(text, /never uses? `raw`/i, /report/i, /verdict/i);
+    expectRule(text, /report: null/, /never on the child CLI/i);
+  }
+  // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
+  expectRule(
+    detail,
+    /reviewer follow-up/i,
+    /reviewed/,
+    /both/i,
+    /reviewed\.exact: true/i,
+    /same `reviewed\.head` and `reviewed\.digest`/i,
+    /null-report reviewer turn/i,
+  );
+  expectRule(
+    detail,
+    /differ|absent/i,
+    /restated verdict as void/i,
+    /full reviewer turn/i,
+    /current state/i,
+  );
+  expectRule(detail, /`exact` value is not true/i, /restated verdict as void/i);
+});
+
 // Usefulness: verifies the core and the closing-block detail name the copied task value field, its
 // no-comparison values, and its restatement turn (issue #1914).
 test("the instructions name the copied task value field", async () => {
