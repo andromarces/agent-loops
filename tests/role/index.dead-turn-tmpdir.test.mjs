@@ -313,12 +313,13 @@ function descendantReadResult(outcome, stdout, rootPid) {
 
 /**
  * Starts one Windows process-table read as a child that the test owns. `result` settles with
- * `{ value }` or `{ error }` on the child's close or error. The read kills itself at
- * `timeoutMs`, measured from before its spawn, so its settlement fits inside the phase; its
- * timer is cleared on that settlement or on `detach`, which removes the listeners this reader
- * added and unrefs a child that did not settle. `stop` kills the child as the wait's backstop.
+ * `{ value }` or `{ error }` on the child's close or error. `killAt` is the absolute time,
+ * computed before the spawn, at which the read kills itself, so a launch delay does not move
+ * the kill past the settlement reserve. The timer is cleared on that settlement or on
+ * `detach`, which removes the listeners this reader added and unrefs a child that did not
+ * settle. `stop` kills the child as the wait's backstop.
  */
-function readBelow(turn, timeoutMs) {
+function readBelow(turn, killAt, now = () => performance.now(), spawnChild = spawn) {
   if (process.platform !== "win32") {
     return {
       result: Promise.resolve({ value: null }),
@@ -327,7 +328,7 @@ function readBelow(turn, timeoutMs) {
       detach: () => {},
     };
   }
-  const child = spawn(
+  const child = spawnChild(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", PROCESS_TABLE_READ],
     { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
@@ -362,7 +363,14 @@ function readBelow(turn, timeoutMs) {
   };
   child.once("close", onClose);
   child.once("error", onError);
-  timer = setTimeout(kill, Math.max(1, timeoutMs));
+  // The kill time was computed before the spawn, so the launch is already spent. Arm what is
+  // left of it, and kill at once when the launch used it all.
+  const untilKill = killAt - now();
+  if (untilKill <= 0) {
+    kill();
+  } else {
+    timer = setTimeout(kill, untilKill);
+  }
   return {
     result: settled.then((outcome) => descendantReadResult(outcome, stdout, turn.child.pid)),
     get timedOut() {
@@ -515,7 +523,7 @@ async function waitForKilledTurn(
     }
     let reader;
     try {
-      reader = windowsBelow(turn, readTimeoutMs);
+      reader = windowsBelow(turn, sampledAt + readTimeoutMs, now);
     } catch (error) {
       last = {
         ...last,
@@ -1379,9 +1387,9 @@ test("the dead-turn wait leaves the reader's kill to its own budget", async () =
     child: { value: false },
     fake: { value: false },
   });
-  const below = (_turn, timeoutMs) => {
-    readTimeout = timeoutMs;
-    killAt = clock + timeoutMs;
+  const below = (_turn, absoluteKillAt) => {
+    killAt = absoluteKillAt;
+    readTimeout = killAt - clock;
     return {
       result: new Promise((resolve) => {
         settleKilled = resolve;
@@ -1421,6 +1429,53 @@ test("the dead-turn wait leaves the reader's kill to its own budget", async () =
   expect(failure).toBeInstanceOf(Error);
   expect(failure.message).toContain("the descendant read timed out");
   expect(failure.message).toContain("28000 ms after the kill");
+});
+
+// Usefulness: verifies issue #2170, that the reader arms its kill at the absolute time computed
+// before the spawn, so a launch delay does not move the kill, and that its close after the kill
+// still settles the read. Not redundant: the wait cases cannot observe the reader's own timer.
+// In-process: a fake child and a captured timer stand in for the spawned process and its kill.
+test("the reader kills itself at the computed kill time after a launch delay", async () => {
+  const child = new EventEmitter();
+  child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+  child.kill = vi.fn();
+  let clock = 0;
+  const armed = [];
+  const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((fn, delay) => {
+    armed.push({ fn, delay });
+    return 0;
+  });
+  let reader;
+  try {
+    reader = readBelow(
+      waitTurn,
+      28_000,
+      () => clock,
+      () => {
+        clock += 1300;
+        return child;
+      },
+    );
+  } finally {
+    timeoutSpy.mockRestore();
+  }
+
+  expect(armed).toHaveLength(1);
+  expect(armed[0].delay).toBe(28_000 - 1300);
+  let settled = false;
+  const result = reader.result.then((value) => {
+    settled = true;
+    return value;
+  });
+  armed[0].fn();
+  expect(child.kill).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  expect(settled).toBe(false);
+  clock += 5;
+  child.emit("close", null, "SIGKILL");
+  expect(await result).toEqual({ error: "the process-table read was killed by SIGKILL" });
+  expect(settled).toBe(true);
+  expect(reader.timedOut).toBe(true);
 });
 
 // Usefulness: verifies issue #2170, that a live descendant found after the liveness bound still
