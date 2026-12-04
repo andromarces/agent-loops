@@ -139,6 +139,38 @@ test("a failed setup records the exit code and a redacted stderr tail", async ()
   }
 });
 
+// Usefulness: a secret printed with its final newline is redacted before the tail is stored, so the
+// checkpoint and report hold none of its body (issue 2164 review).
+test("a newline-terminated secret in stderr is redacted", async () => {
+  const name = "BATCH_SETUP_PEM_TOKEN";
+  process.env[name] = "-----BEGIN KEY-----\nSYNTHETICKEYBODY\n-----END KEY-----\n";
+  try {
+    const result = await runSetup({
+      command: "setup",
+      workTree: process.cwd(),
+      timeoutSeconds: 60,
+      deps: {
+        execBounded: async (file, args, options) => ({
+          exitCode: 1,
+          timedOut: false,
+          isCanceled: false,
+          stderr:
+            options.stripFinalNewline === false
+              ? process.env[name]
+              : process.env[name].replace(/\r?\n$/, ""),
+        }),
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.stderrTail).not.toContain("SYNTHETICKEYBODY");
+    expect(result.stderrTail).not.toContain("BEGIN KEY");
+    expect(result.stderrTail).toContain(`[redacted:${name}]`);
+    expect(Buffer.byteLength(result.stderrTail, "utf8")).toBeLessThanOrEqual(TAIL_CHARS);
+  } finally {
+    delete process.env[name];
+  }
+});
+
 // Usefulness: the stored tail is capped in UTF-8 bytes, so a non-ASCII stderr cannot exceed the
 // documented 8 KiB cap (issue 2164 review).
 test("a long non-ASCII stderr tail stays within the UTF-8 byte cap", async () => {

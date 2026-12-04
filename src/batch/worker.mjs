@@ -101,6 +101,9 @@ export async function runSetup({ command, workTree, timeoutSeconds, signal = nul
     cwd: workTree,
     timeoutMs: timeoutSeconds * 1000,
     signal,
+    // Execa strips one final newline by default. A secret value that ends in a newline matches the
+    // exact-value redaction (ADR 0017) only verbatim, so the newline stays until redaction runs.
+    stripFinalNewline: false,
   });
   const ok = result.exitCode === 0 && !result.isCanceled && !result.timedOut && !signal?.aborted;
   if (ok) return { ok: true };
