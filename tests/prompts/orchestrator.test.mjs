@@ -396,6 +396,14 @@ test("the headless prompt asks for the closing block alone when report is null",
   expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
 });
 
+// Usefulness: verifies a json run's null-report follow-up asks for the JSON record, not Markdown labels.
+test("the headless prompt asks for the JSON record after a null report in a json run", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expect(prompt).toContain(
+    "In a `json` run, the follow-up asks for the JSON record of the previous turn.",
+  );
+});
+
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its
 // restatement turn (issue #1910).
 test("the headless prompt states the outside-block report label rule", () => {

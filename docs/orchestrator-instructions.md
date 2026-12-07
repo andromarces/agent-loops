@@ -178,16 +178,17 @@ Example reviewer envelope:
     A successful change starts a new session with the init task, and the worker session, the step
     count, and the turn history stay.
 - In a `markdown` run, `verdict` is `accept`, `reject`, or `unknown` when the
-  required `Verdict:` line is missing or malformed. A `json` record supplies
-  `verdict` as a key. Treat `unknown` as not accepted. Process success never
+  required `Verdict:` line is missing or malformed. Treat `unknown` as not accepted. Process success never
   implies acceptance.
+  - A `json` reviewer record holds `verdict` as a key.
 - In a `markdown` run, an unparseable block takes one repair turn in the same
-  session. A `json` null record takes no repair turn and carries
-  `reportRepairOutcome: "not-run"` and `raw`. A failed repair leaves `report`
+  session. A failed repair leaves `report`
   null and `raw` with the response, and the report is not accepted. A missing
   required label adds `reportMissingLabels`, which names each and holds no
   response text. A missing or non-string adapter response ends `status: "error"`, not
   `ok` with `report: null`.
+  - A `json` null record takes no repair turn. It carries
+    `reportRepairOutcome: "not-run"` and `raw`.
   - When the repair does not recover the block, `reportRepairOutcome` names
     `failed`, `null`, or `mismatched`, and holds no response text. The field
     states the cause.

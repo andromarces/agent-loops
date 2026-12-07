@@ -106,7 +106,11 @@ A turn with no denial text carries no field, so a later turn clears it. An orche
 
 ### Closing block recovery
 
-In a `markdown` run, the parent reads the closing block of the turn. In a `json` run, the parent reads the tagged record instead, as [Closing block list rules](../orchestrator/closing-block.md) states. A child can answer a late event after its block, so the last message of the turn can hold no block. Each adapter selects the message that governs:
+In a `markdown` run, the parent reads the closing block of the turn.
+
+In a `json` run, the parent reads the tagged record instead, as [Closing block list rules](../orchestrator/closing-block.md) states.
+
+A child can answer a late event after its block, so the last message of the turn can hold no block. Each adapter selects the message that governs:
 
 - A closing block attempt is a report label (`Conclusion`, `Why`, `Blockers`, `Checks`, `Notes`, `Deferred`) or `Verdict`, in any case, anywhere in a message, followed by optional emphasis marks or whitespace and a colon. A column-0 line that holds only `Conclusion`, or only `**Conclusion**`, outside a fenced code block, is a second attempt form. Any form counts, parsed or not.
 - Codex and Copilot: the adapter returns the last message that holds an attempt, alone, and falls back to the last message when none does. A later malformed block wins and surfaces through `raw`, so an earlier accept never overrides it.
