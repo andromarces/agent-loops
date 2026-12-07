@@ -4,7 +4,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## JSON report record
 
-A run started with `--report-format json` ends each child response with one tagged JSON record instead of the Markdown block. The record is a fenced block whose opening line holds the info string `agent-loop-report` at column 0, and the block holds one JSON object with `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`; a reviewer record also holds `verdict`. Only whitespace follows the closing fence. A null record takes no repair turn, carries `reportRepairOutcome: "not-run"` and `raw`, and the parent dispatches another turn of the same role when it needs a report.
+A run started with `--report-format json` ends each child response with one tagged JSON record instead of the Markdown block. The record is a fenced block whose opening line holds the info string `agent-loop-report` at column 0, and the block holds one JSON object with `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`; a reviewer record also holds `verdict`. Only whitespace follows the closing fence. A null record takes no repair turn, carries `reportRepairOutcome: "not-run"` and `raw`, and the parent dispatches another turn of the same role when it needs a report. In a `json` run, the child prompt asks for the JSON record and never for the Markdown label lines.
 
 The list and Markdown shape rules below apply to a `markdown` run. The pointer and copied-task checks read the record values in a `json` run.
 

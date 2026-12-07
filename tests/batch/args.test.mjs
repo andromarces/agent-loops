@@ -418,8 +418,7 @@ test("a file as the work-tree root is refused", async () => {
   }
 });
 
-// Usefulness: verifies batch start accepts the report format and defaults it to json, so a new
-// batch passes json to every child.
+// Usefulness: verifies batch start defaults the report format to json, so a new batch passes json to every child.
 test("--report-format is parsed and validated", () => {
   expect(parseBatchArgs(BASE).reportFormat).toBe("json");
   expect(parseBatchArgs([...BASE, "--report-format", "json"]).reportFormat).toBe("json");
