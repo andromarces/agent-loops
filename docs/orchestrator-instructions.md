@@ -177,21 +177,26 @@ Example reviewer envelope:
     `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
     A successful change starts a new session with the init task, and the worker session, the step
     count, and the turn history stay.
-- A reviewer envelope carries `verdict`: `accept`, `reject`, or `unknown` when
-  the required `Verdict:` line is missing or malformed. Treat `unknown` as not
-  accepted. Process success never implies acceptance.
-- When the closing block cannot be parsed, the runtime takes one repair turn in
-  the same session. If it fails, `report` is null and `raw` carries the response.
-  Treat it as not accepted. When a required
-  label is missing, `reportMissingLabels` names each missing label, for example
-  `["Why"]`, and holds no response text. A child turn whose adapter returns a
-  missing or non-string response ends `status: "error"`, not `ok` with
-  `report: null`.
+- In a `markdown` run, `verdict` is `accept`, `reject`, or `unknown` when the
+  required `Verdict:` line is missing or malformed. Treat `unknown` as not accepted. Process success never
+  implies acceptance.
+  - A `json` reviewer record holds `verdict` as a key.
+- In a `markdown` run, an unparseable block takes one repair turn in the same
+  session. A failed repair leaves `report`
+  null and `raw` with the response, and the report is not accepted. A missing
+  required label adds `reportMissingLabels`, which names each and holds no
+  response text. A missing or non-string adapter response ends `status: "error"`, not
+  `ok` with `report: null`.
+  - A `json` null record takes no repair turn. It carries
+    `reportRepairOutcome: "not-run"` and `raw`.
   - When the repair does not recover the block, `reportRepairOutcome` names
-    `not-run`, `failed`, `null`, or `mismatched`, and holds no response text.
-    Treat the report as not accepted; the field tells you whether the repair ran
-    and why it did not recover the block.
-  - A worker or reviewer envelope with `report: null` gets one `role dispatch` turn of the same role that asks only for the closing block of the previous turn, with the labels in order, and no new work. Never use `raw` as the report, and never read a verdict from it. Key the rule on `report: null`, never on the child CLI.
+    `failed`, `null`, or `mismatched`, and holds no response text. The field
+    states the cause.
+  - A `report: null` envelope gets a `role dispatch` turn of the same role
+    for the closing block and labels in order, and no new work. Never use
+    `raw` as the report, and never read a verdict from it. Key the rule on
+    `report: null`, never on the child CLI. See
+    [Closing block list rules](orchestrator/closing-block.md).
   - A worker or reviewer report that points at text outside the closing block adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-block).
   - A worker or reviewer report whose value equals an init task label value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
 - `report.checks` names the commands that ran in that child turn and their

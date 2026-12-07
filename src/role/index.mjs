@@ -69,7 +69,7 @@ const ROLE_USAGE = [
   "",
   "Dispatch: agent-loop role dispatch --role worker|reviewer --prompt-file <path>",
   "Init task: --task <text> or --task-file <path|-> (- reads stdin; then pass --prompt-file).",
-  "Init option: --report-format markdown|json (default markdown).",
+  "Init option: --report-format markdown|json (default json).",
   "Overlap: agent-loop role overlap --cwd <work tree> --cwd <work tree> ... [--base <ref>]",
   "Overlap envelope: {status, groups: [{cwds, paths}], unknown}.",
   "",

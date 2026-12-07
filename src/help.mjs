@@ -295,7 +295,7 @@ Role flags:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`init only. ${REVIEWER_SANDBOX_TEXT} A later call can repeat the stored value or omit the flag, and any other value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("init only. Default: markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
+  --report-format markdown|json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
 
 Options:
 
@@ -420,7 +420,7 @@ Options:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`${REVIEWER_SANDBOX_TEXT} With --continue-from, an omitted flag keeps the earlier mode, and another value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("Default: markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it; an explicit markdown is allowed for a legacy run.")}
+  --report-format markdown|json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The transcript stores the value, and --continue-from keeps it. An explicit markdown is allowed for a legacy run.")}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,

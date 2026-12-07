@@ -126,8 +126,8 @@ function testCmdError(testCmd, testCmdTimeout) {
   return null;
 }
 
-// The report formats a run accepts (ADR 0190, decision 5). The default stays `markdown` until the
-// follow-up issue switches it.
+// The report formats a run accepts (ADR 0190, decision 5). The default is `json`, and a state or
+// transcript with no stored value reads as `markdown`.
 export const REPORT_FORMATS = ["markdown", "json"];
 
 /**

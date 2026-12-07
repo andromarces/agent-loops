@@ -128,6 +128,8 @@ The stream splits one response across several `text` parts, and each part carrie
 - The last message that holds a closing block attempt governs alone. Earlier messages that hold an attempt drop, and messages without an attempt stay (issue #467).
 - The turn fails when two messages that hold an attempt interleave in the stream, or when the governing message is the unidentified one, joins to an accept verdict, and gets its closing block label lines from more than one part (issue #509). The split guard reads the plain join, with a bold heading as its plain form, so its result never changes. The error text is redacted (ADR 0017) and bounded to its last 4000 code units (issues #510 and #529).
 
+In a `json` run, the join follows the record rule in [Closing block list rules](../orchestrator/closing-block.md), and the label rules above describe a `markdown` run.
+
 A non-zero OpenCode exit reports the exit code and the provider detail, and no stream text. The message has the form `opencode exited with code <n>: <error.type>: <message>`. A signal, a timeout, and a spawn failure are reported as themselves, because the output of a killed process names a provider error that is not why the turn died (issue #326).
 
 #### OpenCode error evidence

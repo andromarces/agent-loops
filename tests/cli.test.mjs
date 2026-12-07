@@ -242,8 +242,9 @@ test.each([
   );
   if (inTree) expect(modeFree.runNonce).toMatch(/^[0-9a-f-]{36}$/);
   expect(Object.keys(modeFree.options).sort()).toEqual(
-    ["maxSteps", "pr", "requireAccept", "requireCi", "timeout"].sort(),
+    ["maxSteps", "pr", "reportFormat", "requireAccept", "requireCi", "timeout"].sort(),
   );
+  expect(modeFree.options.reportFormat).toBe("json");
   expect(modeFree.events.map((event) => event.type)).toEqual(["invocation", "action", "gate"]);
 
   // A run that names a mode records it, and its other fields are unchanged.

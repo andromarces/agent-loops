@@ -686,6 +686,8 @@ Each child turn ends with a closing report block. In the block, conclusion, why,
 
 A worker or reviewer result with \`report: null\` gets one run_worker or run_reviewer turn of the same role that asks only for the closing block of the previous turn, with the labels in order, and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report, and never read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only when both the null-report reviewer turn and the follow-up result carry \`reviewed.exact: true\` and the same \`reviewed.head\` and \`reviewed.digest\`. Otherwise, when an \`exact\` value is not true, a \`head\` or \`digest\` differs, or either \`reviewed\` state is absent, treat the restated verdict as void and dispatch a full run_reviewer turn on the current state.
 
+In a \`json\` run, the follow-up asks for the JSON record of the previous turn.
+
 A worker or reviewer report whose label points outside the closing block adds \`reportOutsideBlockLabels\`. Dispatch one turn of the same role that asks for the named result inside the closing block.
 
 A worker or reviewer report whose value equals an init task label value adds \`reportCopiedTaskLabels\`. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block.

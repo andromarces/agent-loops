@@ -33,7 +33,7 @@ export function recordingAdapter(replies) {
 
 // Init-only flags for the first (initializing) dispatch call, including the
 // role agent configuration that later calls must read from the state file.
-export const INIT_OVERRIDES = [
+export const INIT_OVERRIDES_NO_FORMAT = [
   "--task",
   "Fix the flaky test.",
   "--mode",
@@ -45,6 +45,9 @@ export const INIT_OVERRIDES = [
   "--reviewer",
   "fake2",
 ];
+
+// Most role tests use Markdown fixtures, so they name the format instead of reading the default.
+export const INIT_OVERRIDES = [...INIT_OVERRIDES_NO_FORMAT, "--report-format", "markdown"];
 
 export function dispatchArgv(overrides = [], role = "worker") {
   return ["dispatch", "--role", role, "--cwd", "<repo>", ...overrides];

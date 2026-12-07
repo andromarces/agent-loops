@@ -19,7 +19,7 @@ import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import {
   cleanup,
   dispatchArgv,
-  INIT_OVERRIDES,
+  INIT_OVERRIDES_NO_FORMAT,
   newCleanRunRepo,
   readRepoState,
   recordingAdapter,
@@ -45,7 +45,7 @@ test("--report-format json is stored and kept by a later dispatch", async () => 
   const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
   const first = await executeRoleCommand(
-    withRepo(dispatchArgv([...INIT_OVERRIDES, "--report-format", "json"]), repo),
+    withRepo(dispatchArgv([...INIT_OVERRIDES_NO_FORMAT, "--report-format", "json"]), repo),
     deps,
   );
   expect(first.exitCode).toBe(0);
@@ -59,6 +59,36 @@ test("--report-format json is stored and kept by a later dispatch", async () => 
   expect((await readRepoState(repo)).reportFormat).toBe("json");
 });
 
+// Usefulness: verifies a dispatch with no flag stores and uses json, so the default format is json.
+test("a run with no report format stores json", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([JSON_REPLY]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo),
+    deps,
+  );
+  expect(result.exitCode).toBe(0);
+  expect((await readRepoState(repo)).reportFormat).toBe("json");
+  expect(worker.recorded[0].prompt).toContain("agent-loop-report");
+});
+
+// Usefulness: verifies an explicit markdown init still stores and uses markdown after the default switch.
+test("--report-format markdown is stored and used", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([JSON_REPLY]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES_NO_FORMAT, "--report-format", "markdown"]), repo),
+    deps,
+  );
+  expect(result.exitCode).toBe(0);
+  expect((await readRepoState(repo)).reportFormat).toBe("markdown");
+  expect(worker.recorded[0].prompt).toContain("Conclusion: one or two sentences.");
+});
+
 // Usefulness: verifies --resume-interrupted keeps the stored format, because it reads the same state
 // file and never accepts a new choice.
 test("--resume-interrupted keeps the stored report format", async () => {
@@ -67,7 +97,7 @@ test("--resume-interrupted keeps the stored report format", async () => {
   const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
   await executeRoleCommand(
-    withRepo(dispatchArgv([...INIT_OVERRIDES, "--report-format", "json"]), repo),
+    withRepo(dispatchArgv([...INIT_OVERRIDES_NO_FORMAT, "--report-format", "json"]), repo),
     deps,
   );
   const paths = statePaths({ cwd: repo });
@@ -96,7 +126,7 @@ test("a state with no report format reads as markdown", async () => {
   const worker = recordingAdapter([]);
   const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps);
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
   const paths = statePaths({ cwd: repo });
   const state = await readState(paths.stateFile);
   delete state.reportFormat;
@@ -144,7 +174,7 @@ test("a json reviewer turn records its verdict and the finish gate accepts it", 
   };
 
   await executeRoleCommand(
-    withRepo(dispatchArgv([...INIT_OVERRIDES, "--report-format", "json"]), repo),
+    withRepo(dispatchArgv([...INIT_OVERRIDES_NO_FORMAT, "--report-format", "json"]), repo),
     deps,
   );
   const review = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), deps);
@@ -169,7 +199,7 @@ test("a state with no report format accepts an explicit markdown choice", async 
   const worker = recordingAdapter([]);
   const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps);
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
   const paths = statePaths({ cwd: repo });
   const state = await readState(paths.stateFile);
   delete state.reportFormat;
@@ -190,7 +220,7 @@ test("an invalid stored report format is refused with the value", async () => {
   const worker = recordingAdapter([]);
   const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
 
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps);
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
   const paths = statePaths({ cwd: repo });
   const state = await readState(paths.stateFile);
   state.reportFormat = "yaml";

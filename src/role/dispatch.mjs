@@ -72,7 +72,7 @@ function initialState(args) {
     timeout: args.timeoutProvided ? args.timeout : DEFAULT_TIMEOUT,
     // The report format of every child turn. A state written before the option existed reads as
     // markdown (ADR 0190, decision 5).
-    reportFormat: args.reportFormat ?? "markdown",
+    reportFormat: args.reportFormat ?? "json",
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,

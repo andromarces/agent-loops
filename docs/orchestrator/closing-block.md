@@ -6,6 +6,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 A run started with `--report-format json` ends each child response with one tagged JSON record instead of the Markdown block. The record is a fenced block whose opening line holds the info string `agent-loop-report` at column 0, and the block holds one JSON object with `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`; a reviewer record also holds `verdict`. Only whitespace follows the closing fence. A null record takes no repair turn, carries `reportRepairOutcome: "not-run"` and `raw`, and the parent dispatches another turn of the same role when it needs a report.
 
+In a `json` run, the child prompt asks for the JSON record and never for the Markdown label lines.
+
 The list and Markdown shape rules below apply to a `markdown` run. The pointer and copied-task checks read the record values in a `json` run.
 
 A block that lacks a required label is null, and `reportMissingLabels` names each missing label.
@@ -13,6 +15,8 @@ A block that lacks a required label is null, and `reportMissingLabels` names eac
 A child turn whose successful string response parses to a null report takes one repair turn in the same session. The repair asks for the closing block alone in a short canonical format and keeps the original findings, checks, and verdict. It runs inside the charged step, under the reviewer mutation check, and changes no work product. A reviewer repair runs under its own mutation check, so a write is still a mutation. A cancel that lands with a handled repair failure still ends the turn as a cancel. A repair that replaces the conversation keeps the replacement mark, so the next turn delivers the role preamble or task. The repair prompt, and the worker preamble, state that `Conclusion:` and `Why:` come first, in that order.
 
 When a worker or reviewer envelope carries `report: null`, dispatch one `role dispatch` turn of the same role that asks only for the closing block of the previous turn, with the labels in order, and no new work. The parent never uses `raw` as the report and never reads a verdict from it. Key the rule on the envelope field `report: null`, never on the child CLI.
+
+In a `json` run, a null-report follow-up asks for the JSON record instead of the Markdown labels.
 
 For a reviewer follow-up, credit the restated verdict only when both the null-report reviewer turn and the follow-up have `reviewed.exact: true` and the same `reviewed.head` and `reviewed.digest`. Otherwise, when an `exact` value is not true, a `head` or `digest` differs, or either `reviewed` state is absent, treat the restated verdict as void and dispatch a full reviewer turn on the current state.
 
