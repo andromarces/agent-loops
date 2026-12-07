@@ -1893,14 +1893,25 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /straight to a file with stderr discarded/i);
   expectRule(section, /--body-file <file>/i);
   expect(section).toContain(
-    '`gh issue view <n> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+    '`gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
   );
-  expect(section).toContain("`gh issue view <n> --json body --template {{.body}} > <file> 2>nul`");
   expect(section).toContain(
-    '`cmd /c "gh issue view <n> --json body --template {{.body}} > <file> 2>nul"`',
+    "`gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
   );
-  expect(section).toContain("`gh pr view <pr>` in place of `gh issue view <n>`");
-  expect(section).toContain("`gh issue edit <n> --body-file <file>`");
+  expect(section).toContain(
+    '`cmd /c "gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(section).toContain(
+    "`gh pr view <pr> --repo <owner>/<repo>` in place of `gh issue view <n> --repo <owner>/<repo>`",
+  );
+  expect(section).toContain("`gh issue edit <n> --repo <owner>/<repo> --body-file <file>`");
+  expect(section).toContain(
+    "`gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>`",
+  );
+  expectRule(section, /read exited 0/i, /file is not empty/i);
+  expectRule(section, /nonzero status/i, /byte count of 0/i, /failed read/i);
+  expectRule(section, /write nothing/i, /report/i);
+  expectRule(section, /exit status/i, /\$\?/, /%ERRORLEVEL%/, /\$LASTEXITCODE/);
   expect(section).toContain("`wc -c < <file>`");
   expect(section).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(section).toContain("`(Get-Item <file>).Length`");
