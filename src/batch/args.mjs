@@ -185,7 +185,7 @@ export function parseBatchArgs(argv) {
     testCmdTimeout: null,
     timeout: DEFAULT_TIMEOUT,
     reviewerSandbox: null,
-    reportFormat: null,
+    reportFormat: "json",
     loops: null,
     maxSteps: null,
   };

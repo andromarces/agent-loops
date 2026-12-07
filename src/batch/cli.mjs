@@ -64,7 +64,7 @@ on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first o
 review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
---reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default markdown),
+--reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
 and the --<role>-model and --<role>-effort flags.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
@@ -198,7 +198,7 @@ async function preparedForResume(manifest) {
     testCmdTimeout: settings.testCmdTimeout ?? null,
     timeout: settings.timeout,
     reviewerSandbox: settings.reviewerSandbox ?? null,
-    reportFormat: settings.reportFormat ?? null,
+    reportFormat: settings.reportFormat ?? "markdown",
     orchestrator: roles.orchestrator?.kind ?? null,
     worker: roles.worker?.kind ?? null,
     reviewer: roles.reviewer?.kind ?? null,

@@ -55,6 +55,20 @@ function agents(orchReplies, workerReplies, prompts) {
 
 const transcriptOf = async (path) => JSON.parse(await readFile(path, "utf8"));
 
+// Usefulness: verifies a headless run with no flag records json, so a continuation keeps the default.
+test("a run with no report format records json", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const prompts = [];
+    await main(
+      [...BASE, "--cwd", repo, "--max-steps", "2", "--transcript", transcriptPath],
+      agents([WORK, ABORT], [JSON_REPLY], prompts),
+    );
+    expect(process.exitCode).toBe(1);
+    expect(prompts.find((entry) => entry.name === "claude").prompt).toContain("agent-loop-report");
+    expect((await transcriptOf(transcriptPath)).options.reportFormat).toBe("json");
+  });
+});
+
 // Usefulness: verifies the headless flag reaches the worker prompt, is stored in the transcript, and
 // survives --continue-from without the flag (ADR 0190 decision 5).
 test("--report-format json is stored and kept by --continue-from", async () => {

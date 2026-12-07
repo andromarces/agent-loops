@@ -141,13 +141,14 @@ test("help names the supported install, uninstall, test-slot, and role flags", (
   expect(sectionFlags(help, "Role flags")).toContain("--verbose");
 });
 
-// Usefulness: verifies the headless and role help name the report format and its markdown default,
+// Usefulness: verifies the headless and role help name the report format and its json default,
 // so the run-level choice is discoverable (ADR 0190, decision 5).
 test("headless and role help show the report format default", async () => {
   const headless = render(printHelp);
   const roleHelp = await renderRoleHelp();
   for (const help of [headless, roleHelp]) {
     expect(help).toContain("--report-format markdown|json");
-    expect(help).toMatch(/default:? markdown/i);
+    expect(help).toMatch(/default:? json/i);
+    expect(help).not.toMatch(/default:? markdown/i);
   }
 });
