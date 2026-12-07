@@ -28,8 +28,16 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 // A body read through tool output can hold stderr or be cut, so both reads go straight to a file
 // (issue #2096). The template read adds no trailing newline, so an unchanged round trip compares
 // equal.
-const bodyFileRule =
-  'Read a PR or issue body to a file with stderr discarded, with `gh issue view <n>` in place of `gh pr view <pr>`. In bash or sh, run `gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`. In cmd, run `gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, write it with `--body-file <file>`, read the body back to a second file, and compare the byte counts before it reports success.';
+
+// Each command names `--repo`, so a scratch folder still resolves the repository (issue #2174).
+const bodyReadRule =
+  'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
+
+const bodyWriteRule =
+  "Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
+
+const bodyEditRule =
+  "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
 
 // A Git diff can hide a line-ending change through attributes or conversion, so the compare
 // reads both files as bytes with Node. The output shows a carriage return as `\r` (issue #2099).
@@ -63,7 +71,9 @@ const prTurnRules = [
   matchingPushNote,
   hookOutputRule,
   prBodyRule,
-  bodyFileRule,
+  bodyReadRule,
+  bodyWriteRule,
+  bodyEditRule,
   bodyDiffRule,
   closingIssuesRule,
   commitLinkRule,
