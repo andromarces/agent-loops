@@ -1506,6 +1506,9 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expect(rule).toContain(
     "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
   );
+  expect(prompt.split("\n"), "the issue edit rule is its own sub-bullet").toContain(
+    "  - Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.",
+  );
   expectRule(rule, /bash or sh/i, /\$\?/);
   expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
   expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);

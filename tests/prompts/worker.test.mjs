@@ -640,9 +640,12 @@ test("worker turns read and write a PR or issue body through a file", () => {
     const rules = prompt
       .split("\n")
       .filter(
-        (line) => line.includes("Read a PR or issue body") || line.includes("Count bytes with"),
+        (line) =>
+          line.includes("Read a PR or issue body") ||
+          line.includes("Count bytes with") ||
+          line.includes("Use `gh issue edit"),
       );
-    expect(rules.length, "the worker prompt renders no body file rule").toBe(2);
+    expect(rules.length, "the worker prompt renders no body file rule").toBe(3);
     const rule = rules.join(" ");
     expect(rule).toContain(
       '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
