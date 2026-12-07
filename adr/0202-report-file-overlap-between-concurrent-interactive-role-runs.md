@@ -59,6 +59,8 @@ fixture, so the combined branch failed one test. Every pull request passed alone
    missing base ref, a missing object, or no merge base, logs one warning that names the work tree
    and lists it in `unknown`. It never reads as no overlap. The readable work trees still report
    their groups.
+   - `GIT_NO_LAZY_FETCH` needs Git >= 2.45. Older Git ignores it and can lazy-fetch a missing
+     object in a partial clone.
 8. The "Several runs at once" section of the orchestrator instructions adds one rule: before the
    last `finish` of concurrent runs in one repository, run the check with every run's work tree,
    and name each group under `open` in the finish summary as needing combined validation, and each
