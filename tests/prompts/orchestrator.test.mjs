@@ -1499,14 +1499,29 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   const rule = prompt.slice(start, end).replace(/\s+/g, " ");
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
   expect(rule).toContain(
-    '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+    '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
   );
-  expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
   expect(rule).toContain(
-    '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+    "`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
   );
-  expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
-  expect(rule).toContain("`--body-file <file>`");
+  expect(rule).toContain(
+    '`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(rule).toContain(
+    "`gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>`",
+  );
+  expect(rule).toContain("`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`");
+  expect(rule).toContain(
+    "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
+  );
+  expect(prompt.split("\n"), "the issue edit rule is its own sub-bullet").toContain(
+    "  - Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.",
+  );
+  expectRule(rule, /bash or sh/i, /\$\?/);
+  expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
+  expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);
+  expectRule(rule, /nonzero status/i, /0-byte file/i, /failed read/i);
+  expectRule(rule, /write nothing/i, /report/i);
   expect(rule).toContain("`wc -c < <file>`");
   expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(rule).toContain("`(Get-Item <file>).Length`");

@@ -637,17 +637,37 @@ test("later worker turns carry the PR body update rule", () => {
 test("worker turns read and write a PR or issue body through a file", () => {
   for (const first of [true, false]) {
     const prompt = workerPrompt("do the task", first);
-    const rule = prompt.split("\n").find((line) => line.includes("Read a PR or issue body"));
-    expect(rule, "the worker prompt renders no body file rule").toBeDefined();
+    const rules = prompt
+      .split("\n")
+      .filter(
+        (line) =>
+          line.includes("Read a PR or issue body") ||
+          line.includes("Count bytes with") ||
+          line.includes("Use `gh issue edit"),
+      );
+    expect(rules.length, "the worker prompt renders no body file rule").toBe(3);
+    const rule = rules.join(" ");
     expect(rule).toContain(
-      '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+      '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
     );
-    expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
     expect(rule).toContain(
-      '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+      "`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
     );
-    expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
-    expect(rule).toContain("`--body-file <file>`");
+    expect(rule).toContain(
+      '`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
+    );
+    expect(rule).toContain(
+      "`gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>`",
+    );
+    expect(rule).toContain("`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`");
+    expect(rule).toContain(
+      "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
+    );
+    expectRule(rule, /bash or sh/i, /\$\?/);
+    expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
+    expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);
+    expectRule(rule, /nonzero status/i, /0-byte file/i, /failed read/i);
+    expectRule(rule, /write nothing/i, /report/i);
     expect(rule).toContain("`wc -c < <file>`");
     expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
     expect(rule).toContain("`(Get-Item <file>).Length`");
