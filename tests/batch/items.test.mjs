@@ -1486,27 +1486,51 @@ test("a queued pull request item has no checkpoint before its launch", async () 
   }
 });
 
-// Usefulness: set-task on a running same-repository PR item passes the loop's own work tree to the
-// checkout guard, so the relaunch is not refused as pr-branch-checked-out.
-test("batch set-task relaunches a running pull request item on its own work tree", async () => {
+// Usefulness: a running same-repository PR item whose worker advanced the PR head still relaunches
+// after set-task instead of being skipped as pr-head-moved. Not redundant: it covers the own-push
+// reconcile path after a worker push.
+test("batch set-task relaunches a PR item whose worker advanced the head", async () => {
   const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
   const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
   const prepared = preparedWith(items);
-  const child = childDouble({ hold: true });
-  const ownWorkTrees = [];
+  const child = childDouble({ hold: true, pr: 7 });
+  const planCalls = [];
+  const advancedView = {
+    state: "OPEN",
+    headRefOid: "b".repeat(40),
+    headRefName: "feature",
+    isCrossRepository: false,
+    title: "A pull request",
+  };
+  let advanced = false;
+  const base = mixedGh();
+  const gh = (args, cwd, options) => {
+    if (
+      advanced &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return { status: 0, stdout: JSON.stringify(advancedView), stderr: "" };
+    }
+    return base(args, cwd, options);
+  };
   const deps = {
     ...workTreeDeps,
-    planPrWorkTree: async ({ head, ownWorkTree }) => {
-      ownWorkTrees.push(ownWorkTree);
+    planPrWorkTree: async ({ head }) => {
+      planCalls.push(head);
       return { fetched: head, localHead: null, fastForward: false };
     },
     notifier: noNotify,
-    spawn: child.spawn,
+    spawn: async (options) => {
+      advanced = true;
+      return child.spawn(options);
+    },
     installSignal: false,
   };
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   try {
-    const run = runBatch({ prepared, runsRoot, gh: mixedGh(), deps });
+    const run = runBatch({ prepared, runsRoot, gh, deps });
     await pollUntil(() => child.calls[0], 10_000);
     process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
     const code = await runBatchMain([
@@ -1516,13 +1540,12 @@ test("batch set-task relaunches a running pull request item on its own work tree
       "--item",
       "pr-7",
       "--task",
-      "Review the new task.",
+      "Review the advanced head.",
     ]);
     expect(code).toBe(0);
     const relaunch = await pollUntil(() => child.calls[1], 10_000);
-    expect(relaunch.args[relaunch.args.indexOf("--task") + 1]).toBe("Review the new task.");
-    expect(ownWorkTrees).toContain(join(prepared.workTreeRoot, "pr-7"));
-    child.calls[0].release?.();
+    expect(relaunch.args[relaunch.args.indexOf("--task") + 1]).toBe("Review the advanced head.");
+    expect(planCalls).toHaveLength(2);
     child.calls[1].release?.();
     await run;
   } finally {

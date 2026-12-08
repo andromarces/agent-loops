@@ -3,7 +3,6 @@
 // Every shared collection and every dependency is a parameter, so a launch holds no supervisor
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { logError } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
@@ -21,9 +20,6 @@ import {
   spawnHeadless,
   taskTextFor,
 } from "./worker.mjs";
-
-/** The bound on a cooperative child shutdown before its process tree is ended. */
-const CANCEL_WAIT_MS = 30_000;
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
 export const PR_BRANCH_REFUSALS = new Set([
@@ -148,6 +144,9 @@ export function createLoopLauncher({
       }
     }
     const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+    // A loop that already has its own work tree and a counted attempt may have pushed the pull
+    // request head past the frozen start head. Reconciliation recognizes that own push.
+    const ownRunningWorkTree = loop.workTree != null && loop.attempts > 0;
     const eligibility = await checkItemEligibility({
       item,
       gh,
@@ -158,6 +157,7 @@ export function createLoopLauncher({
       ownPr: loop.pr ?? loop.prUndeclared ?? null,
       ownBranch: loop.branch,
       requireSpecification: prepared.requireSpecification === true,
+      allowMovedHead: ownRunningWorkTree,
     });
     if (!eligibility.ok) {
       // A setup retry that cannot proceed leaves the failed loop untouched, with no checkpoint or
@@ -193,7 +193,7 @@ export function createLoopLauncher({
       return null;
     }
     const itemTitle = eligibility.title ?? null;
-    if (item.kind === "pr") {
+    if (item.kind === "pr" && !ownRunningWorkTree) {
       try {
         await planTree({
           repo: prepared.repo,
@@ -570,41 +570,12 @@ export function createLoopLauncher({
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return;
     }
-    // A control that lands while the child starts is applied before the child is registered, so
-    // the just-started process is stopped and no checkpoint reads it as a live attempt.
-    if (await flushControl(issue, { controlsOnly: true })) {
-      child.kill?.("SIGINT");
-      await Promise.race([
-        child.done,
-        delay(CANCEL_WAIT_MS).then(() => {
-          child.hardKill?.();
-          return child.done;
-        }),
-      ]);
-      child.close?.();
-      await changeLoop(issue, { attempts: attempt - 1, pid: null, startTime: null });
-      return;
-    }
+    // Register a spawned child before any control is applied. A control that arrived during the
+    // spawn window therefore takes the normal intent -> cancel -> settle path, so the attempt is
+    // charged, the transcript is read, and the claim is released only after the child exits.
     children.set(issue, child);
     slots.add(issue);
-    // A control can still land between the pre-spawn check and this registration. It is applied
-    // now, before the pid write, so a stopped checkpoint is never overwritten.
-    if (await flushControl(issue, { controlsOnly: true })) {
-      controlIntent.delete(issue);
-      child.kill?.("SIGINT");
-      await Promise.race([
-        child.done,
-        delay(CANCEL_WAIT_MS).then(() => {
-          child.hardKill?.();
-          return child.done;
-        }),
-      ]);
-      child.close?.();
-      children.delete(issue);
-      slots.delete(issue);
-      await changeLoop(issue, { attempts: attempt - 1, pid: null, startTime: null });
-      return;
-    }
+    await flushControl(issue, { controlsOnly: true });
     if (isStopped()) child.kill?.("SIGINT");
     await changeLoop(issue, { pid: child.pid ?? null, startTime: child.startTime ?? null });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);

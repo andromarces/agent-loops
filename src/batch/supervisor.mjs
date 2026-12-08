@@ -263,16 +263,20 @@ async function freezePullRequestItems(items, { gh, repo }) {
  * event; a quiet interval writes nothing.
  */
 export async function runBatch(options) {
+  const paths = batchPaths(options.runsRoot);
   const run = {
     stopListening: () => {},
     hasLiveChildren: () => false,
     stopAfterThrow: async () => {},
+    lease: null,
+    createLease: async () => {
+      if (run.lease !== null) return;
+      run.lease = await withControlGate({ paths, batchId: options.prepared.id }, () =>
+        createSupervisorLease({ paths, batchId: options.prepared.id }),
+      );
+    },
   };
   let keepListeners = false;
-  const paths = batchPaths(options.runsRoot);
-  const lease = await withControlGate({ paths, batchId: options.prepared.id }, () =>
-    createSupervisorLease({ paths, batchId: options.prepared.id }),
-  );
   try {
     return await runBatchWithListeners(options, run);
   } catch (err) {
@@ -283,7 +287,7 @@ export async function runBatch(options) {
     throw err;
   } finally {
     if (!keepListeners) run.stopListening();
-    await removeSupervisorLease(lease);
+    if (run.lease !== null) await removeSupervisorLease(run.lease);
   }
 }
 
@@ -704,6 +708,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!pending) {
       return finalizeBatch();
     }
+    await run.createLease();
     const actionable = [];
     for (const issue of manifest.issues) {
       const loop = loops.get(issue);
@@ -869,6 +874,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     for (const item of items) loops.set(item.key, queuedLoop(paths, id, item, prepared.maxSteps));
     const storedLoops = [...loops.values()].filter((loop) => loop.kind !== "pr");
     await createBatchStore(runsRoot, manifest, storedLoops);
+    await run.createLease();
     progress(`batch ${id} started (${items.length} item(s), ${prepared.loops} loop(s))`);
   }
 

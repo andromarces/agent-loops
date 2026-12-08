@@ -7,12 +7,14 @@ import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
 import { ownerAlive, processStartTime } from "../lib/process-identity.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { loopSegment } from "./items.mjs";
 import { readLoopReport } from "./report.mjs";
+import { readTranscript } from "./steps.mjs";
 import {
   createExclusive,
   readClaim,
@@ -249,13 +251,31 @@ export async function applyStopControl({
       throw new Error(`The claim of item ${item} was not released.`);
     }
   }
+  const offline = changeLoop === null && initial !== null;
   const report =
-    changeLoop === null && patch.report === undefined && initial !== null
+    offline && patch.report === undefined
       ? await readLoopReport(initial.transcript, {
           attempts: initial.attempts ?? 0,
           reviewOnly: initial.mode === "review-only",
         })
       : undefined;
+  let transcriptPr = {};
+  if (offline && initial.status === "running") {
+    const read = await readTranscript(initial.transcript);
+    if (read.ok) {
+      try {
+        const declared = declaredPrFromTranscript(read.data);
+        if (declared !== null) {
+          transcriptPr = { pr: declared, prUndeclared: null };
+        } else {
+          const undeclared = undeclaredPrFromTranscript(read.data);
+          if (undeclared !== null) transcriptPr = { prUndeclared: undeclared };
+        }
+      } catch {
+        // A malformed declaration keeps the stored pull request.
+      }
+    }
+  }
   const next = {
     status: "stopped",
     reason: request.reason ?? STOP_REASON,
@@ -266,6 +286,7 @@ export async function applyStopControl({
     decision: null,
     decisionAnswer: null,
     blockingIssues: [],
+    ...transcriptPr,
     ...(report === undefined ? {} : { report }),
     ...patch,
   };

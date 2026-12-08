@@ -780,7 +780,11 @@ export async function checkItemEligibility(options) {
   }
   const claimed = claimSkip(claim, batchId);
   if (claimed !== null) return claimed;
-  if (typeof item.head === "string" && view.headRefOid !== item.head) {
+  if (
+    options.allowMovedHead !== true &&
+    typeof item.head === "string" &&
+    view.headRefOid !== item.head
+  ) {
     return {
       ok: false,
       reason: "pr-head-moved",

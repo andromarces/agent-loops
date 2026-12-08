@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
-import { applyStopControl } from "../../src/batch/controls.mjs";
+import { applyStopControl, createControlRequest } from "../../src/batch/controls.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
-import { batchPaths, createBatchStore, readLoop } from "../../src/batch/store.mjs";
+import { batchPaths, createBatchStore, readLoop, updateLoop } from "../../src/batch/store.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
@@ -16,6 +17,7 @@ import {
   batchRepo,
   childDouble,
   cleanupRepo,
+  deferred,
   fakeGh,
   fakeGitDeps,
   noNotify,
@@ -670,5 +672,312 @@ test("batch stop applies directly when no supervisor is live", async () => {
     await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await removePath(root);
+  }
+});
+
+// Usefulness: a stop that arrives after the child spawn but before handle registration takes the
+// normal cancel -> exit -> transcript settlement path, so the checkpoint stays running and the
+// claim stays present until the child exits; the transcript PR is then preserved.
+test("a stop during the spawn window waits for the child and preserves its PR", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const killSeen = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  const spawn = async ({ args }) => {
+    const transcript = args[args.indexOf("--transcript") + 1];
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: false,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => killSeen.resolve(),
+      hardKill: () => killSeen.resolve(),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await killSeen.promise;
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("running");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    releaseChild({ exitCode: 130 });
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    expect(stopped.report.state).toBe("read");
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseChild({ exitCode: 130 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a set-task that arrives during the spawn window still charges the child's steps and
+// continues with the remaining budget and the same transcript instead of a full-budget launch.
+test("a set-task during the spawn window keeps the remaining budget and transcript", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, maxSteps: 10 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const follower = childDouble({ hold: true });
+  const killSeen = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  let first = true;
+  const spawn = async (options) => {
+    if (!first) return follower.spawn(options);
+    first = false;
+    const transcript = options.args[options.args.indexOf("--transcript") + 1];
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          { type: "result", role: "worker", stepsUsed: 3 },
+          { type: "gate" },
+        ],
+        exitCode: 130,
+      }),
+    );
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "set-task",
+        batchId: prepared.id,
+        item: 1,
+        task: "Spawn-window replacement.",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+        createdAt: new Date().toISOString(),
+      },
+    });
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => killSeen.resolve(),
+      hardKill: () => killSeen.resolve(),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await killSeen.promise;
+    releaseChild({ exitCode: 130 });
+    await waitForLaunch(follower, 0);
+    const args = follower.calls[0].args;
+    expect(args[args.indexOf("--max-steps") + 1]).toBe("7");
+    expect(args[args.indexOf("--task") + 1]).toBe("Spawn-window replacement.");
+    expect(args).toContain("--continue-from");
+    follower.pending[0].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseChild({ exitCode: 130 });
+    for (const gate of follower.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+// Usefulness: an offline set-task that waits on the control gate refuses a loop that became
+// terminal while waiting, and leaves the succeeded checkpoint untouched.
+test("an offline set-task refuses a loop that succeeded while it waited", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-stale-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const release = await tryStateLock(paths.controlsGate("b1"), {
+    label: "Batch control",
+    noun: "batch control",
+  });
+  try {
+    expect(release).not.toBeNull();
+    await createBatchStore(root, manifest, [loop]);
+    const pending = withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "1", "--task", "replacement"]),
+    );
+    await pollUntil(async () => {
+      try {
+        await stat(paths.control("b1", 1));
+        return true;
+      } catch {
+        return undefined;
+      }
+    }, 5000);
+    await updateLoop(root, "b1", 1, (current) => ({
+      ...current,
+      status: "succeeded",
+      reason: null,
+      pid: null,
+      startTime: null,
+    }));
+    await release();
+    const result = await pending;
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("already ended");
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("succeeded");
+    expect(stored.taskText).toBeNull();
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await release?.();
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a stale running checkpoint reads the PR declared in its readable
+// transcript and stores it with the final report. Not redundant: live settlement already does.
+test("an offline stop preserves a PR declared in a stale transcript", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("stopped");
+    expect(stored.pr).toBe(42);
+    expect(stored.report.state).toBe("read");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a start canceled during preflight creates no batch store or supervisor lease.
+test("a preflight cancel creates no batch or supervisors directory", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        signal: controller.signal,
+        freezeItems: async (items) => {
+          controller.abort();
+          return items;
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    await expect(stat(batchPaths(runsRoot).batchDir(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(stat(batchPaths(runsRoot).supervisors(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await cleanupRepo(repo);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an all-skipped start creates no batch store or supervisor lease.
+test("an all-skipped start creates no batch or supervisors directory", async () => {
+  const repo = await batchRepo();
+  const head = "a".repeat(40);
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null, head }];
+  const prepared = await preparedFor(repo, ["pr-7"], { items });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = async (args) => {
+    if (
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: "CLOSED",
+          headRefOid: head,
+          headRefName: "feature",
+          isCrossRepository: false,
+        }),
+        stderr: "",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        freezeItems: async (frozen) => frozen,
+      },
+    });
+    expect(exitCode).toBe(0);
+    await expect(stat(batchPaths(runsRoot).batchDir(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(stat(batchPaths(runsRoot).supervisors(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await cleanupRepo(repo);
+  } finally {
+    await cleanupRepo(repo);
   }
 });

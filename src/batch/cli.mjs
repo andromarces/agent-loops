@@ -311,23 +311,32 @@ async function readControlTarget({ runsRoot, batchId, item }) {
 // Applies a control request directly only when no supervisor lease and no live child exist. The
 // short control gate closes the race with a supervisor that is starting. A live batch owns every
 // checkpoint and claim transition, so its command leaves the request for the supervisor.
-async function applyControlOffline({ runsRoot, manifest, item, loop, request }) {
+async function applyControlOffline({ runsRoot, manifest, item, request }) {
   const paths = batchPaths(runsRoot);
   return withControlGate({ paths, batchId: manifest.id }, async () => {
     if (await supervisorLive({ paths, batchId: manifest.id })) return false;
+    const current = await readLoop(runsRoot, manifest.id, item);
+    if (current === null) {
+      await removeControlRequest({ paths, batchId: manifest.id, item });
+      throw usage(`No loop for item ${item} in batch ${manifest.id}.`);
+    }
+    if (CONTROL_TERMINAL.has(current.status)) {
+      await removeControlRequest({ paths, batchId: manifest.id, item });
+      throw usage(`Item ${item} already ended as ${current.status}.`);
+    }
     const liveChild =
-      loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
+      current.pid != null && (await ownerAlive({ pid: current.pid, startTime: current.startTime }));
     if (liveChild) return false;
     if (request.kind === "stop") {
-      await applyStopControl({ runsRoot, manifest, item, request, initial: loop });
+      await applyStopControl({ runsRoot, manifest, item, request, initial: current });
     } else {
       await applyTaskControl({
         runsRoot,
         manifest,
         item,
         request,
-        initial: loop,
-        relaunch: loop.status === "running",
+        initial: current,
+        relaunch: current.status === "running",
       });
     }
     await removeControlRequest({ paths, batchId: manifest.id, item });
@@ -341,7 +350,7 @@ async function runStopCommand(argv, runsRoot) {
     console.log(BATCH_USAGE);
     return 0;
   }
-  const { manifest, item, loop } = await readControlTarget({
+  const { manifest, item } = await readControlTarget({
     runsRoot,
     batchId: values.batch,
     item: values.item,
@@ -360,7 +369,7 @@ async function runStopCommand(argv, runsRoot) {
     record: request,
   });
   if (!created.created) throw usage(created.reason);
-  const applied = await applyControlOffline({ runsRoot, manifest, item, loop, request });
+  const applied = await applyControlOffline({ runsRoot, manifest, item, request });
   console.log(
     JSON.stringify(
       {
@@ -418,7 +427,7 @@ async function runSetTaskCommand(argv, runsRoot) {
     record: request,
   });
   if (!created.created) throw usage(created.reason);
-  const applied = await applyControlOffline({ runsRoot, manifest, item, loop, request });
+  const applied = await applyControlOffline({ runsRoot, manifest, item, request });
   console.log(
     JSON.stringify(
       {

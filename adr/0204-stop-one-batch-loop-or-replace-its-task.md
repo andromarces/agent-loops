@@ -96,10 +96,16 @@ command with exit 2 and writes nothing. A malformed or unreadable file fails clo
 reported; it is never guessed.
 
 The running supervisor reads the control files before each scheduling pass and on a short wait
-while children run. When it owns a live child for the item, it signals only that child, waits for
-it, and applies the recorded outcome. When no child is live, it applies the outcome to the
-checkpoint directly. A control command that finds no live child applies the change directly and
-removes its request. A loop owned by another live resume is left to that owner.
+while children run. A supervisor lease records the live owner; it is created only after the batch
+store commits, so a canceled preflight or an all-skipped start leaves no batch directory. When it
+owns a live child for the item, it signals only that child, waits for it, and applies the recorded
+outcome. A control that arrives after the child spawns but before its handle is registered takes
+the same cancel, exit, transcript, claim, and checkpoint path; the attempt is never rolled back and
+the claim is never released before the child exits. When no child is live, it applies the outcome to the
+checkpoint directly. A control command that finds no live child applies the change directly under the short control
+gate and removes its request. Inside that gate it re-reads the checkpoint and refuses a loop that
+became terminal while it waited. A direct stop of a stale running checkpoint reads the PR declared
+in a readable transcript. A loop owned by another live resume is left to that owner.
 
 The supervisor removes a request after it applies it. A repeated command then creates a new
 request. A stop request for an already stopped loop is consumed without a second write.
