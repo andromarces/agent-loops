@@ -66,6 +66,12 @@ disappeared, turned into a non-directory, or now has another device and inode is
 lock that this call owns is released. A file at the derived path therefore produces the kept
 envelope, never the filesystem error of a lock write.
 
+The containment check resolves the parent of the state directory, not the directory itself. A
+directory that is gone then keeps the resolved spelling of the runs root, so the Windows 8.3
+short name and the macOS `/var` path compare equal to their long and `/private/var` spellings.
+Resolving the gone directory itself would return its lexical spelling and turn a lost race into
+a kept directory.
+
 ### 3. Only a terminal lifecycle with no live owner is removable
 
 The command reads `state.json` under the state lock and removes the directory only when

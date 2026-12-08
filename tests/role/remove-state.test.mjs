@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -483,6 +484,42 @@ test("two overlapping retries claim one tombstone once", async () => {
     [a, b].filter((result) => /nothing to remove/i.test(result.payload.reason ?? "")),
   ).toHaveLength(1);
   expect(await exists(join(paths.root, name))).toBe(false);
+});
+
+// Usefulness: a runs root reached through a link keeps the same containment after a remover
+// removes the directory, so the CI short-name and /var forms do not turn a lost race into a keep.
+test("a linked runs root still leaves no directory after a lost race", async (ctx) => {
+  const realRoot = await mkdtemp(join(tmpdir(), "role-remove-state-real-"));
+  roots.push(realRoot);
+  const linkRoot = join(tmpdir(), `role-remove-state-link-${randomUUID().replaceAll("-", "")}`);
+  roots.push(linkRoot);
+  await symlinkOrSkip(ctx, realRoot, linkRoot, process.platform === "win32" ? "junction" : "dir");
+  process.env.AGENT_LOOP_RUNS_ROOT = linkRoot;
+  const cwd = join(linkRoot, "work-tree");
+  const paths = await writeRunState(cwd, "finished");
+  let signalInspected;
+  const inspected = new Promise((resolve) => {
+    signalInspected = resolve;
+  });
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const blockingLstat = async (path, options) => {
+    const entry = await lstat(path, options);
+    signalInspected();
+    await held;
+    return entry;
+  };
+  const second = removeState(cwd, { lstat: blockingLstat });
+  await inspected;
+  const first = await removeState(cwd);
+  expect(first.exitCode).toBe(0);
+  release();
+  const result = await second;
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.reason).toMatch(/nothing to remove/i);
+  expect(await exists(paths.stateDir)).toBe(false);
 });
 
 // Usefulness: the state directory is keyed by the lexical init spelling, so a removed work tree

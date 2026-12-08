@@ -379,9 +379,12 @@ async function inspectStateDir(paths, statPath) {
       reason: "the state directory is a symbolic link, a junction, or not a directory",
     };
   }
+  // Resolve the parent, not the state directory: the directory can be gone by now, and its own
+  // fallback would keep the lexical spelling of the runs root (the 8.3 short name on Windows, or
+  // /var on macOS) while the root resolves to the long or /private/var spelling.
   const root = await canonicalPath(paths.root);
-  const directory = await canonicalPath(paths.stateDir);
-  if (!samePath(dirname(directory), root) || basename(directory) !== basename(paths.stateDir)) {
+  const parent = await canonicalPath(dirname(paths.stateDir));
+  if (!samePath(parent, root)) {
     return { kind: "kept", reason: "the state directory is not a direct child of the runs root" };
   }
   return { kind: "directory", identity: fileIdentity(entry) };
