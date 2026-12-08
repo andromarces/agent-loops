@@ -544,6 +544,8 @@ of this file.
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
   after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range.
+- [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
+  blocked or interrupted, a step limit stops it, or a CLI refuses a role model.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work
   tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
@@ -574,42 +576,12 @@ of this file.
 
 ## Selecting issues for a batch
 
-A batch task that excludes issues with open PRs reads the links that GitHub has recorded before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
-
-```bash
-gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000
-```
-
-Exclude every issue that the list names in `closingIssuesReferences`.
-
-GitHub records a closing link only when the PR base is the default branch. Read the default branch name before you compare:
-
-```bash
-gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
-```
-
-For each open PR whose `baseRefName` is not that default branch, read its `body` for closing keywords. Exclude every issue that the body closes.
-
-Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text.
-
-A closing keyword in a PR commit message also closes an issue at merge. `closingIssuesReferences` shows only the links that GitHub has recorded, so read the commit messages of each open PR number from the first reply. The paginated read covers every page that the API returns:
-
-```bash
-gh api --paginate "repos/{owner}/{repo}/pulls/<n>/commits" --jq '.[].commit.message'
-```
-
-Exclude every issue that a commit message closes. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes before you select any issue.
+Read [Batch runs](orchestrator/batch-runs.md#selecting-issues-for-a-batch) before a batch task
+excludes issues that have open pull requests, or excludes an issue that a pull request closes.
 
 ## Several runs at once
 
-- Interleave: one turn per run in turn, and read each envelope before the next dispatch.
-- Background: run each dispatch as a background shell command where supported, and read each envelope when it completes.
-
-Every command passes that run's `--cwd`. Each run ends with its own `finish` or `abort`, and the guard releases only after every run is terminal. Before the last `finish` of concurrent runs in one repository, run `agent-loop role overlap` with each run's `--cwd`, and name each group under `open` in the finish summary as needing combined validation, and each unknown work tree too.
-
-A turn runs one test command at a time, with no concurrent or background run.
-
-Runs on one host share the test slot table (default 1). A targeted test run with `--if-held` waits while any slot is held. Without a local test run, a reviewer turn's only test evidence is the required CI checks ([Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md)). A parent can raise `AGENT_LOOP_TEST_SLOTS` before dispatch.
+Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, and before the last `finish` of concurrent runs in one repository.
 
 When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; keep the restore and cover only same-machine writers.
 
@@ -674,42 +646,17 @@ A finish that holds any other key in either object is refused. The refusal names
 
 A refused cleanup of a cache entry that existed before the turn is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into `open`. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output.
 
-## PR declaration
-
-`--pr <pr>` on the init call declares that the run's work is delivered on that
-pull request, so the run can end only through the gate:
-`agent-loop role finish --require-ci <pr>`, with the same PR number.
-
 ## Blockers and terminal states
 
-- Blocker or `interrupted` lifecycle: call
-  `agent-loop role abort --cwd "<work tree>" --reason "<explanation>"` and
-  report the unresolved condition. Never repeat an uncertain turn without a
-  maintainer decision.
-- Step limit with work remaining (`Step budget exhausted`): if the user
-  authorized more steps, raise the budget with
-  `agent-loop role extend --cwd "<work tree>" --parent-session "<parent session id>" --max-steps <count>`, then
-  dispatch again. Otherwise call `abort` and report the unresolved condition.
-  Never raise the budget on your own to avoid a stop the user set. The spawn marker and its
-  limits are in [Child run guard](orchestrator/child-run-guard.md).
-- `extend` changes the budget in place on the same state file, so each role
-  keeps its stored session. Do not
-  abort and start a new run to gain steps. `<count>` must be larger than both
-  `stepsUsed` and the current `maxSteps`, and follows the `--max-steps` range
-  in [Turn history and the step budget](orchestrator/run-history.md). `extend` works from `active`, `dispatched`, and `interrupted`, leaves
-  the lifecycle as it is, and refuses a terminal run. An `interrupted` run still
-  needs `abort` or `dispatch --resume-interrupted`.
-- `declare-pr` sets the run PR once after init, as the section on declaring a PR
-  run states. The caller must pass the stored `--parent-session` id, as for `extend`.
-- A CLI refuses a role model on the first turn of that role (for example `The 'gpt-6.1' model is not supported`): do not abort. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run and a role with no `ok` turn. Ask the user for the valid model.
-- `halted` lifecycle (reviewer mutation or snapshot error): the run is already
-  terminal and the subcommand rejects further operations, including `abort`.
-  Report the failure and the modified paths from the envelope, then stop.
-- Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
-  `halted`. The parent-edit guard (Claude Code, Codex CLI, Copilot CLI,
-  OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
-  init requires `--parent-session`.
-  The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
+Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
+`halted`. The parent-edit guard (Claude Code, Codex CLI, Copilot CLI,
+OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
+init requires `--parent-session`.
+The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
+
+Read [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md)
+when a run is blocked or interrupted, a step limit stops it, or a CLI refuses a
+role model.
 
 ## Repeated rejects of one finding class
 
@@ -717,18 +664,5 @@ After two rejects in a row for the same finding class, restate the blocker bar i
 
 ## Recovery after compaction or restart
 
-Read the state file at
-`<runs root>/<sha256 of the --cwd, shortened>/state.json`, where the runs root
-is `<os tmpdir>/agent-loops/runs` by default and the `AGENT_LOOP_RUNS_ROOT`
-environment variable overrides it. The directory name is the first 12 hex
-characters of the sha256 of the resolved `--cwd`, with the Windows drive letter
-lowercased before hashing.
-This state-file read is the one exception to the stdout-envelope rule. Honor
-the state file's `mode` and `lifecycle`, and continue from `stepsUsed` and
-`lastResult`.
-
-A resumed review-only task keeps its prohibition on worker
-dispatch. From `interrupted`, the parent aborts; only a maintainer may decide
-to resume with `dispatch --resume-interrupted`.
-`dispatch --resume-interrupted` exits 1 and names the process when a live process still holds the
-Claude session of the role. Do not end that process. The maintainer ends it or waits for it.
+Read the state file as [Turn history and the step budget](orchestrator/run-history.md#recovery-after-compaction-or-restart)
+states. That state-file read is the one exception to the stdout-envelope rule.

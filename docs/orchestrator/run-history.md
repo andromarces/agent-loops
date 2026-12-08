@@ -61,3 +61,21 @@ Every `agent-loop role` run keeps its own turn history.
   verdicts they returned, and which head each reviewer turn saw.
 - `--transcript <file>` still appends one JSON line per `invocation` and
   `result` event. It stays a per-call flag and is not the turn history.
+
+## Recovery after compaction or restart
+
+Read the state file at
+`<runs root>/<sha256 of the --cwd, shortened>/state.json`, where the runs root
+is `<os tmpdir>/agent-loops/runs` by default and the `AGENT_LOOP_RUNS_ROOT`
+environment variable overrides it. The directory name is the first 12 hex
+characters of the sha256 of the resolved `--cwd`, with the Windows drive letter
+lowercased before hashing.
+This state-file read is the one exception to the stdout-envelope rule. Honor
+the state file's `mode` and `lifecycle`, and continue from `stepsUsed` and
+`lastResult`.
+
+A resumed review-only task keeps its prohibition on worker
+dispatch. From `interrupted`, the parent aborts; only a maintainer may decide
+to resume with `dispatch --resume-interrupted`.
+`dispatch --resume-interrupted` exits 1 and names the process when a live process still holds the
+Claude session of the role. Do not end that process. The maintainer ends it or waits for it.

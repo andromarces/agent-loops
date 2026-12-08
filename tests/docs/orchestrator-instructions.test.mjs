@@ -491,9 +491,11 @@ test("interactive instructions and headless prompt share the reviewed-state rule
   expectReviewerGateRule(prompt);
 });
 
-// Usefulness: verifies acceptance #1924: selection reads a non-default-base PR body for closing keywords and excludes the issues it names.
+// Usefulness: verifies acceptance #1924: selection reads a non-default-base PR body for closing keywords and excludes the issues it names. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
 test("the selection section excludes issues that a non-default-base PR body closes", async () => {
-  const instructions = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const instructions = (
+    await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8")
+  ).replace(/\s+/g, " ");
   expect(instructions).toContain(
     "gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000",
   );
@@ -504,9 +506,11 @@ test("the selection section excludes issues that a non-default-base PR body clos
   expectRule(instructions, /exclude every issue/i, /body closes/i);
 });
 
-// Usefulness: verifies acceptance #1926: the selection section names the body grammar, the repository limit, and the ignored contexts.
+// Usefulness: verifies acceptance #1926: the selection section names the body grammar, the repository limit, and the ignored contexts. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
 test("the selection section states the non-default-base body grammar and limits", async () => {
-  const instructions = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const instructions = (
+    await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8")
+  ).replace(/\s+/g, " ");
   expectRule(
     instructions,
     /`close`/,
