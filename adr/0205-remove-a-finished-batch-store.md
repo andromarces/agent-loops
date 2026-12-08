@@ -66,7 +66,15 @@ untouched.
 
 The command also applies the same runs-root Git work-tree guard that `batch start`, `batch
 resume`, and `batch audit remove` use, through the existing helper. A runs root inside any Git
-work tree is refused with exit 2.
+work tree is refused with exit 2. The remove entry point accepts an injected guard for an
+in-process test; production defaults to the real helper.
+
+Under the batch lock, immediately before the rename, the command repeats the containment check,
+confirms that no tombstone appeared, and compares the store `dev` and `ino` identity with the
+first check. After the rename it confirms that the tombstone is a real directory with that same
+identity. A mismatch keeps everything, releases the locks, prints the JSON summary with the
+reason, and exits 1. A `known-limit` covers a replacement between the last check and the rename
+or delete syscall.
 
 ### 4. The store is renamed to a tombstone before it is deleted
 
@@ -75,11 +83,17 @@ same `batches` directory, then deletes the tombstone with the link-safe traversa
 name cannot equal a valid batch id, and `listBatches` skips every dot-prefixed entry, so no
 enumerator of `batches/` reports a tombstone as a batch.
 
-A rename that fails leaves the store intact, prints the summary with the reason, and exits 1. A
-tombstone delete that fails prints the summary with the failure and exits 1. A later `batch
-remove --batch <id>` that finds the tombstone finishes its deletion and exits 0, even when the
-store is already gone. The tombstone is the only retry state, and a partial delete cannot name a
-store that still exists.
+A rename that fails keeps the original store intact, prints the summary with the reason, and exits
+1; the owner runs the same command again later. A delete that fails after the rename leaves the
+tombstone, prints the summary with the failure, and exits 1; a later `batch remove --batch <id>`
+finishes that deletion and exits 0, even when the store is already gone. The tombstone is the
+only retry state, and a partial delete cannot name a store that still exists.
+
+A second remove that paused before its lock acquisition can recreate an empty store path beside
+the tombstone. When the store path holds nothing, or only lock files with no live owner, the next
+remove removes that directory non-recursively, releases the stale locks through the guarded lock
+path, and finishes the tombstone. A store path with real content beside a tombstone keeps both and
+names the reason.
 
 ### 5. Only the store is deleted
 
@@ -94,16 +108,22 @@ either is held by a live owner, it keeps the store with the reason and writes no
 owner's lock stays. A `known-limit` applies: a lock that appears between the read-only probe and
 the acquisition makes the acquisition fail into a keep, and the command deletes no other owner's
 lock. The command releases only the locks it took, through the owner-checked release in
-`src/lib/state-lock.mjs`.
+`src/lib/state-lock.mjs`. Lock acquisition never creates the store directory: it reads the
+directory state first and treats a missing path as the tombstone-retry or missing-store case. A
+`known-limit` covers a path that vanishes between that read and the lock helper, whose recursive
+`mkdir` can recreate it; the stranded empty-store recovery completes the state that the race
+leaves behind.
 
 ### 7. The lock spans the final checks and the rename
 
 The command takes `controls.lock` first, because a supervisor registers its lease under that
 gate, then `batch.lock`, which guards every manifest and checkpoint write. It re-runs every keep
-check under both locks, then renames the store to the tombstone. The locks are released in
-reverse order, and only when their owner token still matches. The lock files move with the store
-into the tombstone, so a second remove sees a live lock and keeps. A tombstone retry takes the
-same two locks inside the tombstone.
+check under both locks, then renames the store to the tombstone. Every acquired lock is released
+on every path through `try/finally`, in reverse order, and only when its owner token still
+matches. A throw during the second acquisition releases the first lock. The lock files move with
+the store into the tombstone, so the release retargets to the tombstone path and never looks for
+them at the original path. A failed tombstone delete leaves no live lock of this command. A
+tombstone retry takes the same two locks inside the tombstone.
 
 ### 8. The delete follows no link or junction
 
@@ -140,9 +160,16 @@ batch commands do.
 10. A kept store is unchanged, entries and contents, after the command, including a refusal
     because another owner holds a live lock.
 11. A forced rename failure keeps the store and names the reason in the summary.
-12. A forced tombstone delete failure is finished by a later `remove`, which exits 0 with the
-    store gone.
+12. A forced tombstone delete failure leaves no live lock, and a later `remove` finishes it and
+    exits 0 with the store gone.
 13. A missing `--batch`, an invalid batch id, and an unknown batch id exit 2 and remove nothing.
+14. A throw during the batch-lock acquisition leaves no `controls.lock` of this command.
+15. A store whose identity changes between the first containment check and the final check is
+    refused, and both directories stay.
+16. A stranded empty store beside a tombstone is completed by a retry. A store with real content
+    beside a tombstone keeps both.
+17. All remove fixtures share one real runs-root guard result, and one end-to-end case runs the
+    real guard.
 
 ## Consequences
 

@@ -1,15 +1,15 @@
 // Removal of a finished batch store (adr/0205-remove-a-finished-batch-store.md). One foreground
 // command deletes <runs root>/batches/<batch id>/ only, and only when the batch is completed with
 // every loop terminal. It never deletes or releases a claim, and a kept store is left untouched.
-import { lstat, realpath, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, readdir, realpath, rename, rmdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { samePath } from "../lib/canonical-path.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
 import { lockHeld, releaseOwnedLock, tryStateLock } from "../lib/state-lock.mjs";
 import { refuseRootInGitWorkTree, usage } from "./args.mjs";
 import { supervisorLive } from "./controls.mjs";
 import { readAnswer, readDecision } from "./decisions.mjs";
-import { pathIdentity, removeDirectoryTree } from "./git.mjs";
+import { identityEqual, pathIdentity, removeDirectoryTree } from "./git.mjs";
 import { progress } from "./loop-records.mjs";
 import { batchPaths, readClaim, readLoop, readManifest } from "./store.mjs";
 
@@ -172,29 +172,46 @@ async function releaseOwnedLocks(releases) {
 
 // The control gate is taken first, because a supervisor registers its lease under it, then the
 // batch lock that guards every checkpoint write. The owner-checked release owns only the locks
-// this command took.
-async function acquireRemovalLocks(root) {
+// this command took. The root must already exist: this function never creates the store or
+// tombstone directory.
+async function acquireRemovalLocks(root, deps = {}) {
+  const rootState = await directoryState(root);
+  if (!rootState.exists) return { missing: true };
+  if (!rootState.ok) return { kept: `the lock directory ${rootState.reason}` };
   const controlLock = join(root, "controls.lock");
   const batchLock = join(root, "batch.lock");
-  if (await lockHeld(controlLock)) return { kept: "another command owns the batch" };
-  if (await lockHeld(batchLock)) return { kept: "another command owns the batch" };
-  // known-limit: a lock can appear between this read-only probe and tryStateLock. The acquisition
-  // then keeps the store and deletes no other owner's lock; only the later owner removes it.
+  const probe = deps.lockHeld ?? lockHeld;
+  if (await probe(controlLock)) return { kept: "another command owns the batch" };
+  if (await probe(batchLock)) return { kept: "another command owns the batch" };
+  // known-limit: the root can vanish or be replaced between this read and tryStateLock, whose
+  // recursive mkdir can recreate the path. The residual race is accepted here; the stranded
+  // empty-store recovery completes the state that a racing acquisition left behind.
+  const acquire = deps.tryStateLock ?? tryStateLock;
   const releases = [];
+  let ok = false;
   const take = async (file, label, noun) => {
-    const release = await tryStateLock(file, { label, noun });
+    const release = await acquire(file, { label, noun });
     if (release === null) return false;
     releases.push({ file, nonce: release.nonce, label });
     return true;
   };
-  if (!(await take(controlLock, "Batch control", "batch control"))) {
-    return { kept: "another command owns the batch" };
+  try {
+    if (!(await take(controlLock, "Batch control", "batch control"))) {
+      return { kept: "another command owns the batch" };
+    }
+    if (!(await take(batchLock, "Batch", "batch"))) {
+      return { kept: "another command owns the batch" };
+    }
+    ok = true;
+    return {
+      release: () => releaseOwnedLocks(releases),
+      retarget: (nextRoot) => {
+        for (const entry of releases) entry.file = join(nextRoot, basename(entry.file));
+      },
+    };
+  } finally {
+    if (!ok) await releaseOwnedLocks(releases);
   }
-  if (!(await take(batchLock, "Batch", "batch"))) {
-    await releaseOwnedLocks(releases);
-    return { kept: "another command owns the batch" };
-  }
-  return { release: () => releaseOwnedLocks(releases) };
 }
 
 async function deleteTombstone({ id, tombstone, store, deps = {}, status = null }) {
@@ -247,9 +264,11 @@ async function deleteTombstone({ id, tombstone, store, deps = {}, status = null 
 async function finishTombstone({ paths, id, tombstone, deps }) {
   const store = paths.batchDir(id);
   progress(`batch ${id}: finishing a removal tombstone`);
+  const firstIdentity = await pathIdentity(tombstone);
+  if (firstIdentity === null) return removedSummary({ id, store });
   let locked;
   try {
-    locked = await acquireRemovalLocks(tombstone);
+    locked = await acquireRemovalLocks(tombstone, deps);
   } catch (err) {
     return keepSummary({
       id,
@@ -258,12 +277,87 @@ async function finishTombstone({ paths, id, tombstone, deps }) {
       level: "error",
     });
   }
+  if (locked.missing) return removedSummary({ id, store });
   if (locked.kept !== undefined) return keepSummary({ id, reason: locked.kept, store });
   try {
+    const batches = await batchesDirectory(paths);
+    if (batches.missing) return removedSummary({ id, store });
+    if (batches.reason !== undefined) return keepSummary({ id, reason: batches.reason, store });
+    const current = await childDirectory(batches.real, tombstone, "removal tombstone");
+    if (!current.exists) return removedSummary({ id, store });
+    if (current.reason !== undefined) return keepSummary({ id, reason: current.reason, store });
+    const currentIdentity = await pathIdentity(tombstone);
+    if (currentIdentity === null) return removedSummary({ id, store });
+    if (!identityEqual(currentIdentity, firstIdentity)) {
+      return keepSummary({ id, reason: "the removal tombstone identity changed", store });
+    }
+    // known-limit: a replacement can happen between this check and the delete syscall.
     return await deleteTombstone({ id, tombstone, store, deps });
   } finally {
     await locked.release();
   }
+}
+
+// A second remove that paused before its lock acquisition can have recreated an empty store path
+// beside the tombstone. Only an empty store, or one that holds just stale lock files, is removed
+// here without touching real content.
+async function recoverStranded({ paths, id, store, tombstone, deps }) {
+  let entries;
+  try {
+    entries = await readdir(store);
+  } catch (err) {
+    if (err?.code === "ENOENT") return finishTombstone({ paths, id, tombstone, deps });
+    return keepSummary({
+      id,
+      reason: `the stranded store could not be read: ${err?.message ?? err}`,
+      store,
+    });
+  }
+  const lockNames = new Set(["batch.lock", "controls.lock"]);
+  if (!entries.every((name) => lockNames.has(name))) {
+    return keepSummary({ id, reason: "a removal tombstone already exists", store });
+  }
+  const probe = deps.lockHeld ?? lockHeld;
+  for (const name of entries) {
+    if (await probe(join(store, name))) {
+      return keepSummary({ id, reason: "another command owns the batch", store });
+    }
+  }
+  const acquire = deps.tryStateLock ?? tryStateLock;
+  for (const name of entries) {
+    const file = join(store, name);
+    const release = await acquire(file, { label: "Batch", noun: "batch" });
+    if (release === null) {
+      return keepSummary({ id, reason: "another command owns the batch", store });
+    }
+    await releaseOwnedLock(file, release.nonce, { label: "Batch" });
+  }
+  try {
+    await rmdir(store);
+  } catch (err) {
+    if (err?.code === "ENOENT") return finishTombstone({ paths, id, tombstone, deps });
+    if (err?.code === "ENOTEMPTY" || err?.code === "EEXIST") {
+      return keepSummary({ id, reason: "the stranded store is not empty", store });
+    }
+    return keepSummary({
+      id,
+      reason: `the stranded store could not be removed: ${err?.message ?? err}`,
+      store,
+      level: "error",
+    });
+  }
+  progress(`batch ${id}: removed the stranded empty store`);
+  return finishTombstone({ paths, id, tombstone, deps });
+}
+
+async function finishOrMissing({ paths, id, store, tombstone, deps }) {
+  const batches = await batchesDirectory(paths);
+  if (batches.missing) return keepSummary({ id, reason: "the batch store is missing", store });
+  if (batches.reason !== undefined) return keepSummary({ id, reason: batches.reason, store });
+  const current = await childDirectory(batches.real, tombstone, "removal tombstone");
+  if (current.reason !== undefined) return keepSummary({ id, reason: current.reason, store });
+  if (current.exists) return finishTombstone({ paths, id, tombstone, deps });
+  return keepSummary({ id, reason: "the batch store is missing", store });
 }
 
 /**
@@ -271,6 +365,7 @@ async function finishTombstone({ paths, id, tombstone, deps }) {
  * pending decision, live claim, live supervisor, or remaining work-tree root, is removable; any
  * other state keeps the store. The store is renamed to a tombstone first, so a failed delete leaves
  * a retryable path. The store directory is the only path removed, and no link is followed.
+ * `deps` injects the guard, lock helpers, rename, and link-safe delete for an in-process test.
  * @param {{ runsRoot: string, id: string, deps?: object }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}
  */
@@ -292,12 +387,16 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
     return keepSummary({ id, reason: tombstoneState.reason, store });
   }
   if (!storeState.exists && !tombstoneState.exists) throw usage(`No batch ${id}.`);
-  await refuseRootInGitWorkTree(runsRoot, "runs root");
+  const guard = deps.refuseRoot ?? refuseRootInGitWorkTree;
+  await guard(runsRoot, "runs root");
 
   if (!storeState.exists) return finishTombstone({ paths, id, tombstone, deps });
-  if (tombstoneState.exists) {
-    return keepSummary({ id, reason: "a removal tombstone already exists", store });
-  }
+  if (tombstoneState.exists) return recoverStranded({ paths, id, store, tombstone, deps });
+
+  const firstIdentity = await pathIdentity(store);
+  if (firstIdentity === null)
+    return keepSummary({ id, reason: "the batch store is missing", store });
+  await deps.afterFirstContainment?.();
 
   const manifest = await readManifest(runsRoot, id);
   if (manifest === null) return keepSummary({ id, reason: "the batch store is missing", store });
@@ -310,7 +409,7 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
 
   let locked;
   try {
-    locked = await acquireRemovalLocks(store);
+    locked = await acquireRemovalLocks(store, deps);
   } catch (err) {
     return keep(
       manifest,
@@ -319,6 +418,7 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
       "error",
     );
   }
+  if (locked.missing) return finishOrMissing({ paths, id, store, tombstone, deps });
   if (locked.kept !== undefined) return keep(manifest, locked.kept, store);
   try {
     const fresh = await readManifest(runsRoot, id);
@@ -326,6 +426,25 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
     fresh.id = id;
     const again = await removalBlocker({ runsRoot, manifest: fresh, paths });
     if (again !== null) return keep(fresh, again, store);
+
+    const currentBatches = await batchesDirectory(paths);
+    if (currentBatches.missing) return keep(fresh, "the batches directory is missing", store);
+    if (currentBatches.reason !== undefined) return keep(fresh, currentBatches.reason, store);
+    const currentStore = await childDirectory(currentBatches.real, store, "batch store");
+    if (!currentStore.exists) return keep(fresh, "the batch store is missing", store);
+    if (currentStore.reason !== undefined) return keep(fresh, currentStore.reason, store);
+    const currentTombstone = await childDirectory(
+      currentBatches.real,
+      tombstone,
+      "removal tombstone",
+    );
+    if (currentTombstone.reason !== undefined) return keep(fresh, currentTombstone.reason, store);
+    if (currentTombstone.exists) return keep(fresh, "a removal tombstone already exists", store);
+    const currentIdentity = await pathIdentity(store);
+    if (currentIdentity === null || !identityEqual(currentIdentity, firstIdentity)) {
+      return keep(fresh, "the batch store identity changed before removal", store);
+    }
+    // known-limit: a replacement can happen between this check and the rename syscall.
     const move = deps.rename ?? rename;
     try {
       await move(store, tombstone);
@@ -336,7 +455,16 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
         store,
       );
     }
+    locked.retarget(tombstone);
     progress(`batch ${id}: store moved to a removal tombstone`);
+    const movedState = await directoryState(tombstone);
+    if (!movedState.exists || !movedState.ok) {
+      return keep(fresh, "the removal tombstone is not a real directory", store);
+    }
+    const movedIdentity = await pathIdentity(tombstone);
+    if (movedIdentity === null || !identityEqual(movedIdentity, firstIdentity)) {
+      return keep(fresh, "the removal tombstone identity changed", store);
+    }
     return await deleteTombstone({ id, tombstone, store, deps, status: fresh.status ?? null });
   } finally {
     await locked.release();

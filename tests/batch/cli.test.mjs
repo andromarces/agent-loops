@@ -4,7 +4,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
-  rm,
+  rename,
   stat,
   symlink,
   writeFile,
@@ -12,9 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execa } from "execa";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { removeBatch } from "../../src/batch/remove.mjs";
+import { refuseRootInGitWorkTree } from "../../src/batch/args.mjs";
+import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { git } from "../../src/batch/git.mjs";
@@ -363,20 +365,48 @@ test("status --help before a missing flag value prints usage and exits 0", async
 
 // ---- batch remove (issue #2180) ----
 
-const REMOVE_BATCH_ID = "20260101-000000-removed";
+let removeBase;
+let removeRunsRoot;
+let removeCounter = 0;
+let guardCalls = 0;
+let guardResult;
+
+beforeAll(async () => {
+  removeBase = await mkdtemp(join(tmpdir(), "batch-remove-shared-"));
+  removeRunsRoot = join(removeBase, "runs");
+  await mkdir(removeRunsRoot, { recursive: true });
+});
+
+afterAll(async () => {
+  if (removeBase !== undefined) await removePath(removeBase);
+});
+
+function nextRemoveId() {
+  removeCounter += 1;
+  return `20260101-000000-r${removeCounter}`;
+}
+
+// One real runs-root guard result covers every remove fixture, so no remove test starts a process
+// per case.
+async function sharedGuard(runsRoot) {
+  guardCalls += 1;
+  if (guardResult === undefined) {
+    guardResult = await refuseRootInGitWorkTree(runsRoot, "runs root");
+  }
+}
 
 function succeededLoop(overrides = {}) {
   return { issue: 11, key: 11, kind: "issue", status: "succeeded", attempts: 1, ...overrides };
 }
 
-function removeManifest(base, overrides = {}) {
+function removeManifest(base, id, overrides = {}) {
   return {
-    id: REMOVE_BATCH_ID,
+    id,
     repo: join(base, "repo"),
-    repoKey: "abc123abc123",
+    repoKey: `key-${id}`,
     createdAt: "2026-01-01T00:00:00.000Z",
     base: "main",
-    workTreeRoot: join(base, "root"),
+    workTreeRoot: join(base, "roots", id),
     issues: [11],
     items: [{ key: 11, kind: "issue", number: 11 }],
     skipped: [],
@@ -387,15 +417,15 @@ function removeManifest(base, overrides = {}) {
 }
 
 async function makeBatchStore({
+  id = nextRemoveId(),
   manifest = {},
   loops = [succeededLoop()],
   decisions = [],
   answers = [],
   files = {},
 } = {}) {
-  const base = await mkdtemp(join(tmpdir(), "batch-remove-"));
-  const record = removeManifest(base, manifest);
-  const runsRoot = join(base, "runs");
+  const record = removeManifest(removeBase, id, manifest);
+  const runsRoot = removeRunsRoot;
   const paths = batchPaths(runsRoot);
   const dir = paths.batchDir(record.id);
   await mkdir(join(dir, "loops"), { recursive: true });
@@ -423,7 +453,7 @@ async function makeBatchStore({
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, text);
   }
-  return { base, runsRoot, dir, manifest: record };
+  return { base: removeBase, runsRoot, dir, manifest: record, id: record.id };
 }
 
 async function runRemove(runsRoot, argv) {
@@ -434,6 +464,21 @@ async function runRemove(runsRoot, argv) {
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
+}
+
+async function removeDirect(id, deps = {}) {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await removeBatch({
+      runsRoot: removeRunsRoot,
+      id,
+      deps: { refuseRoot: sharedGuard, ...deps },
+    });
+    return { code: result.exitCode, summary: result.summary, err: error.mock.calls };
+  } finally {
+    error.mockRestore();
+    setLogsToStderr(false);
   }
 }
 
@@ -503,177 +548,143 @@ async function treeSnapshot(root) {
 
 // Usefulness: a completed batch store costs disk after every loop is terminal and the work-tree
 // root is gone, so remove deletes it (ADR 0205).
+// Behavior exception: this is the one end-to-end removal run. The first sharedGuard call runs the
+// real runs-root guard once for every remove fixture.
 test("batch remove deletes the store of a completed batch", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({
+  const { runsRoot, dir, id } = await makeBatchStore({
     files: {
       "transcripts/issue-11.json": "{}\n",
       "logs/issue-11.1.log": "log\n",
     },
   });
-  try {
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(0);
-    expect(JSON.parse(out)).toMatchObject({ status: "removed", removed: true, reason: null });
-    await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(join(runsRoot, "batches"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(runsRoot, "batches"))).resolves.toBeDefined();
 });
 
 // Usefulness: a running batch can still write checkpoints, so its store is kept (ADR 0205).
 test("batch remove keeps a running batch store and names the reason", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({ manifest: { status: "running" } });
-  try {
-    const { code, out, err } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).removed).toBe(false);
-    expect(JSON.parse(out).reason).toContain("running");
-    expect(err.flat().join("\n")).toContain("running");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id } = await makeBatchStore({ manifest: { status: "running" } });
+  const { code, summary, err } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.removed).toBe(false);
+  expect(summary.reason).toContain("running");
+  expect(err.flat().join("\n")).toContain("running");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
 // Usefulness: an interrupted batch is resumable, so its store is kept (ADR 0205).
 test("batch remove keeps an interrupted batch store and names the reason", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({ manifest: { status: "interrupted" } });
-  try {
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).reason).toContain("interrupted");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id } = await makeBatchStore({ manifest: { status: "interrupted" } });
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toContain("interrupted");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
 // Usefulness: a needs-owner loop waits on its owner, so a completed manifest that holds one keeps
 // the store (ADR 0205).
 test("batch remove keeps a store that holds a needs-owner loop", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({
+  const { dir, id } = await makeBatchStore({
     loops: [succeededLoop({ status: "needs-owner" })],
   });
-  try {
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).removed).toBe(false);
-    expect(JSON.parse(out).reason).toContain("needs-owner");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.removed).toBe(false);
+  expect(summary.reason).toContain("needs-owner");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
 // Usefulness: an unanswered decision is owner work, so the store that holds it is kept (ADR 0205).
 test("batch remove keeps a store with a pending decision", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({
+  const id = nextRemoveId();
+  const { dir } = await makeBatchStore({
+    id,
     loops: [succeededLoop({ decision: "decision-1" })],
-    decisions: [pendingDecision(REMOVE_BATCH_ID)],
+    decisions: [pendingDecision(id)],
   });
-  try {
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).reason).toContain("decision");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toContain("decision");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
 // Usefulness: a live claim of this batch proves a loop still runs, so the store is kept and the
 // claim file is never removed (ADR 0205).
 test("batch remove keeps a store whose loop holds a live claim", async () => {
-  const { base, runsRoot, dir, manifest } = await makeBatchStore();
-  try {
-    const claim = await writeClaim(runsRoot, manifest, REMOVE_BATCH_ID);
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).reason).toContain("claim");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-    await expect(stat(claim)).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { dir, manifest, id } = await makeBatchStore();
+  const claim = await writeClaim(removeRunsRoot, manifest, id);
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toContain("claim");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  await expect(stat(claim)).resolves.toBeDefined();
 });
 
 // Usefulness: a claim of another batch is not this batch's work and must survive a removal
 // (ADR 0205).
 test("batch remove never removes a claim of another batch", async () => {
-  const { base, runsRoot, manifest } = await makeBatchStore();
-  try {
-    const claim = await writeClaim(runsRoot, manifest, "20260101-000000-other");
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(0);
-    expect(JSON.parse(out).removed).toBe(true);
-    await expect(stat(claim)).resolves.toBeDefined();
-    expect(JSON.parse(await readFile(claim, "utf8")).batchId).toBe("20260101-000000-other");
-  } finally {
-    await removePath(base);
-  }
+  const { manifest, id } = await makeBatchStore();
+  const claim = await writeClaim(removeRunsRoot, manifest, "20260101-000000-other");
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary.removed).toBe(true);
+  await expect(stat(claim)).resolves.toBeDefined();
+  expect(JSON.parse(await readFile(claim, "utf8")).batchId).toBe("20260101-000000-other");
 });
 
 // Usefulness: a link inside the store that names a directory outside it must survive, so the
 // delete never follows a link or junction (ADR 0205).
 test("batch remove does not follow a link out of the store", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore();
-  try {
-    const outside = join(base, "outside");
-    await mkdir(outside, { recursive: true });
-    await writeFile(join(outside, "keep.txt"), "kept\n");
-    await symlink(outside, join(dir, "linked"), process.platform === "win32" ? "junction" : "dir");
-    const { code } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(0);
-    expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("kept\n");
-    await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id } = await makeBatchStore();
+  const outside = join(removeBase, "outside", id);
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(outside, "keep.txt"), "kept\n");
+  await symlink(outside, join(dir, "linked"), process.platform === "win32" ? "junction" : "dir");
+  const { code } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("kept\n");
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // Usefulness: a kept store must stay inspectable, so a status keep and a live-lock refusal write
 // nothing (ADR 0205 decision 5).
 test("batch remove writes nothing into a kept store", async () => {
   for (const scenario of ["status", "live-lock"]) {
-    const { base, runsRoot, dir } = await makeBatchStore(
+    const { dir, id } = await makeBatchStore(
       scenario === "status" ? { manifest: { status: "running" } } : {},
     );
-    try {
-      if (scenario === "live-lock") {
-        await writeFile(
-          join(dir, "batch.lock"),
-          `${JSON.stringify({ pid: process.pid, startTime: null }, null, 2)}\n`,
-        );
-      }
-      const before = await treeSnapshot(dir);
-      const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-      expect(code).toBe(1);
-      if (scenario === "live-lock") {
-        expect(JSON.parse(out).reason).toContain("another command");
-      }
-      expect(await treeSnapshot(dir)).toEqual(before);
-    } finally {
-      await removePath(base);
+    if (scenario === "live-lock") {
+      await writeFile(
+        join(dir, "batch.lock"),
+        `${JSON.stringify({ pid: process.pid, startTime: null }, null, 2)}\n`,
+      );
     }
+    const before = await treeSnapshot(dir);
+    const { code, summary } = await removeDirect(id);
+    expect(code).toBe(1);
+    if (scenario === "live-lock") {
+      expect(summary.reason).toContain("another command");
+    }
+    expect(await treeSnapshot(dir)).toEqual(before);
   }
 });
 
 // Usefulness: a decision file that the stop cleared from its loop is history, so the store is
 // removed after the batch completed (ADR 0205).
 test("batch remove removes a completed store with a historical decision", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore({
+  const id = nextRemoveId();
+  const { dir } = await makeBatchStore({
+    id,
     loops: [succeededLoop({ status: "stopped", decision: null, claimState: "released" })],
-    decisions: [pendingDecision(REMOVE_BATCH_ID)],
+    decisions: [pendingDecision(id)],
   });
-  try {
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(0);
-    expect(JSON.parse(out).removed).toBe(true);
-    await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await removePath(base);
-  }
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary.removed).toBe(true);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // Usefulness: a linked store root can name a directory outside the runs root, so it is refused
@@ -682,16 +693,17 @@ test("batch remove refuses a linked store root", async () => {
   const base = await mkdtemp(join(tmpdir(), "batch-remove-link-"));
   const runsRoot = join(base, "runs");
   const outside = join(base, "outside-store");
+  const id = "20260101-000000-linked-store";
   try {
     await mkdir(join(runsRoot, "batches"), { recursive: true });
     await mkdir(outside, { recursive: true });
     await writeFile(join(outside, "batch.json"), "{}\n");
     await symlink(
       outside,
-      join(runsRoot, "batches", REMOVE_BATCH_ID),
+      join(runsRoot, "batches", id),
       process.platform === "win32" ? "junction" : "dir",
     );
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
+    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", id]);
     expect(code).toBe(1);
     expect(JSON.parse(out).reason).toContain("link");
     expect(await readFile(join(outside, "batch.json"), "utf8")).toBe("{}\n");
@@ -706,19 +718,20 @@ test("batch remove refuses a linked batches directory", async () => {
   const base = await mkdtemp(join(tmpdir(), "batch-remove-link-"));
   const runsRoot = join(base, "runs");
   const outside = join(base, "outside-batches");
+  const id = "20260101-000000-linked-batches";
   try {
     await mkdir(runsRoot, { recursive: true });
-    await mkdir(join(outside, REMOVE_BATCH_ID), { recursive: true });
-    await writeFile(join(outside, REMOVE_BATCH_ID, "batch.json"), "{}\n");
+    await mkdir(join(outside, id), { recursive: true });
+    await writeFile(join(outside, id, "batch.json"), "{}\n");
     await symlink(
       outside,
       join(runsRoot, "batches"),
       process.platform === "win32" ? "junction" : "dir",
     );
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
+    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", id]);
     expect(code).toBe(1);
     expect(JSON.parse(out).reason).toContain("batches");
-    expect(await readFile(join(outside, REMOVE_BATCH_ID, "batch.json"), "utf8")).toBe("{}\n");
+    expect(await readFile(join(outside, id, "batch.json"), "utf8")).toBe("{}\n");
   } finally {
     await removePath(base);
   }
@@ -727,91 +740,138 @@ test("batch remove refuses a linked batches directory", async () => {
 // Usefulness: a rename that fails leaves the store retryable, so the command keeps it and names
 // the reason (ADR 0205).
 test("a forced rename failure keeps the store", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore();
-  try {
-    const result = await removeBatch({
-      runsRoot,
-      id: REMOVE_BATCH_ID,
-      deps: {
-        rename: async () => {
-          const err = new Error("forced rename failure");
-          err.code = "EACCES";
-          throw err;
-        },
-      },
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.summary.removed).toBe(false);
-    expect(result.summary.reason).toContain("forced rename failure");
-    expect((await stat(join(dir, "batch.json"))).isFile()).toBe(true);
-    await expect(
-      stat(join(runsRoot, "batches", `.remove-${REMOVE_BATCH_ID}`)),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(join(dir, "batch.lock"))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(join(dir, "controls.lock"))).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id } = await makeBatchStore();
+  const result = await removeDirect(id, {
+    rename: async () => {
+      const err = new Error("forced rename failure");
+      err.code = "EACCES";
+      throw err;
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(result.summary.removed).toBe(false);
+  expect(result.summary.reason).toContain("forced rename failure");
+  expect((await stat(join(dir, "batch.json"))).isFile()).toBe(true);
+  await expect(stat(join(removeRunsRoot, "batches", `.remove-${id}`))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(stat(join(dir, "batch.lock"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(dir, "controls.lock"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // Usefulness: a failed tombstone delete stays retryable, so a later remove finishes it and
 // reports success with the store gone (ADR 0205).
 test("a forced tombstone delete failure is finished by a retry", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore();
-  const tombstone = join(runsRoot, "batches", `.remove-${REMOVE_BATCH_ID}`);
-  try {
-    const first = await removeBatch({
-      runsRoot,
-      id: REMOVE_BATCH_ID,
-      deps: {
-        removeDirectoryTree: async () => ({ removed: false, reason: "forced tombstone failure" }),
-      },
-    });
-    expect(first.exitCode).toBe(1);
-    expect(first.summary.reason).toContain("forced tombstone failure");
-    await expect(stat(join(dir, "batch.json"))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(join(tombstone, "batch.json"))).resolves.toBeDefined();
-    // The failed run's process has ended, so its lock stamps are stale.
-    for (const name of ["batch.lock", "controls.lock"]) {
-      await rm(join(tombstone, name), { force: true });
-    }
-    const second = await removeBatch({ runsRoot, id: REMOVE_BATCH_ID });
-    expect(second.exitCode).toBe(0);
-    expect(second.summary.removed).toBe(true);
-    await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id } = await makeBatchStore();
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  const first = await removeDirect(id, {
+    removeDirectoryTree: async () => ({ removed: false, reason: "forced tombstone failure" }),
+  });
+  expect(first.code).toBe(1);
+  expect(first.summary.reason).toContain("forced tombstone failure");
+  await expect(stat(join(dir, "batch.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(tombstone, "batch.json"))).resolves.toBeDefined();
+  // The failed run releases its moved locks, so the retry needs no manual cleanup.
+  await expect(stat(join(tombstone, "batch.lock"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(tombstone, "controls.lock"))).rejects.toMatchObject({ code: "ENOENT" });
+  const second = await removeDirect(id);
+  expect(second.code).toBe(0);
+  expect(second.summary.removed).toBe(true);
+  await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+// Usefulness: a throw after the control lock is taken must not leave that lock behind (ADR 0205).
+test("a throw during batch lock acquisition releases the control lock", async () => {
+  const { dir, id } = await makeBatchStore();
+  const result = await removeDirect(id, {
+    tryStateLock: async (file, options) => {
+      if (file.endsWith("batch.lock")) throw new Error("forced batch lock failure");
+      return acquireStateLock(file, options);
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(result.summary.reason).toContain("forced batch lock failure");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  await expect(stat(join(dir, "controls.lock"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a store replaced between the first containment check and the final check must not
+// be removed (ADR 0205).
+test("a store identity change before the final check is refused", async () => {
+  const { id, dir, manifest } = await makeBatchStore();
+  const moved = join(removeBase, "moved", id);
+  const result = await removeDirect(id, {
+    afterFirstContainment: async () => {
+      await mkdir(dirname(moved), { recursive: true });
+      await rename(dir, moved);
+      await mkdir(join(dir, "loops"), { recursive: true });
+      await writeFile(join(dir, "batch.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+      await writeFile(
+        join(dir, "loops", "issue-11.json"),
+        `${JSON.stringify(succeededLoop(), null, 2)}\n`,
+      );
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(result.summary.reason).toContain("identity");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  await expect(stat(join(moved, "batch.json"))).resolves.toBeDefined();
+});
+
+// Usefulness: a second remove can strand an empty store beside the tombstone, and a later remove
+// must finish that state (ADR 0205).
+test("a stranded empty store beside a tombstone is finished by a retry", async () => {
+  const id = nextRemoveId();
+  const store = join(removeRunsRoot, "batches", id);
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  await mkdir(store, { recursive: true });
+  await mkdir(tombstone, { recursive: true });
+  await writeFile(
+    join(tombstone, "batch.json"),
+    `${JSON.stringify(removeManifest(removeBase, id), null, 2)}\n`,
+  );
+  const result = await removeDirect(id);
+  expect(result.code).toBe(0);
+  expect(result.summary.removed).toBe(true);
+  await expect(stat(store)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a store with real content beside a tombstone is not stranded, so both are kept and
+// the summary names the reason (ADR 0205).
+test("a store with content beside a tombstone keeps both", async () => {
+  const { id, dir } = await makeBatchStore();
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  await mkdir(tombstone, { recursive: true });
+  await writeFile(join(tombstone, "batch.json"), "{}\n");
+  const result = await removeDirect(id);
+  expect(result.code).toBe(1);
+  expect(result.summary.reason).toContain("tombstone");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  await expect(stat(tombstone)).resolves.toBeDefined();
+});
+
 // Usefulness: a remaining batch work-tree root holds a kept loop work tree, so the store stays
 // until the root is gone (ADR 0205).
 test("batch remove keeps a store while the work-tree root exists", async () => {
-  const { base, runsRoot, dir } = await makeBatchStore();
-  try {
-    await mkdir(join(base, "root"), { recursive: true });
-    const { code, out } = await runRemove(runsRoot, ["remove", "--batch", REMOVE_BATCH_ID]);
-    expect(code).toBe(1);
-    expect(JSON.parse(out).reason).toContain("work-tree root");
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { dir, id, manifest } = await makeBatchStore();
+  await mkdir(manifest.workTreeRoot, { recursive: true });
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toContain("work-tree root");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
+
 // Usefulness: remove needs one valid known batch id, so a missing, malformed, or foreign id is a
 // usage refusal that touches no store (ADR 0205).
 test("batch remove requires a valid known batch id", async () => {
-  const { base, runsRoot, dir, manifest } = await makeBatchStore();
-  try {
-    expect((await runRemove(runsRoot, ["remove"])).code).toBe(2);
-    const invalid = await runRemove(runsRoot, ["remove", "--batch", "../escape"]);
-    expect(invalid.code).toBe(2);
-    expect(invalid.err.flat().join("\n")).toContain("Invalid batch id");
-    const unknown = await runRemove(runsRoot, ["remove", "--batch", "no-such-batch"]);
-    expect(unknown.code).toBe(2);
-    expect(unknown.err.flat().join("\n")).toContain("No batch no-such-batch");
-    expect(manifest.id).toBe(REMOVE_BATCH_ID);
-    await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
-  } finally {
-    await removePath(base);
-  }
+  const { dir } = await makeBatchStore();
+  expect((await runRemove(removeRunsRoot, ["remove"])).code).toBe(2);
+  const invalid = await runRemove(removeRunsRoot, ["remove", "--batch", "../escape"]);
+  expect(invalid.code).toBe(2);
+  expect(invalid.err.flat().join("\n")).toContain("Invalid batch id");
+  const unknown = await runRemove(removeRunsRoot, ["remove", "--batch", "no-such-batch"]);
+  expect(unknown.code).toBe(2);
+  expect(unknown.err.flat().join("\n")).toContain("No batch no-such-batch");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
