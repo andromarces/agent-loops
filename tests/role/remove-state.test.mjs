@@ -1,8 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
@@ -13,6 +23,7 @@ import { deadPid } from "../process-helpers.mjs";
 const roots = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   restoreRunsRoot();
   await Promise.all(roots.splice(0).map((path) => removePath(path)));
 });
@@ -41,6 +52,15 @@ async function writeClaim(file, pid) {
   const text = JSON.stringify({ pid, startedAt: new Date().toISOString() });
   await writeFile(file, text, "utf8");
   return text;
+}
+
+/** Captures the warn lines that the command writes to stderr until `restore` is called. */
+function captureWarnings() {
+  const warnings = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    warnings.push(args.join(" "));
+  });
+  return { warnings, restore: () => spy.mockRestore() };
 }
 
 // Usefulness: the acceptance names finished, aborted, and halted as the lifecycles whose state
@@ -519,6 +539,69 @@ test("a live orphan claim is kept", async () => {
   expect(await readFile(claim, "utf8")).toBe(owner);
 });
 
+// Usefulness: a claim that cannot be unlinked is left for a later call, so the run must stay
+// successful and warn that the claim stays.
+test("a failed orphan claim release warns and keeps the run successful", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const claim = join(paths.root, `${name}.claim`);
+  await writeClaim(claim, await deadPid());
+  const failingRemove = async (path, options) => {
+    if (path === claim) {
+      throw Object.assign(new Error("busy"), { code: "EPERM" });
+    }
+    return rm(path, options);
+  };
+  const logs = captureWarnings();
+  try {
+    const result = await removeState(cwd, { remove: failingRemove });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload).toMatchObject({ status: "ok", removed: false });
+    expect(
+      logs.warnings.some(
+        (line) =>
+          line.includes(basename(claim)) && line.includes("EPERM") && line.includes("later call"),
+      ),
+    ).toBe(true);
+    expect(await exists(claim)).toBe(true);
+  } finally {
+    logs.restore();
+  }
+});
+
+// Usefulness: a tombstone lookup that fails for another reason cannot prove the tombstone absent, so
+// the sweep must keep the claim and warn instead of removing it.
+test("a failed tombstone lookup warns and keeps the orphan claim", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const claim = join(paths.root, `${name}.claim`);
+  const tombstone = join(paths.root, name);
+  await writeClaim(claim, await deadPid());
+  const failingLstat = async (path, options) => {
+    if (path === tombstone) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    return lstat(path, options);
+  };
+  const logs = captureWarnings();
+  try {
+    const result = await removeState(cwd, { lstat: failingLstat });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload).toMatchObject({ status: "ok", removed: false });
+    expect(
+      logs.warnings.some(
+        (line) =>
+          line.includes(basename(claim)) && line.includes("EACCES") && line.includes("later call"),
+      ),
+    ).toBe(true);
+    expect(await exists(claim)).toBe(true);
+  } finally {
+    logs.restore();
+  }
+});
+
 // Usefulness: the tombstone pass owns a tombstone's claim, so the orphan sweep must leave a claim
 // alone whenever the matching tombstone path exists in any form, here a regular file.
 test("a claim whose tombstone path exists is left to the tombstone pass", async () => {
@@ -547,20 +630,24 @@ test("a directory with a claim name is kept", async () => {
   expect(await readFile(join(claim, "keep.txt"), "utf8")).toBe("keep\n");
 });
 
-// Usefulness: lstat must decide the claim kind, so a symlink with a claim name is kept as a link
-// and its target content survives. Skips on Windows without the symlink privilege.
+// Usefulness: lstat must decide the claim kind, so a symlink with a claim name is kept, while a
+// stat-based follow would treat its aged dead-owner target as a removable claim. Skips on Windows
+// without the symlink privilege.
 test("a symlink with a claim name is kept", async (ctx) => {
   const cwd = await newRunsRoot();
   const paths = statePaths({ cwd });
   const outside = await mkdtemp(join(tmpdir(), "role-remove-state-outside-"));
   roots.push(outside);
-  await writeFile(join(outside, "keep.txt"), "keep\n");
-  const claim = join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef.claim`);
-  await symlinkOrSkip(ctx, join(outside, "keep.txt"), claim, "file");
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const target = join(outside, `${name}.claim`);
+  const targetText = await writeClaim(target, await deadPid());
+  await utimes(target, new Date(0), new Date(0));
+  const claim = join(paths.root, `${name}.claim`);
+  await symlinkOrSkip(ctx, target, claim, "file");
   const result = await removeState(cwd);
   expect(result.exitCode).toBe(0);
-  expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
   expect(await exists(claim)).toBe(true);
+  expect(await readFile(target, "utf8")).toBe(targetText);
 });
 
 // Usefulness: a runs root reached through a link keeps the same containment after a remover

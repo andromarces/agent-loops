@@ -291,7 +291,10 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
     if (suffix.endsWith(CLAIM_SUFFIX)) {
       const tombstoneSuffix = suffix.slice(0, -CLAIM_SUFFIX.length);
       if (TOMBSTONE_SUFFIX.test(tombstoneSuffix)) {
-        await removeOrphanClaim(paths, name.slice(0, -CLAIM_SUFFIX.length), statPath);
+        await removeOrphanClaim(paths, name.slice(0, -CLAIM_SUFFIX.length), {
+          statPath,
+          removePath,
+        });
       }
       continue;
     }
@@ -374,8 +377,9 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
 // claim release leaves nothing behind. Only a regular file of the exact claim name is a claim: a
 // live owner keeps it, and a tombstone that exists in any form is left to the tombstone pass.
 // Best-effort: a failure leaves the claim for a later call and never fails the sweep.
-async function removeOrphanClaim(paths, tombstoneName, statPath) {
+async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath }) {
   const source = join(paths.root, `${tombstoneName}${CLAIM_SUFFIX}`);
+  const claimName = basename(source);
   const tombstone = join(paths.root, tombstoneName);
   let entry;
   try {
@@ -383,7 +387,7 @@ async function removeOrphanClaim(paths, tombstoneName, statPath) {
   } catch (err) {
     if (err?.code !== "ENOENT") {
       logWarn(
-        `the orphan claim ${basename(source)} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
+        `the orphan claim ${claimName} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
       );
     }
     return;
@@ -391,7 +395,7 @@ async function removeOrphanClaim(paths, tombstoneName, statPath) {
   if (!entry.isFile()) {
     return;
   }
-  if (await tombstoneExists(tombstone, statPath)) {
+  if (await tombstoneExists(tombstone, statPath, claimName)) {
     return;
   }
   let release;
@@ -404,7 +408,7 @@ async function removeOrphanClaim(paths, tombstoneName, statPath) {
   } catch (err) {
     if (err?.code !== "ENOENT") {
       logWarn(
-        `the orphan claim ${basename(source)} was not claimed (${err?.code ?? "unknown error"}); a retry removes it`,
+        `the orphan claim ${claimName} was not claimed (${err?.code ?? "unknown error"}); a retry removes it`,
       );
     }
     return;
@@ -415,23 +419,37 @@ async function removeOrphanClaim(paths, tombstoneName, statPath) {
   }
   try {
     // The previous claim holder can have created the tombstone after the first read.
-    if (await tombstoneExists(tombstone, statPath)) {
+    if (await tombstoneExists(tombstone, statPath, claimName)) {
       return;
     }
-    // The release unlinks the claim file that this acquisition created in place of the orphan.
   } finally {
-    await release().catch(() => {});
+    // The release unlinks the claim file that this acquisition created in place of the orphan. The
+    // injected remove is the same unlink that the returned release performs, so a failed release is
+    // reported and leaves the claim for a later call.
+    try {
+      await removePath(source, { force: true });
+    } catch (err) {
+      logWarn(
+        `the orphan claim ${claimName} stays for a later call (the release failed: ${err?.code ?? "unknown error"})`,
+      );
+    }
   }
 }
 
 // True when the tombstone path exists in any form, and when it cannot be read: only a proven
-// absence lets the orphan claim sweep act.
-async function tombstoneExists(path, statPath) {
+// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns.
+async function tombstoneExists(path, statPath, claimName) {
   try {
     await statPath(path, { bigint: true });
     return true;
   } catch (err) {
-    return err?.code !== "ENOENT";
+    if (err?.code === "ENOENT") {
+      return false;
+    }
+    logWarn(
+      `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${err?.code ?? "unknown error"})`,
+    );
+    return true;
   }
 }
 
