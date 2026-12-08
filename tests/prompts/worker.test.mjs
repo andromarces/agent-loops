@@ -358,6 +358,19 @@ test("later worker turns keep cleanup off the turn temporary directory", () => {
   expect(prompt).toContain("The runtime removes only the private turn directory that it created.");
 });
 
+// Usefulness: verifies acceptance #2183: the runtime removes the directory that `TMPDIR`, `TEMP`,
+// and `TMP` name after the turn, so a worker never reports an artifact there as kept for later use.
+// A resumed turn gets no preamble and needs the rule too. Not redundant: the two tests above cover
+// the scratch path and cleanup, not an artifact kept for a later turn or the operator.
+test("worker turns keep no artifact in the private turn directory for later use", () => {
+  const rule =
+    "Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use, for example for a later turn or for the operator. When an artifact must outlive the turn and no durable path was named, ask the parent for a durable path in the closing block instead.";
+  for (const firstTurn of [true, false]) {
+    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
+    expect(prompt).toContain(rule);
+  }
+});
+
 // Usefulness: verifies later worker turns carry the task text and no preamble; the session already
 // holds the instructions. The one rule they repeat is covered by the PR body test.
 test("later worker turns pass the prompt without the preamble", () => {
