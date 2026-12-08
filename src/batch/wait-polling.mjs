@@ -129,7 +129,14 @@ export function createWaitPolling({
   };
 
   const refreshWaiting = async () => {
-    const waitingIssues = [...waiting];
+    const waitingIssues = [...waiting].filter((issue) => {
+      if (loops.get(issue)?.status === "stopped") {
+        waiting.delete(issue);
+        remaining.delete(issue);
+        return false;
+      }
+      return true;
+    });
     const outcomes = await mapBatches(waitingIssues, READ_BATCH_SIZE, (issue) =>
       readWaitState(issue).then(
         (read) => ({ read }),
@@ -229,6 +236,15 @@ export function createWaitPolling({
   const poll = async ({ waiting: includeWaiting = true } = {}) => {
     const reads = await syncFromDisk();
     await refreshHeld(reads);
+    // A loop that an owner stopped on disk leaves every queue and wait, including one this
+    // process still holds in memory.
+    for (const issue of issues()) {
+      if (loops.get(issue)?.status !== "stopped") continue;
+      waiting.delete(issue);
+      pendingDecisions.delete(issue);
+      remaining.delete(issue);
+      if (!active.has(issue)) slots.delete(issue);
+    }
     if (includeWaiting) await refreshWaiting();
     await refreshPendingDecisions(reads);
   };

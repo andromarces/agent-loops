@@ -31,6 +31,9 @@ export function queuedLoop(paths, id, item, maxSteps) {
     foreign: item.foreign === true,
     prTitle: item.title ?? null,
     taskOverride: item.task ?? null,
+    taskText: item.taskText ?? null,
+    taskSource: item.taskSource ?? null,
+    claimState: null,
     status: "queued",
     skipReason: null,
     reason: null,
@@ -115,6 +118,12 @@ export function loopEntry(loop) {
     reason: loop.reason,
     workTree: loop.workTree?.path ?? null,
     branch: loop.branch,
+    task: loop.task ?? null,
+    taskText: loop.taskText ?? null,
+    taskSource: loop.taskSource ?? null,
+    ...(loop.claimState === undefined || loop.claimState === null
+      ? {}
+      : { claimState: loop.claimState }),
     pr: loop.pr,
     prUndeclared: loop.prUndeclared ?? null,
     attempts: loop.attempts,

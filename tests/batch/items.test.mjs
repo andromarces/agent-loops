@@ -24,9 +24,11 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
 
 import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
+import { runBatchMain } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { pollUntil } from "../wait-helpers.mjs";
 
 const ROLE_ARGS = [
   "--repo",
@@ -1480,6 +1482,76 @@ test("a queued pull request item has no checkpoint before its launch", async () 
     expect(second.calls).toHaveLength(1);
     expect(summary.loops.find((loop) => loop.issue === "pr-7").status).toBe("succeeded");
   } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a running same-repository PR item whose worker advanced the PR head still relaunches
+// after set-task instead of being skipped as pr-head-moved. Not redundant: it covers the own-push
+// reconcile path after a worker push.
+test("batch set-task relaunches a PR item whose worker advanced the head", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const child = childDouble({ hold: true, pr: 7 });
+  const planCalls = [];
+  const advancedView = {
+    state: "OPEN",
+    headRefOid: "b".repeat(40),
+    headRefName: "feature",
+    isCrossRepository: false,
+    title: "A pull request",
+  };
+  let advanced = false;
+  const base = mixedGh();
+  const gh = (args, cwd, options) => {
+    if (
+      advanced &&
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return { status: 0, stdout: JSON.stringify(advancedView), stderr: "" };
+    }
+    return base(args, cwd, options);
+  };
+  const deps = {
+    ...workTreeDeps,
+    planPrWorkTree: async ({ head }) => {
+      planCalls.push(head);
+      return { fetched: head, localHead: null, fastForward: false };
+    },
+    notifier: noNotify,
+    spawn: async (options) => {
+      advanced = true;
+      return child.spawn(options);
+    },
+    installSignal: false,
+  };
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  try {
+    const run = runBatch({ prepared, runsRoot, gh, deps });
+    await pollUntil(() => child.calls[0], 10_000);
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const code = await runBatchMain([
+      "set-task",
+      "--batch",
+      prepared.id,
+      "--item",
+      "pr-7",
+      "--task",
+      "Review the advanced head.",
+    ]);
+    expect(code).toBe(0);
+    const relaunch = await pollUntil(() => child.calls[1], 10_000);
+    expect(relaunch.args[relaunch.args.indexOf("--task") + 1]).toBe("Review the advanced head.");
+    expect(planCalls).toHaveLength(2);
+    child.calls[1].release?.();
+    await run;
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    for (const call of child.calls) await call.release?.();
     await removePath(runsRoot);
   }
 });

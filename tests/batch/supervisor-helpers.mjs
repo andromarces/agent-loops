@@ -341,19 +341,46 @@ export function childDouble({
     );
     written.resolve();
     const done = gate ? gate.promise : Promise.resolve({ exitCode });
-    const stop = async () => {
-      if (gate) {
-        const data = JSON.parse(await readFile(transcript, "utf8"));
-        await writeFile(transcript, JSON.stringify({ ...data, exitCode: 130 }));
+    let stopPromise = null;
+    const stop = () => {
+      if (!gate) return Promise.resolve();
+      stopPromise ??= (async () => {
+        await written.promise.catch(() => {});
+        let text;
+        try {
+          text = await readFile(transcript, "utf8");
+        } catch (err) {
+          // Only teardown's missing file is tolerated. An unreadable transcript is a test error.
+          if (err?.code === "ENOENT") {
+            gate.resolve({ exitCode: 130 });
+            return;
+          }
+          throw err;
+        }
+        const data = JSON.parse(text);
+        try {
+          await writeFile(transcript, JSON.stringify({ ...data, exitCode: 130 }));
+        } catch (err) {
+          if (err?.code === "ENOENT") {
+            gate.resolve({ exitCode: 130 });
+            return;
+          }
+          throw err;
+        }
         gate.resolve({ exitCode: 130 });
-      }
+      })();
+      return stopPromise;
+    };
+    const recordStopError = (err) => {
+      call.stopError = err;
     };
     return {
       pid: process.pid,
       startTime: null,
       done,
-      kill: () => void stop(),
-      hardKill: () => void stop(),
+      stop,
+      kill: () => void stop().catch(recordStopError),
+      hardKill: () => void stop().catch(recordStopError),
       close: () => {},
     };
   };

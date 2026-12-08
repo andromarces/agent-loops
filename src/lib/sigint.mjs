@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readableErrorText, readProp } from "./error-message.mjs";
 import { endCommandTrees, killLiveTrees } from "./exec-tree.mjs";
 import { logWarn, logError } from "./log.mjs";
@@ -74,7 +75,10 @@ const exit = () => process.exit(130);
  * @param {{ onForceExit?: () => void | Promise<void> }} [options]
  * @returns {() => void} removes the listener; every exit path of the caller must call it
  */
-export function cancelOnSigInt(controller, { onForceExit } = {}) {
+export function cancelOnSigInt(
+  controller,
+  { onForceExit, cancelFile = process.env.AGENT_LOOP_CANCEL_FILE } = {},
+) {
   const force = new AbortController();
   forceSignals.set(controller.signal, force.signal);
   let deferredExit = null;
@@ -122,7 +126,26 @@ export function cancelOnSigInt(controller, { onForceExit } = {}) {
     );
   };
   process.on("SIGINT", onSigInt);
+  let cancelTimer = null;
+  if (cancelFile) {
+    const onCancelFile = () => {
+      if (controller.signal.aborted) {
+        clearInterval(cancelTimer);
+        cancelTimer = null;
+        return;
+      }
+      if (!existsSync(cancelFile)) return;
+      clearInterval(cancelTimer);
+      cancelTimer = null;
+      endCommandTrees();
+      controller.abort();
+    };
+    cancelTimer = setInterval(onCancelFile, 100);
+    cancelTimer.unref?.();
+    onCancelFile();
+  }
   return () => {
+    if (cancelTimer !== null) clearInterval(cancelTimer);
     process.removeListener("SIGINT", onSigInt);
     // The run finished its writes, so the deferred exit happens now.
     if (deferredExit !== null) {

@@ -1,0 +1,1905 @@
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname } from "node:path";
+import { join } from "node:path";
+import { expect, test, vi } from "vite-plus/test";
+import { runBatchMain } from "../../src/batch/cli.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
+import {
+  applyStopControl,
+  createControlRequest,
+  readControlRequest,
+  removeControlRequest,
+} from "../../src/batch/controls.mjs";
+import { createDecision } from "../../src/batch/decisions.mjs";
+import { queuedLoop } from "../../src/batch/loop-records.mjs";
+import {
+  acquireClaim,
+  batchPaths,
+  createBatchStore,
+  readLoop,
+  readManifest,
+  updateLoop,
+} from "../../src/batch/store.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
+import { runBatch } from "../../src/batch/supervisor.mjs";
+import { setLogsToStderr } from "../../src/lib/log.mjs";
+import { pollUntil } from "../wait-helpers.mjs";
+import { removePath } from "../fs-helpers.mjs";
+import {
+  batchRepo,
+  childDouble,
+  cleanupRepo,
+  deferred,
+  fakeGh,
+  fakeGitDeps,
+  noNotify,
+  preparedFor,
+  waitForLaunch,
+  waitForStatus,
+} from "./supervisor-helpers.mjs";
+
+async function runQuiet(argv) {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const code = await runBatchMain(argv);
+    return {
+      code,
+      out: log.mock.calls.map((call) => call.join(" ")).join("\n"),
+      err: error.mock.calls.map((call) => call.join(" ")).join("\n"),
+    };
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+    setLogsToStderr(false);
+  }
+}
+
+async function withRunsRoot(runsRoot, fn) {
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
+}
+
+const taskOf = (call) => call.args[call.args.indexOf("--task") + 1];
+const byIssue = (child, issue) => child.calls.filter((call) => call.cwd.endsWith(`issue-${issue}`));
+
+// Usefulness: a stop ends only the named running loop, records the reason and kept claim, and the
+// other loop still reaches its own success. Not redundant: no other test stops one loop of two.
+test("batch stop stops one running loop and leaves the other running", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "requested"');
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.reason).toBe("stopped by owner");
+    expect(stopped.claimState).toBe("kept");
+    expect((await readLoop(runsRoot, prepared.id, 2)).status).toBe("running");
+    expect((await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({
+      status: "stopped",
+      reason: "stopped by owner",
+      claimState: "kept",
+    });
+    expect(summary.loops.find((loop) => loop.issue === 2).status).toBe("succeeded");
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: --release-claim removes the local claim of the stopped loop while the work tree and
+// branch stay recorded. Not redundant: the default keep path is a different claim outcome.
+test("batch stop can release the claim of the stopped loop", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.claimState).toBe("released");
+    expect(stopped.workTree.path).toBe(join(prepared.workTreeRoot, "issue-1"));
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: stopping a queued loop marks it stopped so it never launches when a slot frees.
+// Not redundant: the running stop case does not cover the no-child queue path.
+test("batch stop marks a queued loop stopped before it launches", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "2"]),
+    );
+    expect(result.code).toBe(0);
+    const queuedStop = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queuedStop.reason).toBe("stopped by owner");
+    child.pending[0].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.loops.find((loop) => loop.issue === 2)).toMatchObject({
+      status: "stopped",
+      reason: "stopped by owner",
+    });
+    expect(byIssue(child, 2)).toHaveLength(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a queued loop's task text can be replaced before launch, and batch status shows the
+// source. Not redundant: it covers the no-child control path and the stored source field.
+test("batch set-task replaces a queued task text and status shows the source", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "2",
+        "--task",
+        "Work on the replacement text.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskText === "Work on the replacement text." ? loop : undefined;
+    }, 10_000);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    const queued = status.loops.find((loop) => loop.issue === 2);
+    expect(queued.taskText).toBe("Work on the replacement text.");
+    expect(queued.taskSource).toMatchObject({ kind: "inline", name: null });
+    expect(typeof queued.taskSource.at).toBe("string");
+    child.pending[0].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 1);
+    expect(taskOf(child.calls[1])).toBe("Work on the replacement text.");
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: replacing a running loop's task stops only that child and relaunches it with the new
+// text, while the other loop keeps running. Not redundant: it covers the live-child path.
+test("batch set-task replaces a running task and leaves the other loop running", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Work on the running replacement.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "requested"');
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("Work on the running replacement.");
+    expect(byIssue(child, 2)).toHaveLength(1);
+    expect((await readLoop(runsRoot, prepared.id, 2)).status).toBe("running");
+    expect(byIssue(child, 2)[0].gate === null).toBe(false);
+    child.pending[1].resolve({ exitCode: 0 });
+    child.pending[2].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a replaced task text survives an interrupted batch and a resume uses it instead of
+// the frozen start text. Not redundant: it covers the persistence requirement.
+test("a replaced task text persists across batch resume", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "2",
+        "--task",
+        "Persisted replacement task.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskText === "Persisted replacement task." ? loop : undefined;
+    }, 10_000);
+    controller.abort();
+    await run;
+    expect((await readLoop(runsRoot, prepared.id, 2)).taskText).toBe("Persisted replacement task.");
+    const resumedChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    const launched = byIssue(resumedChild, 2);
+    expect(launched).toHaveLength(1);
+    expect(taskOf(launched[0])).toBe("Persisted replacement task.");
+    expect(resumed.exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a task file replacement records the file source and its base name, without a
+// machine-specific path. Not redundant: it covers the file source kind beside the inline case.
+test("batch set-task records the source of a task file", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const taskFile = join(prepared.workTreeRoot, "replacement-task.txt");
+  const child = childDouble({ hold: true });
+  try {
+    await writeFile(taskFile, "Work on the file replacement.");
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task-file", taskFile]),
+    );
+    expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskSource?.name === "replacement-task.txt" ? loop : undefined;
+    }, 10_000);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    const queued = status.loops.find((loop) => loop.issue === 2);
+    expect(queued.taskSource).toMatchObject({ kind: "file", name: "replacement-task.txt" });
+    expect(queued.taskSource.at).not.toContain(prepared.workTreeRoot);
+    child.pending[0].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 1);
+    expect(taskOf(child.calls[1])).toBe("Work on the file replacement.");
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: the stop and set-task flags refuse a conflicting or missing value before any write.
+// Not redundant: the command surface has its own refusals.
+test("batch stop and set-task refuse conflicting or missing flags", async () => {
+  const runsRoot = join(await batchRepo().then((repo) => repo.main), "runs");
+  expect(
+    (
+      await withRunsRoot(runsRoot, () =>
+        runQuiet(["stop", "--batch", "b", "--item", "1", "--keep-claim", "--release-claim"]),
+      )
+    ).code,
+  ).toBe(2);
+  expect((await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", "b"]))).code).toBe(2);
+  expect(
+    (await withRunsRoot(runsRoot, () => runQuiet(["set-task", "--batch", "b", "--item", "1"])))
+      .code,
+  ).toBe(2);
+  expect(
+    (
+      await withRunsRoot(runsRoot, () =>
+        runQuiet(["set-task", "--batch", "b", "--item", "1", "--task", "a", "--task-file", "f"]),
+      )
+    ).code,
+  ).toBe(2);
+  expect(
+    (
+      await withRunsRoot(runsRoot, () =>
+        runQuiet(["set-task", "--batch", "b", "--item", "1", "--task", "   "]),
+      )
+    ).code,
+  ).toBe(2);
+});
+
+// Usefulness: a stop at the setup boundary writes only the control file while the supervisor is
+// live; the supervisor stops the loop and releases its claim before any child starts.
+test("batch stop at the setup boundary releases the claim and starts no child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, setupCmd: "hold-setup" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let beginSetup;
+  const setupStarted = new Promise((resolve) => (beginSetup = resolve));
+  let releaseSetup;
+  const setupGate = new Promise((resolve) => (releaseSetup = resolve));
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded: async () => {
+          beginSetup();
+          await setupGate;
+          return { exitCode: 0 };
+        },
+      },
+    });
+    await setupStarted;
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "requested"');
+    releaseSetup();
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.claimState).toBe("released");
+    expect(child.calls).toHaveLength(0);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseSetup();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: replacing a task on a child stopped before its first transcript write follows the
+// ADR 0106 unverified-steps guard instead of relaunching with the full budget.
+test("batch set-task stops an unreadable-step child as needs-owner", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const spawn = async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: gate,
+      kill: () => release({ exitCode: 130 }),
+      hardKill: () => release({ exitCode: 130 }),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await waitForStatus(runsRoot, prepared.id, 1, "running");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+    );
+    expect(result.code).toBe(0);
+    const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "needs-owner");
+    expect(finalLoop.reason).toBe("unverified-steps");
+    expect(finalLoop.taskText).toBe("new task");
+    const { exitCode } = await run;
+    expect(exitCode).toBe(1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an exhausted step budget after a replacement fails the loop and releases its claim.
+test("batch set-task with an exhausted budget releases the claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, maxSteps: 10 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ steps: 10, hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+    );
+    expect(result.code).toBe(0);
+    const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "failed");
+    expect(finalLoop.reason).toBe("step-budget-exhausted");
+    await pollUntil(async () => {
+      try {
+        await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1));
+        return undefined;
+      } catch {
+        return true;
+      }
+    }, 5000);
+    const { exitCode } = await run;
+    expect(exitCode).toBe(1);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a stop keeps the pull request declared during the stopped attempt and stores the
+// ADR 0115 report; a queued stop with no attempt stores the clean no-attempt report.
+test("a stop preserves the transcript pull request and stores a final report", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true, pr: 42 });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
+    const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queued.report.state).toBe("no-attempt");
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "1"]));
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    expect(stopped.report.state).toBe("read");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: stop help is a successful help request, not a missing-flag refusal.
+test("batch stop and set-task help print usage and exit 0", async () => {
+  for (const argv of [
+    ["stop", "--help"],
+    ["stop", "-h"],
+    ["set-task", "--help"],
+    ["set-task", "-h"],
+  ]) {
+    const result = await runQuiet(argv);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("agent-loop batch");
+  }
+});
+// Usefulness: a blank replacement is refused against an existing batch, not only because the
+// batch id is unknown. Not redundant: it pins the blank check after the batch exists.
+test("batch set-task refuses a blank text against an existing batch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "   "]),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("blank");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+// Usefulness: a failed claim release leaves the stopped checkpoint unwritten, and a successful
+// release writes claimState only after the claim is gone. Not redundant: it pins the write order.
+test("a stop releases the claim before it records the released state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-order-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const claim = paths.claim("rk", 1);
+  const request = {
+    kind: "stop",
+    batchId: "b1",
+    item: 1,
+    reason: null,
+    keepClaim: false,
+    createdAt: new Date().toISOString(),
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await mkdir(dirname(claim), { recursive: true });
+    await writeFile(claim, JSON.stringify({ batchId: "b1", issue: 1, pid: process.pid }));
+    await expect(
+      applyStopControl({
+        runsRoot: root,
+        manifest,
+        item: 1,
+        request,
+        initial: loop,
+        release: async () => {
+          throw new Error("release failed");
+        },
+      }),
+    ).rejects.toThrow("release failed");
+    expect((await readLoop(root, "b1", 1)).claimState).toBeNull();
+    expect((await stat(claim)).isFile()).toBe(true);
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request,
+      initial: loop,
+      release: async () => {
+        await rm(claim, { force: true });
+      },
+    });
+    expect((await readLoop(root, "b1", 1)).claimState).toBe("released");
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: with no supervisor lease, a control command applies the change directly and removes
+// its request. Not redundant: the live-batch tests never take the offline branch.
+test("batch stop applies directly when no supervisor is live", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "stopped"');
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("stopped");
+    expect(stored.claimState).toBe("released");
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a stop that arrives after the child spawn but before handle registration takes the
+// normal cancel -> exit -> transcript settlement path, so the checkpoint stays running and the
+// claim stays present until the child exits; the transcript PR is then preserved.
+test("a stop during the spawn window waits for the child and preserves its PR", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const killSeen = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  const spawn = async ({ args }) => {
+    const transcript = args[args.indexOf("--transcript") + 1];
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: false,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => killSeen.resolve(),
+      hardKill: () => killSeen.resolve(),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await killSeen.promise;
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("running");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    releaseChild({ exitCode: 130 });
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    expect(stopped.report.state).toBe("read");
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseChild({ exitCode: 130 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a set-task that arrives during the spawn window still charges the child's steps and
+// continues with the remaining budget and the same transcript instead of a full-budget launch.
+test("a set-task during the spawn window keeps the remaining budget and transcript", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, maxSteps: 10 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const follower = childDouble({ hold: true });
+  const killSeen = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  let first = true;
+  const spawn = async (options) => {
+    if (!first) return follower.spawn(options);
+    first = false;
+    const transcript = options.args[options.args.indexOf("--transcript") + 1];
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          { type: "result", role: "worker", stepsUsed: 3 },
+          { type: "gate" },
+        ],
+        exitCode: 130,
+      }),
+    );
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "set-task",
+        batchId: prepared.id,
+        item: 1,
+        task: "Spawn-window replacement.",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+        createdAt: new Date().toISOString(),
+      },
+    });
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => killSeen.resolve(),
+      hardKill: () => killSeen.resolve(),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await killSeen.promise;
+    releaseChild({ exitCode: 130 });
+    await waitForLaunch(follower, 0);
+    const args = follower.calls[0].args;
+    expect(args[args.indexOf("--max-steps") + 1]).toBe("7");
+    expect(args[args.indexOf("--task") + 1]).toBe("Spawn-window replacement.");
+    expect(args).toContain("--continue-from");
+    follower.pending[0].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseChild({ exitCode: 130 });
+    for (const gate of follower.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+// Usefulness: an offline set-task that waits on the control gate refuses a loop that became
+// terminal while waiting, and leaves the succeeded checkpoint untouched.
+test("an offline set-task refuses a loop that succeeded while it waited", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-stale-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const release = await tryStateLock(paths.controlsGate("b1"), {
+    label: "Batch control",
+    noun: "batch control",
+  });
+  try {
+    expect(release).not.toBeNull();
+    await createBatchStore(root, manifest, [loop]);
+    const pending = withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "1", "--task", "replacement"]),
+    );
+    await pollUntil(async () => {
+      try {
+        await stat(paths.control("b1", 1));
+        return true;
+      } catch {
+        return undefined;
+      }
+    }, 5000);
+    await updateLoop(root, "b1", 1, (current) => ({
+      ...current,
+      status: "succeeded",
+      reason: null,
+      pid: null,
+      startTime: null,
+    }));
+    await release();
+    const result = await pending;
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("already ended");
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("succeeded");
+    expect(stored.taskText).toBeNull();
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await release?.();
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a stale running checkpoint reads the PR declared in its readable
+// transcript and stores it with the final report. Not redundant: live settlement already does.
+test("an offline stop preserves a PR declared in a stale transcript", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("stopped");
+    expect(stored.pr).toBe(42);
+    expect(stored.report.state).toBe("read");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a start canceled during preflight creates no batch store or supervisor lease.
+test("a preflight cancel creates no batch or supervisors directory", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        signal: controller.signal,
+        freezeItems: async (items) => {
+          controller.abort();
+          return items;
+        },
+      },
+    });
+    expect(exitCode).toBe(130);
+    await expect(stat(batchPaths(runsRoot).batchDir(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(stat(batchPaths(runsRoot).supervisors(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await cleanupRepo(repo);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an all-skipped start creates no batch store or supervisor lease.
+test("an all-skipped start creates no batch or supervisors directory", async () => {
+  const repo = await batchRepo();
+  const head = "a".repeat(40);
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null, head }];
+  const prepared = await preparedFor(repo, ["pr-7"], { items });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = async (args) => {
+    if (
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: "CLOSED",
+          headRefOid: head,
+          headRefName: "feature",
+          isCrossRepository: false,
+        }),
+        stderr: "",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        freezeItems: async (frozen) => frozen,
+      },
+    });
+    expect(exitCode).toBe(0);
+    await expect(stat(batchPaths(runsRoot).batchDir(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(stat(batchPaths(runsRoot).supervisors(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await cleanupRepo(repo);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a late child-double cancel after the transcript is removed resolves the gate instead
+// of raising an unhandled JSON parse. Not redundant: this is the observed Windows shard error.
+test("a late child double cancel tolerates a removed transcript", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-helper-late-"));
+  const transcript = join(dir, "transcript.json");
+  const child = childDouble({ hold: true });
+  try {
+    const handle = await child.spawn({
+      args: ["--transcript", transcript],
+      cwd: dir,
+      logPath: join(dir, "log"),
+    });
+    await rm(transcript, { force: true });
+    handle.hardKill();
+    expect(await handle.done).toEqual({ exitCode: 130 });
+  } finally {
+    await removePath(dir);
+  }
+});
+
+// Usefulness: a corrupt transcript rejects the child-double stop instead of reading as a clean
+// cancellation. Not redundant: the late-teardown case tolerates only ENOENT.
+test("a corrupt child-double transcript rejects its stop", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-helper-corrupt-"));
+  const transcript = join(dir, "transcript.json");
+  const child = childDouble({ hold: true });
+  try {
+    const handle = await child.spawn({
+      args: ["--transcript", transcript],
+      cwd: dir,
+      logPath: join(dir, "log"),
+    });
+    await writeFile(transcript, "{not json");
+    await expect(handle.stop()).rejects.toThrow(SyntaxError);
+    expect(handle.done).toBeInstanceOf(Promise);
+    const outcome = await Promise.race([
+      handle.done.then(() => "resolved"),
+      Promise.resolve("pending"),
+    ]);
+    expect(outcome).toBe("pending");
+  } finally {
+    await removePath(dir);
+  }
+});
+// Usefulness: a second resume leaves a control for a loop whose ownership lock another live
+// process holds. Not redundant: this is the concurrent-resume ownership boundary.
+test("a resume leaves a control for a loop locked by another live process", async () => {
+  const { spawn } = await import("node:child_process");
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = queuedLoop(paths, prepared.id, manifest.items[0], 10);
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await acquireClaim(runsRoot, prepared.repoKey, 1, {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      workTree: prepared.workTreeRoot,
+      pid: process.pid,
+    });
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: true,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await mkdir(dirname(lockFile), { recursive: true });
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: other.pid, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    const control = await readControlRequest({ paths, batchId: prepared.id, item: 1 });
+    expect(control?.ok).toBe(true);
+    expect(resumed.summary.status).toBe("paused");
+  } finally {
+    other.kill();
+    await rm(lockFile, { force: true });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an offline stop applies the queued-item fallback to a never-launched PR item.
+test("an offline stop covers a never-launched queued PR item", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-stop-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: ["pr-7"],
+    items: [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null }],
+    settings: { maxSteps: 5 },
+  };
+  try {
+    await createBatchStore(root, manifest, []);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "pr-7", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", "pr-7");
+    expect(stored.status).toBe("stopped");
+    expect(stored.claimState).toBe("released");
+    await expect(stat(paths.control("b1", "pr-7"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline set-task applies the queued-item fallback to a never-launched PR item.
+test("an offline set-task covers a never-launched queued PR item", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-task-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: ["pr-7"],
+    items: [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null }],
+    settings: { maxSteps: 5 },
+  };
+  try {
+    await createBatchStore(root, manifest, []);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "pr-7", "--task", "queued PR task"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", "pr-7");
+    expect(stored.status).toBe("queued");
+    expect(stored.taskText).toBe("queued PR task");
+    await expect(stat(paths.control("b1", "pr-7"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an idle resume waiting on an unanswered decision creates no supervisor directory.
+test("an idle resume waiting on an unanswered decision creates no supervisors directory", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const decisionId = `${prepared.id}-issue-1-0-abcdef12`;
+  const loop = {
+    ...queuedLoop(paths, prepared.id, manifest.items[0], 10),
+    status: "needs-owner",
+    reason: "test decision",
+    decision: decisionId,
+    pid: null,
+    startTime: null,
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 0,
+      reason: "test decision",
+    });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.summary.status).toBe("waiting");
+    await expect(stat(paths.supervisors(prepared.id))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a concurrent resume overlapping an initial start's spawn window leaves the stop
+// control and claim for the starting supervisor. Not redundant: this is the start-side lock.
+test("a resume leaves a start-side spawn stop for the starting supervisor", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const spawnEntered = deferred();
+  const releaseSpawn = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  const spawn = async ({ args }) => {
+    const transcript = args[args.indexOf("--transcript") + 1];
+    spawnEntered.resolve();
+    await releaseSpawn.promise;
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => releaseChild({ exitCode: 130 }),
+      hardKill: () => releaseChild({ exitCode: 130 }),
+      close: () => {},
+    };
+  };
+  const secondSpawn = childDouble();
+  try {
+    const firstRun = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await spawnEntered.promise;
+    const request = {
+      kind: "stop",
+      batchId: prepared.id,
+      item: 1,
+      reason: null,
+      keepClaim: false,
+      createdAt: new Date().toISOString(),
+    };
+    await createControlRequest({ paths, batchId: prepared.id, record: request });
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: secondSpawn.spawn,
+        installSignal: false,
+      },
+    });
+    expect(second.summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("running");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    const control = await readControlRequest({ paths, batchId: prepared.id, item: 1 });
+    expect(control?.ok).toBe(true);
+    expect(secondSpawn.calls).toHaveLength(0);
+    releaseSpawn.resolve();
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const first = await firstRun;
+    expect(first.summary.status).toBe("completed");
+  } finally {
+    releaseSpawn.resolve();
+    releaseChild({ exitCode: 130 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a replaced loop becomes schedulable only after its lock is released, so a sibling
+// finishing during settlement cannot strand it as queued/paused. Not redundant: this is the
+// settlement ordering the lock must protect.
+test("a replaced loop relaunches after a sibling finishes during settlement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const hookEntered = deferred();
+  const hookRelease = deferred();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        afterTaskReplacementQueued: async (issue) => {
+          if (issue !== 1) return;
+          hookEntered.resolve();
+          await hookRelease.promise;
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    await hookEntered.promise;
+    child.pending[1].resolve({ exitCode: 0 });
+    await waitForStatus(runsRoot, prepared.id, 2, "succeeded");
+    expect(byIssue(child, 1)).toHaveLength(1);
+    hookRelease.resolve();
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    expect(summary.loops.map((loop) => loop.status)).toEqual(["succeeded", "succeeded"]);
+  } finally {
+    hookRelease.resolve();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a one-time EPERM removing the control file is retried, and the replacement relaunches
+// to completion while a sibling runs. Not redundant: this is the Windows cleanup recovery path.
+test("a one-time control-file EPERM recovers the replacement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  let failed = false;
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: async (args) => {
+          if (!failed) {
+            failed = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+          }
+          return removeControlRequest(args);
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a one-time EPERM removing the per-loop lock file is retried, and the replacement
+// relaunches to completion. Not redundant: this is the lock cleanup recovery path.
+test("a one-time lock-file EPERM recovers the replacement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  let failed = false;
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: async (release) => {
+          if (!failed) {
+            failed = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+          }
+          return release();
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    await expect(
+      stat(join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a persistent cleanup failure leaves the replacement queued and finishes the batch
+// unfinished instead of reporting completed with exit 0.
+test("a persistent cleanup EPERM does not finish the batch completed", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+        unlinkLoopLock: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).not.toBe("completed");
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a persistent control-file unlink failure alone blocks the relaunch even when the
+// lock unlink succeeds, leaving the item queued, its control file on disk, and the batch paused.
+test("a persistent control-file EPERM prevents the replacement relaunch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect(byIssue(child, 1)).toHaveLength(1);
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a persistent lock unlink after a stop --release-claim does not finish completed at
+// exit 0 while the ownership lock remains. Not redundant: stop has no pending requeue.
+test("a persistent lock EPERM after stop finishes the batch paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("stopped");
+    expect(
+      (await stat(join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock"))).isFile(),
+    ).toBe(true);
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume reaps a dead-owner lock, stays paused while EBUSY persists, and
+// completes after the fault clears. Not redundant: it covers the early no-work resume path.
+test("a fresh resume handles a retained dead lock before completing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const stillBusy = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        releaseOwnedLock: busy,
+      },
+    });
+    expect(stillBusy.exitCode).toBe(1);
+    expect(stillBusy.summary.status).toBe("paused");
+    expect((await stat(lockFile)).isFile()).toBe(true);
+    // The paused process exits, so its acquired lock is stale for the next fresh resume.
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(lockFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume keeps a persistent control-file failure queued and paused instead of
+// throwing and leaving the manifest running. Not redundant: this is the fresh-process cleanup path.
+test("a fresh resume keeps a persistent control EPERM paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    const resumeChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(resumeChild.calls).toHaveLength(0);
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("paused");
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume removes a terminal item's leftover control file before completed, and
+// stays paused while EPERM persists. Not redundant: terminal early resume has no queued work.
+test("a fresh resume removes a leftover control file before completing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const stillBlocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    expect(stillBlocked.exitCode).toBe(1);
+    expect(stillBlocked.summary.status).toBe("paused");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a live owner that acquires the residual lock between inspection and reaping keeps it;
+// the resume reports paused instead of deleting the new owner's lock.
+test("a fresh resume preserves a lock acquired by a new live owner", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  let liveRelease = null;
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    await first;
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        beforeResidualLockReap: async (file) => {
+          liveRelease = await tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+        },
+      },
+    });
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(liveRelease).not.toBeNull();
+    expect((await stat(lockFile)).isFile()).toBe(true);
+  } finally {
+    await liveRelease?.();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a single transient EBUSY during guarded stale-lock acquisition is retried and the
+// fresh resume completes, while a persistent failure still pauses. Not redundant: acquisition has
+// its own unlink, separate from releaseOwnedLock.
+test("a fresh resume retries transient EBUSY during guarded lock acquisition", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  let failedOnce = false;
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const stillBlocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        acquireResidualLock: busy,
+      },
+    });
+    expect(stillBlocked.exitCode).toBe(1);
+    expect(stillBlocked.summary.status).toBe("paused");
+    expect((await stat(lockFile)).isFile()).toBe(true);
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        acquireResidualLock: async (file) => {
+          if (!failedOnce) {
+            failedOnce = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+          }
+          return tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+        },
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(lockFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});

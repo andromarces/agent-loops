@@ -78,6 +78,7 @@ export function createLoopLauncher({
   finishSuccess,
   continueLoop,
   settleChild,
+  flushControl,
   setPausedReason,
   onRetryClaim,
 }) {
@@ -143,6 +144,9 @@ export function createLoopLauncher({
       }
     }
     const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+    // A loop that already has its own work tree and a counted attempt may have pushed the pull
+    // request head past the frozen start head. Reconciliation recognizes that own push.
+    const ownRunningWorkTree = loop.workTree != null && loop.attempts > 0;
     const eligibility = await checkItemEligibility({
       item,
       gh,
@@ -153,6 +157,7 @@ export function createLoopLauncher({
       ownPr: loop.pr ?? loop.prUndeclared ?? null,
       ownBranch: loop.branch,
       requireSpecification: prepared.requireSpecification === true,
+      allowMovedHead: ownRunningWorkTree,
     });
     if (!eligibility.ok) {
       // A setup retry that cannot proceed leaves the failed loop untouched, with no checkpoint or
@@ -188,14 +193,14 @@ export function createLoopLauncher({
       return null;
     }
     const itemTitle = eligibility.title ?? null;
-    if (item.kind === "pr") {
+    if (item.kind === "pr" && !ownRunningWorkTree) {
       try {
         await planTree({
           repo: prepared.repo,
           branch: loop.branch,
           head: loop.head,
           number: item.number,
-          ownWorkTree: retrySetup ? (loop.workTree?.canonicalPath ?? null) : null,
+          ownWorkTree: loop.workTree?.canonicalPath ?? null,
         });
       } catch (err) {
         if (preserveFailed && PR_BRANCH_REFUSALS.has(err?.code)) return null;
@@ -380,6 +385,7 @@ export function createLoopLauncher({
     issue,
     { loop, continuation, freshRecovery, recovery, retrySetup = false },
   ) => {
+    if (await flushControl(issue)) return;
     if (recovery !== null) {
       if (isStopped()) return;
       return startChild(issue, loop, { resume: recovery });
@@ -396,6 +402,7 @@ export function createLoopLauncher({
     // ineligible item, or a work-tree refusal then leaves the failed batch untouched
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (retrySetup) await onRetryClaim(issue);
+    if (await flushControl(issue)) return;
     if (prepared.setupCmd && loop.setupDone !== true) {
       const setup = await runSetup({
         command: prepared.setupCmd,
@@ -434,11 +441,13 @@ export function createLoopLauncher({
         return;
       }
       await changeLoop(issue, { setupDone: true });
+      if (await flushControl(issue)) return;
     }
     if (isStopped()) {
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    if (await flushControl(issue)) return;
     return startChild(issue, loop, { resume: freshRecovery, retrySetup });
   };
 
@@ -491,6 +500,7 @@ export function createLoopLauncher({
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    if (await flushControl(issue)) return;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
     // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
@@ -501,6 +511,7 @@ export function createLoopLauncher({
     }
     loop = loops.get(issue);
     const logPath = paths.log(batchId, issue, attempt);
+    const cancelFile = paths.cancel(batchId, issue, attempt);
     const args = childArguments({
       prepared,
       loop,
@@ -535,12 +546,18 @@ export function createLoopLauncher({
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    // A control that arrived during the status writes ends this launch before the child starts.
+    if (await flushControl(issue)) {
+      await changeLoop(issue, { attempts: attempt - 1 });
+      return;
+    }
     let child;
     try {
       child = await spawnHeadless({
         args,
         cwd: loop.workTree.path,
         logPath,
+        cancelFile,
         deps,
       });
     } catch (err) {
@@ -553,8 +570,12 @@ export function createLoopLauncher({
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return;
     }
+    // Register a spawned child before any control is applied. A control that arrived during the
+    // spawn window therefore takes the normal intent -> cancel -> settle path, so the attempt is
+    // charged, the transcript is read, and the claim is released only after the child exits.
     children.set(issue, child);
     slots.add(issue);
+    await flushControl(issue, { controlsOnly: true });
     if (isStopped()) child.kill?.("SIGINT");
     await changeLoop(issue, { pid: child.pid ?? null, startTime: child.startTime ?? null });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);

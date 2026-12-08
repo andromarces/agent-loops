@@ -1,4 +1,6 @@
 // The headless worker side of a batch: the child argv, the setup command, and the child process.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
@@ -183,41 +185,78 @@ async function startedChild(child) {
   throw error ?? new Error("the child did not start");
 }
 
-/** Spawns one headless run with stdout and stderr appended to `logPath`. */
-export async function spawnHeadless({ args, cwd, logPath, deps = {} }) {
-  if (deps.spawn) return startedChild(await deps.spawn({ args, cwd, logPath }));
+/** Writes the per-attempt cancel file that the child observes as its SIGINT cancellation. */
+function requestCancel(cancelFile) {
+  try {
+    mkdirSync(dirname(cancelFile), { recursive: true });
+    writeFileSync(cancelFile, "", "utf8");
+  } catch {
+    // A run that already ended needs no signal.
+  }
+}
+
+/**
+ * Spawns one headless run with stdout and stderr appended to `logPath`. A `cancelFile` makes the
+ * child observe this attempt's cancel request on every platform; the child runs its normal SIGINT
+ * handler and finalizes its transcript. POSIX keeps SIGINT and also receives the file.
+ */
+export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, deps = {} }) {
+  if (deps.spawn) {
+    return startedChild(await deps.spawn({ args, cwd, logPath, cancelFile }));
+  }
+  if (cancelFile !== null) {
+    mkdirSync(dirname(cancelFile), { recursive: true });
+    rmSync(cancelFile, { force: true });
+  }
   // Execa opens one shared append stream for both output streams. It closes the stream on a normal
   // end or a spawn failure.
   const subprocess = killTreeOnExit(
-    execa(process.execPath, [cliPath(), ...args], {
+    execa(deps.nodePath ?? process.execPath, [deps.cliPath ?? cliPath(), ...args], {
       cwd,
       reject: false,
       stdin: "ignore",
       stdout: { file: logPath, append: true },
       stderr: { file: logPath, append: true },
       killDescendants: true,
+      env: {
+        ...process.env,
+        ...(cancelFile === null ? {} : { AGENT_LOOP_CANCEL_FILE: cancelFile }),
+        ...deps.env,
+      },
     }),
   );
   const pid = subprocess.pid ?? null;
+  const finish = () => {
+    if (cancelFile !== null) rmSync(cancelFile, { force: true });
+  };
   // With reject false, execa resolves a spawn failure as a failed result, not a rejection.
   const done = subprocess.then(
-    (result) => ({
-      exitCode: result.exitCode ?? null,
-      error: result.failed ? result : null,
-    }),
-    (error) => ({ exitCode: null, error }),
+    (result) => {
+      finish();
+      return {
+        exitCode: result.exitCode ?? null,
+        error: result.failed ? result : null,
+      };
+    },
+    (error) => {
+      finish();
+      return { exitCode: null, error };
+    },
   );
+  const cancel = (signal = "SIGINT") => {
+    try {
+      if (process.platform === "win32" && cancelFile !== null) requestCancel(cancelFile);
+      else subprocess.kill(signal);
+    } catch {
+      // A run that already ended needs no signal.
+    }
+  };
   return startedChild({
     pid,
     startTime: pid === null ? null : await processStartTime(pid),
     done,
-    kill: (signal = "SIGINT") => {
-      try {
-        subprocess.kill(signal);
-      } catch {
-        // A run that already ended needs no signal.
-      }
-    },
+    kill: cancel,
+    cancel,
     hardKill: () => {
       try {
         endSubprocessTree(subprocess);
@@ -232,6 +271,9 @@ export async function spawnHeadless({ args, cwd, logPath, deps = {} }) {
  * renders the same placeholders.
  */
 export function taskTextFor({ item, loop, prepared, title, branch }) {
+  if (typeof loop?.taskText === "string" && loop.taskText.trim() !== "") {
+    return loop.taskText;
+  }
   if (typeof item.task === "string" && item.task.trim() !== "") {
     return renderTask(item.task, {
       issue: item.number ?? item.key,
