@@ -98,6 +98,12 @@ function createDeadline(budget, label) {
       clearTimeout(timer);
     }
   }
+  function readNow(read) {
+    return Promise.resolve().then(() => {
+      if (performance.now() >= end) throw new DeadlineError(message());
+      return read();
+    });
+  }
   return {
     note(loop) {
       state.last = loop;
@@ -106,13 +112,13 @@ function createDeadline(budget, label) {
     read(phase, read) {
       state.phase = phase;
       if (performance.now() >= end) return Promise.reject(new DeadlineError(message()));
-      return wait(Promise.resolve().then(read), phase);
+      return wait(readNow(read), phase);
     },
     async poll(phase, read, ready) {
       for (;;) {
         state.phase = phase;
         if (performance.now() >= end) throw new DeadlineError(message());
-        const value = await wait(Promise.resolve().then(read), phase);
+        const value = await wait(readNow(read), phase);
         state.last = value;
         if (ready(value)) return value;
         const remaining = end - performance.now();
