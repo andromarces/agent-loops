@@ -18,6 +18,7 @@ import {
   batchPaths,
   createBatchStore,
   readLoop,
+  readManifest,
   updateLoop,
 } from "../../src/batch/store.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -1558,6 +1559,134 @@ test("a persistent lock EPERM after stop finishes the batch paused", async () =>
       (await stat(join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock"))).isFile(),
     ).toBe(true);
     await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume reaps a dead-owner lock, stays paused while EBUSY persists, and
+// completes after the fault clears. Not redundant: it covers the early no-work resume path.
+test("a fresh resume handles a retained dead lock before completing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const stillBusy = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        removeLoopLockFile: busy,
+      },
+    });
+    expect(stillBusy.exitCode).toBe(1);
+    expect(stillBusy.summary.status).toBe("paused");
+    expect((await stat(lockFile)).isFile()).toBe(true);
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(lockFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume keeps a persistent control-file failure queued and paused instead of
+// throwing and leaving the manifest running. Not redundant: this is the fresh-process cleanup path.
+test("a fresh resume keeps a persistent control EPERM paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    const resumeChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(resumeChild.calls).toHaveLength(0);
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.status).toBe("paused");
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);

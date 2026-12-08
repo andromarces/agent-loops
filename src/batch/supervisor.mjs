@@ -1,6 +1,6 @@
 // The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It launches
 // one headless child per item, prints progress on stderr, and returns one summary for stdout.
-import { stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
@@ -493,7 +493,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     ) {
       status = "paused";
       pausedReason ??= "a replacement cleanup is incomplete";
-    } else status = "completed";
+    } else {
+      const residualLock = await inspectResidualLoopLocks();
+      if (residualLock === null) status = "completed";
+      else {
+        status = "paused";
+        pausedReason ??= residualLock;
+      }
+    }
     const storedTrialBefore = manifest.trialMergeGroups;
     // The generation a finalizer read. A clear that lands while this command computes invalidates
     // the read, so its older report and status are never written
@@ -1024,6 +1031,29 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     enqueueIfClean(issue);
   };
 
+  // Reaps dead-owner locks before a batch reads as completed. A live or unremovable lock keeps the
+  // batch unfinished so a fresh resume cannot report success over recoverable state.
+  async function inspectResidualLoopLocks() {
+    const removeLockFile = deps.removeLoopLockFile ?? ((file) => rm(file, { force: true }));
+    for (const issue of manifest.issues) {
+      const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+      const owner = await readLockOwner(file);
+      if (owner === null) {
+        if (!(await lockHeld(file))) continue;
+        return `the ownership lock of item ${issue} is unreadable`;
+      }
+      if (await ownerAlive(owner)) {
+        return `the ownership lock of item ${issue} is held by a live process`;
+      }
+      try {
+        await removeWithRetry(() => removeLockFile(file));
+      } catch (err) {
+        return `the ownership lock of item ${issue} cannot be removed: ${err?.message ?? err}`;
+      }
+    }
+    return null;
+  }
+
   // Retries cleanup that a transient Windows sharing violation left behind.
   const retryPendingCleanup = async () => {
     for (const issue of pendingControlCleanup) {
@@ -1139,7 +1169,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         if (launching.has(issue)) controlApplied.add(issue);
-        await removeControl({ paths, batchId: id, item: issue });
+        try {
+          await removeControl({ paths, batchId: id, item: issue });
+        } catch (err) {
+          logWarn(`issue ${issue}: the control-file cleanup failed: ${err?.message ?? err}`);
+          pendingControlCleanup.add(issue);
+          if (!terminal(loops.get(issue)?.status)) pendingRequeue.add(issue);
+          remaining.delete(issue);
+          continue;
+        }
       }
     } finally {
       controlsRunning = false;
@@ -1153,7 +1191,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!controlsOnly && (interrupted || hard)) return true;
     const current = await readLoop(runsRoot, id, issue);
     if (current !== null) loops.set(issue, current);
-    if (controlApplied.delete(issue)) return true;
+    if (
+      controlApplied.delete(issue) ||
+      pendingControlCleanup.has(issue) ||
+      pendingRequeue.has(issue)
+    ) {
+      return true;
+    }
     return current?.status === "stopped";
   };
 

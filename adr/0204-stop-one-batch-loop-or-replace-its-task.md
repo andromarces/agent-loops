@@ -117,6 +117,9 @@ request. A stop request for an already stopped loop is consumed without a second
 loop is queued only after the control file and the per-loop ownership lock are gone. A transient
 Windows sharing failure on either unlink is retried; a persistent failure keeps the recoverable
 control file or lock on disk and finishes the batch as unfinished, never as completed with exit 0.
+A fresh `batch resume` reaps a dead-owner loop lock before it reports completed; a live or still
+unremovable lock keeps the batch paused. A persistent control-file cleanup during a resume leaves
+the queued checkpoint and control file on disk, updates the manifest to paused, and exits 1.
 
 ### 5. A stopped loop is terminal and does not fail the batch
 
