@@ -1,7 +1,10 @@
-// Cleanup of one batch loop (ADR 0106 decision 13). Only a pushed success is removed, and only
-// while every identity, branch, cleanliness, claim, and work-tree-lock check passes. A head that
-// is an ancestor of the current `origin/<base>` tip also proves the push.
+// Cleanup of one batch loop (ADR 0106 decision 13, ADR 0210). Only a pushed success is removed,
+// and only while every identity, branch, cleanliness, claim, and work-tree-lock check passes. A
+// head that is an ancestor of the current `origin/<base>` tip also proves the push. An open
+// pull request proves it only on the remote-base-read-failure path; every readable-base path
+// keeps the earlier behavior and reasons exactly.
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { redactAndClean } from "../lib/redact.mjs";
 import {
   commitsAhead,
   findRegisteredWorkTrees,
@@ -20,24 +23,57 @@ const keep = (reason) => ({ removed: false, reason });
 
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
+const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
+
+/**
+ * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
+ * scheme URL runs through its closing apostrophe, because a URL path can hold an apostrophe.
+ */
+function maskRemoteUrls(line) {
+  let text = line;
+  const quoted = QUOTED_SCHEME_URL.exec(text);
+  if (quoted !== null) {
+    const schemeStart = quoted.index + 1;
+    const lastQuote = text.lastIndexOf("'");
+    if (lastQuote > schemeStart) {
+      text = `${text.slice(0, schemeStart)}<remote>${text.slice(lastQuote)}`;
+    }
+  }
+  return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
+}
+
+/** The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. */
+function gitReadError(result) {
+  const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
+  const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
+  return redactAndClean(text);
+}
+
 /**
  * The current `origin/<base>` tip commit, read from the remote rather than a cached tracking ref.
- * The tip object is fetched by ref name when it is missing. Returns null on any failed read.
+ * The tip object is fetched by ref name when it is missing. Reports the failed read as `error`,
+ * with `tip` null, so a caller can name it apart from unpushed work.
+ * @returns {Promise<{ tip: string | null, error: string | null }>}
  */
 async function remoteBaseTip(repo, base) {
   const listed = await git(["ls-remote", "--exit-code", "origin", `refs/heads/${base}`], repo);
   const tip = listed.stdout.split(/\s+/)[0] ?? "";
-  if (listed.exitCode !== 0 || !COMMIT_SHA.test(tip)) return null;
-  const present = async () =>
-    (await git(["cat-file", "-e", `${tip}^{commit}`], repo)).exitCode === 0;
-  if (!(await present())) {
-    const fetched = await git(["fetch", "origin", `refs/heads/${base}`], repo);
-    if (fetched.exitCode !== 0) return null;
+  if (listed.exitCode !== 0 || !COMMIT_SHA.test(tip)) {
+    return { tip: null, error: gitReadError(listed) };
   }
-  return (await present()) ? tip : null;
+  let checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
+  if (checked.exitCode !== 0) {
+    const fetched = await git(["fetch", "origin", `refs/heads/${base}`], repo);
+    if (fetched.exitCode !== 0) return { tip: null, error: gitReadError(fetched) };
+    checked = await git(["cat-file", "-e", `${tip}^{commit}`], repo);
+  }
+  if (checked.exitCode !== 0) return { tip: null, error: gitReadError(checked) };
+  return { tip, error: null };
 }
 
-async function prProof({ loop, repo, base, gh, head }) {
+async function prProof({ loop, repo, base, gh, head, allowOpen = false }) {
   const pr = loop.pr ?? loop.prUndeclared ?? null;
   if (pr === null) return keep("the loop has no pushed proof (unpushed)");
   let view;
@@ -51,6 +87,15 @@ async function prProof({ loop, repo, base, gh, head }) {
     const noReply =
       err?.kind === "empty" || (err?.kind === "status" && (err.reply?.stderr ?? "").trim() === "");
     return keep(`the pull request read failed: ${noReply ? "no reply" : (err?.message ?? err)}`);
+  }
+  if (allowOpen && view?.state === "OPEN") {
+    if (typeof view.headRefOid !== "string" || !COMMIT_SHA.test(view.headRefOid)) {
+      return keep(`pull request ${pr} has no head commit (unpushed)`);
+    }
+    if (view.headRefOid !== head) {
+      return keep(`pull request ${pr} does not hold the local head (unpushed)`);
+    }
+    return { removed: true, reason: null };
   }
   if (view?.state !== "MERGED") return keep(`pull request ${pr} is not merged (unpushed)`);
   if (!(await isAncestor(head, view.headRefOid, repo))) {
@@ -123,15 +168,35 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null }) {
     const ahead = await commitsAhead(remote, workTree.branch, workTree.path);
     pushed = (await isAncestor(head, remote, manifest.repo)) && ahead === 0;
   }
+  let remoteError = null;
   if (!pushed) {
     const baseTip = await remoteBaseTip(manifest.repo, manifest.base);
-    if (baseTip === null) return keep("the base branch read failed (unpushed)");
-    pushed = await isAncestor(head, baseTip, manifest.repo);
+    if (baseTip.error === null) {
+      pushed = await isAncestor(head, baseTip.tip, manifest.repo);
+    } else {
+      remoteError = baseTip.error;
+    }
   }
   if (!pushed) {
-    if (gh === null) return keep("no pushed proof (unpushed)");
-    const proof = await prProof({ loop, repo: manifest.repo, base: manifest.base, gh, head });
-    if (!proof.removed) return proof;
+    if (remoteError === null) {
+      if (gh === null) return keep("no pushed proof (unpushed)");
+      const proof = await prProof({ loop, repo: manifest.repo, base: manifest.base, gh, head });
+      if (!proof.removed) return proof;
+    } else {
+      if (gh === null) return keep(`the remote read failed: ${remoteError}`);
+      const proof = await prProof({
+        loop,
+        repo: manifest.repo,
+        base: manifest.base,
+        gh,
+        head,
+        allowOpen: true,
+      });
+      if (!proof.removed) {
+        const reason = proof.reason.replaceAll(" (unpushed)", "");
+        return keep(`the remote read failed: ${remoteError}; ${reason}`);
+      }
+    }
   }
 
   const removed = await removeWorkTree(manifest.repo, workTree.path, {

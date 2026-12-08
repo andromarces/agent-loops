@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Decision 2, alternative 3, and consequence 4 are superseded by
+[ADR 0210](0210-prove-a-push-from-an-open-pull-request.md). Decision 1, decision 3, decision 4,
+consequences 1 to 3, and alternatives 1 and 2 stay in force.
+
+## Superseded by
+
+[adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced parts are decision 2, alternative 3, and the fourth consequence. A failed base branch read falls through to the pull request proof, its keep reason names the failed read instead of `unpushed`, and an unreadable base no longer keeps every tree, merged pull requests included. Decision 1, decision 3, decision 4, consequences 1 to 3, and alternatives 1 and 2 stay in force.
 
 ## Supersedes
 

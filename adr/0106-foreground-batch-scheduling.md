@@ -8,8 +8,11 @@ The superseded parts are decision 4's setup-once rule for a loop that fails setu
 attempt, and decision 12's no-retry and claim-release-because-no-work-remains sentences for that
 loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). They also include decision 1's exit-code sentence for a
 stopped loop and decision 7's terminal-claim rule for a stopped loop with `--keep-claim`
-([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Every other decision, consequence,
-and acceptance check stays in force.
+([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Decision 13's pushed-proof bullet
+is also partially superseded by
+[ADR 0210](0210-prove-a-push-from-an-open-pull-request.md): an open pull request proves the
+push only when the base read fails. Every other part of decision 13 stays in force. Every other
+decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 
@@ -38,6 +41,8 @@ and acceptance check stays in force.
 [adr/0131-name-the-undeclared-pull-request-of-a-batch-loop.md](0131-name-the-undeclared-pull-request-of-a-batch-loop.md) partially supersedes this ADR. The replaced parts are decision 8's checkpoint field list, decision 11's reconciliation rule for a recorded pull request, and decision 13's cleanup proof. A loop records `prUndeclared` beside `pr`, and a declared pull request wins. Reconciliation and the merged cleanup proof read either number.
 
 [adr/0132-count-a-head-on-the-base-branch-as-pushed-proof.md](0132-count-a-head-on-the-base-branch-as-pushed-proof.md) partially supersedes this ADR. The replaced parts are decision 13's pushed-proof bullet, which names two proofs only. They are also its sentence that a local commit neither proof covers is `unpushed-local-work`, and acceptance check 13's first sentence. A third proof counts a head that is an ancestor of the current `origin/<base>` tip read from the remote. Every other decision, consequence, and acceptance check stays in force.
+
+[adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced part is decision 13's pushed-proof bullet, as amended by ADR 0132. A clean head that equals the full head commit of an open pull request is another proof when the remote base read fails; a readable base keeps the earlier reasons. It also replaces ADR 0132's consequence that an unreadable base keeps every tree, merged pull requests included. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. Every other decision, consequence, and acceptance check stays in force.
 
