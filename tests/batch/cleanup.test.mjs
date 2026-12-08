@@ -152,9 +152,14 @@ beforeAll(async () => {
   // fetch and the base branch read both fail. Their own repository keeps that URL away from the
   // other cases.
   const offlineRepo = await createRepo();
-  // Every offline case starts from the same immutable seed commit, so it shares one head read and
-  // needs only its own work tree, with no empty commit or head read per case.
+  // Cached origin/<base> stays at the seed commit while one immutable child commit sits one ahead
+  // and is never pushed. Each case creates its own work tree at the child, so a proof that wrongly
+  // compares against cached origin/<base> cannot pass.
+  await execa("git", ["commit", "--allow-empty", "-m", "offline child"], { cwd: offlineRepo.main });
   const offlineHead = (await git(["rev-parse", "HEAD"], offlineRepo.main)).stdout;
+  await execa("git", ["update-ref", `refs/remotes/origin/${offlineRepo.base}`, offlineHead], {
+    cwd: offlineRepo.main,
+  });
   const offlineTrees = [];
   for (const name of [
     "offline-open",
@@ -165,6 +170,9 @@ beforeAll(async () => {
     const tree = await makeTree(offlineRepo, { name, commit: false, push: false });
     offlineTrees.push({ ...tree, head: offlineHead });
   }
+  await execa("git", ["update-ref", `refs/remotes/origin/${offlineRepo.base}`, "HEAD^"], {
+    cwd: offlineRepo.main,
+  });
   await execa("git", ["remote", "set-url", "origin", join(offlineRepo.remote, "unreachable")], {
     cwd: offlineRepo.main,
   });

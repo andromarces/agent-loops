@@ -27,22 +27,39 @@ const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
 const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
 const QUOTE_END = ":;,.)";
+const QUOTE_FAIL = /[@/?#=']/;
 
-/** The first apostrophe after `from` that ends the text, whitespace, or one of :;,.) — or -1. */
+/**
+ * The first apostrophe after `from` that closes a quoted URL: it ends the text, or is followed by
+ * whitespace, or by one of :;,.) that is itself followed by the end of the text or whitespace. A
+ * candidate whose token still holds a URL or quote character is rejected, so the closed span cannot
+ * leave a credential visible. Returns -1 when no apostrophe is accepted.
+ */
 function closingQuote(text, from) {
   for (let index = from; index < text.length; index++) {
     if (text[index] !== "'") continue;
     const next = text[index + 1];
-    if (next === undefined || /\s/.test(next) || QUOTE_END.includes(next)) return index;
+    if (!(next === undefined || /\s/.test(next))) {
+      if (!QUOTE_END.includes(next)) continue;
+      const after = text[index + 2];
+      if (!(after === undefined || /\s/.test(after))) continue;
+    }
+    let rest = index + 1;
+    while (rest < text.length && !/\s/.test(text[rest])) rest++;
+    if (QUOTE_FAIL.test(text.slice(index + 1, rest))) continue;
+    return index;
   }
   return -1;
 }
 
 /**
  * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
- * scheme URL ends at the first apostrophe that the closing rule accepts, so a path apostrophe stays
- * inside the URL and each of several quoted URLs is masked on its own. When no apostrophe is
- * accepted, the URL is masked through the last apostrophe, or the scheme token alone, as before.
+ * scheme URL closes at the first apostrophe followed by the end of the text or whitespace, or by one
+ * of :;,.) that is itself followed by the end of the text or whitespace; any other apostrophe stays
+ * inside the URL path, so a URL that holds `.git` or a credential fragment is masked whole. Each of
+ * several quoted URLs is masked on its own. A candidate that would leave a URL or quote character in
+ * its token is rejected, and a URL with no accepted apostrophe keeps the earlier masking through the
+ * last apostrophe or the scheme token.
  */
 function maskRemoteUrls(line) {
   let text = "";

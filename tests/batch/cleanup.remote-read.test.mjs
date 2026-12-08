@@ -217,3 +217,44 @@ test("a remote read error masks a quoted URL with no valid closing apostrophe", 
   expect(result.reason).not.toContain(TOKEN);
   expect((await stat(workTree)).isDirectory()).toBe(true);
 });
+
+// Usefulness: an apostrophe inside a path or userinfo before punctuation is not a closing quote, so
+// the refined rule masks the whole URL exactly as the previous rule did and leaves no credential.
+for (const [name, stderr, masked] of [
+  [
+    "a path apostrophe before .git and a query",
+    `fatal: unable to access 'https://user:secret@host/o/repo'.git/info/refs?token=SECRETTOKEN': The requested URL returned error: 403`,
+    "fatal: unable to access '<remote>': The requested URL returned error: 403",
+  ],
+  [
+    "a path apostrophe before a .git suffix",
+    `fatal: unable to access 'https://u:pw@host/o/repo'.git'`,
+    "fatal: unable to access '<remote>'",
+  ],
+  [
+    "a userinfo apostrophe before a dot",
+    `fatal: unable to access 'https://us'.er:secret@host/r'`,
+    "fatal: unable to access '<remote>'",
+  ],
+  [
+    "a host apostrophe before a dot",
+    `fatal: unable to access 'https://u:secret@ho'.st/r'`,
+    "fatal: unable to access '<remote>'",
+  ],
+  [
+    "a userinfo apostrophe before a comma",
+    `fatal: unable to access 'https://u:sec',ret@host/r'`,
+    "fatal: unable to access '<remote>'",
+  ],
+]) {
+  test(`a remote read error masks ${name}`, async () => {
+    remoteRead.stderr = stderr;
+    const result = await runCleanup();
+    expect(result.reason).toBe(`the remote read failed: ${masked}`);
+    expect(result.reason).not.toContain("secret");
+    expect(result.reason).not.toContain("SECRETTOKEN");
+    expect(result.reason).not.toContain("sec'");
+    expect(result.reason).not.toContain(",ret");
+    expect((await stat(workTree)).isDirectory()).toBe(true);
+  });
+}
