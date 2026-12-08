@@ -369,7 +369,8 @@ let removeBase;
 let removeRunsRoot;
 let removeCounter = 0;
 let guardCalls = 0;
-let guardResult;
+let guardRan = false;
+let guardRuns = 0;
 
 beforeAll(async () => {
   removeBase = await mkdtemp(join(tmpdir(), "batch-remove-shared-"));
@@ -390,8 +391,10 @@ function nextRemoveId() {
 // per case.
 async function sharedGuard(runsRoot) {
   guardCalls += 1;
-  if (guardResult === undefined) {
-    guardResult = await refuseRootInGitWorkTree(runsRoot, "runs root");
+  if (!guardRan) {
+    guardRuns += 1;
+    await refuseRootInGitWorkTree(runsRoot, "runs root");
+    guardRan = true;
   }
 }
 
@@ -795,6 +798,21 @@ test("a throw during batch lock acquisition releases the control lock", async ()
   await expect(stat(join(dir, "controls.lock"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+// Usefulness: a store that vanishes between the pre-check and the lock call is not recreated; the
+// command reports the missing store (ADR 0205).
+test("a store removed before the lock call is not recreated", async () => {
+  const { id, dir } = await makeBatchStore();
+  const result = await removeDirect(id, {
+    tryStateLock: async (file, options) => {
+      await removePath(dir);
+      return acquireStateLock(file, options);
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(result.summary.reason).toContain("missing");
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 // Usefulness: a store replaced between the first containment check and the final check must not
 // be removed (ADR 0205).
 test("a store identity change before the final check is refused", async () => {
@@ -837,6 +855,31 @@ test("a stranded empty store beside a tombstone is finished by a retry", async (
   await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+// Usefulness: a thrown error in stranded recovery still returns the JSON summary and exit 1
+// (ADR 0205).
+test("a forced throw in stranded recovery returns the JSON summary", async () => {
+  const id = nextRemoveId();
+  const store = join(removeRunsRoot, "batches", id);
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  await mkdir(store, { recursive: true });
+  await mkdir(tombstone, { recursive: true });
+  await writeFile(join(store, "batch.lock"), "{}\n");
+  await writeFile(
+    join(tombstone, "batch.json"),
+    `${JSON.stringify(removeManifest(removeBase, id), null, 2)}\n`,
+  );
+  const result = await removeDirect(id, {
+    lockHeld: async () => {
+      throw new Error("forced stranded failure");
+    },
+  });
+  expect(result.code).toBe(1);
+  expect(result.summary.removed).toBe(false);
+  expect(result.summary.reason).toContain("forced stranded failure");
+  await expect(stat(store)).resolves.toBeDefined();
+  await expect(stat(tombstone)).resolves.toBeDefined();
+});
+
 // Usefulness: a store with real content beside a tombstone is not stranded, so both are kept and
 // the summary names the reason (ADR 0205).
 test("a store with content beside a tombstone keeps both", async () => {
@@ -874,4 +917,6 @@ test("batch remove requires a valid known batch id", async () => {
   expect(unknown.code).toBe(2);
   expect(unknown.err.flat().join("\n")).toContain("No batch no-such-batch");
   await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  // The shared guard ran once; each real guard call would spawn one git process.
+  expect(guardRuns).toBe(1);
 });

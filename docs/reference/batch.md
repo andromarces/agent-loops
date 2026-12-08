@@ -261,3 +261,14 @@ The runtime then creates one issue per finding that no issue covers. A finding w
 Before the write the runtime records that identity, and on a retry it reads the issue bodies and adopts the issue whose body carries it. The identity does not depend on the current title, so a reworded re-audit links the same issue instead of creating a duplicate. The worker never writes to GitHub.
 
 A failed audit pauses the run and creates no issue. `batch audit resume` retries only the reviewers that failed, then continues. `batch audit approve` records the owner's approval of the partial results, consolidates only the audits that succeeded, and continues. The approval is bound to the exact failed reviewer set and audited revision. A changed set, a changed revision, or a checkout drift discards it and requires a new approval. An approval never covers a failed consolidation.
+
+The audit store is `<runs root>/batches/audits/<audit id>.json`. It holds the revision, work tree identity, every reviewer result, the consolidation, the stored issue list, each created issue, and the frozen issue set. It is written atomically and only on a change; `batch audit status` writes nothing. After creation the issue set is frozen: a later `resume`, `approve`, or `status` changes no entry and creates no issue.
+
+Exit codes:
+
+- `0`: the audit created its issue set, or `remove` deleted a finished audit.
+- `1`: the audit paused at a failed audit, a failed consolidation, a failed read, or a failed creation. It also stopped as `needs-owner` at a changed checkout, or `remove` kept the audit.
+- `2`: a refused setting, or a refusal before any state write.
+- `130`: SIGINT ended the audit.
+
+The audit keeps its work tree and store for inspection until the owner removes them. `agent-loop batch audit remove --audit <id>` removes both only for a finished audit: status `created`, a frozen issue set, and no unreconciled issue write. It removes the work tree first, then the store, and the audit root only when it is empty. A `paused`, `needs-owner`, `interrupted`, or running audit, and an audit whose issue write is unreconciled, keeps both and the summary names the reason. The removal checks the recorded path, root, identity, registration, frozen revision, cleanliness, and work-tree lock, and it follows no link or junction. The audit creates no label, comments on no issue, and edits no issue.

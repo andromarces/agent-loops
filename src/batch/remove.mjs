@@ -183,14 +183,11 @@ async function acquireRemovalLocks(root, deps = {}) {
   const probe = deps.lockHeld ?? lockHeld;
   if (await probe(controlLock)) return { kept: "another command owns the batch" };
   if (await probe(batchLock)) return { kept: "another command owns the batch" };
-  // known-limit: the root can vanish or be replaced between this read and tryStateLock, whose
-  // recursive mkdir can recreate the path. The residual race is accepted here; the stranded
-  // empty-store recovery completes the state that a racing acquisition left behind.
   const acquire = deps.tryStateLock ?? tryStateLock;
   const releases = [];
   let ok = false;
   const take = async (file, label, noun) => {
-    const release = await acquire(file, { label, noun });
+    const release = await acquire(file, { label, noun, createParent: false });
     if (release === null) return false;
     releases.push({ file, nonce: release.nonce, label });
     return true;
@@ -270,6 +267,7 @@ async function finishTombstone({ paths, id, tombstone, deps }) {
   try {
     locked = await acquireRemovalLocks(tombstone, deps);
   } catch (err) {
+    if (err?.code === "ENOENT" || err?.lockParentMissing) return removedSummary({ id, store });
     return keepSummary({
       id,
       reason: `the batch lock could not be taken: ${err?.message ?? err}`,
@@ -326,7 +324,15 @@ async function recoverStranded({ paths, id, store, tombstone, deps }) {
   const acquire = deps.tryStateLock ?? tryStateLock;
   for (const name of entries) {
     const file = join(store, name);
-    const release = await acquire(file, { label: "Batch", noun: "batch" });
+    let release;
+    try {
+      release = await acquire(file, { label: "Batch", noun: "batch", createParent: false });
+    } catch (err) {
+      if (err?.code === "ENOENT" || err?.lockParentMissing) {
+        return finishTombstone({ paths, id, tombstone, deps });
+      }
+      throw err;
+    }
     if (release === null) {
       return keepSummary({ id, reason: "another command owns the batch", store });
     }
@@ -369,8 +375,7 @@ async function finishOrMissing({ paths, id, store, tombstone, deps }) {
  * @param {{ runsRoot: string, id: string, deps?: object }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}
  */
-export async function removeBatch({ runsRoot, id, deps = {} }) {
-  if (!isBatchId(id)) throw usage(`Invalid batch id: ${id}`);
+async function removeBatchChecked({ runsRoot, id, deps = {} }) {
   const paths = batchPaths(runsRoot);
   const store = paths.batchDir(id);
   const tombstone = join(paths.root, `${TOMBSTONE_PREFIX}${id}`);
@@ -468,5 +473,21 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
     return await deleteTombstone({ id, tombstone, store, deps, status: fresh.status ?? null });
   } finally {
     await locked.release();
+  }
+}
+
+/** Removes one finished batch store and returns the JSON summary for every failure. */
+export async function removeBatch({ runsRoot, id, deps = {} }) {
+  if (!isBatchId(id)) throw usage(`Invalid batch id: ${id}`);
+  try {
+    return await removeBatchChecked({ runsRoot, id, deps });
+  } catch (err) {
+    if (err?.usage) throw err;
+    return keepSummary({
+      id,
+      reason: `the removal failed: ${err?.message ?? err}`,
+      store: batchPaths(runsRoot).batchDir(id),
+      level: "error",
+    });
   }
 }

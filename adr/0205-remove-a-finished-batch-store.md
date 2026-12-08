@@ -29,8 +29,10 @@ and no process that outlives the command.
 
 The exit code is 0 when the store is removed, 1 when the store or its tombstone is kept and the
 summary names the reason, and 2 for a missing or unknown batch id or a runs root inside a Git
-work tree, before any removal. Every keep and removal failure prints the JSON summary. An invalid
-batch id is refused with exit 2 before any filesystem access.
+work tree, before any removal. Every keep and removal failure prints the JSON summary. One catch
+routes every thrown error of the removal, stranded recovery included, through that summary with the
+reason and exit 1, after the locked sections release their owned locks. An invalid batch id is
+refused with exit 2 before any filesystem access.
 
 ### 2. Only a finished batch is removable
 
@@ -108,11 +110,11 @@ either is held by a live owner, it keeps the store with the reason and writes no
 owner's lock stays. A `known-limit` applies: a lock that appears between the read-only probe and
 the acquisition makes the acquisition fail into a keep, and the command deletes no other owner's
 lock. The command releases only the locks it took, through the owner-checked release in
-`src/lib/state-lock.mjs`. Lock acquisition never creates the store directory: it reads the
-directory state first and treats a missing path as the tombstone-retry or missing-store case. A
-`known-limit` covers a path that vanishes between that read and the lock helper, whose recursive
-`mkdir` can recreate it; the stranded empty-store recovery completes the state that the race
-leaves behind.
+`src/lib/state-lock.mjs`. The lock helper takes an opt-in `createParent: false`: a missing parent
+fails the acquisition with ENOENT and creates nothing, while the default still creates the parent.
+No other caller passes the option. The remove command passes it for both locks and maps the missing
+parent to the missing-store case, or to the tombstone retry when a tombstone of the id exists,
+after releasing any lock it already holds.
 
 ### 7. The lock spans the final checks and the rename
 
@@ -170,6 +172,11 @@ batch commands do.
     beside a tombstone keeps both.
 17. All remove fixtures share one real runs-root guard result, and one end-to-end case runs the
     real guard.
+18. An opt-in `tryStateLock` with a missing parent creates nothing and fails with ENOENT; the
+    default still creates the parent.
+19. A store removed between the pre-check and the lock call is not recreated, and the command
+    reports the missing store in the JSON summary.
+20. A forced throw in stranded recovery returns the JSON summary and exits 1.
 
 ## Consequences
 
