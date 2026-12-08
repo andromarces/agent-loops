@@ -83,17 +83,23 @@ function createDeadline(budget, label) {
     `the ${label} case passed its ${budget} ms deadline in the ${state.phase} phase (last status ${state.last?.status ?? "missing"})`;
   async function wait(promise, phase) {
     state.phase = phase;
-    if (performance.now() >= end) throw new DeadlineError(message());
-    // A late rejection stays handled when the deadline abandons the wait.
+    // A late rejection stays handled when the deadline abandons the wait. Attach it before the
+    // deadline check so a check that throws cannot leave this promise unhandled.
     promise.catch(() => {});
+    if (performance.now() >= end) throw new DeadlineError(message());
     let timer;
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         promise,
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new DeadlineError(message())), end - performance.now());
         }),
       ]);
+      if (performance.now() >= end) throw new DeadlineError(message());
+      return result;
+    } catch (error) {
+      if (performance.now() >= end) throw new DeadlineError(message());
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -557,12 +563,11 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     expect(running.pid).not.toBeNull();
     const deadline = createDeadline(10_000, "set-task needs-owner");
     deadline.note(running);
-    const result = await deadline.wait(
-      withRunsRoot(runsRoot, () =>
-        runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
-      ),
-      "set-task command",
+    const setTask = withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
     );
+    setTask.catch(() => {});
+    const result = await deadline.wait(setTask, "set-task command");
     expect(result.code).toBe(0);
     const finalLoop = await deadline.poll(
       "needs-owner status",
@@ -1352,29 +1357,28 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
       createdAt: new Date().toISOString(),
     };
     const deadline = createDeadline(10_000, "start-side stop");
-    await deadline.wait(
-      createControlRequest({ paths, batchId: prepared.id, record: request }),
-      "stop request",
-    );
-    const second = await deadline.wait(
-      runBatch({
-        prepared: { ...prepared, resume: true },
-        runsRoot,
-        gh: fakeGh(),
-        deps: {
-          ...fakeGitDeps,
-          notifier: noNotify,
-          spawn: secondSpawn.spawn,
-          installSignal: false,
-        },
-      }),
-      "resume run",
-    );
+    const stopRequest = createControlRequest({ paths, batchId: prepared.id, record: request });
+    stopRequest.catch(() => {});
+    await deadline.wait(stopRequest, "stop request");
+    const secondRun = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: secondSpawn.spawn,
+        installSignal: false,
+      },
+    });
+    secondRun.catch(() => {});
+    const second = await deadline.wait(secondRun, "resume run");
     expect(second.summary.status).toBe("paused");
-    expect(
-      (await deadline.read("running checkpoint read", () => readLoop(runsRoot, prepared.id, 1)))
-        .status,
-    ).toBe("running");
+    const running = await deadline.read("running checkpoint read", () =>
+      readLoop(runsRoot, prepared.id, 1),
+    );
+    deadline.note(running);
+    expect(running.status).toBe("running");
     expect(
       (
         await deadline.read("claim presence check", () => stat(paths.claim(prepared.repoKey, 1)))

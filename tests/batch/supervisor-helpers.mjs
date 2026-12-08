@@ -421,22 +421,44 @@ export async function waitForStatus(runsRoot, batchId, issue, status) {
 // The running checkpoint is written before the child is spawned. A control sent at that point has
 // no live child, so the supervisor applies it directly and ends the launch instead of cancelling a
 // child. Wait for the recorded pid, which is written after the supervisor registers the handle.
-// The loop checks the deadline before each read, so no read starts after it. A checkpoint read
-// error surfaces unchanged; a missing checkpoint is null until its first write.
+// The loop checks the deadline before each read and races the read against the remaining budget. A
+// result that settles after the deadline is refused. A checkpoint read error surfaces unchanged; a
+// missing checkpoint is null until its first write.
 export async function waitForRunningChild(runsRoot, batchId, issue) {
   const deadline = performance.now() + 10_000;
   let last = null;
+  const timeout = () =>
+    new Error(
+      `the child of item ${issue} was not registered within 10000 ms (last status ${last?.status ?? "missing"}, pid ${last?.pid ?? "missing"}).`,
+    );
   for (;;) {
     if (performance.now() >= deadline) break;
-    last = await readLoop(runsRoot, batchId, issue);
-    if (last?.status === "running" && last.pid != null) return last;
     const remaining = deadline - performance.now();
     if (remaining <= 0) break;
-    await delay(Math.min(25, remaining));
+    const stalled = new Error("the checkpoint read did not settle");
+    let timer;
+    let value;
+    try {
+      value = await Promise.race([
+        readLoop(runsRoot, batchId, issue),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(stalled), remaining);
+        }),
+      ]);
+    } catch (error) {
+      if (error === stalled || performance.now() >= deadline) throw timeout();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    last = value;
+    if (performance.now() >= deadline) throw timeout();
+    if (last?.status === "running" && last.pid != null) return last;
+    const left = deadline - performance.now();
+    if (left <= 0) break;
+    await delay(Math.min(25, left));
   }
-  throw new Error(
-    `the child of item ${issue} was not registered within 10000 ms (last status ${last?.status ?? "missing"}, pid ${last?.pid ?? "missing"}).`,
-  );
+  throw timeout();
 }
 
 // One immutable repository and bare remote for the file. Each case gets its own work-tree root
