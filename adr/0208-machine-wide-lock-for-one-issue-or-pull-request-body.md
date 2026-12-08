@@ -90,6 +90,7 @@ Andro Marces
 ## Links
 
 - [Issue #2185](https://github.com/andromarces/agent-loops/issues/2185)
+- [Pull request #2189](https://github.com/andromarces/agent-loops/pull/2189)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0039: Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
