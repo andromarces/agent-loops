@@ -177,20 +177,26 @@ Example reviewer envelope:
     `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
     A successful change starts a new session with the init task, and the worker session, the step
     count, and the turn history stay.
-- A reviewer envelope carries `verdict`: `accept`, `reject`, or `unknown` when
-  the required `Verdict:` line is missing or malformed. Treat `unknown` as not
-  accepted. Process success never implies acceptance.
-- When the closing block cannot be parsed, the runtime takes one repair turn in
-  the same session. If it fails, `report` is null and `raw` carries the response.
-  Treat it as not accepted. When a required
-  label is missing, `reportMissingLabels` names each missing label, for example
-  `["Why"]`, and holds no response text. A child turn whose adapter returns a
-  missing or non-string response ends `status: "error"`, not `ok` with
-  `report: null`.
+- In a `markdown` run, `verdict` is `accept`, `reject`, or `unknown` when the
+  required `Verdict:` line is missing or malformed. Treat `unknown` as not accepted. Process success never
+  implies acceptance.
+  - A `json` reviewer record holds `verdict` as a key.
+- In a `markdown` run, an unparseable block takes one repair turn in the same
+  session. A failed repair leaves `report`
+  null and `raw` with the response, and the report is not accepted. A missing
+  required label adds `reportMissingLabels`, which names each and holds no
+  response text. A missing or non-string adapter response ends `status: "error"`, not
+  `ok` with `report: null`.
+  - A `json` null record takes no repair turn. It carries
+    `reportRepairOutcome: "not-run"` and `raw`.
   - When the repair does not recover the block, `reportRepairOutcome` names
-    `not-run`, `failed`, `null`, or `mismatched`, and holds no response text.
-    Treat the report as not accepted; the field tells you whether the repair ran
-    and why it did not recover the block.
+    `failed`, `null`, or `mismatched`, and holds no response text. The field
+    states the cause.
+  - A `report: null` envelope gets a `role dispatch` turn of the same role
+    for the closing block and labels in order, and no new work. Never use
+    `raw` as the report, and never read a verdict from it. Key the rule on
+    `report: null`, never on the child CLI. See
+    [Closing block list rules](orchestrator/closing-block.md).
   - A worker or reviewer report that points at text outside the closing block adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-block).
   - A worker or reviewer report whose value equals an init task label value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
 - `report.checks` names the commands that ran in that child turn and their
@@ -596,27 +602,16 @@ Exclude every issue that a commit message closes. The commits endpoint returns a
 
 ## Several runs at once
 
-- Interleave: dispatch one turn per run in turn, and read each envelope before
-  the next dispatch.
-- Background: run each dispatch as a background shell command where the harness
-  supports it, and read each envelope when it completes.
+- Interleave: one turn per run in turn, and read each envelope before the next dispatch.
+- Background: run each dispatch as a background shell command where supported, and read each envelope when it completes.
 
-Every command for a run passes that run's `--cwd`. Each run ends with its own
-`finish` or `abort`, and the guard releases only after every run is terminal.
+Every command passes that run's `--cwd`. Each run ends with its own `finish` or `abort`, and the guard releases only after every run is terminal. Before the last `finish` of concurrent runs in one repository, run `agent-loop role overlap` with each run's `--cwd`, and name each group under `open` in the finish summary as needing combined validation, and each unknown work tree too.
 
-A turn runs one test command at a time, with no concurrent copy of a test run and no test run in the background.
+A turn runs one test command at a time, with no concurrent or background run.
 
-Runs on one host share the test slot table, whose default count is 1.
-A targeted test run with `--if-held` waits while any slot is held. When a
-reviewer turn has no local test run, the required CI checks are its only test evidence, as
-[Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
-A parent that starts concurrent runs can raise `AGENT_LOOP_TEST_SLOTS` before the
-first dispatch.
+Runs on one host share the test slot table (default 1). A targeted test run with `--if-held` waits while any slot is held. Without a local test run, a reviewer turn's only test evidence is the required CI checks ([Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md)). A parent can raise `AGENT_LOOP_TEST_SLOTS` before dispatch.
 
-When two workers of concurrent runs can edit the body of the same issue, put the read-write-read
-rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each worker
-prompt of a concurrent run, and state its limit there: that rule narrows the race and does not
-remove it.
+When two worker prompts of concurrent runs can edit one issue body, put the read-write-read rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; it narrows the race and does not remove it.
 
 ## Loop policy
 

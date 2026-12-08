@@ -63,14 +63,17 @@ every mode and is skipped before launch when that head moved or it is closed. A 
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
 review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
---setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout, --reviewer-sandbox,
---reviewer-workspace-write, --report-format markdown|json (default markdown), and the
---<role>-model and --<role>-effort flags.
+--trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
+--reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
+and the --<role>-model and --<role>-effort flags.
 
---trial-merge trial-merges each overlap group on the base in a detached work tree. It runs
---setup-cmd and --test-cmd when every merge is clean, and pushes nothing. It is off by
-default, and batch status shows the stored result. With no --test-cmd, no setup runs and
-tests are skipped.
+--trial-merge trial-merges each overlap group on the base in a detached work tree.
+--trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
+loop order, whether or not the paths overlap; the overlap report is still stored. Passing both
+flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when every merge is
+clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
+no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
+summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -188,13 +191,14 @@ async function preparedForResume(manifest) {
     taskTemplate: settings.taskTemplate,
     requireSpecification: settings.requireSpecification === true,
     trialMerge: settings.trialMerge === true,
+    trialMergeAll: settings.trialMergeAll === true,
     setupCmd: settings.setupCmd ?? null,
     setupTimeout: settings.setupTimeout,
     testCmd: settings.testCmd ?? null,
     testCmdTimeout: settings.testCmdTimeout ?? null,
     timeout: settings.timeout,
     reviewerSandbox: settings.reviewerSandbox ?? null,
-    reportFormat: settings.reportFormat ?? null,
+    reportFormat: settings.reportFormat ?? "markdown",
     orchestrator: roles.orchestrator?.kind ?? null,
     worker: roles.worker?.kind ?? null,
     reviewer: roles.reviewer?.kind ?? null,

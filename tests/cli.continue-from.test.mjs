@@ -75,6 +75,8 @@ const CONTINUE_BASE = [
   "agy",
   "--task",
   "long task",
+  "--report-format",
+  "markdown",
 ];
 
 const CONTINUE_ROLES = ["--orchestrator", "codex", "--worker", "claude", "--reviewer", "agy"];

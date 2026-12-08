@@ -285,6 +285,21 @@ test("--trial-merge is off by default", () => {
   expect(parseBatchArgs(BASE).trialMerge).toBe(false);
 });
 
+// Usefulness: issue #2158 asks for a separate all-pull-request opt-in, so both flags parse alone.
+test("--trial-merge-all is a separate opt-in flag", () => {
+  const all = parseBatchArgs([...BASE, "--trial-merge-all"]);
+  expect(all.trialMerge).toBe(false);
+  expect(all.trialMergeAll).toBe(true);
+  expect(parseBatchArgs(BASE).trialMergeAll).toBe(false);
+});
+
+// Usefulness: issue #2158 accepts both flags together, and the all-pull-request mode wins.
+test("both trial merge flags parse and preserve the all mode", () => {
+  const options = parseBatchArgs([...BASE, "--trial-merge", "--trial-merge-all"]);
+  expect(options.trialMerge).toBe(true);
+  expect(options.trialMergeAll).toBe(true);
+});
+
 // Usefulness: the default template names the issue, the branch push, and the closing PR.
 test("the default task template names the delivery commands", () => {
   const options = parseBatchArgs(BASE);
@@ -403,11 +418,11 @@ test("a file as the work-tree root is refused", async () => {
   }
 });
 
-// Usefulness: verifies batch start accepts the run-level report format and defaults it to null, so
-// a batch without the flag keeps the markdown default.
+// Usefulness: verifies batch start defaults the report format to json, so a new batch passes json to every child.
 test("--report-format is parsed and validated", () => {
-  expect(parseBatchArgs(BASE).reportFormat).toBeNull();
+  expect(parseBatchArgs(BASE).reportFormat).toBe("json");
   expect(parseBatchArgs([...BASE, "--report-format", "json"]).reportFormat).toBe("json");
+  expect(parseBatchArgs([...BASE, "--report-format", "markdown"]).reportFormat).toBe("markdown");
   expect(() => parseBatchArgs([...BASE, "--report-format", "yaml"])).toThrow(
     "--report-format must be one of markdown, json, got: yaml",
   );

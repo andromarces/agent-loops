@@ -647,6 +647,8 @@ test("an opencode stream split before the closing block reaches the dispatch env
     "opencode",
     "--reviewer",
     "opencode",
+    "--report-format",
+    "markdown",
   ]);
   const stdin = async () => "continue working";
   vi.mocked(exec).mockResolvedValue({ stdout: "", stderr: "" });
@@ -697,6 +699,8 @@ test("an all-bold stream split across unidentified parts fails closed into raw",
     "opencode",
     "--reviewer",
     "opencode",
+    "--report-format",
+    "markdown",
   ]);
   const stdin = async () => "continue working";
   vi.mocked(exec).mockResolvedValue({ stdout: "", stderr: "" });

@@ -47,9 +47,12 @@ The runtime enforces step limits and mutation boundaries.
 Subcommands:
 
   agent-loop role               Run dispatch, finish, abort, extend, declare-pr,
-                                refresh-local, set-model, or wait-checks on a run, from a
-                                lifecycle state file (see below). One JSON object on stdout,
-                                except --help, which prints plain usage; logs on stderr.
+                                refresh-local, set-model, wait-checks, or overlap. All but
+                                wait-checks and overlap act on a run, from a lifecycle state
+                                file (see below); wait-checks reads required checks, and
+                                overlap compares the changed files of two or more work trees.
+                                One JSON object on stdout, except --help, which prints plain
+                                usage; logs on stderr.
   agent-loop install            Install harness entry points and parent guards at user
                                 scope. Interactive, or --harness <list> --yes.
                                 Accepts -y, --dry-run, and --verbose.
@@ -211,7 +214,9 @@ Role flags:
 
   --role worker|reviewer        Role to dispatch. Required for dispatch.
   --cwd <directory>             Target work tree. Must be inside a Git work tree.
-                                Defaults to the current directory.
+                                Defaults to the current directory. Repeat it on overlap,
+                                which needs two or more; duplicate work trees merge to one
+                                entry, named by the first spelling.
   --parent-session <id>         ${wrapHelp(`Required on the init call, on extend, declare-pr, refresh-local, and set-model. The harness session id is the value that the parent-edit guard matches. Later calls reject a changed value. Extend, declare-pr, refresh-local, and set-model refuse a mismatch. The headless form (no subcommand) is the explicit unguarded path.`)}
   --task / --task-file / --mode / --worker* / --reviewer* / --max-steps / --timeout
   --no-copy-local-files
@@ -219,6 +224,11 @@ Role flags:
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}
 
                                 ${wrapHelp(`So is use with --no-copy-local-files. The refusal happens before any state is written. Every copy rule applies. The init envelope lists the copied files in localFiles.`)}
+  --base <ref>                  overlap only: the base branch, tag, or commit that the
+                                runs share. Defaults to refs/remotes/origin/HEAD; a work
+                                tree without it is unknown and suggests --base. Every work
+                                tree must resolve it to the same commit. overlap accepts no
+                                --parent-session and refuses every other flag.
   --reason <text>               abort only: the reason recorded on the run. Required for abort.
   --verbose                     Enable debug-level lifecycle logging.
   --prompt-file <path>          Prompt source. Default is stdin.
@@ -285,7 +295,7 @@ Role flags:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`init only. ${REVIEWER_SANDBOX_TEXT} A later call can repeat the stored value or omit the flag, and any other value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("init only. Default: markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
+  --report-format markdown|json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
 
 Options:
 
@@ -410,7 +420,7 @@ Options:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`${REVIEWER_SANDBOX_TEXT} With --continue-from, an omitted flag keeps the earlier mode, and another value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("Default: markdown, which keeps the Markdown closing block. A json run ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it; an explicit markdown is allowed for a legacy run.")}
+  --report-format markdown|json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The transcript stores the value, and --continue-from keeps it. An explicit markdown is allowed for a legacy run.")}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,

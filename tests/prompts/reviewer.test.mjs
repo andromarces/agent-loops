@@ -112,6 +112,26 @@ test("reviewer prompt defers a criterion that needs a check the turn cannot run"
   );
 });
 
+// Usefulness: verifies #2159 — when the init task names where a live or other-OS check is tracked
+// and the reviewer reports such a check as not verified, the reviewer reads the tracking issue and
+// rejects for a missing item, so a worker judgment that no item is needed cannot let the loop accept.
+test("reviewer prompt gates a not-verified live check on the task's tracking issue", () => {
+  const prompt = reviewerPrompt({
+    prompt: "check the fix",
+    task: "Verification gaps: add an item to #710 and never create another issue.",
+  });
+  expect(prompt).toContain(
+    "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`.",
+  );
+  expect(prompt).toContain(
+    "When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject.",
+  );
+  expect(prompt).toContain("A worker's judgment that no item is needed never overrides this.");
+  expect(prompt).toContain(
+    "When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.",
+  );
+});
+
 // Usefulness: verifies the required-check rule is present in a task that names a
 // pull request, so the reviewer reads the check status on the reviewed head
 // instead of learning about a failure only at the finish gate (issue #313).

@@ -190,6 +190,50 @@ test("later worker turns state the closing block format", () => {
   expect(report.deferred).toBe("none");
 });
 
+// Usefulness: verifies issue #2156 — a resumed Claude worker turn dropped Conclusion and Why
+// although the prompt still carried the long block. The resumed turn now restates the label order
+// from the first-turn template before the block, so the labels come first and in one order.
+test("a resumed worker turn restates the closing block labels in order", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  const lead = "This turn continues an earlier worker session.";
+  expect(prompt).toContain(lead);
+  const restatement = prompt.slice(prompt.indexOf(lead));
+  const labels = ["`Conclusion:`", "`Why:`", "`Blockers:`", "`Checks:`", "`Notes:`", "`Deferred:`"];
+  let previous = -1;
+  for (const label of labels) {
+    const at = restatement.indexOf(label);
+    expect(at, `${label} is absent or out of order`).toBeGreaterThan(previous);
+    previous = at;
+  }
+});
+
+// Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
+// order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
+test("a resumed worker turn restates the json report record keys in order", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json");
+  // Read only the restatement line, so the keys in the template below cannot satisfy the check.
+  const restatement = prompt
+    .split("\n")
+    .find((line) => line.startsWith("This turn continues an earlier worker session."));
+  expect(restatement, "the resumed json restatement is absent").toBeDefined();
+  expect(prompt).toContain("```agent-loop-report");
+  const keys = ["`conclusion`", "`why`", "`blockers`", "`checks`", "`notes`", "`deferred`"];
+  let previous = -1;
+  for (const key of keys) {
+    const at = restatement.indexOf(key);
+    expect(at, `${key} is absent from the restatement or out of order`).toBeGreaterThan(previous);
+    previous = at;
+  }
+});
+
+// Usefulness: verifies issue #2156 — a turn rerun as a first turn after a missing session keeps
+// its preamble and gets no resumed restatement, so the format is stated once.
+test("a worker turn rerun as a first turn gets no resumed restatement", () => {
+  const prompt = workerPrompt("do the task", true);
+  expect(prompt).toContain("You are the implementation agent (worker)");
+  expect(prompt).not.toContain("This turn continues an earlier worker session.");
+});
+
 // Usefulness: verifies the issue #1380 rule reaches the first worker turn and every later one. A
 // Claude worker indented a list under a label and repeated the label, so the block parsed to null.
 // The later turn repeats reportBlock, so the next prompt to that child carries the rule again.
@@ -593,17 +637,37 @@ test("later worker turns carry the PR body update rule", () => {
 test("worker turns read and write a PR or issue body through a file", () => {
   for (const first of [true, false]) {
     const prompt = workerPrompt("do the task", first);
-    const rule = prompt.split("\n").find((line) => line.includes("Read a PR or issue body"));
-    expect(rule, "the worker prompt renders no body file rule").toBeDefined();
+    const rules = prompt
+      .split("\n")
+      .filter(
+        (line) =>
+          line.includes("Read a PR or issue body") ||
+          line.includes("Count bytes with") ||
+          line.includes("Use `gh issue edit"),
+      );
+    expect(rules.length, "the worker prompt renders no body file rule").toBe(3);
+    const rule = rules.join(" ");
     expect(rule).toContain(
-      '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+      '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
     );
-    expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
     expect(rule).toContain(
-      '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+      "`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
     );
-    expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
-    expect(rule).toContain("`--body-file <file>`");
+    expect(rule).toContain(
+      '`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
+    );
+    expect(rule).toContain(
+      "`gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>`",
+    );
+    expect(rule).toContain("`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`");
+    expect(rule).toContain(
+      "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
+    );
+    expectRule(rule, /bash or sh/i, /\$\?/);
+    expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
+    expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);
+    expectRule(rule, /nonzero status/i, /0-byte file/i, /failed read/i);
+    expectRule(rule, /write nothing/i, /report/i);
     expect(rule).toContain("`wc -c < <file>`");
     expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
     expect(rule).toContain("`(Get-Item <file>).Length`");

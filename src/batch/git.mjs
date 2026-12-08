@@ -121,14 +121,37 @@ function prBranchError(code, message) {
 }
 
 /**
+ * Whether the named branch is checked out in a work tree other than `ownWorkTree`.
+ * `ownWorkTree` is the loop's recorded canonical path, so the kept checkout of a setup retry is
+ * its own and an entry at any other canonical path is foreign.
+ * @returns {Promise<boolean>}
+ */
+export async function branchCheckedOutElsewhere(
+  entries,
+  branch,
+  ownWorkTree,
+  { canonical = canonicalPath } = {},
+) {
+  const target = `refs/heads/${branch}`;
+  const checkouts = entries.filter((entry) => entry.branch === target);
+  if (checkouts.length === 0) return false;
+  if (typeof ownWorkTree !== "string" || ownWorkTree === "") return true;
+  for (const entry of checkouts) {
+    if ((await canonical(entry.path)) !== ownWorkTree) return true;
+  }
+  return false;
+}
+
+/**
  * Reads whether the frozen pull request head can run on a named local branch without a reset. The
  * fetched `refs/pull/<n>/head` commit must equal the frozen head. A missing local branch is created
  * later; an existing branch at the head or behind it is used, with a fast-forward in the second
  * case. A branch with commits the frozen head lacks, or one checked out in another work tree, is
- * refused before any claim or work-tree write.
+ * refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the loop's
+ * kept checkout, which a setup retry accepts as its own.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
-export async function planPrWorkTree({ repo, branch, head, number }) {
+export async function planPrWorkTree({ repo, branch, head, number, ownWorkTree = null }) {
   await gitOrThrow(["fetch", "origin", `refs/pull/${number}/head`], repo);
   const fetched = await gitOrThrow(["rev-parse", "FETCH_HEAD"], repo);
   if (typeof head !== "string" || head.trim() === "" || fetched !== head) {
@@ -142,7 +165,7 @@ export async function planPrWorkTree({ repo, branch, head, number }) {
   }
   const target = `refs/heads/${branch}`;
   const entries = await readRegisteredWorkTrees(repo);
-  if (entries.some((entry) => entry.branch === target)) {
+  if (await branchCheckedOutElsewhere(entries, branch, ownWorkTree)) {
     throw prBranchError(
       "pr-branch-checked-out",
       `branch ${branch} is checked out in another work tree`,

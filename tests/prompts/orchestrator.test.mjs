@@ -350,6 +350,60 @@ test("resultPrompt carries the repair outcome of a null report", () => {
   expect(prompt).toContain('"reportRepairOutcome": "mismatched"');
 });
 
+// Usefulness: verifies issue #2156 — the headless parent receives the null report so it can key the
+// follow-up turn on `report: null` instead of the response text.
+test("resultPrompt carries the null report of a parse miss", () => {
+  const prompt = resultPrompt({
+    result: { role: "worker", status: "ok", response: "no block here", report: null },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain('"report": null');
+});
+
+// Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
+// run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
+test("the headless prompt asks for the closing block alone when report is null", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expectRule(
+    prompt,
+    /report: null/,
+    /run_worker or run_reviewer/i,
+    /same role/i,
+    /closing block/i,
+    /labels in order/i,
+    /no new work/i,
+  );
+  expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
+  expectRule(prompt, /report: null/, /never on the child CLI/i);
+  // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
+  expectRule(
+    prompt,
+    /reviewer follow-up/i,
+    /reviewed/,
+    /both/i,
+    /reviewed\.exact: true/i,
+    /same `reviewed\.head` and `reviewed\.digest`/i,
+    /null-report reviewer turn/i,
+  );
+  expectRule(
+    prompt,
+    /differ|absent/i,
+    /restated verdict as void/i,
+    /full run_reviewer turn/i,
+    /current state/i,
+  );
+  expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
+});
+
+// Usefulness: verifies a json run's null-report follow-up asks for the JSON record, not Markdown labels.
+test("the headless prompt asks for the JSON record after a null report in a json run", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expect(prompt).toContain(
+    "In a `json` run, the follow-up asks for the JSON record of the previous turn.",
+  );
+});
+
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its
 // restatement turn (issue #1910).
 test("the headless prompt states the outside-block report label rule", () => {
@@ -1445,14 +1499,29 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   const rule = prompt.slice(start, end).replace(/\s+/g, " ");
   expect(rule, "the headless prompt renders no body file rule").not.toBe("");
   expect(rule).toContain(
-    '`gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`',
+    '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
   );
-  expect(rule).toContain("`gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`");
   expect(rule).toContain(
-    '`cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`',
+    "`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
   );
-  expect(rule).toContain("`gh issue view <n>` in place of `gh pr view <pr>`");
-  expect(rule).toContain("`--body-file <file>`");
+  expect(rule).toContain(
+    '`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
+  );
+  expect(rule).toContain(
+    "`gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>`",
+  );
+  expect(rule).toContain("`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`");
+  expect(rule).toContain(
+    "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
+  );
+  expect(prompt.split("\n"), "the issue edit rule is its own sub-bullet").toContain(
+    "  - Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.",
+  );
+  expectRule(rule, /bash or sh/i, /\$\?/);
+  expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
+  expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);
+  expectRule(rule, /nonzero status/i, /0-byte file/i, /failed read/i);
+  expectRule(rule, /write nothing/i, /report/i);
   expect(rule).toContain("`wc -c < <file>`");
   expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
   expect(rule).toContain("`(Get-Item <file>).Length`");

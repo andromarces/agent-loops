@@ -412,6 +412,9 @@ export async function main(
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
     }
+    // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
+    // record reads as markdown (ADR 0190, decision 5).
+    options.reportFormat ??= "json";
     const transcript = createTranscriptWriter({
       options,
       roles,
@@ -483,7 +486,7 @@ export async function main(
           testCmd: options.testCmd,
           testCmdTimeout: options.testCmdTimeout,
           reviewerSandbox,
-          reportFormat: options.reportFormat ?? "markdown",
+          reportFormat: options.reportFormat,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

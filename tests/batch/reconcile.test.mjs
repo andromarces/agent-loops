@@ -503,3 +503,45 @@ test("a pull request head moved outside the loop is refused", async () => {
   expect(result.status).toBe("needs-owner");
   expect(result.reason).toContain("head moved");
 });
+
+// Usefulness: a setup retry keeps main's read-error handling when the fetch fails and a remote
+// read cannot confirm that the branch is absent. Not redundant: the other retry test covers a
+// confirmed absence.
+test("a setup retry stops when the fetch fails and the remote read also fails", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ status: "failed", reason: "setup-failed", attempts: 0 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "network down"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [
+          1,
+          "",
+          "network down",
+        ],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a setup retry proceeds only when a remote read positively confirms that the branch is
+// absent. Not redundant: it covers the expected unpublished branch after the setup failure.
+test("a setup retry resumes when a remote read confirms the branch is absent", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ status: "failed", reason: "setup-failed", attempts: 0 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});

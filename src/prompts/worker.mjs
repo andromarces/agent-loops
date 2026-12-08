@@ -4,11 +4,13 @@ import {
   hookTestSlotRule,
   initTaskBlock,
   jsonReportBlock,
+  jsonReportKeys,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
   redRunRule,
   reportBlock,
+  reportLabelOrder,
   secretFileRule,
   tempPathRule,
   tempRemovalRule,
@@ -26,8 +28,16 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 // A body read through tool output can hold stderr or be cut, so both reads go straight to a file
 // (issue #2096). The template read adds no trailing newline, so an unchanged round trip compares
 // equal.
-const bodyFileRule =
-  'Read a PR or issue body to a file with stderr discarded, with `gh issue view <n>` in place of `gh pr view <pr>`. In bash or sh, run `gh pr view <pr> --json body --template "{{.body}}" > <file> 2>/dev/null`. In cmd, run `gh pr view <pr> --json body --template {{.body}} > <file> 2>nul`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --json body --template {{.body}} > <file> 2>nul"`. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, write it with `--body-file <file>`, read the body back to a second file, and compare the byte counts before it reports success.';
+
+// Each command names `--repo`, so a scratch folder still resolves the repository (issue #2174).
+const bodyReadRule =
+  'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
+
+const bodyWriteRule =
+  "Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
+
+const bodyEditRule =
+  "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
 
 // A Git diff can hide a line-ending change through attributes or conversion, so the compare
 // reads both files as bytes with Node. The output shows a carriage return as `\r` (issue #2099).
@@ -61,7 +71,9 @@ const prTurnRules = [
   matchingPushNote,
   hookOutputRule,
   prBodyRule,
-  bodyFileRule,
+  bodyReadRule,
+  bodyWriteRule,
+  bodyEditRule,
   bodyDiffRule,
   closingIssuesRule,
   commitLinkRule,
@@ -130,12 +142,31 @@ const laterTurnTmpdirRule =
 const laterTurnTempRemovalRule =
   "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files. The runtime removes only the private turn directory that it created.";
 
+// A resumed turn restates the labels and their order in one sentence before the block, because a
+// child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The
+// order comes from the first-turn template, so the sentence adds no second copy of the rule.
+const listWithAnd = (items) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+
+const resumedReportLead = (reportFormat) => {
+  const body =
+    reportFormat === "json"
+      ? `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
+          jsonReportKeys.map((key) => `\`${key}\``),
+        )}`
+      : `the closing block, with the labels in this order: ${listWithAnd(
+          reportLabelOrder.map((label) => `\`${label}:\``),
+        )}`;
+  return `This turn continues an earlier worker session. End your response with ${body}.`;
+};
+
 /**
  * Builds a worker turn prompt. `firstTurn` adds the full preamble. A later turn gets a shorter
  * prompt with the rules that its conversation still needs. `task` adds the init task block.
  * `slotOptions` overrides the Node and CLI paths of the slot rules, as `testSlotRule`
  * accepts. `reportFormat` selects the report prompt: the Markdown block for `markdown`, and the
- * tagged JSON record for `json` (ADR 0190, decision 5).
+ * tagged JSON record for `json` (ADR 0190, decision 5). A resumed turn restates the report label
+ * order from the same template, and a first turn or a rerun as a first turn carries no restatement.
  */
 export function workerPrompt(
   prompt,
@@ -164,7 +195,7 @@ ${reportBlock}`;
     // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
     // temporary-removal, and closing-block rules. It repeats the closing block because a worker
     // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
-    // its first line.
+    // its first line, and the lead restates the label order before the block (issue #2156).
     return escapeLineSeparators(`${prompt}
 
 ${fullSuiteRule(slotOptions)}
@@ -174,6 +205,8 @@ ${prTurnRules.join("\n\n")}
 ${laterTurnTmpdirRule}
 
 ${laterTurnTempRemovalRule}
+
+${resumedReportLead(reportFormat)}
 
 ${reportRules}`);
   }
