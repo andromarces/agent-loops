@@ -74,9 +74,9 @@ set of a created audit with --from-audit; exactly one source is required.
 An items-file entry is { kind, number | text, mode, task, id }: kind is issue, pr, or
 task; mode is work-first, review-first, or review-only; task replaces the template for
 that item and renders {issue}, {title}, {branch}, {repo}, and {repoSlug}. {issue} is the
-item number, or task-<id> for a task item; {title} is the loop title, or the task text for a
-task item; {branch} is the loop branch; {repo} is the canonical path of the main work tree
-named by --repo, so
+item number, or task-<id> for a free-text task; {title} is the loop title, or the item text
+for a free-text task; {branch} is the loop branch; {repo} is the canonical path of the main
+work tree named by --repo, so
 --repo . renders an absolute path; {repoSlug} is the GitHub OWNER/NAME of the origin
 remote, so a gh --repo argument needs {repoSlug}. A doubled brace renders one literal
 brace in the template and in a task, so {{mg}} renders {mg}; an unknown single-brace

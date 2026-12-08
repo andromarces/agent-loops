@@ -25,6 +25,7 @@ import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { repoIdentity } from "../lib/worker-pr.mjs";
 import { readRepositoryIdentity } from "./eligibility.mjs";
 import { gitOrThrow } from "./git.mjs";
 import { normalizeItems } from "./items.mjs";
@@ -542,9 +543,11 @@ export async function prepareRepository({
 
 /**
  * The GitHub `OWNER/NAME` of the `origin` remote of `repo` when the template or a per-item task
- * names `{repoSlug}`, or null. The read names the origin remote explicitly, because `gh` would
- * otherwise choose its own default remote. A failed read is a usage refusal, so no task renders a
- * local path, an empty value, or the literal placeholder.
+ * names `{repoSlug}`, or null. The origin URL is parsed to a `[HOST/]OWNER/NAME` selector before
+ * any `gh` read, so a credential in its userinfo never reaches an argument or an error. The read
+ * names that selector explicitly, because `gh` would otherwise choose its own default remote. A
+ * failed read is a usage refusal, so no task renders a local path, an empty value, or the literal
+ * placeholder.
  */
 async function resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs) {
   const texts = [options.taskTemplate, ...(options.items ?? []).map((item) => item.task)];
@@ -555,15 +558,26 @@ async function resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs) {
   let remote;
   try {
     remote = (await gitRun(["remote", "get-url", "origin"], repo)).trim();
-  } catch (err) {
-    throw usage(`The origin remote URL read failed for {repoSlug}: ${err?.message ?? err}`);
+  } catch {
+    throw usage("The origin remote URL read failed for {repoSlug}.");
   }
   if (remote === "") {
     throw usage("The origin remote URL is empty, so {repoSlug} cannot be resolved.");
   }
+  let selector;
+  try {
+    selector = await repoIdentity(remote, { cwd: repo, timeoutMs: ghTimeoutMs });
+  } catch {
+    selector = null;
+  }
+  if (selector === null) {
+    throw usage(
+      "The origin remote URL is not a readable repository URL, so {repoSlug} cannot be resolved.",
+    );
+  }
   const bounded = boundedRunner(gh, ghTimeoutMs);
   try {
-    const identity = await readRepositoryIdentity({ gh: bounded, repo, remote });
+    const identity = await readRepositoryIdentity({ gh: bounded, repo, selector });
     return identity.nameWithOwner;
   } catch (err) {
     throw usage(`The GitHub repository name read failed: ${err?.message ?? err}`);

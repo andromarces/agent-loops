@@ -43,12 +43,16 @@ the same `origin` remote that preparation reads the base branch from.
    work tree is refused before this point. Existing templates do not change behavior.
 2. **`{repoSlug}` renders the GitHub `OWNER/NAME` of the origin remote.** It renders the
    `nameWithOwner` of the `origin` remote, which is the remote that preparation reads the base
-   branch from. The read passes that remote's URL to `gh repo view`, so `gh` never chooses its
-   own default remote.
+   branch from. The origin URL is parsed to a `[HOST/]OWNER/NAME` selector with the existing
+   `repoIdentity` parser, and only that selector is passed to `gh repo view`, so `gh` never
+   chooses its own default remote. The URL userinfo, which can hold a credential, stays out of
+   every `gh` argument, error, log line, and rendered task.
 3. **The read is lazy and bounded.** The batch reads the repository name only when
    `--task-template` or a per-item `task` names `{repoSlug}`, and reuses
-   `readRepositoryIdentity`. The read runs under the same 60-second bound and cancellation as
-   the other batch `gh` reads. A batch with the default template reads nothing new.
+   `readRepositoryIdentity`. The `gh` read runs under the same 60-second deadline bound as the
+   other batch `gh` reads, and the URL parse uses that same value. Start and resume install no
+   SIGINT handler before this read, so an interrupt there uses Node's default SIGINT handling
+   and writes no state. A batch with the default template reads nothing new.
 4. **A failed read fails closed.** When a task text names `{repoSlug}` and the origin URL or the
    repository read fails, the start or resume exits 2 before any state write. No task renders an
    empty value, a local path, or the literal placeholder.
@@ -56,10 +60,11 @@ the same `origin` remote that preparation reads the base branch from.
    placeholder set, so `{{repoSlug}}` renders the literal `{repoSlug}`. The `{issue}`
    requirement and the unknown-placeholder refusal hold.
 6. **The docs state every value.** `docs/reference/batch.md`, the batch-runs skill page, and the
-   `batch` help text state that `{issue}` is the item number or `task-<id>`, `{title}` is the
-   loop title or task text, `{branch}` is the loop branch, `{repo}` is the canonical
-   main-work-tree path, and `{repoSlug}` is the origin remote's `OWNER/NAME`, and that a
-   `gh ... --repo` argument needs `{repoSlug}`.
+   `batch` help text state that `{issue}` is the item number or the identity `task-<id>` for a
+   free-text task, `{title}` is the loop title or the item text for a free-text task,
+   `{branch}` is the loop branch, `{repo}` is the canonical main-work-tree path, and
+   `{repoSlug}` is the origin remote's `OWNER/NAME`, and that a `gh ... --repo` argument needs
+   `{repoSlug}`.
 
 ## Acceptance checks
 
@@ -72,7 +77,8 @@ the same `origin` remote that preparation reads the base branch from.
 4. A stalled `{repoSlug}` read ends at the batch read bound.
 5. A template with no `{repoSlug}` performs no repository read.
 6. `{{repoSlug}}` renders the literal `{repoSlug}`.
-7. The batch reference, the skill page, and the help text state each placeholder value.
+7. An HTTPS origin with userinfo never puts its credential in a `gh` argument or an error text.
+8. The batch reference, the skill page, and the help text state each placeholder value.
 
 ## Consequences
 
@@ -81,6 +87,9 @@ the same `origin` remote that preparation reads the base branch from.
 - A batch whose template names `{repoSlug}` depends on a successful `gh repo view` of the
   `origin` remote before it starts.
 - A failed read exits 2, the documented code for a refusal before any state write.
+- A credential in an HTTPS origin's userinfo stays outside `gh` and every error, log, and task.
+- An interrupt before the supervisor installs its handler ends the start or resume with no state
+  write.
 - A resumed batch that names `{repoSlug}` reads the repository name again at resume.
 
 ## Alternatives
@@ -93,7 +102,10 @@ the same `origin` remote that preparation reads the base branch from.
    command would then edit the wrong repository or fail late in the worker.
 4. **Let `gh repo view` choose the remote.** Rejected. A checkout can set a different default
    remote, so the slug could name a repository other than the one that holds the base branch.
-5. **Exit 1 for a failed read.** Rejected. The batch help and reference page assign exit 2 to a
+5. **Pass the raw origin URL to `gh`.** Rejected. An HTTPS origin can hold a credential in its
+   userinfo, which the argument, the malformed-JSON message, and child-process diagnostics would
+   carry.
+6. **Exit 1 for a failed read.** Rejected. The batch help and reference page assign exit 2 to a
    refusal before any state write, and the read runs before the batch writes state.
 
 ## Authors
