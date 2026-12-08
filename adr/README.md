@@ -97,7 +97,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0119 — [Start a batch from the frozen issue set of a finished audit](0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md) — partially-superseded — Partially superseded by [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md).
 - 0120 — [Take an operator focus and keep every actionable finding](0120-take-an-operator-focus-and-keep-every-actionable-finding.md) — accepted
 - 0121 — [Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) — partially-superseded — Partially superseded by [ADR 0165](0165-render-task-placeholders-in-a-per-item-task-text.md).
-- 0122 — [Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md) — accepted
+- 0122 — [Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md) — partially-superseded — Partially superseded by [ADR 0203](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md).
 - 0123 — [Shard the macOS CI test job behind a fan-in required context](0123-shard-the-macos-ci-test-job.md) — accepted
 - 0124 — [Drop Node 22 support before its end of life](0124-drop-node-22-support.md) — partially-superseded — Partially superseded by [ADR 0155](0155-run-macos-and-windows-ci-on-node-26.md).
 - 0125 — [Keep the last child turn items in a batch loop report](0125-keep-the-last-child-turn-items-in-a-batch-loop-report.md) — accepted
@@ -158,3 +158,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0200 — [Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md) — accepted
 - 0201 — [Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md) — accepted
 - 0202 — [Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md) — accepted
+- 0203 — [Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) — accepted

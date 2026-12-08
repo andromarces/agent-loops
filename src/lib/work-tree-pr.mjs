@@ -48,8 +48,10 @@ async function repoWithHost(call, cwd) {
  * Reads the one open PR whose head branch is the checked-out branch of `cwd`. The `head` is the
  * one GitHub returned, so it can differ from the local work tree head, for example before a push.
  * A detached head returns null with no read. A repository with no remote returns null with no
- * GitHub read, because no PR can name it. Every other failure warns once. A cancel returns null
- * with no warn, so the dispatch decides the turn outcome. No failure throws.
+ * GitHub read, because no PR can name it. A failed or timed-out remote read warns and then reads
+ * the PR anyway, so a repository with an accessible PR keeps its field. Every other failure warns
+ * once. A cancel returns null with no warn, so the dispatch decides the turn outcome. No failure
+ * throws.
  * @param {{ cwd: string, gh?: Function, signal?: AbortSignal | null, timeoutMs?: number,
  *   git?: Function }} options
  * @returns {Promise<{ number: number, head: string, repo: string } | null>}
@@ -72,12 +74,29 @@ export async function readWorkTreePr({
     return null;
   }
   if (branch === "") return null;
+  // A repository with no remote has no GitHub repository, so the read neither names one nor
+  // warns. A failed or timed-out remote read warns with the Git diagnostic and still reads the
+  // PR, so a repository with an accessible PR keeps its field.
+  let noRemote = false;
   try {
-    // A repository with no remote has no GitHub repository, so the read neither names one nor
-    // warns. A failed remote read keeps the read, which reports the failure as before.
     const remotes = await git(cwd, ["remote"], { signal });
     if (signal?.aborted) return null;
-    if (remotes.exitCode === 0 && remotes.stdout.trim() === "") return null;
+    if (remotes.exitCode === 0) {
+      noRemote = remotes.stdout.trim() === "";
+    } else {
+      const cause =
+        remotes.exitCode == null
+          ? "git remote failed to start"
+          : `git remote failed (exit ${remotes.exitCode})`;
+      const detail = remotes.stderr.trim();
+      warnFailure(detail ? `${cause}: ${detail}` : cause);
+    }
+  } catch (err) {
+    if (signal?.aborted || err?.isCanceled) return null;
+    warnFailure(readableErrorText(err));
+  }
+  if (noRemote) return null;
+  try {
     const call = boundedCall(withoutGhRepo(gh), timeoutMs, signal);
     // The repository read names the work tree repository and its host. The list read is pinned to
     // the full `[HOST/]OWNER/REPO` form.

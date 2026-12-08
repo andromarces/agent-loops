@@ -134,6 +134,57 @@ test("a repository with one remote keeps the PR read", async () => {
   expect(gh.calls.some((call) => call.args[0] === "repo")).toBe(true);
 });
 
+// Usefulness: verifies a timed-out remote read warns with the git diagnostic and still reads the
+// PR, so a slow git remote never drops a PR that GitHub can name.
+test("a timed-out remote read warns and keeps the PR read", async () => {
+  const gh = ghDouble({
+    entries: [{ number: 7, headRefOid: HEAD, isCrossRepository: false }],
+  });
+  const git = async (_cwd, args) => {
+    if (args[0] === "remote") throw new Error("git remote timed out after 120000 ms");
+    return { exitCode: 0, stdout: "feat/1755\n", stderr: "" };
+  };
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(read(gh, git)).resolves.toEqual({
+      number: 7,
+      head: HEAD,
+      repo: "github.com/owner/repo",
+    });
+    const warnings = errorSpy.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((line) => line.includes("git remote timed out"))).toBe(true);
+    expect(gh.calls.some((call) => call.args[0] === "repo")).toBe(true);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+// Usefulness: verifies a failed remote read keeps its git diagnostic and still reads the PR, so a
+// git remote failure stays observable without hiding a PR that GitHub can name.
+test("a failed remote read warns and keeps the PR read", async () => {
+  const gh = ghDouble({
+    entries: [{ number: 7, headRefOid: HEAD, isCrossRepository: false }],
+  });
+  const git = async (_cwd, args) =>
+    args[0] === "remote"
+      ? { exitCode: 128, stdout: "", stderr: "fatal: not a git repository\n" }
+      : { exitCode: 0, stdout: "feat/1755\n", stderr: "" };
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(read(gh, git)).resolves.toEqual({
+      number: 7,
+      head: HEAD,
+      repo: "github.com/owner/repo",
+    });
+    const warnings = errorSpy.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((line) => line.includes("git remote failed (exit 128)"))).toBe(true);
+    expect(warnings.some((line) => line.includes("fatal: not a git repository"))).toBe(true);
+    expect(gh.calls.some((call) => call.args[0] === "repo")).toBe(true);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
 // Usefulness: verifies an unreadable repository yields no field and one warning line, so a
 // multiline gh error cannot flood the log.
 test("an unreadable repository yields no field and one warning line", async () => {
