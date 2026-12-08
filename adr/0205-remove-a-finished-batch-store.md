@@ -121,6 +121,7 @@ level, and the removal success at the batch progress boundary, as the other batc
 ## Links
 
 - [Issue #2180: Remove the store of a finished batch](https://github.com/andromarces/agent-loops/issues/2180)
+- [PR #2190: Add batch remove for a finished batch store](https://github.com/andromarces/agent-loops/pull/2190)
 - [Implementation: batch removal](../src/batch/remove.mjs)
 - [Implementation: batch command](../src/batch/cli.mjs)
 - [Implementation: link-safe delete](../src/batch/git.mjs)
