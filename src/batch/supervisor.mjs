@@ -1215,7 +1215,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
       const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
       if (intent.kind === "stop") await applyStopRequest(issue, intent, patch);
-      else await applyTaskRequest(issue, intent, { relaunch: true, patch });
+      else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+        await applyTaskRequest(issue, intent, {
+          relaunch: false,
+          patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
+        });
+      } else await applyTaskRequest(issue, intent, { relaunch: true, patch });
       await removeControlRequest({ paths, batchId: id, item: issue });
       await notifyOwnerMergeOnly();
       return;

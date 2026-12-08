@@ -205,6 +205,7 @@ export async function applyTaskControl({
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
+    ...patch,
     ...(relaunch
       ? {
           status: "queued",
@@ -212,7 +213,6 @@ export async function applyTaskControl({
           skipReason: null,
           pid: null,
           startTime: null,
-          ...patch,
         }
       : {}),
   };
