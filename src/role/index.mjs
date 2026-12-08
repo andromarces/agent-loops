@@ -534,8 +534,10 @@ async function overlap(args, { warn, signal } = {}) {
  * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run.
  * It takes only `--cwd`, `--verbose`, and `--help`. The work tree need not exist, and the call
  * passes the `--cwd` spelling that init used. A non-terminal lifecycle, a missing or unreadable
- * state file, a held state lock, and a recorded live child process keep the directory and name
- * the reason. A `--cwd` with no state directory exits 0 and removes nothing.
+ * state file, a held state lock, a link or non-directory at the path, a recorded live child
+ * process, and a live Claude session holder keep the directory and name the reason. A `--cwd`
+ * with no state directory exits 0 and removes nothing. The command renames the directory aside
+ * before the delete, so a failed delete leaves a tombstone that a retry removes.
  */
 async function removeState(args, deps) {
   rejectMisplacedFlags(args, "remove-state");
