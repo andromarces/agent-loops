@@ -34,6 +34,8 @@ import {
   isItemId,
   removeControlRequest,
   STOP_REASON,
+  supervisorLive,
+  withControlGate,
 } from "./controls.mjs";
 
 const BATCH_USAGE = `
@@ -121,7 +123,8 @@ after each --reviewer, --worker-model and --worker-effort, and --focus <text> or
 --focus-file <path>. The two focus flags are mutually exclusive, and an empty focus is
 refused.
 
-Exit codes: 0 every item succeeded or was skipped, or the audit created its issue set. 1 a
+Exit codes: 0 every item succeeded, was skipped, or was stopped by its owner, or the audit
+created its issue set. 1 a
 loop failed, the batch waits on an owner decision or merge, the queue paused, or an audit
 paused. 2 a refused setting or a refusal before any state write. 130 SIGINT.
 `.trim();
@@ -236,6 +239,7 @@ function readStopArgs(argv) {
     if (!value) throw usage(`Missing value for ${flag}.`);
     values[key] = value;
   }
+  if (values.help) return values;
   if (keepSeen && releaseSeen) {
     throw usage("--keep-claim and --release-claim cannot be combined.");
   }
@@ -264,11 +268,15 @@ function readSetTaskArgs(argv) {
     if (!value) throw usage(`Missing value for ${flag}.`);
     values[key] = value;
   }
+  if (values.help) return values;
   if (values.task !== null && values.taskFile !== null) {
     throw usage("--task and --task-file cannot be combined.");
   }
   if (values.task === null && values.taskFile === null) {
     throw usage("Missing required --task or --task-file.");
+  }
+  if (values.task !== null && values.task.trim() === "") {
+    throw usage("The replaced task text is blank.");
   }
   return values;
 }
@@ -300,26 +308,31 @@ async function readControlTarget({ runsRoot, batchId, item }) {
   return { manifest, item: key, loop };
 }
 
-// Applies a control request directly when this command finds no live child for the loop. A live
-// child belongs to the supervisor, which consumes the request file and stops only that loop.
-async function applyControlDirect({ runsRoot, manifest, item, loop, request }) {
-  if (request.kind === "stop") {
-    await applyStopControl({ runsRoot, manifest, item, request, initial: loop });
-  } else {
-    await applyTaskControl({
-      runsRoot,
-      manifest,
-      item,
-      request,
-      initial: loop,
-      relaunch: loop.status === "running",
-    });
-  }
-  // A running loop whose child is already dead is settled by the supervisor, or by a later
-  // resume. Keeping the request lets that path record the stop instead of a normal finish.
-  if (loop.status !== "running") {
-    await removeControlRequest({ paths: batchPaths(runsRoot), batchId: manifest.id, item });
-  }
+// Applies a control request directly only when no supervisor lease and no live child exist. The
+// short control gate closes the race with a supervisor that is starting. A live batch owns every
+// checkpoint and claim transition, so its command leaves the request for the supervisor.
+async function applyControlOffline({ runsRoot, manifest, item, loop, request }) {
+  const paths = batchPaths(runsRoot);
+  return withControlGate({ paths, batchId: manifest.id }, async () => {
+    if (await supervisorLive({ paths, batchId: manifest.id })) return false;
+    const liveChild =
+      loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
+    if (liveChild) return false;
+    if (request.kind === "stop") {
+      await applyStopControl({ runsRoot, manifest, item, request, initial: loop });
+    } else {
+      await applyTaskControl({
+        runsRoot,
+        manifest,
+        item,
+        request,
+        initial: loop,
+        relaunch: loop.status === "running",
+      });
+    }
+    await removeControlRequest({ paths, batchId: manifest.id, item });
+    return true;
+  });
 }
 
 async function runStopCommand(argv, runsRoot) {
@@ -347,17 +360,16 @@ async function runStopCommand(argv, runsRoot) {
     record: request,
   });
   if (!created.created) throw usage(created.reason);
-  const live = loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
-  if (!live) await applyControlDirect({ runsRoot, manifest, item, loop, request });
+  const applied = await applyControlOffline({ runsRoot, manifest, item, loop, request });
   console.log(
     JSON.stringify(
       {
         batchId: manifest.id,
         item,
         kind: "stop",
-        status: live ? "requested" : "stopped",
+        status: applied ? "stopped" : "requested",
         reason: request.reason ?? STOP_REASON,
-        claim: request.keepClaim ? "kept" : "released",
+        claimState: request.keepClaim ? "kept" : "released",
       },
       null,
       2,
@@ -406,15 +418,14 @@ async function runSetTaskCommand(argv, runsRoot) {
     record: request,
   });
   if (!created.created) throw usage(created.reason);
-  const live = loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
-  if (!live) await applyControlDirect({ runsRoot, manifest, item, loop, request });
+  const applied = await applyControlOffline({ runsRoot, manifest, item, loop, request });
   console.log(
     JSON.stringify(
       {
         batchId: manifest.id,
         item,
         kind: "set-task",
-        status: live ? "requested" : loop.status === "running" ? "queued" : loop.status,
+        status: applied ? (loop.status === "running" ? "queued" : loop.status) : "requested",
         taskSource: source,
       },
       null,

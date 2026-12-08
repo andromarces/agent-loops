@@ -3,6 +3,7 @@
 // Every shared collection and every dependency is a parameter, so a launch holds no supervisor
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { logError } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
@@ -20,6 +21,9 @@ import {
   spawnHeadless,
   taskTextFor,
 } from "./worker.mjs";
+
+/** The bound on a cooperative child shutdown before its process tree is ended. */
+const CANCEL_WAIT_MS = 30_000;
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
 export const PR_BRANCH_REFUSALS = new Set([
@@ -78,6 +82,7 @@ export function createLoopLauncher({
   finishSuccess,
   continueLoop,
   settleChild,
+  flushControl,
   setPausedReason,
   onRetryClaim,
 }) {
@@ -195,7 +200,7 @@ export function createLoopLauncher({
           branch: loop.branch,
           head: loop.head,
           number: item.number,
-          ownWorkTree: retrySetup ? (loop.workTree?.canonicalPath ?? null) : null,
+          ownWorkTree: loop.workTree?.canonicalPath ?? null,
         });
       } catch (err) {
         if (preserveFailed && PR_BRANCH_REFUSALS.has(err?.code)) return null;
@@ -380,6 +385,7 @@ export function createLoopLauncher({
     issue,
     { loop, continuation, freshRecovery, recovery, retrySetup = false },
   ) => {
+    if (await flushControl(issue)) return;
     if (recovery !== null) {
       if (isStopped()) return;
       return startChild(issue, loop, { resume: recovery });
@@ -396,6 +402,7 @@ export function createLoopLauncher({
     // ineligible item, or a work-tree refusal then leaves the failed batch untouched
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     if (retrySetup) await onRetryClaim(issue);
+    if (await flushControl(issue)) return;
     if (prepared.setupCmd && loop.setupDone !== true) {
       const setup = await runSetup({
         command: prepared.setupCmd,
@@ -434,11 +441,13 @@ export function createLoopLauncher({
         return;
       }
       await changeLoop(issue, { setupDone: true });
+      if (await flushControl(issue)) return;
     }
     if (isStopped()) {
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    if (await flushControl(issue)) return;
     return startChild(issue, loop, { resume: freshRecovery, retrySetup });
   };
 
@@ -491,6 +500,7 @@ export function createLoopLauncher({
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    if (await flushControl(issue)) return;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
     // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
@@ -501,6 +511,7 @@ export function createLoopLauncher({
     }
     loop = loops.get(issue);
     const logPath = paths.log(batchId, issue, attempt);
+    const cancelFile = paths.cancel(batchId, issue, attempt);
     const args = childArguments({
       prepared,
       loop,
@@ -535,12 +546,18 @@ export function createLoopLauncher({
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return;
     }
+    // A control that arrived during the status writes ends this launch before the child starts.
+    if (await flushControl(issue)) {
+      await changeLoop(issue, { attempts: attempt - 1 });
+      return;
+    }
     let child;
     try {
       child = await spawnHeadless({
         args,
         cwd: loop.workTree.path,
         logPath,
+        cancelFile,
         deps,
       });
     } catch (err) {
@@ -553,8 +570,41 @@ export function createLoopLauncher({
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return;
     }
+    // A control that lands while the child starts is applied before the child is registered, so
+    // the just-started process is stopped and no checkpoint reads it as a live attempt.
+    if (await flushControl(issue, { controlsOnly: true })) {
+      child.kill?.("SIGINT");
+      await Promise.race([
+        child.done,
+        delay(CANCEL_WAIT_MS).then(() => {
+          child.hardKill?.();
+          return child.done;
+        }),
+      ]);
+      child.close?.();
+      await changeLoop(issue, { attempts: attempt - 1, pid: null, startTime: null });
+      return;
+    }
     children.set(issue, child);
     slots.add(issue);
+    // A control can still land between the pre-spawn check and this registration. It is applied
+    // now, before the pid write, so a stopped checkpoint is never overwritten.
+    if (await flushControl(issue, { controlsOnly: true })) {
+      controlIntent.delete(issue);
+      child.kill?.("SIGINT");
+      await Promise.race([
+        child.done,
+        delay(CANCEL_WAIT_MS).then(() => {
+          child.hardKill?.();
+          return child.done;
+        }),
+      ]);
+      child.close?.();
+      children.delete(issue);
+      slots.delete(issue);
+      await changeLoop(issue, { attempts: attempt - 1, pid: null, startTime: null });
+      return;
+    }
     if (isStopped()) child.kill?.("SIGINT");
     await changeLoop(issue, { pid: child.pid ?? null, startTime: child.startTime ?? null });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);

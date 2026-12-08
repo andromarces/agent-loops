@@ -8,9 +8,11 @@ accepted
 
 This ADR partially supersedes
 [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
-The replaced part is decision 1's exit-code sentence that the command exits 0 only when every
-selected issue ended `succeeded` or `skipped`. A stopped loop is an owner action, not a failure,
-so a batch whose other loops succeed also exits 0. The command family in decision 1 gains the
+The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every
+selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a
+terminal loop releases its claim. A stopped loop is an owner action, not a failure, so a batch
+whose other loops succeed also exits 0. A stopped loop keeps its claim by default
+(`--keep-claim`); `--release-claim` releases it. The command family in decision 1 gains the
 `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check of
 ADR 0106 stays in force.
 
@@ -48,8 +50,9 @@ agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
 `--item` is the identity that `batch status` shows: an issue number, `pr-<n>`, or `task-<id>`.
 The command stops one item and leaves every other loop running. It works on a running, queued,
 waiting, or paused loop. A queued or waiting loop is marked `stopped` so it does not launch. A
-running loop's child receives SIGINT through the supervisor's own child handle, and no other
-child is signalled.
+running loop's child receives a cooperative cancel through the supervisor's own child handle
+(SIGINT on POSIX, or the per-attempt cancel file on Windows, with a bounded process-tree end), and
+no other child is signalled.
 
 The stopped loop keeps its work tree, branch, transcript, and pull request. Its checkpoint records
 `status: "stopped"`, the reason, and the claim outcome. The default reason is
@@ -60,7 +63,7 @@ The stopped loop keeps its work tree, branch, transcript, and pull request. Its 
 The default is `--keep-claim`, because the work tree, branch, and pull request remain and a later
 manual step may need the claim. `--release-claim` releases the local claim of that item. Passing
 both flags is a usage error, and nothing is written. The checkpoint records
-`claim: "kept"` or `claim: "released"`, and `batch status` shows it.
+`claimState: "kept"` or `claimState: "released"`, and `batch status` shows it.
 
 ### 3. `batch set-task` replaces the task text
 

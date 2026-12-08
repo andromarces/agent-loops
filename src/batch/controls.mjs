@@ -2,13 +2,20 @@
 // interrupting the other loops (adr/0204-stop-one-batch-loop-or-replace-its-task.md). One
 // exclusive request file per item is created by a control command and consumed by the supervisor.
 // Every malformed record fails closed.
-import { readdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { ownerAlive, processStartTime } from "../lib/process-identity.mjs";
+import { tryStateLock } from "../lib/state-lock.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { loopSegment } from "./items.mjs";
+import { readLoopReport } from "./report.mjs";
 import {
   createExclusive,
+  readClaim,
   readStoreText,
   releaseClaim,
   updateLoop,
@@ -28,6 +35,80 @@ const SOURCE_KINDS = new Set(["inline", "file"]);
 /** Whether \`value\` is one loop item identity: a positive number, or a pr- or task- key. */
 export function isItemId(value) {
   return (Number.isInteger(value) && value >= 1) || ITEM_KEY.test(value);
+}
+
+// The control gate is held for a few writes only. A contender waits a short bound for it.
+const CONTROL_GATE_WAIT_MS = 20;
+const CONTROL_GATE_ATTEMPTS = 50;
+
+/** Runs `fn` under the short batch control gate shared by a supervisor start and an offline edit. */
+export async function withControlGate({ paths, batchId }, fn) {
+  const lockFile = paths.controlsGate(batchId);
+  for (let attempt = 0; attempt < CONTROL_GATE_ATTEMPTS; attempt += 1) {
+    const release = await tryStateLock(lockFile, {
+      label: "Batch control",
+      noun: "batch control",
+    });
+    if (release !== null) {
+      try {
+        return await fn();
+      } finally {
+        await release();
+      }
+    }
+    await delay(CONTROL_GATE_WAIT_MS);
+  }
+  throw Object.assign(new Error("Batch control is locked by another live process."), {
+    lockBusy: true,
+  });
+}
+
+/**
+ * Creates one supervisor lease for a live run. The process start stamp makes a reused pid read as
+ * dead. Returns the lease path.
+ */
+export async function createSupervisorLease({ paths, batchId, pid = process.pid }) {
+  const startTime = await processStartTime(pid);
+  const file = join(paths.supervisors(batchId), `${pid}.${randomUUID()}.json`);
+  await mkdir(paths.supervisors(batchId), { recursive: true });
+  await writeFileAtomic(
+    file,
+    `${JSON.stringify({ batchId, pid, startTime, createdAt: new Date().toISOString() }, null, 2)}\n`,
+  );
+  return file;
+}
+
+/** Removes one supervisor lease. A missing file is not an error. */
+export async function removeSupervisorLease(file) {
+  await rm(file, { force: true });
+}
+
+/**
+ * Whether a live supervisor holds a lease for the batch. A crash leaves a lease whose owner is
+ * dead, so only a readable record with a live owner counts.
+ */
+export async function supervisorLive({ paths, batchId }) {
+  let entries;
+  try {
+    entries = await readdir(paths.supervisors(batchId));
+  } catch (err) {
+    if (err?.code === "ENOENT") return false;
+    throw err;
+  }
+  for (const name of entries) {
+    if (!name.endsWith(".json")) continue;
+    const text = await readStoreText(join(paths.supervisors(batchId), name));
+    if (text === null) continue;
+    let record;
+    try {
+      record = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (!isJsonObject(record) || !Number.isInteger(record.pid)) continue;
+    if (await ownerAlive({ pid: record.pid, startTime: record.startTime ?? null })) return true;
+  }
+  return false;
 }
 
 /** The control request file of one item. */
@@ -159,26 +240,38 @@ export async function applyStopControl({
   patch = {},
 }) {
   const batchId = manifest.id;
+  // The claim goes first. A checkpoint never claims a release that an interruption left undone,
+  // and a claim that another owner still holds stops the write.
+  if (!request.keepClaim) {
+    await release(runsRoot, manifest.repoKey, item, { batchId });
+    const claim = await readClaim(runsRoot, manifest.repoKey, item);
+    if (claim.exists) {
+      throw new Error(`The claim of item ${item} was not released.`);
+    }
+  }
+  const report =
+    changeLoop === null && patch.report === undefined && initial !== null
+      ? await readLoopReport(initial.transcript, {
+          attempts: initial.attempts ?? 0,
+          reviewOnly: initial.mode === "review-only",
+        })
+      : undefined;
   const next = {
     status: "stopped",
     reason: request.reason ?? STOP_REASON,
     skipReason: null,
     pid: null,
     startTime: null,
-    claim: request.keepClaim ? "kept" : "released",
+    claimState: request.keepClaim ? "kept" : "released",
     decision: null,
     decisionAnswer: null,
     blockingIssues: [],
+    ...(report === undefined ? {} : { report }),
     ...patch,
   };
-  const changed =
-    changeLoop === null
-      ? await updateLoop(runsRoot, batchId, item, (loop) => ({ ...loop, ...next }), { initial })
-      : await changeLoop(item, next);
-  if (!request.keepClaim) {
-    await release(runsRoot, manifest.repoKey, item, { batchId });
-  }
-  return changed;
+  return changeLoop === null
+    ? await updateLoop(runsRoot, batchId, item, (loop) => ({ ...loop, ...next }), { initial })
+    : await changeLoop(item, next);
 }
 
 /** The manifest item of one identity, or null. */

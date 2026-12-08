@@ -102,9 +102,9 @@ Subcommands:
   agent-loop batch resume       Continue an interrupted batch with the remaining step
                                 budget. Requires --batch <id>. A live owner is never
                                 restarted. A pending decision stays pending until answered.
-                                Exits 0 when every item succeeded or was skipped. It exits
-                                1 on a failed loop or an owner decision or merge, 2 for a
-                                refused setting, and 130 on SIGINT.
+                                Exits 0 when every item succeeded, was skipped, or was
+                                stopped by its owner. It exits 1 on a failed loop or an owner
+                                decision or merge, 2 for a refused setting, and 130 on SIGINT.
   agent-loop batch answer       Answer one pending decision with one listed option.
                                 Requires --batch <id>, --decision <id>, and --option <key>.
                                 An unknown, answered, or foreign decision exits 2 and

@@ -1,12 +1,17 @@
-import { stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname } from "node:path";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
-import { batchPaths, readLoop } from "../../src/batch/store.mjs";
+import { applyStopControl } from "../../src/batch/controls.mjs";
+import { queuedLoop } from "../../src/batch/loop-records.mjs";
+import { batchPaths, createBatchStore, readLoop } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
+import { removePath } from "../fs-helpers.mjs";
 import {
   batchRepo,
   childDouble,
@@ -73,7 +78,7 @@ test("batch stop stops one running loop and leaves the other running", async () 
     expect(result.out).toContain('"status": "requested"');
     const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
     expect(stopped.reason).toBe("stopped by owner");
-    expect(stopped.claim).toBe("kept");
+    expect(stopped.claimState).toBe("kept");
     expect((await readLoop(runsRoot, prepared.id, 2)).status).toBe("running");
     expect((await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).isFile()).toBe(true);
     child.pending[1].resolve({ exitCode: 0 });
@@ -83,7 +88,7 @@ test("batch stop stops one running loop and leaves the other running", async () 
     expect(summary.loops.find((loop) => loop.issue === 1)).toMatchObject({
       status: "stopped",
       reason: "stopped by owner",
-      claim: "kept",
+      claimState: "kept",
     });
     expect(summary.loops.find((loop) => loop.issue === 2).status).toBe("succeeded");
   } finally {
@@ -112,7 +117,7 @@ test("batch stop can release the claim of the stopped loop", async () => {
     );
     expect(result.code).toBe(0);
     const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
-    expect(stopped.claim).toBe("released");
+    expect(stopped.claimState).toBe("released");
     expect(stopped.workTree.path).toBe(join(prepared.workTreeRoot, "issue-1"));
     await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
       code: "ENOENT",
@@ -144,7 +149,8 @@ test("batch stop marks a queued loop stopped before it launches", async () => {
       runQuiet(["stop", "--batch", prepared.id, "--item", "2"]),
     );
     expect(result.code).toBe(0);
-    expect((await readLoop(runsRoot, prepared.id, 2)).status).toBe("stopped");
+    const queuedStop = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queuedStop.reason).toBe("stopped by owner");
     child.pending[0].resolve({ exitCode: 0 });
     const { exitCode, summary } = await run;
     expect(exitCode).toBe(0);
@@ -186,6 +192,10 @@ test("batch set-task replaces a queued task text and status shows the source", a
       ]),
     );
     expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskText === "Work on the replacement text." ? loop : undefined;
+    }, 10_000);
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     const queued = status.loops.find((loop) => loop.issue === 2);
     expect(queued.taskText).toBe("Work on the replacement text.");
@@ -281,6 +291,10 @@ test("a replaced task text persists across batch resume", async () => {
       ]),
     );
     expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskText === "Persisted replacement task." ? loop : undefined;
+    }, 10_000);
     controller.abort();
     await run;
     expect((await readLoop(runsRoot, prepared.id, 2)).taskText).toBe("Persisted replacement task.");
@@ -327,6 +341,10 @@ test("batch set-task records the source of a task file", async () => {
       runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task-file", taskFile]),
     );
     expect(result.code).toBe(0);
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 2);
+      return loop?.taskSource?.name === "replacement-task.txt" ? loop : undefined;
+    }, 10_000);
     const status = await readBatchStatus({ runsRoot, id: prepared.id });
     const queued = status.loops.find((loop) => loop.issue === 2);
     expect(queued.taskSource).toMatchObject({ kind: "file", name: "replacement-task.txt" });
@@ -373,4 +391,279 @@ test("batch stop and set-task refuse conflicting or missing flags", async () => 
       )
     ).code,
   ).toBe(2);
+});
+
+// Usefulness: a stop at the setup boundary writes only the control file while the supervisor is
+// live; the supervisor stops the loop and releases its claim before any child starts.
+test("batch stop at the setup boundary releases the claim and starts no child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, setupCmd: "hold-setup" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble();
+  let beginSetup;
+  const setupStarted = new Promise((resolve) => (beginSetup = resolve));
+  let releaseSetup;
+  const setupGate = new Promise((resolve) => (releaseSetup = resolve));
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        execBounded: async () => {
+          beginSetup();
+          await setupGate;
+          return { exitCode: 0 };
+        },
+      },
+    });
+    await setupStarted;
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "requested"');
+    releaseSetup();
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.claimState).toBe("released");
+    expect(child.calls).toHaveLength(0);
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    releaseSetup();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: replacing a task on a child stopped before its first transcript write follows the
+// ADR 0106 unverified-steps guard instead of relaunching with the full budget.
+test("batch set-task stops an unreadable-step child as needs-owner", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const spawn = async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: gate,
+      kill: () => release({ exitCode: 130 }),
+      hardKill: () => release({ exitCode: 130 }),
+      close: () => {},
+    };
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await waitForStatus(runsRoot, prepared.id, 1, "running");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+    );
+    expect(result.code).toBe(0);
+    const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "needs-owner");
+    expect(finalLoop.reason).toBe("unverified-steps");
+    expect(finalLoop.taskText).toBe("new task");
+    const { exitCode } = await run;
+    expect(exitCode).toBe(1);
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an exhausted step budget after a replacement fails the loop and releases its claim.
+test("batch set-task with an exhausted budget releases the claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1, maxSteps: 10 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ steps: 10, hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+    );
+    expect(result.code).toBe(0);
+    const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "failed");
+    expect(finalLoop.reason).toBe("step-budget-exhausted");
+    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(1);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a stop keeps the pull request declared during the stopped attempt and stores the
+// ADR 0115 report; a queued stop with no attempt stores the clean no-attempt report.
+test("a stop preserves the transcript pull request and stores a final report", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true, pr: 42 });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
+    const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queued.report.state).toBe("no-attempt");
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "1"]));
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    expect(stopped.report.state).toBe("read");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: stop help is a successful help request, not a missing-flag refusal.
+test("batch stop and set-task help print usage and exit 0", async () => {
+  for (const argv of [
+    ["stop", "--help"],
+    ["stop", "-h"],
+    ["set-task", "--help"],
+    ["set-task", "-h"],
+  ]) {
+    const result = await runQuiet(argv);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("agent-loop batch");
+  }
+});
+// Usefulness: a blank replacement is refused against an existing batch, not only because the
+// batch id is unknown. Not redundant: it pins the blank check after the batch exists.
+test("batch set-task refuses a blank text against an existing batch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "   "]),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("blank");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+// Usefulness: a failed claim release leaves the stopped checkpoint unwritten, and a successful
+// release writes claimState only after the claim is gone. Not redundant: it pins the write order.
+test("a stop releases the claim before it records the released state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-order-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const claim = paths.claim("rk", 1);
+  const request = {
+    kind: "stop",
+    batchId: "b1",
+    item: 1,
+    reason: null,
+    keepClaim: false,
+    createdAt: new Date().toISOString(),
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await mkdir(dirname(claim), { recursive: true });
+    await writeFile(claim, JSON.stringify({ batchId: "b1", issue: 1, pid: process.pid }));
+    await expect(
+      applyStopControl({
+        runsRoot: root,
+        manifest,
+        item: 1,
+        request,
+        initial: loop,
+        release: async () => {
+          throw new Error("release failed");
+        },
+      }),
+    ).rejects.toThrow("release failed");
+    expect((await readLoop(root, "b1", 1)).claimState).toBeNull();
+    expect((await stat(claim)).isFile()).toBe(true);
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request,
+      initial: loop,
+      release: async () => {
+        await rm(claim, { force: true });
+      },
+    });
+    expect((await readLoop(root, "b1", 1)).claimState).toBe("released");
+    await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: with no supervisor lease, a control command applies the change directly and removes
+// its request. Not redundant: the live-batch tests never take the offline branch.
+test("batch stop applies directly when no supervisor is live", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('"status": "stopped"');
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored.status).toBe("stopped");
+    expect(stored.claimState).toBe("released");
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
 });

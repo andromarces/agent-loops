@@ -61,9 +61,12 @@ import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
 import {
   applyStopControl,
   applyTaskControl,
+  createSupervisorLease,
   listControlRequests,
   readControlRequest,
   removeControlRequest,
+  removeSupervisorLease,
+  withControlGate,
 } from "./controls.mjs";
 
 // The batch id stays available here for the tests and the command line.
@@ -266,6 +269,10 @@ export async function runBatch(options) {
     stopAfterThrow: async () => {},
   };
   let keepListeners = false;
+  const paths = batchPaths(options.runsRoot);
+  const lease = await withControlGate({ paths, batchId: options.prepared.id }, () =>
+    createSupervisorLease({ paths, batchId: options.prepared.id }),
+  );
   try {
     return await runBatchWithListeners(options, run);
   } catch (err) {
@@ -276,6 +283,7 @@ export async function runBatch(options) {
     throw err;
   } finally {
     if (!keepListeners) run.stopListening();
+    await removeSupervisorLease(lease);
   }
 }
 
@@ -350,6 +358,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const pendingDecisions = new Set();
   const remaining = new Set();
   const controlIntent = new Map();
+  const launching = new Set();
+  const controlApplied = new Set();
 
   const forward = (signal) => {
     for (const child of children.values()) {
@@ -1019,12 +1029,27 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         if (request.kind === "stop") await applyStopRequest(issue, request);
-        else await applyTaskRequest(issue, request, { relaunch: loop.status === "running" });
+        else
+          await applyTaskRequest(issue, request, {
+            relaunch: loop.status === "running" || launching.has(issue),
+          });
+        if (launching.has(issue)) controlApplied.add(issue);
         await removeControlRequest({ paths, batchId: id, item: issue });
       }
     } finally {
       controlsRunning = false;
     }
+  };
+
+  // Applies every pending control now and reports whether this issue's launch must stop. A stopped
+  // checkpoint, a stop request, or a set-task that requeued the loop all end the current launch.
+  const flushControl = async (issue, { controlsOnly = false } = {}) => {
+    await processControlRequests();
+    if (!controlsOnly && (interrupted || hard)) return true;
+    const current = await readLoop(runsRoot, id, issue);
+    if (current !== null) loops.set(issue, current);
+    if (controlApplied.delete(issue)) return true;
+    return current?.status === "stopped";
   };
 
   const createWorkTree = deps.createWorkTree ?? createLoopWorkTree;
@@ -1214,12 +1239,38 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             });
       const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
       const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
-      if (intent.kind === "stop") await applyStopRequest(issue, intent, patch);
-      else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+      if (intent.kind === "stop") {
+        let declared = { declaredPr: loop?.pr ?? null, prUndeclared: loop?.prUndeclared ?? null };
+        if (loop !== null && transcript !== null) {
+          try {
+            declared = pullRequestOf(loop, transcript);
+          } catch {
+            // A stored pull request stays when the transcript declaration is unreadable.
+          }
+        }
+        await applyStopRequest(issue, intent, {
+          ...patch,
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
+        });
+      } else if (!steps.ok) {
+        await applyTaskRequest(issue, intent, { relaunch: false });
+        await markNeedsOwner(issue, "unverified-steps", {
+          evidence: steps.reason ?? "the step count is unreadable",
+          extra: {
+            stepsUsed: loop?.stepsUsed ?? 0,
+            remainingSteps: patch.remainingSteps,
+            pid: null,
+            startTime: null,
+            prUndeclared: loop?.prUndeclared ?? null,
+          },
+        });
+      } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
         await applyTaskRequest(issue, intent, {
           relaunch: false,
           patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
         });
+        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
       } else await applyTaskRequest(issue, intent, { relaunch: true, patch });
       await removeControlRequest({ paths, batchId: id, item: issue });
       await notifyOwnerMergeOnly();
@@ -1592,6 +1643,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     finishSuccess,
     continueLoop,
     settleChild,
+    flushControl,
     setPausedReason: (reason) => {
       pausedReason = reason;
     },
@@ -1748,10 +1800,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           }
         }
         const launch = async () => {
+          launching.add(issue);
           try {
             await launcher.launchIssue(issue, { retrySetup: isSetupRetry(current) });
           } catch (err) {
             if (!err?.batchWide) throw err;
+          } finally {
+            launching.delete(issue);
           }
         };
         if (start && appliedAnswer) {

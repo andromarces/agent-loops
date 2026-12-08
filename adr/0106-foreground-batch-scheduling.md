@@ -6,9 +6,10 @@ partially-superseded
 
 The superseded parts are decision 4's setup-once rule for a loop that fails setup before any
 attempt, and decision 12's no-retry and claim-release-because-no-work-remains sentences for that
-loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). They also include decision
-1's exit-code sentence for a stopped loop ([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)).
-Every other decision, consequence, and acceptance check stays in force.
+loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). They also include decision 1's exit-code sentence for a
+stopped loop and decision 7's terminal-claim rule for a stopped loop with `--keep-claim`
+([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Every other decision, consequence,
+and acceptance check stays in force.
 
 ## Superseded by
 
@@ -40,7 +41,7 @@ Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. Every other decision, consequence, and acceptance check stays in force.
 
-[adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced part is decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`; a batch whose other loops succeed also exits 0 after an owner stops one loop. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
+[adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a terminal loop releases its claim. A batch whose other loops succeed also exits 0 after an owner stops one loop, and a stopped loop keeps its claim by default with `--keep-claim` or releases it with `--release-claim`. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
 
 Every other decision, consequence, and acceptance check stays in force. The batch still never
 merges, approves, comments on, labels, force-pushes, resets, or deletes a branch.

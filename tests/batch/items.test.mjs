@@ -24,9 +24,11 @@ vi.mock("../../src/batch/store.mjs", async (importOriginal) => {
 
 import { parseBatchArgs, renderTask } from "../../src/batch/args.mjs";
 import { checkItemEligibility } from "../../src/batch/eligibility.mjs";
+import { runBatchMain } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { pollUntil } from "../wait-helpers.mjs";
 
 const ROLE_ARGS = [
   "--repo",
@@ -1480,6 +1482,53 @@ test("a queued pull request item has no checkpoint before its launch", async () 
     expect(second.calls).toHaveLength(1);
     expect(summary.loops.find((loop) => loop.issue === "pr-7").status).toBe("succeeded");
   } finally {
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: set-task on a running same-repository PR item passes the loop's own work tree to the
+// checkout guard, so the relaunch is not refused as pr-branch-checked-out.
+test("batch set-task relaunches a running pull request item on its own work tree", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-items-runs-"));
+  const items = [{ kind: "pr", number: 7, key: "pr-7", mode: "work-first", task: null }];
+  const prepared = preparedWith(items);
+  const child = childDouble({ hold: true });
+  const ownWorkTrees = [];
+  const deps = {
+    ...workTreeDeps,
+    planPrWorkTree: async ({ head, ownWorkTree }) => {
+      ownWorkTrees.push(ownWorkTree);
+      return { fetched: head, localHead: null, fastForward: false };
+    },
+    notifier: noNotify,
+    spawn: child.spawn,
+    installSignal: false,
+  };
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  try {
+    const run = runBatch({ prepared, runsRoot, gh: mixedGh(), deps });
+    await pollUntil(() => child.calls[0], 10_000);
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const code = await runBatchMain([
+      "set-task",
+      "--batch",
+      prepared.id,
+      "--item",
+      "pr-7",
+      "--task",
+      "Review the new task.",
+    ]);
+    expect(code).toBe(0);
+    const relaunch = await pollUntil(() => child.calls[1], 10_000);
+    expect(relaunch.args[relaunch.args.indexOf("--task") + 1]).toBe("Review the new task.");
+    expect(ownWorkTrees).toContain(join(prepared.workTreeRoot, "pr-7"));
+    child.calls[0].release?.();
+    child.calls[1].release?.();
+    await run;
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    for (const call of child.calls) await call.release?.();
     await removePath(runsRoot);
   }
 });
