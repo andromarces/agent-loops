@@ -1,6 +1,6 @@
 # Finish output
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you call `finish`, when you need the exact summary shape or the `unresolvedCompare` marker, or when a `finish` is refused.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you call `finish`, before you write a worker prompt for a kept artifact, when you need the exact summary shape or the `unresolvedCompare` marker, or when a `finish` is refused.
 
 ## Kept artifacts
 
