@@ -103,9 +103,10 @@ const workTreeEditRule =
   "Edit, create, and delete files only under the run work tree. Before an edit with an absolute path, check that the path starts with the work tree root. A path that a tool returns for another checkout maps to the same relative path in the run work tree.";
 
 // A program can act on a target outside the work tree when its own path stays inside it. The rule
-// names system and host targets, so it leaves the commands these rules already require unchanged.
+// names system and host targets, applies when a command runs the script, and leaves only the writes
+// that Git, the test slot wrapper, the body lock, and a tool cache make to their own locations out.
 const programTargetRule =
-  "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into the turn temporary directory or the run work tree. Never run it against its real system or host targets. This rule does not cover Git, the test slot wrapper, a tool that writes its own default cache, or another command that these rules name.";
+  "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into the turn temporary directory or the run work tree. Never run it against its real system or host targets. The rule also holds when a test suite or another command runs that script. It does not cover the writes that Git, the test slot wrapper, and the body-lock command make to their own repository metadata or lock files, or the writes of a tool to its own default cache.";
 
 // A restore in another checkout can discard an uncommitted change of the user.
 const foreignCheckoutEditRule =
