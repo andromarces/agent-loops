@@ -161,3 +161,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0203 — [Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) — accepted
 - 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — accepted
 - 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — accepted
+- 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted

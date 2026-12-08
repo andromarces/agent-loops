@@ -47,12 +47,13 @@ The runtime enforces step limits and mutation boundaries.
 Subcommands:
 
   agent-loop role               Run dispatch, finish, abort, extend, declare-pr,
-                                refresh-local, set-model, wait-checks, or overlap. All but
-                                wait-checks and overlap act on a run, from a lifecycle state
-                                file (see below); wait-checks reads required checks, and
-                                overlap compares the changed files of two or more work trees.
-                                One JSON object on stdout, except --help, which prints plain
-                                usage; logs on stderr.
+                                refresh-local, set-model, wait-checks, overlap, or
+                                remove-state. All but wait-checks and overlap act on a run,
+                                from a lifecycle state file (see below); wait-checks reads
+                                required checks, and overlap compares the changed files of
+                                two or more work trees. remove-state deletes the state
+                                directory of a terminal run. One JSON object on stdout,
+                                except --help, which prints plain usage; logs on stderr.
   agent-loop install            Install harness entry points and parent guards at user
                                 scope. Interactive, or --harness <list> --yes.
                                 Accepts -y, --dry-run, and --verbose.
@@ -233,6 +234,19 @@ Role operations:
                                 head is that commit.
                                 Reads status only, so it needs
                                 no run state and changes nothing.
+  remove-state                  Remove the state directory of a finished, aborted, or
+                                halted run. --cwd names the work tree, which need not
+                                exist, and must use the init spelling. A non-terminal
+                                lifecycle keeps it, and so does a missing or unreadable
+                                state file, a held state lock, a link or non-directory
+                                at the path, a recorded live child process, a live
+                                Claude session holder, or a failed process-table read.
+                                The envelope is {status, removed, lifecycle?, reason?,
+                                tombstones?}; a kept directory exits 1, and a --cwd with
+                                no state directory exits 0 and removes nothing. The
+                                command never creates the state directory. A failed
+                                delete names the leftover and a retry removes it. The
+                                delete follows no link or junction.
 
 Role flags:
 

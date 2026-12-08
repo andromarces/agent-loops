@@ -52,6 +52,9 @@ export async function withStateLock(lockFile, fn, { label = "State", noun = "sta
  * throwing when a live or unidentified owner holds it. Returns the function that
  * removes the lock, with the nonce that this acquisition wrote in the lock as its `nonce`
  * property. Any other failure, for example an unwritable directory, throws.
+ * With `createParent: false` it never creates the parent directory; a missing one throws ENOENT
+ * (with `lockParentMissing: true`), so the caller can tell that the locked resource is gone. Every
+ * other caller keeps the default.
  */
 export async function tryStateLock(
   lockFile,
