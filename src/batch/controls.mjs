@@ -235,8 +235,7 @@ export function isTransientRemoveError(err) {
 export async function removeWithRetry(remove) {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await remove();
-      return;
+      return await remove();
     } catch (err) {
       if (!isTransientRemoveError(err) || attempt >= REMOVE_RETRY_ATTEMPTS) throw err;
       await delay(REMOVE_RETRY_DELAY_MS);

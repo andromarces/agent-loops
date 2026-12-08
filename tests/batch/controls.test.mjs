@@ -1824,3 +1824,82 @@ test("a fresh resume preserves a lock acquired by a new live owner", async () =>
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: a single transient EBUSY during guarded stale-lock acquisition is retried and the
+// fresh resume completes, while a persistent failure still pauses. Not redundant: acquisition has
+// its own unlink, separate from releaseOwnedLock.
+test("a fresh resume retries transient EBUSY during guarded lock acquisition", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  let failedOnce = false;
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const stillBlocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        acquireResidualLock: busy,
+      },
+    });
+    expect(stillBlocked.exitCode).toBe(1);
+    expect(stillBlocked.summary.status).toBe("paused");
+    expect((await stat(lockFile)).isFile()).toBe(true);
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        acquireResidualLock: async (file) => {
+          if (!failedOnce) {
+            failedOnce = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+          }
+          return tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+        },
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(lockFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});

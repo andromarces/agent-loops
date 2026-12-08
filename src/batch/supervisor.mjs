@@ -1047,9 +1047,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return `the ownership lock of item ${issue} is held by a live process`;
       }
       await deps.beforeResidualLockReap?.(file, issue);
+      const acquireResidualLock =
+        deps.acquireResidualLock ??
+        ((lockFile) => tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" }));
       let release;
       try {
-        release = await tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+        // Retry only transient unlink failures of the guarded stale-lock removal. A live owner
+        // makes tryStateLock return null, which is never retried or removed.
+        release = await removeWithRetry(() => acquireResidualLock(file));
       } catch (err) {
         return `the ownership lock of item ${issue} cannot be acquired: ${err?.message ?? err}`;
       }
