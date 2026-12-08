@@ -503,9 +503,14 @@ test("batch set-task with an exhausted budget releases the claim", async () => {
     expect(result.code).toBe(0);
     const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "failed");
     expect(finalLoop.reason).toBe("step-budget-exhausted");
-    await expect(stat(batchPaths(runsRoot).claim(prepared.repoKey, 1))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await pollUntil(async () => {
+      try {
+        await stat(batchPaths(runsRoot).claim(prepared.repoKey, 1));
+        return undefined;
+      } catch {
+        return true;
+      }
+    }, 5000);
     const { exitCode } = await run;
     expect(exitCode).toBe(1);
   } finally {

@@ -1273,11 +1273,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           },
         });
       } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+        // The failed checkpoint never appears beside a claim that the same stop just released.
+        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
         await applyTaskRequest(issue, intent, {
           relaunch: false,
           patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
         });
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
       } else await applyTaskRequest(issue, intent, { relaunch: true, patch });
       await removeControlRequest({ paths, batchId: id, item: issue });
       await notifyOwnerMergeOnly();
