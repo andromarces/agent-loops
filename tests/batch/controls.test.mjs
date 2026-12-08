@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
@@ -266,6 +266,43 @@ test("a replaced task text persists across batch resume", async () => {
     expect(launched).toHaveLength(1);
     expect(taskOf(launched[0])).toBe("Persisted replacement task.");
     expect(resumed.exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a task file replacement records the file source and its base name, without a
+// machine-specific path. Not redundant: it covers the file source kind beside the inline case.
+test("batch set-task records the source of a task file", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const taskFile = join(prepared.workTreeRoot, "replacement-task.txt");
+  const child = childDouble({ hold: true });
+  try {
+    await writeFile(taskFile, "Work on the file replacement.");
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "2", "--task-file", taskFile]),
+    );
+    expect(result.code).toBe(0);
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    const queued = status.loops.find((loop) => loop.issue === 2);
+    expect(queued.taskSource).toMatchObject({ kind: "file", name: "replacement-task.txt" });
+    expect(queued.taskSource.at).not.toContain(prepared.workTreeRoot);
+    child.pending[0].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 1);
+    expect(taskOf(child.calls[1])).toBe("Work on the file replacement.");
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
