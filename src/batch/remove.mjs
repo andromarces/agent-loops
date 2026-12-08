@@ -197,7 +197,7 @@ async function acquireRemovalLocks(root) {
   return { release: () => releaseOwnedLocks(releases) };
 }
 
-async function deleteTombstone({ id, tombstone, store, deps = {} }) {
+async function deleteTombstone({ id, tombstone, store, deps = {}, status = null }) {
   const removeTree = deps.removeDirectoryTree ?? removeDirectoryTree;
   let info;
   try {
@@ -206,6 +206,7 @@ async function deleteTombstone({ id, tombstone, store, deps = {} }) {
     if (err?.code === "ENOENT") return removedSummary({ id, store });
     return keepSummary({
       id,
+      status,
       reason: `the removal tombstone could not be read: ${err?.message ?? err}`,
       store,
     });
@@ -213,6 +214,7 @@ async function deleteTombstone({ id, tombstone, store, deps = {} }) {
   if (info.isSymbolicLink() || !info.isDirectory()) {
     return keepSummary({
       id,
+      status,
       reason: "the removal tombstone is a link or not a real directory",
       store,
     });
@@ -224,6 +226,7 @@ async function deleteTombstone({ id, tombstone, store, deps = {} }) {
     if (!removal.removed) {
       return keepSummary({
         id,
+        status,
         reason: removal.reason ?? "the removal tombstone delete failed",
         store,
       });
@@ -231,6 +234,7 @@ async function deleteTombstone({ id, tombstone, store, deps = {} }) {
   } catch (err) {
     return keepSummary({
       id,
+      status,
       reason: `the removal tombstone delete failed: ${err?.message ?? err}`,
       store,
       level: "error",
@@ -333,7 +337,7 @@ export async function removeBatch({ runsRoot, id, deps = {} }) {
       );
     }
     progress(`batch ${id}: store moved to a removal tombstone`);
-    return await deleteTombstone({ id, tombstone, store, deps });
+    return await deleteTombstone({ id, tombstone, store, deps, status: fresh.status ?? null });
   } finally {
     await locked.release();
   }
