@@ -1028,11 +1028,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           await removeControlRequest({ paths, batchId: id, item: issue });
           continue;
         }
-        if (request.kind === "stop") await applyStopRequest(issue, request);
-        else
-          await applyTaskRequest(issue, request, {
-            relaunch: loop.status === "running" || launching.has(issue),
-          });
+        try {
+          if (request.kind === "stop") await applyStopRequest(issue, request);
+          else
+            await applyTaskRequest(issue, request, {
+              relaunch: loop.status === "running" || launching.has(issue),
+            });
+        } catch (err) {
+          logWarn(
+            `control request for item ${issue}: ${err?.message ?? err}. The request stays pending`,
+          );
+          continue;
+        }
         if (launching.has(issue)) controlApplied.add(issue);
         await removeControlRequest({ paths, batchId: id, item: issue });
       }
