@@ -1479,3 +1479,87 @@ test("a persistent cleanup EPERM does not finish the batch completed", async () 
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: a persistent control-file unlink failure alone blocks the relaunch even when the
+// lock unlink succeeds, leaving the item queued, its control file on disk, and the batch paused.
+test("a persistent control-file EPERM prevents the replacement relaunch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect(byIssue(child, 1)).toHaveLength(1);
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a persistent lock unlink after a stop --release-claim does not finish completed at
+// exit 0 while the ownership lock remains. Not redundant: stop has no pending requeue.
+test("a persistent lock EPERM after stop finishes the batch paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("stopped");
+    expect(
+      (await stat(join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock"))).isFile(),
+    ).toBe(true);
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});

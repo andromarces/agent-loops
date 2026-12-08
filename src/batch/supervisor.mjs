@@ -373,10 +373,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const pendingRequeue = new Set();
   const pendingControlCleanup = new Set();
   const controlSettling = new Set();
-  // A replaced loop becomes schedulable only after its ownership lock is gone.
+  // A replaced loop becomes schedulable only after both its lock and control cleanup are gone.
   const requeueReplacement = (issue) => {
-    if (loopLocks.has(issue)) pendingRequeue.add(issue);
+    if (loopLocks.has(issue) || pendingControlCleanup.has(issue)) pendingRequeue.add(issue);
     else remaining.add(issue);
+  };
+  const enqueueIfClean = (issue) => {
+    if (loopLocks.has(issue) || pendingControlCleanup.has(issue)) return;
+    if (pendingRequeue.delete(issue)) remaining.add(issue);
   };
 
   const forward = (signal) => {
@@ -482,6 +486,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
       status = "failed";
     } else if (
+      loopLocks.size > 0 ||
       pendingRequeue.size > 0 ||
       pendingControlCleanup.size > 0 ||
       [...loops.values()].some((loop) => loop.status === "queued")
@@ -1016,7 +1021,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     await removeWithRetry(() => deps.unlinkLoopLock?.(release) ?? release());
     loopLocks.delete(issue);
     ownLoopLockNonces.delete(release.nonce);
-    if (pendingRequeue.delete(issue)) remaining.add(issue);
+    enqueueIfClean(issue);
   };
 
   // Retries cleanup that a transient Windows sharing violation left behind.
@@ -1025,6 +1030,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       try {
         await removeControl({ paths, batchId: id, item: issue });
         pendingControlCleanup.delete(issue);
+        enqueueIfClean(issue);
       } catch (err) {
         logWarn(`issue ${issue}: the control-file cleanup failed: ${err?.message ?? err}`);
       }
