@@ -184,6 +184,7 @@ async function acquireRemovalLocks(root, deps = {}) {
   if (await probe(controlLock)) return { kept: "another command owns the batch" };
   if (await probe(batchLock)) return { kept: "another command owns the batch" };
   const acquire = deps.tryStateLock ?? tryStateLock;
+  const movedRoot = deps.movedRoot ?? null;
   const releases = [];
   let ok = false;
   const take = async (file, label, noun) => {
@@ -206,6 +207,12 @@ async function acquireRemovalLocks(root, deps = {}) {
         for (const entry of releases) entry.file = join(nextRoot, basename(entry.file));
       },
     };
+  } catch (err) {
+    // A store renamed during either acquisition moves the already-taken lock into the tombstone.
+    if (movedRoot !== null && (err?.code === "ENOENT" || err?.lockParentMissing)) {
+      for (const entry of releases) entry.file = join(movedRoot, basename(entry.file));
+    }
+    throw err;
   } finally {
     if (!ok) await releaseOwnedLocks(releases);
   }
@@ -414,14 +421,17 @@ async function removeBatchChecked({ runsRoot, id, deps = {} }) {
 
   let locked;
   try {
-    locked = await acquireRemovalLocks(store, deps);
+    locked = await acquireRemovalLocks(store, { ...deps, movedRoot: tombstone });
   } catch (err) {
-    return keep(
-      manifest,
-      `the batch lock could not be taken: ${err?.message ?? err}`,
-      store,
-      "error",
-    );
+    if (err?.code !== "ENOENT" && !err?.lockParentMissing) {
+      return keep(
+        manifest,
+        `the batch lock could not be taken: ${err?.message ?? err}`,
+        store,
+        "error",
+      );
+    }
+    locked = { missing: true };
   }
   if (locked.missing) return finishOrMissing({ paths, id, store, tombstone, deps });
   if (locked.kept !== undefined) return keep(manifest, locked.kept, store);

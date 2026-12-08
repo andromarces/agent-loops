@@ -813,6 +813,39 @@ test("a store removed before the lock call is not recreated", async () => {
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+// Usefulness: when the store vanishes before the controls lock, one remove invocation finishes the
+// tombstone (ADR 0205).
+test("a store removed before the controls lock finishes the tombstone", async () => {
+  const { id, dir } = await makeBatchStore();
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  const result = await removeDirect(id, {
+    tryStateLock: async (file, options) => {
+      if (file === join(dir, "controls.lock")) await rename(dir, tombstone);
+      return acquireStateLock(file, options);
+    },
+  });
+  expect(result.code).toBe(0);
+  expect(result.summary.removed).toBe(true);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: when the store vanishes before the batch lock, the held control lock is released and
+// one remove invocation finishes the tombstone (ADR 0205).
+test("a store removed before the batch lock finishes the tombstone", async () => {
+  const { id, dir } = await makeBatchStore();
+  const tombstone = join(removeRunsRoot, "batches", `.remove-${id}`);
+  const result = await removeDirect(id, {
+    tryStateLock: async (file, options) => {
+      if (file === join(dir, "batch.lock")) await rename(dir, tombstone);
+      return acquireStateLock(file, options);
+    },
+  });
+  expect(result.code).toBe(0);
+  expect(result.summary.removed).toBe(true);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(tombstone)).rejects.toMatchObject({ code: "ENOENT" });
+});
 // Usefulness: a store replaced between the first containment check and the final check must not
 // be removed (ADR 0205).
 test("a store identity change before the final check is refused", async () => {
