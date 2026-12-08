@@ -8,8 +8,11 @@ The superseded parts are decision 4's setup-once rule for a loop that fails setu
 attempt, and decision 12's no-retry and claim-release-because-no-work-remains sentences for that
 loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). They also include decision 1's exit-code sentence for a
 stopped loop and decision 7's terminal-claim rule for a stopped loop with `--keep-claim`
-([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Every other decision, consequence,
-and acceptance check stays in force.
+([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Decision 13's pushed-proof bullet
+is also partially superseded by
+[ADR 0210](0210-prove-a-push-from-an-open-pull-request.md): an open pull request proves the
+push only when the base read fails. Every other part of decision 13 stays in force. Every other
+decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 

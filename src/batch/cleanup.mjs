@@ -23,11 +23,25 @@ const keep = (reason) => ({ removed: false, reason });
 
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-const REMOTE_URL = /(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+|[^\s'"]+@[^\s'"]+:[^\s'"]+)/g;
+const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
+const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
 
-/** Replaces every URL-like token, so a credential in a remote URL never reaches a reason. */
+/**
+ * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
+ * scheme URL runs through its closing apostrophe, because a URL path can hold an apostrophe.
+ */
 function maskRemoteUrls(line) {
-  return line.replace(REMOTE_URL, "<remote>");
+  let text = line;
+  const quoted = QUOTED_SCHEME_URL.exec(text);
+  if (quoted !== null) {
+    const schemeStart = quoted.index + 1;
+    const lastQuote = text.lastIndexOf("'");
+    if (lastQuote > schemeStart) {
+      text = `${text.slice(0, schemeStart)}<remote>${text.slice(lastQuote)}`;
+    }
+  }
+  return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 
 /** The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. */
