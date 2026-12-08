@@ -278,8 +278,20 @@ export async function removeDirectoryWithoutLinks(path, identity) {
   return deleteRemainder(path, identity, true);
 }
 
-// Checks the root identity, then every entry below it. A link is allowed, a real file is not.
-async function inspectRemainder(path, identity, root) {
+/**
+ * Deletes a directory and every entry below it, files included, only while its device and inode
+ * still match. A link or junction is unlinked, never followed.
+ * @returns {Promise<{ removed: boolean, reason: string | null }>}
+ */
+export async function removeDirectoryTree(path, identity) {
+  const check = await inspectRemainder(path, identity, true, true);
+  if (!check.ok) return { removed: false, reason: check.reason };
+  return deleteRemainder(path, identity, true, true);
+}
+
+// Checks the root identity, then every entry below it. A link is allowed. A real file is allowed
+// only when allowFiles is true, and is otherwise a refusal.
+async function inspectRemainder(path, identity, root, allowFiles = false) {
   if (root) {
     const current = await pathIdentity(path);
     if (current === null) return { ok: true };
@@ -295,10 +307,11 @@ async function inspectRemainder(path, identity, root) {
     const childFound = await lstatRaw(child);
     if (childFound.isSymbolicLink()) continue;
     if (childFound.isDirectory()) {
-      const result = await inspectRemainder(child, null, false);
+      const result = await inspectRemainder(child, null, false, allowFiles);
       if (!result.ok) return result;
       continue;
     }
+    if (allowFiles && childFound.isFile()) continue;
     return { ok: false, reason: "a real file remains" };
   }
   return { ok: true };
@@ -306,7 +319,7 @@ async function inspectRemainder(path, identity, root) {
 
 // The second pass deletes only what the first pass inspected. It repeats the identity check on the
 // root, so a path replaced between the checks is kept.
-async function deleteRemainder(path, identity, root) {
+async function deleteRemainder(path, identity, root, allowFiles = false) {
   if (root) {
     const current = await pathIdentity(path);
     if (current === null) return { removed: true, reason: null };
@@ -328,8 +341,12 @@ async function deleteRemainder(path, identity, root) {
       continue;
     }
     if (childFound.isDirectory()) {
-      const result = await deleteRemainder(child, null, false);
+      const result = await deleteRemainder(child, null, false, allowFiles);
       if (!result.removed) return result;
+      continue;
+    }
+    if (allowFiles && childFound.isFile()) {
+      await unlink(child);
       continue;
     }
     return { removed: false, reason: "a real file remains" };

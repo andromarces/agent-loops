@@ -122,6 +122,17 @@ Subcommands:
                                 running loop's child is stopped alone and the loop returns
                                 to the queue with its remaining steps. The replacement is
                                 stored in the batch state and batch status shows its source.
+  agent-loop batch remove       Remove the store of a completed batch. Requires --batch <id>.
+                                It deletes only the batch store, after every loop is terminal
+                                and no pending decision, live claim, live supervisor or lock,
+                                or work-tree root keeps it. A running, interrupted, needs-owner,
+                                paused, or otherwise unfinished batch keeps the store and
+                                exits 1 with the reason. A linked batches or store directory is
+                                refused with exit 1. A failed rename keeps the store; run the
+                                same command again later. A failed delete after the rename
+                                leaves a tombstone; run the same command again to finish it.
+                                An unknown or invalid id exits 2. It deletes no claim and
+                                follows no link or junction.
   agent-loop batch audit start  Run two or more read-only reviewers on one frozen revision,
                                 then one consolidation worker, then create one issue per
                                 finding that no open or closed issue covers. Requires

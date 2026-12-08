@@ -53,8 +53,34 @@ export async function withStateLock(lockFile, fn, { label = "State", noun = "sta
  * removes the lock, with the nonce that this acquisition wrote in the lock as its `nonce`
  * property. Any other failure, for example an unwritable directory, throws.
  */
-export async function tryStateLock(lockFile, { label = "State", noun = "state" } = {}) {
-  await mkdir(dirname(lockFile), { recursive: true });
+export async function tryStateLock(
+  lockFile,
+  { label = "State", noun = "state", createParent = true } = {},
+) {
+  if (createParent) {
+    await mkdir(dirname(lockFile), { recursive: true });
+  } else {
+    // An opt-in caller needs a missing parent to fail the acquisition without creating it, so a
+    // racing removal cannot be undone by the lock helper.
+    let parent;
+    try {
+      parent = await stat(dirname(lockFile));
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        throw Object.assign(new Error("The lock parent directory is missing."), {
+          code: "ENOENT",
+          lockParentMissing: true,
+        });
+      }
+      throw err;
+    }
+    if (!parent.isDirectory()) {
+      throw Object.assign(new Error("The lock parent is not a directory."), {
+        code: "ENOTDIR",
+        lockParentMissing: true,
+      });
+    }
+  }
   let nonce;
   try {
     nonce = await acquireLock(lockFile, { label, noun });

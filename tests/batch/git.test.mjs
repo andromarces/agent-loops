@@ -8,6 +8,7 @@ import {
   createPrWorkTree,
   identityEqual,
   pathIdentity,
+  removeDirectoryTree,
   removeDirectoryWithoutLinks,
 } from "../../src/batch/git.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -31,6 +32,33 @@ test("a refused remainder removal keeps every entry", async () => {
     expect(result.reason).toContain("real file");
     expect((await pathIdentity(join(target, "nested", "link")))?.dev).toBeDefined();
     expect(await pathIdentity(join(target, "nested", "real.txt"))).not.toBe(null);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a store removal deletes real files and nested folders, and unlinks a link without
+// following it, so a store link cannot delete an outside directory (ADR 0205).
+test("a store removal deletes files and never follows a link", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-git-store-"));
+  try {
+    const target = join(root, "tree");
+    const outside = join(root, "outside");
+    await mkdir(join(target, "logs"), { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(target, "batch.json"), "{}\n");
+    await writeFile(join(target, "logs", "issue-1.1.log"), "log\n");
+    await writeFile(join(outside, "keep.txt"), "kept\n");
+    await symlink(
+      outside,
+      join(target, "linked"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const identity = await pathIdentity(target);
+    const result = await removeDirectoryTree(target, identity);
+    expect(result.removed).toBe(true);
+    expect(await pathIdentity(target)).toBe(null);
+    expect(await pathIdentity(join(outside, "keep.txt"))).not.toBe(null);
   } finally {
     await removePath(root);
   }

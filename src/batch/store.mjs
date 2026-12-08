@@ -106,7 +106,7 @@ export async function listBatches(runsRoot) {
   }
   const batches = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === "claims") continue;
+    if (!entry.isDirectory() || entry.name === "claims" || entry.name.startsWith(".")) continue;
     try {
       const manifest = await readManifest(runsRoot, entry.name);
       if (manifest !== null) batches.push(manifest);
