@@ -155,6 +155,7 @@ and the role reference name the command, its envelope, and its keep rule.
 ## Links
 
 - [Issue #2186](https://github.com/andromarces/agent-loops/issues/2186)
+- [PR #2191](https://github.com/andromarces/agent-loops/pull/2191)
 - [ADR 0008](0008-state-file-turn-history.md)
 - [ADR 0020](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0042](0042-remove-the-reviewer-scratch-folder-in-the-runtime.md)
