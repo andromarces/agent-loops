@@ -76,6 +76,7 @@ Andro Marces
 ## Links
 
 - [Issue #2188: Batch cleanup keeps pushed work trees as unpushed when the remote read fails, and skips the pull request proof](https://github.com/andromarces/agent-loops/issues/2188)
+- [PR #2202](https://github.com/andromarces/agent-loops/pull/2202)
 - [ADR 0106 decision 13](0106-foreground-batch-scheduling.md) (pushed-proof bullet replaced)
 - [ADR 0132 decision 2 and alternative 3](0132-count-a-head-on-the-base-branch-as-pushed-proof.md) (failed-read fall-through replaced)
 - Implementation: `cleanupLoop` in `src/batch/cleanup.mjs`
