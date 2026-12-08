@@ -15,13 +15,18 @@ const ROOTS = {
   runs: { env: "AGENT_LOOP_RUNS_ROOT", leaf: "runs" },
   testSlots: { env: "AGENT_LOOP_TEST_SLOTS_ROOT", leaf: "test-slots" },
   sessionRecords: { env: "AGENT_LOOP_SESSION_RECORDS_ROOT", leaf: "session-records" },
-  bodyLocks: { env: "AGENT_LOOP_BODY_LOCKS_ROOT", leaf: "body-locks" },
+  // A relative body-lock root resolves against the OS temp directory, not the current directory,
+  // so every work tree of one machine that passes the same relative value shares one lock root.
+  bodyLocks: { env: "AGENT_LOOP_BODY_LOCKS_ROOT", leaf: "body-locks", base: tmpdir },
 };
 
-/** The path of the machine-wide root `name`, resolved as `tmpRoot` resolves it. */
+/**
+ * The path of the machine-wide root `name`. `tmpRoot` resolves it, except that a root with a
+ * `base` resolves a relative override against that base instead of the current directory.
+ */
 export function rootPath(name) {
-  const { env, leaf } = ROOTS[name];
-  return tmpRoot(env, leaf);
+  const { env, leaf, base } = ROOTS[name];
+  return base && process.env[env] ? resolve(base(), process.env[env]) : tmpRoot(env, leaf);
 }
 
 /**
@@ -33,8 +38,8 @@ export function rootPath(name) {
  */
 export function rootPins() {
   const pins = {};
-  for (const { env, leaf } of Object.values(ROOTS)) {
-    if (!process.env[env]) pins[env] = tmpRoot(env, leaf);
+  for (const [name, { env }] of Object.entries(ROOTS)) {
+    if (!process.env[env]) pins[env] = rootPath(name);
   }
   return pins;
 }
@@ -42,5 +47,8 @@ export function rootPins() {
 /** The slot directory: `AGENT_LOOP_TEST_SLOTS_ROOT`, else `<os tmpdir>/agent-loops/test-slots`. */
 export const slotsRoot = () => rootPath("testSlots");
 
-/** The issue and pull request body lock directory: `AGENT_LOOP_BODY_LOCKS_ROOT`, else `<os tmpdir>/agent-loops/body-locks`. */
+/**
+ * The issue and pull request body lock directory: `AGENT_LOOP_BODY_LOCKS_ROOT`, else
+ * `<os tmpdir>/agent-loops/body-locks`. A relative override resolves against `<os tmpdir>`.
+ */
 export const bodyLocksRoot = () => rootPath("bodyLocks");

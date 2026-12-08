@@ -1924,7 +1924,8 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
   expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
-  expectRule(section, /re-read/i, /checks that the write landed/i, /not what prevents a loss/i);
+  expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(section, /read-write-read rule/i, /cannot render/i);
   expectRule(
     section,
     /only writers on the same machine/i,
@@ -1947,7 +1948,7 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     .split("## Loop policy")[0];
   expectRule(runsAtOnce, /worker prompt/i, /concurrent run/i);
   expectRule(runsAtOnce, /body-lock rule/i);
-  expectRule(runsAtOnce, /only same-machine writers that take it/i);
+  expectRule(runsAtOnce, /keep the restore/i, /only same-machine writers/i);
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -1988,7 +1989,6 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The runtime reads the required-check status for that PR head"],
   ["reviewer-evidence.md", "The runtime reports the status it read beside the reviewer result"],
   ["waiting-for-checks.md", "A check that a third-party app registers late"],
-  ["shared-tracking-artifacts.md", "Count bytes with"],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the

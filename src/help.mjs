@@ -72,8 +72,9 @@ Subcommands:
                                 agent-loop test-slot --help.
   agent-loop body-lock          Run one command only while it holds the machine-wide exclusive
                                 lock of one issue or pull request body. Requires --repo
-                                <owner>/<repo> and --number <n>; --wait <seconds> (env
-                                AGENT_LOOP_BODY_LOCK_WAIT, default 300) bounds the wait. One
+                                <owner>/<repo>, matched case-insensitively, and --number <n>;
+                                --wait <seconds> (env AGENT_LOOP_BODY_LOCK_WAIT, default 300)
+                                bounds the wait. One
                                 quoted argument runs through the platform shell, and two or
                                 more arguments after -- (-- <executable> <arg> [<arg>...]) run
                                 without a shell. It exits with the command's code, 75 on a wait

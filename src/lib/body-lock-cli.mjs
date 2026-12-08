@@ -50,13 +50,21 @@ inline form too.
 
 The lock is a lock file under <os tmpdir>/agent-loops/body-locks (env
 AGENT_LOOP_BODY_LOCKS_ROOT overrides the directory), with a name derived from
-the repository and number. A lock whose owner process is gone is reclaimed.
-The directory is not per user: where the OS temp directory is shared between
-users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory per user.
+the repository and number. The repository is lowercased first, because GitHub
+owner and repository names are case-insensitive. A relative root resolves
+against the OS temp directory, so every work tree of one machine that passes
+the same relative value shares one root. A lock whose owner process is gone is
+reclaimed. The directory is not per user: where the OS temp directory is shared
+between users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory
+per user.
+
+No acquisition attempt starts at or after the wait bound, and a lock won at or
+after it is freed unused, so the command never runs after a timeout.
 
 A command that calls body-lock again for the same body waits for the lock that
 its own outer call holds. SIGINT or SIGTERM ends the command's process tree,
-then frees the lock.
+then frees the lock. A release removes the lock only while the lock still holds
+this acquisition's owner record.
 
 Exit codes:
 

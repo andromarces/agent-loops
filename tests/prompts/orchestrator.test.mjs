@@ -1535,10 +1535,17 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(rule, /write/i, /--body-file <file>/i);
   expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
   expectNoNegatedByteCountCompare(rule);
-  expectRule(rule, /one `agent-loop body-lock` call/i, /repository and number/i);
+  expectRule(
+    rule,
+    /body-lock call/i,
+    /repository and number/i,
+    /command form that the worker prompt renders/i,
+    /never a bare/i,
+  );
   expectRule(rule, /machine-wide exclusive lock/i, /between the worker's read and its write/i);
-  expectRule(rule, /re-read/i, /checks that the write landed/i, /not what prevents a loss/i);
+  expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
   expectRule(rule, /worker prompt/i, /only writers on the same machine/i, /another machine/i);
+  expectRule(rule, /cannot render/i, /read-write-read/i, /restore/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies

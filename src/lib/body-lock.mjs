@@ -5,9 +5,9 @@
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256 } from "./hash.mjs";
-import { logInfo } from "./log.mjs";
+import { logInfo, logWarn } from "./log.mjs";
 import { bodyLocksRoot } from "./root-pins.mjs";
-import { tryStateLock } from "./state-lock.mjs";
+import { releaseOwnedLock, tryStateLock } from "./state-lock.mjs";
 
 /** The default wait for a body lock, in seconds. */
 export const DEFAULT_BODY_LOCK_WAIT_SECONDS = 300;
@@ -18,10 +18,11 @@ const POLL_MS = 500;
 
 /**
  * The lock file of one repository body: a SHA-256 of the repository and number under the body-lock
- * root, so any repository and number length stays a safe file name.
+ * root, so any repository and number length stays a safe file name. The repository is lowercased
+ * first, because GitHub owner and repository names are case-insensitive.
  */
 export function bodyLockFile(repo, number) {
-  return join(bodyLocksRoot(), `${sha256(`${repo}\u0000${number}`)}.lock`);
+  return join(bodyLocksRoot(), `${sha256(`${repo.toLowerCase()}\u0000${number}`)}.lock`);
 }
 
 /**
@@ -35,21 +36,31 @@ export async function holdBodyLock({ repo, number, waitSeconds, signal }) {
   const deadline = Date.now() + waitSeconds * 1000;
   let waiting = false;
   for (;;) {
+    // No attempt starts at or after the bound. A `waitSeconds` of 0 is one attempt with no bound
+    // check, as the test slot treats it.
+    if (waitSeconds > 0 && Date.now() >= deadline) {
+      return null;
+    }
     const release = await tryStateLock(lockFile, {
       label: `Body ${repo}#${number}`,
       noun: "body",
     });
-    // The bound holds even when one pass is slow: a lock won at or after it is freed unused.
+    // The bound also holds when one pass is slow: a lock won at or after it is freed unused.
     if (release && ((waitSeconds > 0 && Date.now() >= deadline) || signal.aborted)) {
-      await release();
+      await releaseOwnedLock(lockFile, release.nonce, { label: `Body ${repo}#${number}` });
       return null;
     }
     if (release) {
+      const { nonce } = release;
       logInfo(`body lock for ${repo}#${number} acquired`);
       return {
         release: async () => {
-          await release();
-          logInfo(`body lock for ${repo}#${number} released`);
+          // The claim removal keeps a lock that another owner retook after this holder appeared dead.
+          if (await releaseOwnedLock(lockFile, nonce, { label: `Body ${repo}#${number}` })) {
+            logInfo(`body lock for ${repo}#${number} released`);
+          } else {
+            logWarn(`body lock for ${repo}#${number} was not released: it holds another owner`);
+          }
         },
       };
     }

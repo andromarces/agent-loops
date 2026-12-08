@@ -24,8 +24,10 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - The worker changes only the target lines, then writes the body from that file with `gh issue edit <n> --repo <owner>/<repo> --body-file <file>`.
 - Use `gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>` for a pull request.
 - Before the write, the worker compares the first read with the edited file, line endings included. It runs the `node -e` compare that the worker prompt states. It checks that only the target lines differ before the write.
-- The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. This re-read checks that the write landed and is not what prevents a loss.
-- State the limit in each worker prompt: the lock covers only writers on the same machine that take it, and a person editing the body or a loop on another host takes no lock and can still overwrite it. Assign the body edit to one run when a loss must not happen.
+- The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.
+- The worker restores any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races.
+- When a worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore, and state that a concurrent writer can still drop a line.
+- State the limit in each worker prompt: the lock covers only writers on the same machine that take it and removes the race only between them, and a person editing the body or a loop on another host takes no lock and can still overwrite it. Assign the body edit to one run when a loss must not happen.
 
 ## Sequential identifiers
 
