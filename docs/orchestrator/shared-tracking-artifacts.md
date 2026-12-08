@@ -1,6 +1,6 @@
 # Shared tracking artifacts
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you dispatch several runs in one repository, before concurrent runs can edit one issue body, and when a run can create a shared tracking issue or take a sequential identifier such as an ADR number, and put its read-write-read rule in each worker prompt.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you dispatch several runs in one repository, before concurrent runs can edit one issue body, and when a run can create a shared tracking issue or take a sequential identifier such as an ADR number, and put its body-lock rule in each worker prompt.
 
 - Before dispatch, name every shared tracking artifact that a run can create, such
   as the issues that the repository rules treat as one per target.
@@ -11,8 +11,11 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## Concurrent edits of one issue body
 
-- When two workers of concurrent runs can edit the same issue body, tell each worker to read the body right before the write. Read it straight to a file with stderr discarded.
-- In bash or sh, read the body with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
+- When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one `agent-loop body-lock` call for that repository and number.
+- The command holds the machine-wide exclusive lock of that body while it runs one command, so no other loop on this machine writes the body between the worker's read and its write. Every loop of a batch on this machine takes the same lock.
+- Put the read, edit, compare, write, and re-read in a scratch script outside the repository, and pass the script as the command of the lock, for example `agent-loop body-lock --repo <owner>/<repo> --number <n> -- node <scratch script>`.
+- Read the body straight to a file with stderr discarded.
+- In bash or sh, read the body inside that command with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
 - In cmd, read it with `gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`.
 - In PowerShell, run the cmd read through `cmd /c "gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`.
 - Use `gh pr view <pr> --repo <owner>/<repo>` in place of `gh issue view <n> --repo <owner>/<repo>` for a pull request.
@@ -21,12 +24,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - The worker changes only the target lines, then writes the body from that file with `gh issue edit <n> --repo <owner>/<repo> --body-file <file>`.
 - Use `gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>` for a pull request.
 - Before the write, the worker compares the first read with the edited file, line endings included. It runs the `node -e` compare that the worker prompt states. It checks that only the target lines differ before the write.
-- The worker reads the body again to a second file the same way.
-- The worker compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.
-- The worker restores any item that the read before the write held and the read after it lacks.
-- State the limit in each worker prompt: this narrows the race and does not remove it.
-  A third write that lands between the two reads stays unseen.
-  Assign the body edit to one run when a loss must not happen.
+- The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. This re-read checks that the write landed and is not what prevents a loss.
+- State the limit in each worker prompt: the lock covers only writers on the same machine that take it, and a person editing the body or a loop on another host takes no lock and can still overwrite it. Assign the body edit to one run when a loss must not happen.
 
 ## Sequential identifiers
 

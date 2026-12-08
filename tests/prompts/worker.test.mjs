@@ -681,6 +681,19 @@ test("worker turns read and write a PR or issue body through a file", () => {
   }
 });
 
+// Usefulness: acceptance #2185 — concurrent loops of one batch keep every line of one shared body
+// only when each edit runs inside the body lock, so every turn must name the lock and its limit.
+test("worker turns run a shared body edit inside one body lock call", () => {
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
+    expectRule(prompt, /one `agent-loop body-lock` call/i, /read to a file/i, /re-read/i);
+    expectRule(prompt, /scratch script outside the repository/i);
+    expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
+    expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
+    expect(prompt).toContain("body-lock --repo <owner>/<repo> --number <n> -- <command>");
+  }
+});
+
 // Usefulness: verifies requirement "a run work tree uses its own node_modules and never links
 // another checkout's" (issue #1057): a junction to the main checkout let a `vp` run rewrite links
 // there. The probe copy test below covers a different target, the copy.

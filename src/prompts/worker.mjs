@@ -1,5 +1,6 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
+  bodyLockRule,
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
@@ -65,12 +66,14 @@ const matchingPushNote =
 const hookOutputRule =
   "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`. Keep the full output of a commit or push hook, or at least its failing and summary lines. Report the hook result in Checks.";
 
-// The PR rules that every turn repeats, in the order that the first turn prints them.
-const prTurnRules = [
+// The PR rules that every turn repeats, in the order that the first turn prints them. The body
+// lock rule renders the CLI command, so it takes the same path options as the test slot rule.
+const prTurnRules = (options) => [
   namedPushRule,
   matchingPushNote,
   hookOutputRule,
   prBodyRule,
+  bodyLockRule(options),
   bodyReadRule,
   bodyWriteRule,
   bodyEditRule,
@@ -200,7 +203,7 @@ ${reportBlock}`;
 
 ${fullSuiteRule(slotOptions)}
 
-${prTurnRules.join("\n\n")}
+${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
 
@@ -231,7 +234,7 @@ Your role:
   branch and push it, so the reviewer sees a committed head and the PR head
   matches that commit. A task is PR work when its change is delivered on a pull
   request.
-- ${prTurnRules.join("\n- ")}
+- ${prTurnRules(slotOptions).join("\n- ")}
 - For PR work, before the closing block, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
 - The work tree this turn runs in belongs to the parent. Never remove, move, or
   switch it, and leave it in place after the push. Every later turn of

@@ -1873,7 +1873,7 @@ function markdownHeadings(lines) {
   return headings;
 }
 
-// Usefulness: verifies the shared-artifact section states the concurrent body edit rule and its race limit (#1360).
+// Usefulness: verifies the shared-artifact section states the concurrent body edit lock and its limit (#2185).
 test("the shared-artifact rule covers concurrent edits of one issue body", async () => {
   const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
   const lines = text.split("\n");
@@ -1889,7 +1889,9 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
-  expectRule(section, /read the body right before the write/i);
+  expectRule(section, /one `agent-loop body-lock` call/i, /repository and number/i);
+  expectRule(section, /machine-wide exclusive lock/i, /read and its write/i);
+  expectRule(section, /scratch script outside the repository/i);
   expectRule(section, /straight to a file with stderr discarded/i);
   expectRule(section, /--body-file <file>/i);
   expect(section).toContain(
@@ -1922,8 +1924,13 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
   expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
-  expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
-  expectRule(section, /narrows the race/i, /does not remove it/i);
+  expectRule(section, /re-read/i, /checks that the write landed/i, /not what prevents a loss/i);
+  expectRule(
+    section,
+    /only writers on the same machine/i,
+    /a person editing the body/i,
+    /another host/i,
+  );
   const core = await readFile(instructionsPath, "utf8");
   const listing = core.slice(
     core.indexOf("## Reference sections"),
@@ -1939,7 +1946,8 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     .replace(/\s+/g, " ")
     .split("## Loop policy")[0];
   expectRule(runsAtOnce, /worker prompt/i, /concurrent run/i);
-  expectRule(runsAtOnce, /narrows the race/i, /does not remove it/i);
+  expectRule(runsAtOnce, /body-lock rule/i);
+  expectRule(runsAtOnce, /only same-machine writers that take it/i);
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -1980,6 +1988,7 @@ const SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES = [
   ["reviewer-evidence.md", "The runtime reads the required-check status for that PR head"],
   ["reviewer-evidence.md", "The runtime reports the status it read beside the reviewer result"],
   ["waiting-for-checks.md", "A check that a third-party app registers late"],
+  ["shared-tracking-artifacts.md", "Count bytes with"],
 ];
 
 // Usefulness: verifies a sentence that the headless prompt shares with the instructions stays in the

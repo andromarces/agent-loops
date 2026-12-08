@@ -281,6 +281,28 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - ${NO_LOAD_GENERATORS}`;
 }
 
+const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+
+/**
+ * The shared-body edit rule of every worker turn (ADR 0208). The worker runs the read to a file,
+ * the edit, the line compare, the write, and the re-read inside one `agent-loop body-lock` call,
+ * which holds a machine-wide exclusive lock for one repository and number. Every loop of a batch
+ * on this machine takes the same lock, so no write drops another loop's lines. It states the
+ * limit: a human edit or an edit from another machine takes no lock and still races.
+ */
+export function bodyLockRule(options) {
+  const lead =
+    "Run the whole edit of a shared issue or pull request body, the read to a file, the edit, the line compare, the write, and the re-read, inside one `agent-loop body-lock` call for that repository and number, so no other loop on this machine writes the same body between your read and your write. Put those steps in a scratch script outside the repository and pass the script as the command of the lock.";
+  const limit =
+    "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races, so keep the read-to-file, failed-read, line-compare, and re-read rules.";
+  const forms = cliCommandForms(BODY_LOCK_COMMAND, options);
+  if (forms === null) {
+    return `${lead} The command is \`agent-loop body-lock --repo <owner>/<repo> --number <n> -- <command>\` when \`agent-loop\` is on PATH. ${limit}`;
+  }
+  const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
+  return `${lead} The command names the Node binary and the CLI script of this run: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+}
+
 // The line sits beside the task text, where a task, a repository doc, or a script names its own test
 // command (ADR 0166).
 /**

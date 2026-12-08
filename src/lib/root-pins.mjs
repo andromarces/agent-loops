@@ -15,6 +15,7 @@ const ROOTS = {
   runs: { env: "AGENT_LOOP_RUNS_ROOT", leaf: "runs" },
   testSlots: { env: "AGENT_LOOP_TEST_SLOTS_ROOT", leaf: "test-slots" },
   sessionRecords: { env: "AGENT_LOOP_SESSION_RECORDS_ROOT", leaf: "session-records" },
+  bodyLocks: { env: "AGENT_LOOP_BODY_LOCKS_ROOT", leaf: "body-locks" },
 };
 
 /** The path of the machine-wide root `name`, resolved as `tmpRoot` resolves it. */
@@ -40,3 +41,6 @@ export function rootPins() {
 
 /** The slot directory: `AGENT_LOOP_TEST_SLOTS_ROOT`, else `<os tmpdir>/agent-loops/test-slots`. */
 export const slotsRoot = () => rootPath("testSlots");
+
+/** The issue and pull request body lock directory: `AGENT_LOOP_BODY_LOCKS_ROOT`, else `<os tmpdir>/agent-loops/body-locks`. */
+export const bodyLocksRoot = () => rootPath("bodyLocks");
