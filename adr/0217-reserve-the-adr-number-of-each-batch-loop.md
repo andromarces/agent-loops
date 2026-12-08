@@ -104,6 +104,7 @@ Andro Marces
 ## Links
 
 - [Issue #2209: Reserve sequential identifiers such as ADR numbers across the loops of a batch](https://github.com/andromarces/agent-loops/issues/2209)
+- [PR #2217: Reserve ADR numbers across batch loops](https://github.com/andromarces/agent-loops/pull/2217)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0121: Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md)
 - [ADR 0165: Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md)
