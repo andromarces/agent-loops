@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+## Superseded by
+
+[adr/0210-prove-a-push-from-an-open-pull-request.md](0210-prove-a-push-from-an-open-pull-request.md) partially supersedes this ADR. The replaced parts are decision 2 and alternative 3: a failed base branch read falls through to the pull request proof, and its keep reason names the failed read instead of `unpushed`. Every other decision, consequence, and acceptance check stays in force.
 
 ## Supersedes
 
