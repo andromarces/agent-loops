@@ -280,6 +280,7 @@ export function taskTextFor({ item, loop, prepared, title, branch }) {
       title: item.kind === "task" ? item.text : title,
       branch,
       repo: prepared.repo,
+      repoSlug: prepared.repoSlug,
     });
   }
   if (item.kind === "task") {
@@ -299,5 +300,6 @@ export function taskTextFor({ item, loop, prepared, title, branch }) {
     title,
     branch,
     repo: prepared.repo,
+    repoSlug: prepared.repoSlug,
   });
 }

@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0211: Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md). The replaced part is decision 5's count of "the four placeholders" that a single-brace name is checked against. The known set now holds five. Every other decision, consequence, and acceptance check stays in force.
 
 ## Supersedes
 

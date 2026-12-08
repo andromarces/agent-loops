@@ -9,6 +9,7 @@ import {
   prepareBatch,
   refuseRootInGitWorkTree,
 } from "../../src/batch/args.mjs";
+import { taskTextFor } from "../../src/batch/worker.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { canonicalPath } from "../../src/lib/canonical-path.mjs";
@@ -306,6 +307,51 @@ test("the default task template names the delivery commands", () => {
   expect(options.taskTemplate).toContain("{issue}");
   expect(options.taskTemplate).toContain("git push -u origin {branch}");
   expect(options.taskTemplate).toContain("Closes #{issue}");
+});
+
+// Usefulness: a template can pass the GitHub OWNER/NAME to `gh --repo` even when --repo is a
+// local path, which `gh` does not accept.
+test("a {repoSlug} template renders the GitHub name of a local-path repository", async () => {
+  const { main } = await sharedBatchRepo();
+  const gh = async () => ({
+    status: 0,
+    stdout: JSON.stringify({
+      nameWithOwner: "owner/name",
+      defaultBranchRef: { name: "main" },
+    }),
+    stderr: "",
+  });
+  const prepared = await prepareBatch(
+    args({ repo: main, taskTemplate: "Work {issue} of {repoSlug} at {repo}" }),
+    { gh },
+  );
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  expect(taskTextFor({ item, loop: null, prepared, title: "A title", branch: "work/1" })).toBe(
+    `Work 1 of owner/name at ${prepared.repo}`,
+  );
+});
+
+// Usefulness: a template that names {repoSlug} must refuse to launch when the repository name
+// cannot be read, so no task reaches a worker with an empty or wrong value.
+test("a {repoSlug} template fails when the repository name read fails", async () => {
+  const { main } = await sharedBatchRepo();
+  const gh = async () => ({ status: 1, stdout: "", stderr: "not found" });
+  await expect(
+    prepareBatch(args({ repo: main, taskTemplate: "Work {issue} of {repoSlug}" }), { gh }),
+  ).rejects.toThrow("The GitHub repository name read failed: not found");
+});
+
+// Usefulness: a batch whose template names no {repoSlug} performs no repository read, so the
+// default template keeps its launch cost.
+test("a template without {repoSlug} performs no repository read", async () => {
+  const { main } = await sharedBatchRepo();
+  let calls = 0;
+  const gh = async () => {
+    calls += 1;
+    throw new Error("no repository read expected");
+  };
+  await prepareBatch(args({ repo: main, taskTemplate: "Work {issue}" }), { gh });
+  expect(calls).toBe(0);
 });
 
 // Usefulness: --repo must name the main work tree, and the refusal names it.
