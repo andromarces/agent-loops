@@ -26,21 +26,41 @@ const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
 const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
+const QUOTE_END = ":;,.)";
+
+/** The first apostrophe after `from` that ends the text, whitespace, or one of :;,.) — or -1. */
+function closingQuote(text, from) {
+  for (let index = from; index < text.length; index++) {
+    if (text[index] !== "'") continue;
+    const next = text[index + 1];
+    if (next === undefined || /\s/.test(next) || QUOTE_END.includes(next)) return index;
+  }
+  return -1;
+}
 
 /**
  * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
- * scheme URL runs through its closing apostrophe, because a URL path can hold an apostrophe.
+ * scheme URL ends at the first apostrophe that the closing rule accepts, so a path apostrophe stays
+ * inside the URL and each of several quoted URLs is masked on its own. When no apostrophe is
+ * accepted, the URL is masked through the last apostrophe, or the scheme token alone, as before.
  */
 function maskRemoteUrls(line) {
-  let text = line;
-  const quoted = QUOTED_SCHEME_URL.exec(text);
-  if (quoted !== null) {
-    const schemeStart = quoted.index + 1;
-    const lastQuote = text.lastIndexOf("'");
-    if (lastQuote > schemeStart) {
-      text = `${text.slice(0, schemeStart)}<remote>${text.slice(lastQuote)}`;
+  let text = "";
+  let position = 0;
+  const quoted = new RegExp(QUOTED_SCHEME_URL.source, "g");
+  let match;
+  while ((match = quoted.exec(line)) !== null) {
+    const schemeStart = match.index + 1;
+    let close = closingQuote(line, schemeStart);
+    if (close === -1) {
+      close = line.lastIndexOf("'");
+      if (close <= schemeStart) continue;
     }
+    text += `${line.slice(position, schemeStart)}<remote>`;
+    position = close;
+    quoted.lastIndex = close;
   }
+  text += line.slice(position);
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 

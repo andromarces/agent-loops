@@ -123,3 +123,97 @@ test("a remote read error masks a quoted URL with an apostrophe in its path", as
   expect(result.reason).toContain("The requested URL returned error: 404");
   expect((await stat(workTree)).isDirectory()).toBe(true);
 });
+
+// Usefulness: the two masking inputs of the previous rule keep their exact output, so the new rule
+// never leaves a credential that the previous rule removed.
+for (const [name, stderr, masked] of [
+  [
+    "a quoted URL with a query",
+    `fatal: unable to access 'https://${SECRET}@example.test/repo?${TOKEN}': The requested URL returned error: 403`,
+    "fatal: unable to access '<remote>': The requested URL returned error: 403",
+  ],
+  [
+    "a quoted URL whose path holds an apostrophe",
+    `fatal: unable to access 'https://${SECRET}@example.test/repo's-path?${TOKEN}': The requested URL returned error: 404`,
+    "fatal: unable to access '<remote>': The requested URL returned error: 404",
+  ],
+]) {
+  test(`a remote read error masks ${name} as before`, async () => {
+    remoteRead.stderr = stderr;
+    const result = await runCleanup();
+    expect(result.reason).toBe(`the remote read failed: ${masked}`);
+    expect(result.reason).not.toContain(SECRET);
+    expect(result.reason).not.toContain(TOKEN);
+    expect((await stat(workTree)).isDirectory()).toBe(true);
+  });
+}
+
+// Usefulness: two quoted URLs on one line are masked on their own, so the text between them stays
+// and neither URL leaves a credential in the reason.
+test("a remote read error masks two quoted URLs and keeps the text between them", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@one.test/a?${TOKEN}' ('retry') and 'https://${SECRET}@two.test/b?${TOKEN}' failed`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>' ('retry') and '<remote>' failed",
+  );
+  expect(result.reason).not.toContain(SECRET);
+  expect(result.reason).not.toContain(TOKEN);
+  expect(result.reason).not.toContain("one.test");
+  expect(result.reason).not.toContain("two.test");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: an apostrophe inside a quoted URL path is not a closing quote, so the URL is masked
+// through the apostrophe that follows the path.
+test("a remote read error masks a quoted URL with an apostrophe inside its path", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@example.test/it's-path?${TOKEN}': denied`;
+  const result = await runCleanup();
+  expect(result.reason).toBe("the remote read failed: fatal: unable to access '<remote>': denied");
+  expect(result.reason).not.toContain(SECRET);
+  expect(result.reason).not.toContain(TOKEN);
+  expect(result.reason).not.toContain("example.test");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a closing apostrophe before the end of the text, whitespace, or one of :;,.) ends the
+// quoted URL, so each terminator class masks the URL and keeps the text after it.
+test("a closing apostrophe before each terminator ends the quoted URL", async () => {
+  for (const [suffix, kept] of [
+    ["", ""],
+    [" then denied", " then denied"],
+    [": denied", ": denied"],
+    ["; denied", "; denied"],
+    [", denied", ", denied"],
+    [". denied", ". denied"],
+    [") denied", ") denied"],
+  ]) {
+    remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@example.test/x?${TOKEN}'${suffix}`;
+    const result = await runCleanup();
+    expect(result.reason).toBe(`the remote read failed: fatal: unable to access '<remote>'${kept}`);
+    expect(result.reason).not.toContain(SECRET);
+    expect(result.reason).not.toContain(TOKEN);
+    expect((await stat(workTree)).isDirectory()).toBe(true);
+  }
+});
+
+// Usefulness: no closing apostrophe matches the rule, so the URL is still masked to the end of the
+// text, as before, and leaves no credential.
+test("a remote read error masks a quoted URL with no closing apostrophe", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@example.test/x?${TOKEN}`;
+  const result = await runCleanup();
+  expect(result.reason).toBe("the remote read failed: fatal: unable to access '<remote>");
+  expect(result.reason).not.toContain(SECRET);
+  expect(result.reason).not.toContain(TOKEN);
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: no closing apostrophe matches the rule but a later apostrophe exists, so the URL is
+// still masked through the last apostrophe, as before, and leaves no credential.
+test("a remote read error masks a quoted URL with no valid closing apostrophe", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@example.test/x?${TOKEN} and it's broken`;
+  const result = await runCleanup();
+  expect(result.reason).toBe("the remote read failed: fatal: unable to access '<remote>'s broken");
+  expect(result.reason).not.toContain(SECRET);
+  expect(result.reason).not.toContain(TOKEN);
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});

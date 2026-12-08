@@ -152,6 +152,9 @@ beforeAll(async () => {
   // fetch and the base branch read both fail. Their own repository keeps that URL away from the
   // other cases.
   const offlineRepo = await createRepo();
+  // Every offline case starts from the same immutable seed commit, so it shares one head read and
+  // needs only its own work tree, with no empty commit or head read per case.
+  const offlineHead = (await git(["rev-parse", "HEAD"], offlineRepo.main)).stdout;
   const offlineTrees = [];
   for (const name of [
     "offline-open",
@@ -159,9 +162,8 @@ beforeAll(async () => {
     "offline-read-fails",
     "offline-no-gh",
   ]) {
-    const tree = await makeTree(offlineRepo, { name, push: false });
-    const head = (await git(["rev-parse", "HEAD"], tree.workTree)).stdout;
-    offlineTrees.push({ ...tree, head });
+    const tree = await makeTree(offlineRepo, { name, commit: false, push: false });
+    offlineTrees.push({ ...tree, head: offlineHead });
   }
   await execa("git", ["remote", "set-url", "origin", join(offlineRepo.remote, "unreachable")], {
     cwd: offlineRepo.main,
