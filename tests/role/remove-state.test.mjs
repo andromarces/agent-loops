@@ -1,0 +1,543 @@
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { afterEach, expect, test } from "vite-plus/test";
+import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
+import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
+import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
+import { restoreRunsRoot } from "../env-helpers.mjs";
+import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
+import { deadPid } from "../process-helpers.mjs";
+
+const roots = [];
+
+afterEach(async () => {
+  restoreRunsRoot();
+  await Promise.all(roots.splice(0).map((path) => removePath(path)));
+});
+
+/** Sets a fresh runs root and returns a --cwd path that init would have used and that need not exist. */
+async function newRunsRoot() {
+  const root = await mkdtemp(join(tmpdir(), "role-remove-state-"));
+  roots.push(root);
+  process.env.AGENT_LOOP_RUNS_ROOT = root;
+  return join(root, "work-tree");
+}
+
+/** Writes one state file for `cwd` as init does and returns its paths. */
+async function writeRunState(cwd, lifecycle, extra = {}) {
+  const paths = statePaths({ cwd });
+  await mkdir(paths.stateDir, { recursive: true });
+  await writeFile(paths.stateFile, `${JSON.stringify({ cwd, lifecycle, ...extra })}\n`);
+  return paths;
+}
+
+const removeState = (cwd, deps) =>
+  executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", cwd]), deps);
+
+// Usefulness: the acceptance names finished, aborted, and halted as the lifecycles whose state
+// directory is removed, so a regression in any one leaves a directory behind.
+test("a finished, aborted, or halted run removes its state directory", async () => {
+  for (const lifecycle of ["finished", "aborted", "halted"]) {
+    const cwd = await newRunsRoot();
+    const paths = await writeRunState(cwd, lifecycle);
+    await writeFile(join(paths.stateDir, "state.2026-01-01T00-00-00-000Z.json"), "{}\n");
+    const result = await removeState(cwd);
+    expect(result.exitCode, lifecycle).toBe(0);
+    expect(result.payload).toMatchObject({ status: "ok", removed: true, lifecycle });
+    expect(await exists(paths.stateDir), lifecycle).toBe(false);
+  }
+});
+
+// Usefulness: the acceptance keeps every non-terminal lifecycle and requires the envelope to name
+// the reason, so a run that a later command can continue never loses its state.
+test("an active, dispatched, or interrupted run keeps its state directory and names the reason", async () => {
+  for (const lifecycle of ["active", "dispatched", "interrupted"]) {
+    const cwd = await newRunsRoot();
+    const paths = await writeRunState(cwd, lifecycle);
+    const result = await removeState(cwd);
+    expect(result.exitCode, lifecycle).not.toBe(0);
+    expect(result.payload).toMatchObject({ status: "kept", removed: false, lifecycle });
+    expect(result.payload.reason, lifecycle).toContain(lifecycle);
+    expect(await exists(paths.stateDir), lifecycle).toBe(true);
+  }
+});
+
+// Usefulness: an unknown lifecycle value is not terminal, so the command must fail closed and name
+// the value it read.
+test("an unknown lifecycle keeps the state directory and names the value", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "mystery");
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toContain("mystery");
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: a --cwd with no state directory is already clean, so the command must succeed and
+// must not create the directory while it checks.
+test("a cwd with no state directory exits 0 and removes nothing", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/nothing to remove/i);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: a state directory without state.json has no readable lifecycle, so the command must
+// keep it instead of treating the directory as a finished run.
+test("a missing state.json keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  await mkdir(paths.stateDir, { recursive: true });
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/missing/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: an unreadable state.json must not be guessed as terminal, so the directory is kept
+// with the read named in the reason.
+test("an unreadable state.json keeps the directory and names the read", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  await mkdir(paths.stateDir, { recursive: true });
+  await writeFile(paths.stateFile, "not json\n");
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/unreadable/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: another process can own the run while the work tree is gone, so a held state lock
+// must keep the directory and be named in the reason.
+test("a held state lock keeps the directory and names the lock", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  await writeFile(
+    paths.lockFile,
+    JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
+    "utf8",
+  );
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/lock/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: a terminal run may still have a child process that uses the state, so a recorded
+// live pid must keep the directory.
+test("a recorded live child process keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", {
+    lastDispatch: { role: "worker", turnTmpdir: { child: { pid: process.pid } } },
+  });
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/live child/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: a recorded child pid that no longer runs must not block cleanup, or every finished
+// run would keep its directory.
+test("a recorded child process that no longer runs does not keep the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", {
+    lastDispatch: { role: "worker", turnTmpdir: { child: { pid: await deadPid() } } },
+  });
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: a link or junction inside the state directory must be removed as an entry, so a
+// target outside the runs root survives the delete.
+test("a link or junction inside the directory loses no outside content", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const outside = await mkdtemp(join(tmpdir(), "role-remove-state-outside-"));
+  roots.push(outside);
+  await writeFile(join(outside, "keep.txt"), "keep\n");
+  await symlinkOrSkip(
+    ctx,
+    outside,
+    join(paths.stateDir, "linked"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(true);
+  expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+});
+
+// Usefulness: the delete is limited to a direct child of the runs root, so a derived path that is
+// nested or replaced never deletes another directory.
+test("a state directory that is not a direct child of the runs root is refused", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const nested = join(paths.root, "nested", basename(paths.stateDir));
+  await mkdir(nested, { recursive: true });
+  await writeFile(join(nested, "state.json"), JSON.stringify({ lifecycle: "finished" }));
+  const result = await removeState(cwd, {
+    paths: {
+      ...paths,
+      stateDir: nested,
+      stateFile: join(nested, "state.json"),
+      lockFile: join(nested, "state.lock"),
+    },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.removed).toBe(false);
+  expect(result.payload.reason).toMatch(/direct child/i);
+  expect(await exists(nested)).toBe(true);
+});
+
+const HELD_ID = "11111111-2222-4333-8444-555555555555";
+
+// Usefulness: a regular file where the directory is derived has no lifecycle, so the command must
+// return the clean kept envelope instead of failing on a lock write (EEXIST).
+test("a regular file at the derived path is kept without a lock write", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  await writeFile(paths.stateDir, "not a directory\n");
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/not a directory/i);
+  expect(await readFile(paths.stateDir, "utf8")).toBe("not a directory\n");
+});
+
+// Usefulness: a link at the derived path names content outside the runs root, so the command must
+// keep it and write nothing through it, not even a lock file.
+test("a link at the derived path is kept with no write through it", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const outside = await mkdtemp(join(tmpdir(), "role-remove-state-outside-"));
+  roots.push(outside);
+  await symlinkOrSkip(
+    ctx,
+    outside,
+    paths.stateDir,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const result = await removeState(cwd);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/symbolic link|junction/i);
+  expect(await exists(join(outside, "state.lock"))).toBe(false);
+});
+
+// Usefulness: the directory can change between the pre-lock check and the lock, so a different
+// identity after the lock keeps the path and releases the lock this call owns.
+test("a directory that changes after the lock is acquired is kept", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  let calls = 0;
+  const changingLstat = async (path, options) => {
+    calls += 1;
+    if (calls === 2) {
+      const err = new Error("gone");
+      err.code = "ENOENT";
+      throw err;
+    }
+    return lstat(path, options);
+  };
+  const result = await removeState(cwd, { lstat: changingLstat });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/changed|disappeared/i);
+  expect(await exists(paths.lockFile)).toBe(false);
+});
+
+// Usefulness: ADR 0032 keeps a terminal state whose Claude session a live process still holds, so
+// removal must reuse the init holder check and name it in the reason.
+test("a live Claude session holder keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", {
+    roles: { worker: { kind: "claude", sessionId: HELD_ID } },
+  });
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => [{ pid: 4242, command: `claude -p --resume ${HELD_ID}` }],
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/session holder check/);
+  expect(result.payload.reason).toContain("process 4242");
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: the holder guard must read the archived state files too, so a session of an earlier
+// run on the same key still keeps the directory.
+test("a live Claude session holder in an archived state keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  await writeFile(
+    join(paths.stateDir, "state.2026-01-01T00-00-00-000Z.json"),
+    JSON.stringify({ roles: { worker: { kind: "claude", sessionId: HELD_ID } } }),
+  );
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => [{ pid: 4242, command: `claude -p --resume ${HELD_ID}` }],
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.reason).toContain("process 4242");
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: after the atomic rename a new init can own a fresh lock at the original path, and
+// the remove-state exit must not unlink that lock.
+test("a fresh lock created after the rename survives the exit", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const withFreshInit = async (from, to) => {
+    await rename(from, to);
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(
+      paths.lockFile,
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
+    );
+  };
+  const result = await removeState(cwd, { rename: withFreshInit });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.lockFile)).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: a failed rename leaves the directory whole, so the command names the failure and a
+// retry removes it.
+test("a failed rename keeps the directory and a retry removes it", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const busyRename = async () => {
+    const err = new Error("busy");
+    err.code = "EBUSY";
+    throw err;
+  };
+  const first = await removeState(cwd, { rename: busyRename });
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload.reason).toMatch(/retry/i);
+  expect(await exists(paths.stateFile)).toBe(true);
+  expect(await exists(paths.lockFile)).toBe(false);
+  const second = await removeState(cwd);
+  expect(second.exitCode).toBe(0);
+  expect(second.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: a tombstone delete that fails partway must name the leftover and say a retry removes
+// it, and the next call on the same --cwd removes that tombstone.
+test("a failed tombstone delete names the leftover and a retry removes it", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  let failed = false;
+  const busyRemove = async (path, options) => {
+    if (!failed) {
+      failed = true;
+      const err = new Error("busy");
+      err.code = "EBUSY";
+      throw err;
+    }
+    return rm(path, options);
+  };
+  const first = await removeState(cwd, { remove: busyRemove });
+  expect(failed).toBe(true);
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload.reason).toMatch(/retry/i);
+  expect(first.payload.reason).toContain(".removing-");
+  expect(await exists(paths.stateDir)).toBe(false);
+  const leftovers = (await readdir(paths.root)).filter((name) => name !== basename(paths.stateDir));
+  expect(leftovers).toHaveLength(1);
+  const second = await removeState(cwd);
+  expect(second.exitCode).toBe(0);
+  expect(second.payload.removed).toBe(true);
+  expect(second.payload.tombstones).toEqual(leftovers);
+  expect(await exists(join(paths.root, leftovers[0]))).toBe(false);
+});
+
+// Usefulness: a remover that inspected the directory before another removed it must not recreate
+// an empty state directory when it acquires the lock.
+test("a remover that inspected before another removed it leaves no directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  let signalInspected;
+  const inspected = new Promise((resolve) => {
+    signalInspected = resolve;
+  });
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const blockingLstat = async (path, options) => {
+    const entry = await lstat(path, options);
+    signalInspected();
+    await held;
+    return entry;
+  };
+  const second = removeState(cwd, { lstat: blockingLstat });
+  await inspected;
+  const first = await removeState(cwd);
+  expect(first.exitCode).toBe(0);
+  expect(first.payload.removed).toBe(true);
+  release();
+  const result = await second;
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: false });
+  expect(result.payload.reason).toMatch(/nothing to remove/i);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: remove-state must fail closed when the session holder check cannot read the process
+// table, while init keeps its warn-and-proceed behavior.
+test("a process-table read failure with recorded sessions keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", {
+    roles: { worker: { kind: "claude", sessionId: HELD_ID } },
+  });
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => {
+      throw new ProcessReadError("unreadable");
+    },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/session holder check/);
+  expect(result.payload.reason).toMatch(/process table could not be read/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: with no recorded Claude session, a process-table read failure cannot hide a holder
+// id, so the decision is to remove.
+test("a process-table read failure with no recorded session still removes", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => {
+      throw new ProcessReadError("unreadable");
+    },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: the sweep deletes only a name that matches the exact tombstone format, so another
+// same-key name is never taken for a leftover.
+test("the tombstone sweep matches only the exact tombstone format", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const key = basename(paths.stateDir);
+  const exact = `.removing-${key}-0123456789abcdef`;
+  const decoys = [
+    `.removing-${key}-0123456789abcdef0`,
+    `.removing-${key}-0123456789abcde`,
+    `.removing-${key}-0123456789abcdeG`,
+    `.removing-${key}-not-a-tombstone`,
+  ];
+  await mkdir(join(paths.root, exact));
+  for (const decoy of decoys) {
+    await mkdir(join(paths.root, decoy));
+  }
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.tombstones).toEqual([exact]);
+  expect(await exists(join(paths.root, exact))).toBe(false);
+  for (const decoy of decoys) {
+    expect(await exists(join(paths.root, decoy)), decoy).toBe(true);
+  }
+});
+
+// Usefulness: two overlapping retries must not both report the same tombstone, so the sweep
+// claims each tombstone atomically before the delete.
+test("two overlapping retries claim one tombstone once", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  await mkdir(join(paths.root, name));
+  let arrived = 0;
+  let release;
+  const both = new Promise((resolve) => {
+    release = resolve;
+  });
+  const barriered = async () => {
+    arrived += 1;
+    if (arrived === 2) release();
+    await both;
+    return readdir(paths.root);
+  };
+  const [a, b] = await Promise.all([
+    removeState(cwd, { readdir: barriered }),
+    removeState(cwd, { readdir: barriered }),
+  ]);
+  expect([a.exitCode, b.exitCode]).toEqual([0, 0]);
+  expect([...(a.payload.tombstones ?? []), ...(b.payload.tombstones ?? [])]).toEqual([name]);
+  expect([a, b].filter((result) => result.payload.removed === true)).toHaveLength(1);
+  expect(
+    [a, b].filter((result) => /nothing to remove/i.test(result.payload.reason ?? "")),
+  ).toHaveLength(1);
+  expect(await exists(join(paths.root, name))).toBe(false);
+});
+
+// Usefulness: a runs root reached through a link keeps the same containment after a remover
+// removes the directory, so the CI short-name and /var forms do not turn a lost race into a keep.
+test("a linked runs root still leaves no directory after a lost race", async (ctx) => {
+  const realRoot = await mkdtemp(join(tmpdir(), "role-remove-state-real-"));
+  roots.push(realRoot);
+  const linkRoot = join(tmpdir(), `role-remove-state-link-${randomUUID().replaceAll("-", "")}`);
+  roots.push(linkRoot);
+  await symlinkOrSkip(ctx, realRoot, linkRoot, process.platform === "win32" ? "junction" : "dir");
+  process.env.AGENT_LOOP_RUNS_ROOT = linkRoot;
+  const cwd = join(linkRoot, "work-tree");
+  const paths = await writeRunState(cwd, "finished");
+  let signalInspected;
+  const inspected = new Promise((resolve) => {
+    signalInspected = resolve;
+  });
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const blockingLstat = async (path, options) => {
+    const entry = await lstat(path, options);
+    signalInspected();
+    await held;
+    return entry;
+  };
+  const second = removeState(cwd, { lstat: blockingLstat });
+  await inspected;
+  const first = await removeState(cwd);
+  expect(first.exitCode).toBe(0);
+  release();
+  const result = await second;
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.reason).toMatch(/nothing to remove/i);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: the state directory is keyed by the lexical init spelling, so a removed work tree
+// still maps to its directory for a Windows 8.3 short path and a macOS /var path.
+test("a missing cwd keeps the init key for RUNNER~1 and /var path forms", async () => {
+  const root = await mkdtemp(join(tmpdir(), "role-remove-state-"));
+  roots.push(root);
+  process.env.AGENT_LOOP_RUNS_ROOT = root;
+  for (const cwd of [
+    join(root, "RUNNER~1", "work-tree"),
+    "/var/folders/aa/bb/T/agent-loop-work-tree",
+  ]) {
+    const paths = await writeRunState(cwd, "finished");
+    expect(paths.stateDir).toBe(join(root, cwdHash(cwd)));
+    expect(await exists(cwd)).toBe(false);
+    const result = await removeState(cwd);
+    expect(result.exitCode, cwd).toBe(0);
+    expect(result.payload.removed, cwd).toBe(true);
+    expect(await exists(paths.stateDir), cwd).toBe(false);
+  }
+});

@@ -1079,7 +1079,7 @@ const REMOVAL_WAIT_PARAGRAPH =
 // repair or recreate the work tree, fails until this test is edited on purpose.
 const MOVED_WORK_TREE_FILES = {
   "work-tree-removal.md":
-    '# Removing a work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you remove the work tree of a terminal run, after the core rule on the terminal state is met. Read it only when the core rule does not keep the work tree. The run holds a Git work tree lock while it is active. `role dispatch` locks a linked `--cwd` at init, with the reason `agent-loop run <id> active`. A terminal lifecycle unlocks it: `finished`, `aborted`, and `halted`. The documented removal command then succeeds. Init in the main work tree holds no lock. Do not pass `-f -f` to a locked work tree, and do not unlock it by hand. A lock can remain on a terminal run. Run `agent-loop role finish --cwd "<work tree>"` again to release it. The command also reports `Run is already finished` and exits non-zero. A later `abort` does the same. The release matches the lock reason exactly, so another run, another tool, or an empty reason stays locked. Then run the removal command. Remove the work tree with `git worktree remove --force "<work tree>"`, then check whether the folder still exists. On Windows, the remove can leave a folder of links and directories, such as `node_modules` with junctions into the shared pnpm store. When the folder remains, check that it holds only links and directories. On Windows, run `Get-ChildItem -LiteralPath "<work tree>" -Recurse -Force -Attributes "!Directory+!ReparsePoint"` in PowerShell. On POSIX, run `find "<work tree>" -not -type d -not -type l`. Each command includes hidden files and never descends into a link or a junction. Any path that it prints is a file: stop and leave the folder to a maintainer. When it prints nothing, delete the folder without following links: `cmd.exe /c rmdir /s /q "$($wt.Replace(\'/\', \'\\\'))"` in PowerShell, with the work tree path in `$wt`, `cmd.exe /c rmdir /s /q "<work tree>"` in cmd.exe, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<work tree>")"` in Git Bash, `rm -rf "<work tree>"` on POSIX, which does not follow symbolic links. The cmd.exe forms need a path with backslashes. A harness PowerShell tool can refuse the PowerShell form. When it refuses, run the Git Bash form instead. Run the Windows delete as `cmd.exe /c rmdir`. In Git Bash, keep `MSYS_NO_PATHCONV=1`. Never use a recursive delete that follows junctions.',
+    '# Removing a work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you remove the work tree of a terminal run, after the core rule on the terminal state is met. Read it only when the core rule does not keep the work tree. The run holds a Git work tree lock while it is active. `role dispatch` locks a linked `--cwd` at init, with the reason `agent-loop run <id> active`. A terminal lifecycle unlocks it: `finished`, `aborted`, and `halted`. The documented removal command then succeeds. Init in the main work tree holds no lock. Do not pass `-f -f` to a locked work tree, and do not unlock it by hand. A lock can remain on a terminal run. Run `agent-loop role finish --cwd "<work tree>"` again to release it. The command also reports `Run is already finished` and exits non-zero. A later `abort` does the same. The release matches the lock reason exactly, so another run, another tool, or an empty reason stays locked. Then run the removal command. Remove the work tree with `git worktree remove --force "<work tree>"`, then check whether the folder still exists. On Windows, the remove can leave a folder of links and directories, such as `node_modules` with junctions into the shared pnpm store. When the folder remains, check that it holds only links and directories. On Windows, run `Get-ChildItem -LiteralPath "<work tree>" -Recurse -Force -Attributes "!Directory+!ReparsePoint"` in PowerShell. On POSIX, run `find "<work tree>" -not -type d -not -type l`. Each command includes hidden files and never descends into a link or a junction. Any path that it prints is a file: stop and leave the folder to a maintainer. When it prints nothing, delete the folder without following links: `cmd.exe /c rmdir /s /q "$($wt.Replace(\'/\', \'\\\'))"` in PowerShell, with the work tree path in `$wt`, `cmd.exe /c rmdir /s /q "<work tree>"` in cmd.exe, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<work tree>")"` in Git Bash, `rm -rf "<work tree>"` on POSIX, which does not follow symbolic links. The cmd.exe forms need a path with backslashes. A harness PowerShell tool can refuse the PowerShell form. When it refuses, run the Git Bash form instead. Run the Windows delete as `cmd.exe /c rmdir`. In Git Bash, keep `MSYS_NO_PATHCONV=1`. Never use a recursive delete that follows junctions. After the work tree is gone, remove the run state directory with `agent-loop role remove-state --cwd "<work tree>"`. The command removes the directory of a `finished`, `aborted`, or `halted` run. It keeps the directory of an `active`, `dispatched`, or `interrupted` run, one whose `state.json` is missing or unreadable, one that is a link or not a directory, one whose state lock another process holds, one that records a live child process, one whose Claude session a live process holds, and one whose session holder check cannot read the process table. A kept directory exits 1 and the envelope names the reason. A `--cwd` with no state directory exits 0 and removes nothing, and the command never creates that directory. Pass the same `--cwd` spelling that init used; the path need not exist. The command moves the directory aside before the delete; a failed delete exits 1, names the leftover, and a later call removes it. The delete follows no link or junction, and it removes archived `state.<timestamp>.json` files of earlier runs on the same `--cwd`.',
   "local-files-copy.md":
     '# Local files copied into the work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`. When `--cwd` is a linked work tree, the init call copies the untracked local files of the main work tree into `--cwd`. It copies the files that `--cwd` ignores, before the first child turn. The copied set, the exclusion rules, and the refusal conditions are in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree). The init envelope reports the paths as `localFiles: {copied, skipped}`, by name only. A path in `skipped` is untracked in the main work tree but not copied: the child does not have it. Do not read, print, or quote any copied file. Remove the run work tree when the run ends, unless the [core removal rule](../orchestrator-instructions.md#work-tree-ownership) keeps it. That rule keeps a work tree the parent did not create for this run. It also keeps one that holds uncommitted or unpushed work the run did not create. The parent keeps that work tree until the work is committed or the user decides. It reports that work tree under `open` in the finish summary. The local files copied into a kept work tree stay until the work tree is removed. Pass `--no-copy-local-files` on the init call to turn the copy off. It is an init field, so a later call cannot change it. The task can need other ignored reference data of the main work tree. Pass `--copy-local-path <relative path>` on the init call, once for each path. A downloaded specification directory is one example. The path joins the copy and follows every rule in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree), and its files appear in `localFiles.copied`. A refused init writes no state and spawns no child. It is an init field too, so a later call cannot change it, and `localFilesDiffer` covers the files. The copy runs once. No dispatch replaces or refreshes a copied file; only an explicit `refresh-local` call writes a copy after init. The init stores the content hash of each copy in the run state only. Each later dispatch compares the source and the copy with that hash. The envelope reports `localFilesDiffer` as a list of `{path, changed}` entries. The key is absent when neither side changed. `changed` is `source`, `copy`, `both`, or `unknown`. A side counts as changed when it is missing, unreadable, or its hash differs from the stored hash. The stored hash is the init hash, or the hash of the last refresh. `unknown` means the runtime cannot prove a side, and it never means no change. A legacy state with no init hash reports every copied path as `unknown`. For `source`, the main work tree changed after init. Run `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored `--parent-session` id when no `localSourceChangedInTurn` entry names it. The command writes the source bytes over the copy and stores their hash. The copy keeps its prior mode, including the read-only attribute on Windows. The command refuses a path that init did not copy, a missing or unreadable side, and a link at the file or a parent component. It also refuses a copy that differs from its stored hash, a terminal run, and a child role. A refused refresh writes nothing. It reports the path only, never the content or a hash. For `copy`, a turn changed the copy: report a breach under `open`. For `both`, report a breach under `open`. Each worker and reviewer turn also hashes every copied source before and after its window. A source that changed inside the window is reported on that turn\'s envelope as `localSourceChangedInTurn: [path]`, by path only, at most 20 paths. The field is absent when no source changed or the read failed. The read proves no actor: the user or another process can change the source too. Report a `localSourceChangedInTurn` path under `open`, and ask the user before any refresh. Never read, print, or quote the file to decide.',
   "work-tree-setup.md":
@@ -1888,7 +1888,7 @@ function markdownHeadings(lines) {
   return headings;
 }
 
-// Usefulness: verifies the shared-artifact section states the concurrent body edit rule and its race limit (#1360).
+// Usefulness: verifies the shared-artifact section states the concurrent body edit lock and its limit (#2185).
 test("the shared-artifact rule covers concurrent edits of one issue body", async () => {
   const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
   const lines = text.split("\n");
@@ -1904,7 +1904,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
-  expectRule(section, /read the body right before the write/i);
+  expectRule(section, /one body-lock call/i, /repository and number/i);
+  expectRule(section, /machine-wide exclusive lock/i, /read and its write/i);
+  expectRule(section, /scratch script outside the repository/i);
+  expectRule(section, /worker prompt/i, /Node binary and CLI script/i);
+  expect(section).not.toContain("agent-loop body-lock --repo");
   expectRule(section, /straight to a file with stderr discarded/i);
   expectRule(section, /--body-file <file>/i);
   expect(section).toContain(
@@ -1937,8 +1941,14 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
   expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
-  expectRule(section, /restores any item/i, /read before the write/i, /read after it lacks/i);
-  expectRule(section, /narrows the race/i, /does not remove it/i);
+  expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(section, /read-write-read rule/i, /cannot render/i);
+  expectRule(
+    section,
+    /only writers on the same machine/i,
+    /a person editing the body/i,
+    /another host/i,
+  );
   const core = await readFile(instructionsPath, "utf8");
   const listing = core.slice(
     core.indexOf("## Reference sections"),
@@ -1954,7 +1964,8 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     .replace(/\s+/g, " ")
     .split("## Loop policy")[0];
   expectRule(runsAtOnce, /worker prompt/i, /concurrent run/i);
-  expectRule(runsAtOnce, /narrows the race/i, /does not remove it/i);
+  expectRule(runsAtOnce, /body-lock rule/i);
+  expectRule(runsAtOnce, /keep the restore/i, /only same-machine writers/i);
 });
 
 /** Sentences of at least 30 characters, with code spans and whitespace flattened. */
@@ -2049,6 +2060,19 @@ test("a sentence that the headless prompt shares with the instructions is in the
     SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.filter((_, index) => !matched.has(index)),
     "allowlist entries that match no reference sentence",
   ).toEqual([]);
+});
+
+// Usefulness: acceptance (#2185) — the body-lock reference states the wait bound rule, so a
+// reader never treats --wait as an exact maximum or expects the command after a timeout.
+test("the body-lock reference states the wait bound rule", async () => {
+  const text = (await readFile(join(docsRoot, "docs/reference/body-lock.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  expectRule(text, /no attempt starts at or after the bound/i);
+  expectRule(text, /one attempt in progress can finish past it/i);
+  expectRule(text, /command never runs after a timeout/i);
+  expect(text).not.toMatch(/longest wait/i);
 });
 
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.

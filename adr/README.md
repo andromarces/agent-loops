@@ -160,4 +160,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0202 — [Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md) — accepted
 - 0203 — [Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) — accepted
 - 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — accepted
+- 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — accepted
 - 0207 — [Report a hooked commit or push that ran outside the test slot](0207-report-a-hooked-commit-or-push-outside-the-test-slot.md) — accepted
+- 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — accepted
+- 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted

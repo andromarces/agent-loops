@@ -1487,7 +1487,7 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
-// Usefulness: verifies the headless prompt states the shared issue-body rule and its race limit (#1360).
+// Usefulness: verifies the headless prompt states the shared issue-body lock rule and its limit (#2185).
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   const startMarker = "\n- A worker that edits the body of a shared issue";
@@ -1535,8 +1535,17 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(rule, /write/i, /--body-file <file>/i);
   expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
   expectNoNegatedByteCountCompare(rule);
-  expectRule(rule, /restores any item/i, /read before the write/i, /read after it lacks/i);
-  expectRule(rule, /worker prompt/i, /narrows the race/i, /does not remove it/i);
+  expectRule(
+    rule,
+    /body-lock call/i,
+    /repository and number/i,
+    /command form that the worker prompt renders/i,
+    /never a bare/i,
+  );
+  expectRule(rule, /machine-wide exclusive lock/i, /between the worker's read and its write/i);
+  expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(rule, /worker prompt/i, /only writers on the same machine/i, /another machine/i);
+  expectRule(rule, /cannot render/i, /read-write-read/i, /restore/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies

@@ -1,5 +1,6 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
+  bodyLockRule,
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
@@ -39,6 +40,11 @@ const bodyWriteRule =
 const bodyEditRule =
   "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
 
+// A human or a writer that does not take the body lock can still race, so the read-back restores
+// what the first read held.
+const bodyRestoreRule =
+  "The body lock removes the race only between writers that take it. After the write, restore any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races.";
+
 // A Git diff can hide a line-ending change through attributes or conversion, so the compare
 // reads both files as bytes with Node. The output shows a carriage return as `\r` (issue #2099).
 const bodyDiffRule =
@@ -65,14 +71,17 @@ const matchingPushNote =
 const hookOutputRule =
   "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`. Keep the full output of a commit or push hook, or at least its failing and summary lines. Report the hook result in Checks.";
 
-// The PR rules that every turn repeats, in the order that the first turn prints them.
-const prTurnRules = [
+// The PR rules that every turn repeats, in the order that the first turn prints them. The body
+// lock rule renders the CLI command, so it takes the same path options as the test slot rule.
+const prTurnRules = (options) => [
   namedPushRule,
   matchingPushNote,
   hookOutputRule,
   prBodyRule,
+  bodyLockRule(options),
   bodyReadRule,
   bodyWriteRule,
+  bodyRestoreRule,
   bodyEditRule,
   bodyDiffRule,
   closingIssuesRule,
@@ -142,6 +151,12 @@ const laterTurnTmpdirRule =
 const laterTurnTempRemovalRule =
   "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files. The runtime removes only the private turn directory that it created.";
 
+// The runtime removes the private turn directory after the turn, so an artifact that a worker
+// reports there as kept for later use is gone before the next turn reads it. A resumed turn gets no
+// preamble, so every turn carries the rule (issue #2183).
+const turnArtifactRule =
+  "Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use, for example for a later turn or for the operator. When an artifact must outlive the turn and no durable path was named, ask the parent for a durable path in the closing block instead.";
+
 // A resumed turn restates the labels and their order in one sentence before the block, because a
 // child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The
 // order comes from the first-turn template, so the sentence adds no second copy of the rule.
@@ -200,11 +215,13 @@ ${reportBlock}`;
 
 ${fullSuiteRule(slotOptions)}
 
-${prTurnRules.join("\n\n")}
+${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
 
 ${laterTurnTempRemovalRule}
+
+${turnArtifactRule}
 
 ${resumedReportLead(reportFormat)}
 
@@ -231,7 +248,7 @@ Your role:
   branch and push it, so the reviewer sees a committed head and the PR head
   matches that commit. A task is PR work when its change is delivered on a pull
   request.
-- ${prTurnRules.join("\n- ")}
+- ${prTurnRules(slotOptions).join("\n- ")}
 - For PR work, before the closing block, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
 - The work tree this turn runs in belongs to the parent. Never remove, move, or
   switch it, and leave it in place after the push. Every later turn of
@@ -243,6 +260,7 @@ Your role:
 - Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
 - ${tmpdirRule}
 - ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}
+- ${turnArtifactRule}
 - ${processRule}
 - ${secretFileRule}
 - If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.

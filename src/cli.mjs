@@ -327,6 +327,12 @@ export async function main(
     return;
   }
 
+  if (argv[0] === "body-lock") {
+    const { runBodyLock } = await import("./lib/body-lock-cli.mjs");
+    process.exitCode = await runBodyLock(argv.slice(1));
+    return;
+  }
+
   if (argv[0] === "batch") {
     const { runBatchMain } = await import("./batch/cli.mjs");
     process.exitCode = await runBatchMain(argv.slice(1), { holdSleep });

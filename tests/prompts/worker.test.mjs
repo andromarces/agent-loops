@@ -358,6 +358,19 @@ test("later worker turns keep cleanup off the turn temporary directory", () => {
   expect(prompt).toContain("The runtime removes only the private turn directory that it created.");
 });
 
+// Usefulness: verifies acceptance #2183: the runtime removes the directory that `TMPDIR`, `TEMP`,
+// and `TMP` name after the turn, so a worker never reports an artifact there as kept for later use.
+// A resumed turn gets no preamble and needs the rule too. Not redundant: the two tests above cover
+// the scratch path and cleanup, not an artifact kept for a later turn or the operator.
+test("worker turns keep no artifact in the private turn directory for later use", () => {
+  const rule =
+    "Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use, for example for a later turn or for the operator. When an artifact must outlive the turn and no durable path was named, ask the parent for a durable path in the closing block instead.";
+  for (const firstTurn of [true, false]) {
+    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
+    expect(prompt).toContain(rule);
+  }
+});
+
 // Usefulness: verifies later worker turns carry the task text and no preamble; the session already
 // holds the instructions. The one rule they repeat is covered by the PR body test.
 test("later worker turns pass the prompt without the preamble", () => {
@@ -679,6 +692,40 @@ test("worker turns read and write a PR or issue body through a file", () => {
     expectRule(rule, /compares? the byte count/i);
     expectNoNegatedByteCountCompare(rule);
   }
+});
+
+// Usefulness: acceptance #2185 — concurrent loops of one batch keep every line of one shared body
+// only when each edit runs inside the body lock, so every turn must name the lock, its rendered
+// command, the restore rule, and its limit.
+test("worker turns run a shared body edit inside one body lock call", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first, null, options).replace(/\s+/g, " ");
+    expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
+    expectRule(prompt, /scratch script outside the repository/i);
+    expectRule(prompt, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
+    expectRule(prompt, /restore/i, /first read/i, /re-read/i);
+    expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
+    expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
+    expect(prompt).not.toMatch(/on PATH/);
+  }
+});
+
+// Usefulness: acceptance #2185 — when the worker renderer cannot quote the CLI path it takes no
+// lock, so the rule must fall back to the read-write-read form with the restore and state the race,
+// never point at a bare command that depends on `agent-loop` being on PATH.
+test("the worker body-edit rule falls back to read-write-read when the lock command cannot be quoted", () => {
+  const prompt = workerPrompt("do the task", true, null, {
+    cliPath: 'C:/bad"cli.mjs',
+  }).replace(/\s+/g, " ");
+  expectRule(prompt, /read-write-read/i, /right before the write/i, /restore/i);
+  expectRule(prompt, /no lock/i, /concurrent writer/i);
+  expect(prompt).not.toContain("agent-loop body-lock");
+  expect(prompt).not.toMatch(/on PATH/);
 });
 
 // Usefulness: verifies requirement "a run work tree uses its own node_modules and never links

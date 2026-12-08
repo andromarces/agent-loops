@@ -47,12 +47,13 @@ The runtime enforces step limits and mutation boundaries.
 Subcommands:
 
   agent-loop role               Run dispatch, finish, abort, extend, declare-pr,
-                                refresh-local, set-model, wait-checks, or overlap. All but
-                                wait-checks and overlap act on a run, from a lifecycle state
-                                file (see below); wait-checks reads required checks, and
-                                overlap compares the changed files of two or more work trees.
-                                One JSON object on stdout, except --help, which prints plain
-                                usage; logs on stderr.
+                                refresh-local, set-model, wait-checks, overlap, or
+                                remove-state. All but wait-checks and overlap act on a run,
+                                from a lifecycle state file (see below); wait-checks reads
+                                required checks, and overlap compares the changed files of
+                                two or more work trees. remove-state deletes the state
+                                directory of a terminal run. One JSON object on stdout,
+                                except --help, which prints plain usage; logs on stderr.
   agent-loop install            Install harness entry points and parent guards at user
                                 scope. Interactive, or --harness <list> --yes.
                                 Accepts -y, --dry-run, and --verbose.
@@ -70,6 +71,17 @@ Subcommands:
                                 exits with the command's code, 75 on a wait timeout, 64
                                 on a usage error, or 130 or 143 on a signal. See
                                 agent-loop test-slot --help.
+  agent-loop body-lock          Run one command only while it holds the machine-wide exclusive
+                                lock of one issue or pull request body. Requires --repo
+                                <owner>/<repo>, matched case-insensitively, and --number <n>;
+                                --wait <seconds> (env AGENT_LOOP_BODY_LOCK_WAIT, default 300)
+                                bounds the wait: no attempt starts at or after the bound, and
+                                the command never runs after a timeout. One quoted argument
+                                runs through the platform shell, and two or
+                                more arguments after -- (-- <executable> <arg> [<arg>...]) run
+                                without a shell. It exits with the command's code, 75 on a wait
+                                timeout, 64 on a usage error, or 130 or 143 on a signal. See
+                                agent-loop body-lock --help.
   agent-loop batch start        Run one foreground batch: one headless loop per selected
                                 item, each in its own work tree, at most --loops at once.
                                 Requires --repo <main work tree> and exactly one selection:
@@ -122,6 +134,17 @@ Subcommands:
                                 running loop's child is stopped alone and the loop returns
                                 to the queue with its remaining steps. The replacement is
                                 stored in the batch state and batch status shows its source.
+  agent-loop batch remove       Remove the store of a completed batch. Requires --batch <id>.
+                                It deletes only the batch store, after every loop is terminal
+                                and no pending decision, live claim, live supervisor or lock,
+                                or work-tree root keeps it. A running, interrupted, needs-owner,
+                                paused, or otherwise unfinished batch keeps the store and
+                                exits 1 with the reason. A linked batches or store directory is
+                                refused with exit 1. A failed rename keeps the store; run the
+                                same command again later. A failed delete after the rename
+                                leaves a tombstone; run the same command again to finish it.
+                                An unknown or invalid id exits 2. It deletes no claim and
+                                follows no link or junction.
   agent-loop batch audit start  Run two or more read-only reviewers on one frozen revision,
                                 then one consolidation worker, then create one issue per
                                 finding that no open or closed issue covers. Requires
@@ -222,6 +245,19 @@ Role operations:
                                 head is that commit.
                                 Reads status only, so it needs
                                 no run state and changes nothing.
+  remove-state                  Remove the state directory of a finished, aborted, or
+                                halted run. --cwd names the work tree, which need not
+                                exist, and must use the init spelling. A non-terminal
+                                lifecycle keeps it, and so does a missing or unreadable
+                                state file, a held state lock, a link or non-directory
+                                at the path, a recorded live child process, a live
+                                Claude session holder, or a failed process-table read.
+                                The envelope is {status, removed, lifecycle?, reason?,
+                                tombstones?}; a kept directory exits 1, and a --cwd with
+                                no state directory exits 0 and removes nothing. The
+                                command never creates the state directory. A failed
+                                delete names the leftover and a retry removes it. The
+                                delete follows no link or junction.
 
 Role flags:
 

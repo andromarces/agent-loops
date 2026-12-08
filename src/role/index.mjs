@@ -1,9 +1,10 @@
-// `agent-loop role`: run one worker or reviewer turn, or one of eight other
+// `agent-loop role`: run one worker or reviewer turn, or one of the other
 // subcommands: finish, abort, extend, declare-pr, refresh-local, set-model,
-// wait-checks, or overlap. All but overlap run through the same guards as the headless loop,
-// driven by a lifecycle state file instead of an in-process orchestrator; overlap reads work trees
-// and writes nothing. Stdout carries exactly one JSON envelope per invocation, except `--help`,
-// which prints plain usage. All logs go to stderr.
+// wait-checks, overlap, or remove-state. All but overlap and remove-state run through the same
+// guards as the headless loop, driven by a lifecycle state file instead of an in-process
+// orchestrator; overlap reads work trees and writes nothing, and remove-state deletes the state
+// directory of a terminal run. Stdout carries exactly one JSON envelope per invocation, except
+// `--help`, which prints plain usage. All logs go to stderr.
 import { defaultAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import { CHILD_ROLE_KINDS, openCodeOptionsError, reviewerSandboxError } from "../lib/args.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "../lib/gate-refusal.mjs";
@@ -38,6 +39,7 @@ import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
 import { finishRun } from "./finish.mjs";
 import { overlapReportOf } from "./overlap.mjs";
+import { removeState as removeRunState } from "./remove-state.mjs";
 import { readStdin, refuseUnreadableGate, releaseWorkTreeLock, requireState } from "./state.mjs";
 
 // Every operation of `agent-loop role`, in default-first usage order. `runEnding` marks an
@@ -53,6 +55,7 @@ const ROLE_OPERATIONS = [
   { name: "set-model", runEnding: true, run: setModel },
   { name: "wait-checks", runEnding: false, run: waitChecksOperation },
   { name: "overlap", runEnding: false, run: overlap },
+  { name: "remove-state", runEnding: true, run: removeState },
 ];
 
 const OPERATION_NAMES = ROLE_OPERATIONS.map((operation) => operation.name);
@@ -72,6 +75,8 @@ const ROLE_USAGE = [
   "Init option: --report-format markdown|json (default json).",
   "Overlap: agent-loop role overlap --cwd <work tree> --cwd <work tree> ... [--base <ref>]",
   "Overlap envelope: {status, groups: [{cwds, paths}], unknown}.",
+  "Remove state: agent-loop role remove-state --cwd <work tree>",
+  "Remove-state envelope: {status, removed, lifecycle?, reason?}.",
   "",
   "-h, --help  Show this help. Run agent-loop --help for every role flag.",
 ].join("\n");
@@ -523,6 +528,25 @@ async function overlap(args, { warn, signal } = {}) {
   }
   const report = await overlapReportOf({ cwds: args.cwds, base: args.base, warn, signal });
   return { exitCode: 0, payload: { status: "ok", ...report } };
+}
+
+/**
+ * `remove-state`: removes the state directory of a `finished`, `aborted`, or `halted` run.
+ * It takes only `--cwd`, `--verbose`, and `--help`. The work tree need not exist, and the call
+ * passes the `--cwd` spelling that init used. A non-terminal lifecycle, a missing or unreadable
+ * state file, a held state lock, a link or non-directory at the path, a recorded live child
+ * process, a live Claude session holder, and a process-table read failure of that holder check
+ * keep the directory and name the reason. A `--cwd` with no state directory exits 0 and removes
+ * nothing, and the lock acquire never creates it. The command renames the directory aside before
+ * the delete, so a failed delete leaves a tombstone that a retry removes.
+ */
+async function removeState(args, deps) {
+  rejectMisplacedFlags(args, "remove-state");
+  const allowed = new Set(["--cwd", "--verbose", "--help", "-h"]);
+  for (const flag of args.providedFlags ?? []) {
+    if (!allowed.has(flag)) throw new RoleError(`${flag} is not valid for remove-state.`);
+  }
+  return removeRunState(args, deps);
 }
 
 /**

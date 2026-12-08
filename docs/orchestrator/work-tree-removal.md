@@ -25,3 +25,17 @@ cmd.exe forms need a path with backslashes. A harness PowerShell tool can refuse
 PowerShell form. When it refuses, run the Git Bash form instead. Run the Windows
 delete as `cmd.exe /c rmdir`. In Git Bash, keep `MSYS_NO_PATHCONV=1`. Never use a
 recursive delete that follows junctions.
+
+After the work tree is gone, remove the run state directory with
+`agent-loop role remove-state --cwd "<work tree>"`. The command removes the directory of a
+`finished`, `aborted`, or `halted` run. It keeps the directory of an `active`, `dispatched`,
+or `interrupted` run, one whose `state.json` is missing or unreadable, one that is a link or
+not a directory, one whose state lock another process holds, one that records a live child
+process, one whose Claude session a live process holds, and one whose session holder check
+cannot read the process table. A kept directory exits 1 and the envelope names the reason. A
+`--cwd` with no state directory exits 0 and removes nothing, and the command never creates that
+directory.
+Pass the same `--cwd` spelling that init used; the path need not exist. The command moves the
+directory aside before the delete; a failed delete exits 1, names the leftover, and a later
+call removes it. The delete follows no link or junction, and it removes archived
+`state.<timestamp>.json` files of earlier runs on the same `--cwd`.

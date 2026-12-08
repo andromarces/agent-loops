@@ -18,6 +18,7 @@ agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
   [--keep-claim | --release-claim]
 agent-loop batch set-task --batch <id> --item <item id> \
   (--task <text> | --task-file <path>)
+agent-loop batch remove --batch <id>
 ```
 
 `start` requires `--repo` (the main work tree, never a linked one), one item source, `--orchestrator`, `--worker`, `--reviewer`, `--loops` (1 to 64), and `--max-steps`. The item source is explicit `--issue <n>` entries (launch order, duplicates refused). The other forms are a `--items-file <path>` JSON list, or `--from-audit <audit id>` for the frozen set of a finished audit. Two sources together, and a command with none, are refused. It accepts `--base`, `--work-tree-root`, `--task-template`, `--require-specification`, `--trial-merge`, `--trial-merge-all`, `--setup-cmd`, `--setup-timeout`, `--test-cmd`, `--test-cmd-timeout`, `--timeout`, `--reviewer-sandbox`, and the `--<role>-model` and `--<role>-effort` flags. The remaining values keep their headless defaults, and every supplied value goes through the headless parser.
@@ -88,6 +89,27 @@ The claim option is `--keep-claim` by default, because the work tree, branch, an
 `agent-loop batch set-task --batch <id> --item <item id> (--task <text> | --task-file <path>)` replaces the task text of a queued, waiting, paused, or running item. The two text flags are mutually exclusive, and a missing or blank text is refused. The text is literal: no placeholder is rendered. The replacement is stored in the loop checkpoint and in the frozen item list, so a later launch and `batch resume` use it instead of the text frozen at start. A queued or waiting loop keeps its status and uses the new text when it launches. A running loop's child is stopped alone, and the loop returns to the queue with the new text and its remaining step budget; the other loops keep running. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time. `batch status` shows `task`, `taskText`, and `taskSource`.
 
 Both commands write one exclusive control file per item under `controls/` in the batch store. A live supervisor holds an owner lease under `supervisors/` and consumes the file; when no supervisor lease and no live child exist, the command applies the change to the checkpoint directly under the short `controls.lock` gate. A live batch owns every checkpoint and claim transition. A request for a loop whose per-loop ownership lock another live process holds stays pending for that owner. A replaced loop becomes schedulable only after its control file and per-loop lock are gone. A transient sharing failure is retried; a persistent one leaves the recoverable file on disk and the batch reports `paused` instead of `completed`. A fresh resume reaps a dead-owner loop lock through the guarded stale-lock path and removes a terminal item's leftover control file before it reports `completed`; the guarded acquisition and the nonce release both use the bounded EPERM/EBUSY retry, a live owner is never retried or removed, and a live or unremovable lock or a persistent control-file cleanup keeps the batch `paused` with a non-zero exit. A second request for an item whose request is still pending is refused. A refused flag combination, an unknown batch or item, an item that already ended, and a missing value exit 2 and write nothing. [ADR 0204](https://github.com/andromarces/agent-loops/blob/main/adr/0204-stop-one-batch-loop-or-replace-its-task.md) is the design.
+
+## Removing a finished batch store
+
+`agent-loop batch remove --batch <id>` removes one batch store, `<runs root>/batches/<batch id>/`, when the batch is finished. It removes the store only when all of these hold:
+
+- `batch.json` status is `completed`.
+- Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`, `waiting`, `running`, or `queued` loop keeps the store.
+- No loop record names a decision without an answer. A historical decision file left by a stop that cleared the loop no longer keeps it.
+- No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor removed.
+- No live supervisor lease, control lock, or batch lock holds the batch.
+- The recorded batch work-tree root no longer exists.
+
+Any other state keeps the store and exits 1 with the first failing reason. A `running`, `interrupted`, or any other non-`completed` status keeps it with the status as the reason. A kept store gets no write: no `batch.json` update and no marker file. A refusal because another owner holds a lock writes nothing and leaves that lock in place.
+
+Before it reads the store, the command checks that `batches` and the store root are real directories, not a link or junction, and that the real path of the store sits directly inside the real path of `batches`. It repeats those checks and the store identity under the batch lock before the rename, and checks the tombstone identity after the rename. A linked or replaced store is refused with exit 1 and its target is untouched. The command also refuses a runs root inside any Git work tree, as `batch start` and `batch resume` do. Lock acquisition never creates the store directory.
+
+The command deletes only the batch store directory. It never deletes, releases, or edits a claim file or any other path, of this batch or another batch. A live claim of this batch is a keep reason. The delete follows no link or junction: a link inside the store is unlinked, and its target survives.
+
+A removal first renames the store to the tombstone `<runs root>/batches/.remove-<batch id>`, then deletes the tombstone. A rename that fails keeps the original store intact, prints the summary with the reason, and exits 1; run the command again later. A delete that fails after the rename leaves the tombstone, prints the summary with the failure, and exits 1; a later `batch remove --batch <id>` finishes the deletion and exits 0, even when the store is already gone. A retry also finishes a stranded empty store path left beside the tombstone by a paused concurrent remove, and releases the locks that failed attempt left in the tombstone. A store with real content beside a tombstone keeps both and names the reason.
+
+An unknown batch id or a missing store exits 2 and removes nothing. An invalid batch id, such as one with a path separator or `..`, is refused with exit 2 before any filesystem access. A removed store exits 0 with `status: "removed"`. [ADR 0205](https://github.com/andromarces/agent-loops/blob/main/adr/0205-remove-a-finished-batch-store.md) is the design.
 
 ## Waiting for a blocker merge
 
