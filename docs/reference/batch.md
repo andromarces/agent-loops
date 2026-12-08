@@ -14,6 +14,10 @@ agent-loop batch start --repo <main work tree> --from-audit <audit id> \
 agent-loop batch status --batch <id>
 agent-loop batch resume --batch <id>
 agent-loop batch answer --batch <id> --decision <decision id> --option <key>
+agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
+  [--keep-claim | --release-claim]
+agent-loop batch set-task --batch <id> --item <item id> \
+  (--task <text> | --task-file <path>)
 ```
 
 `start` requires `--repo` (the main work tree, never a linked one), one item source, `--orchestrator`, `--worker`, `--reviewer`, `--loops` (1 to 64), and `--max-steps`. The item source is explicit `--issue <n>` entries (launch order, duplicates refused). The other forms are a `--items-file <path>` JSON list, or `--from-audit <audit id>` for the frozen set of a finished audit. Two sources together, and a command with none, are refused. It accepts `--base`, `--work-tree-root`, `--task-template`, `--require-specification`, `--trial-merge`, `--trial-merge-all`, `--setup-cmd`, `--setup-timeout`, `--test-cmd`, `--test-cmd-timeout`, `--timeout`, `--reviewer-sandbox`, and the `--<role>-model` and `--<role>-effort` flags. The remaining values keep their headless defaults, and every supplied value goes through the headless parser.
@@ -75,6 +79,16 @@ A loop that stops as `needs-owner` records a pending decision. The decision has 
 
 An answer of `resume` puts the loop back in the queue, and `batch resume` continues it with the remaining budget. An answer of `abandon` ends the loop as `failed` with reason `owner-abandoned` and releases its claim. An answer of `skip` ends it as `skipped` with reason `owner-skipped` and releases its claim. A malformed decision or answer fails closed and is reported.
 
+## Stopping one loop or replacing its task
+
+`agent-loop batch stop --batch <id> --item <item id>` stops one item of a running batch and leaves every other loop running. `--item` is the identity that `batch status` shows: an issue number, `pr-<n>`, or `task-<id>`. The stopped loop keeps its work tree, branch, transcript, and pull request, and the command records the status `stopped` with a reason. The default reason is `stopped by owner`; `--reason <text>` records another one.
+
+The claim option is `--keep-claim` by default, because the work tree, branch, and pull request remain. `--release-claim` releases the local claim of that item. The two flags cannot be combined. The loop checkpoint records `claim: "kept"` or `claim: "released"`, and `batch status` shows it. A queued, waiting, or paused loop becomes `stopped` before it launches. A running loop's child receives SIGINT alone, and the loop records the stop after the child ends.
+
+`agent-loop batch set-task --batch <id> --item <item id> (--task <text> | --task-file <path>)` replaces the task text of a queued, waiting, paused, or running item. The two text flags are mutually exclusive, and a missing or blank text is refused. The text is literal: no placeholder is rendered. The replacement is stored in the loop checkpoint and in the frozen item list, so a later launch and `batch resume` use it instead of the text frozen at start. A queued or waiting loop keeps its status and uses the new text when it launches. A running loop's child is stopped alone, and the loop returns to the queue with the new text and its remaining step budget; the other loops keep running. The checkpoint records `taskSource` with the source kind (`inline` or `file`), the file's base name for a file source, and the source time. `batch status` shows `task`, `taskText`, and `taskSource`.
+
+Both commands write one exclusive control file per item under `controls/` in the batch store. A running supervisor consumes the file; when no child is live the command applies the change to the checkpoint directly. A second request for an item whose request is still pending is refused. A refused flag combination, an unknown batch or item, an item that already ended, and a missing value exit 2 and write nothing. [ADR 0204](https://github.com/andromarces/agent-loops/blob/main/adr/0204-stop-one-batch-loop-or-replace-its-task.md) is the design.
+
 ## Waiting for a blocker merge
 
 An issue with an open blocking issue becomes `waiting` instead of a final skip. The checkpoint records `skipReason: "blocked"` and `blockingIssues`, and the issue holds no claim, work tree, or slot.
@@ -95,15 +109,15 @@ The local claim of one repository and item is `<runs root>/batches/claims/<repo 
 
 The batch store is `<runs root>/batches/<batch id>/`. In it, `batch.json` holds the frozen item list, settings, and batch status; `loops/<segment>.json` holds one checkpoint. `transcripts/<segment>.json` holds the headless transcript; `logs/<segment>.<attempt>.log` holds the child output. The segment is `issue-<n>` for an issue, `pr-<n>` for a pull request, and `task-<id>` for a task. The runs root is `AGENT_LOOP_RUNS_ROOT`, else `<os tmpdir>/agent-loops/runs`. Set it to a stable path when a checkpoint must survive a reboot.
 
-The store also holds `decisions/<decision id>.json` and `answers/<decision id>.json`. Each file is created with no overwrite, and a partial or unreadable file fails closed.
+The store also holds `decisions/<decision id>.json`, `answers/<decision id>.json`, and one `controls/<segment>.json` per pending stop or set-task request. Each file is created with no overwrite, and a partial or unreadable file fails closed.
 
 Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing, and a resume with nothing to do writes nothing.
 
 ## Loop statuses and the summary
 
-A loop is `queued`, `running`, `waiting`, `succeeded`, `skipped`, `failed`, `needs-owner`, or `interrupted`. `batch status` reports a `running` loop whose recorded owner is dead as `stale` and names `batch resume` as the next action. It also shows each pending decision's options and recommendation, each required merge, and the completion state. A `needs-owner` loop with reason `pr-head-unresolved` names its pull request and the next action. The pull request is the declared one, or the undeclared one when no declaration exists.
+A loop is `queued`, `running`, `waiting`, `succeeded`, `skipped`, `failed`, `stopped`, `needs-owner`, or `interrupted`. `batch status` reports a `running` loop whose recorded owner is dead as `stale` and names `batch resume` as the next action. It also shows each pending decision's options and recommendation, each required merge, and the completion state. A `needs-owner` loop with reason `pr-head-unresolved` names its pull request and the next action. The pull request is the declared one, or the undeclared one when no declaration exists.
 
-`start` and `resume` print progress on stderr and one JSON object on stdout with the batch id, status, and one entry per item. Each entry holds its identity in `issue` (an issue number, `pr-<n>`, or `task-<id>`). A non-issue item also holds its `kind` and `mode`. The entry holds loop status, reason, work tree, branch, pull request, attempts, steps used, and remaining steps.
+`start` and `resume` print progress on stderr and one JSON object on stdout with the batch id, status, and one entry per item. Each entry holds its identity in `issue` (an issue number, `pr-<n>`, or `task-<id>`). A non-issue item also holds its `kind` and `mode`. The entry holds loop status, reason, work tree, branch, pull request, attempts, steps used, and remaining steps. A replaced task also holds `task`, `taskText`, and `taskSource`, and a stopped loop holds `claim` as `kept` or `released`.
 
 A loop whose runtime refused to declare the pull request its worker opened also holds `prUndeclared`, the resolved number, or `null`. A declared `pr` always wins. `batch status` names the undeclared pull request beside the finish report.
 
@@ -133,7 +147,7 @@ The transcript warning list and the report keep 20 warnings, and `warningsOverfl
 
 Exit codes:
 
-- `0`: every selected issue ended `succeeded` or `skipped`.
+- `0`: every selected issue ended `succeeded`, `skipped`, or was stopped by its owner.
 - `1`: a loop ended `failed` or `needs-owner`, the batch waits on a decision or merge, or the queue paused.
 - `2`: a refused setting, or a refusal before any state write.
 - `130`: SIGINT ended the batch.

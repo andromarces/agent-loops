@@ -109,6 +109,19 @@ Subcommands:
                                 Requires --batch <id>, --decision <id>, and --option <key>.
                                 An unknown, answered, or foreign decision exits 2 and
                                 writes nothing.
+  agent-loop batch stop         Stop one item of a running batch and leave every other loop
+                                running. Requires --batch <id> and --item <item id>, the
+                                identity batch status shows: an issue number, pr-<n>, or
+                                task-<id>. Accepts --reason <text>, --keep-claim (default),
+                                and --release-claim. The two claim flags cannot be combined.
+                                The stopped loop keeps its work tree, branch, and pull
+                                request; the checkpoint records its reason and claim.
+  agent-loop batch set-task     Replace the task text of a queued, waiting, paused, or
+                                running item. Requires --batch <id>, --item <item id>, and
+                                exactly one of --task <text> or --task-file <path>. A
+                                running loop's child is stopped alone and the loop returns
+                                to the queue with its remaining steps. The replacement is
+                                stored in the batch state and batch status shows its source.
   agent-loop batch audit start  Run two or more read-only reviewers on one frozen revision,
                                 then one consolidation worker, then create one issue per
                                 finding that no open or closed issue covers. Requires

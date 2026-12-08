@@ -232,6 +232,9 @@ export async function spawnHeadless({ args, cwd, logPath, deps = {} }) {
  * renders the same placeholders.
  */
 export function taskTextFor({ item, loop, prepared, title, branch }) {
+  if (typeof loop?.taskText === "string" && loop.taskText.trim() !== "") {
+    return loop.taskText;
+  }
   if (typeof item.task === "string" && item.task.trim() !== "") {
     return renderTask(item.task, {
       issue: item.number ?? item.key,

@@ -44,6 +44,8 @@ export function batchPaths(runsRoot) {
     lock: (id) => join(batchDir(id), "batch.lock"),
     decisions: (id) => join(batchDir(id), "decisions"),
     answers: (id) => join(batchDir(id), "answers"),
+    controls: (id) => join(batchDir(id), "controls"),
+    control: (id, key) => join(batchDir(id), "controls", `${loopSegment(key)}.json`),
     decision: (id, decisionId) => join(batchDir(id), "decisions", `${decisionId}.json`),
     answer: (id, decisionId) => join(batchDir(id), "answers", `${decisionId}.json`),
     claim: (repoKey, key) => join(root, "claims", repoKey, `${key}.json`),

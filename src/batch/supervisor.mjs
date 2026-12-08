@@ -58,6 +58,13 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
+import {
+  applyStopControl,
+  applyTaskControl,
+  listControlRequests,
+  readControlRequest,
+  removeControlRequest,
+} from "./controls.mjs";
 
 // The batch id stays available here for the tests and the command line.
 export { newBatchId } from "./loop-records.mjs";
@@ -67,7 +74,9 @@ export { POLL_INTERVAL_MS };
 // (adr/0110-release-batch-slots-on-owner-decisions.md decision 1). A waiting loop keeps its
 // checkpoint and is re-checked on the poll (adr/0110-release-batch-slots-on-owner-decisions.md
 // decision 5).
-const TERMINAL = new Set(["succeeded", "skipped", "failed"]);
+const TERMINAL = new Set(["succeeded", "skipped", "failed", "stopped"]);
+/** The wait between two control-request reads of a live batch. */
+const CONTROL_POLL_INTERVAL_MS = 500;
 const INTERRUPT_WAIT_MS = 30_000;
 /** The most independent reads in flight at once. */
 const READ_BATCH_SIZE = 4;
@@ -339,6 +348,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const slots = new Set();
   const waiting = new Set();
   const pendingDecisions = new Set();
+  const remaining = new Set();
+  const controlIntent = new Map();
 
   const forward = (signal) => {
     for (const child of children.values()) {
@@ -888,6 +899,117 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
+  // Owner controls read one exclusive request file per item. A running child is stopped through
+  // its own handle, so the other loops keep running. A loop this process does not own is left to
+  // its owning resume, and a request for a loop with no live child is applied here.
+  const loopForControl = async (issue) => {
+    let loop = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
+    if (loop === null) {
+      const item = (manifest.items ?? []).find((entry) => entry.key === issue);
+      if (item === undefined) return null;
+      loop = queuedLoop(paths, id, item, prepared.maxSteps);
+      loops.set(issue, loop);
+    }
+    return loop;
+  };
+
+  const applyStopRequest = async (issue, request, patch = {}) => {
+    await applyStopControl({
+      runsRoot,
+      manifest,
+      item: issue,
+      request,
+      changeLoop,
+      initial: loops.get(issue) ?? null,
+      patch,
+    });
+    waiting.delete(issue);
+    pendingDecisions.delete(issue);
+    remaining.delete(issue);
+    slots.delete(issue);
+    progress(`issue ${issue}: stopped (${request.reason ?? "stopped by owner"})`);
+  };
+
+  const applyTaskRequest = async (issue, request, { relaunch = false, patch = {} } = {}) => {
+    await applyTaskControl({
+      runsRoot,
+      manifest,
+      item: issue,
+      request,
+      changeLoop,
+      initial: loops.get(issue) ?? null,
+      relaunch,
+      patch,
+    });
+    if (relaunch && !interrupted && !hard) {
+      waiting.delete(issue);
+      pendingDecisions.delete(issue);
+      remaining.add(issue);
+    }
+    progress(`issue ${issue}: task replaced (${request.source.kind})`);
+  };
+
+  const startControlIntent = (issue, request, child) => {
+    controlIntent.set(issue, request);
+    progress(
+      `issue ${issue}: ${request.kind === "stop" ? "stop" : "task replacement"} requested; stopping only this loop`,
+    );
+    child.kill?.("SIGINT");
+    const timer = setTimeout(() => {
+      if (controlIntent.get(issue) === request && children.has(issue)) child.hardKill?.();
+    }, INTERRUPT_WAIT_MS);
+    timer.unref?.();
+  };
+
+  let controlsRunning = false;
+  const processControlRequests = async () => {
+    if (controlsRunning || interrupted || hard) return;
+    controlsRunning = true;
+    try {
+      const requests = await listControlRequests({ paths, batchId: id });
+      for (const request of requests) {
+        if (interrupted || hard) break;
+        const issue = request.item;
+        if (controlIntent.has(issue)) continue;
+        if (!manifest.issues.includes(issue)) {
+          logWarn(`control request for item ${issue}: the item is not in this batch`);
+          await removeControlRequest({ paths, batchId: id, item: issue });
+          continue;
+        }
+        const loop = await loopForControl(issue);
+        if (loop === null) {
+          await removeControlRequest({ paths, batchId: id, item: issue });
+          continue;
+        }
+        const child = children.get(issue);
+        if (child !== undefined) {
+          startControlIntent(issue, request, child);
+          continue;
+        }
+        const live =
+          loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
+        if (live) {
+          progress(`issue ${issue}: ${request.kind} waits for the owning resume`);
+          continue;
+        }
+        if (terminal(loop.status)) {
+          if (request.kind === "stop" && loop.status === "stopped") {
+            await removeControlRequest({ paths, batchId: id, item: issue });
+            continue;
+          }
+          logWarn(`control request for item ${issue}: the loop is already ${loop.status}`);
+          await removeControlRequest({ paths, batchId: id, item: issue });
+          continue;
+        }
+        if (request.kind === "stop") await applyStopRequest(issue, request);
+        else await applyTaskRequest(issue, request, { relaunch: loop.status === "running" });
+        await removeControlRequest({ paths, batchId: id, item: issue });
+      }
+    } finally {
+      controlsRunning = false;
+    }
+  };
+
   const createWorkTree = deps.createWorkTree ?? createLoopWorkTree;
   const createPullRequestWorkTree =
     deps.createPrWorkTree ?? deps.createWorkTree ?? createPrWorkTree;
@@ -1048,13 +1170,39 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
   };
 
-  // Waits for one spawned child, releases its slot, and writes its checkpoint. The interruption
-  // flag is read after the child settles, so a stop that arrives during the wait is recorded.
+  // Waits for one spawned child, releases its slot, and writes its checkpoint. A pending owner
+  // control for this one loop is applied instead of the normal finish, so the other loops keep
+  // running. The interruption flag is read after the child settles, so a stop that arrives during
+  // the wait is recorded.
   const settleChild = async (issue, child, interruptedNow) => {
     const { exitCode } = await child.done;
     child.close?.();
     children.delete(issue);
     slots.delete(issue);
+    let intent = controlIntent.get(issue) ?? null;
+    controlIntent.delete(issue);
+    if (intent === null) {
+      const read = await readControlRequest({ paths, batchId: id, item: issue });
+      if (read !== null && read.ok) intent = read.request;
+    }
+    if (intent !== null && !interruptedNow()) {
+      const loop = await readLoop(runsRoot, id, issue);
+      const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
+      const steps =
+        loop === null
+          ? { ok: false }
+          : stepsFromRead(transcript, {
+              checkpointSteps: loop.stepsUsed,
+              attempts: loop.attempts,
+            });
+      const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
+      const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
+      if (intent.kind === "stop") await applyStopRequest(issue, intent, patch);
+      else await applyTaskRequest(issue, intent, { relaunch: true, patch });
+      await removeControlRequest({ paths, batchId: id, item: issue });
+      await notifyOwnerMergeOnly();
+      return;
+    }
     await finishChild(issue, exitCode, { interrupted: interruptedNow() });
     await notifyOwnerMergeOnly();
   };
@@ -1451,6 +1599,22 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       slots.delete(issue);
     }
+    // A control request that outlived its supervisor is applied here, after any recorded child
+    // is proven dead and before the loop continues on its old task or state.
+    const control = await readControlRequest({ paths, batchId: id, item: issue });
+    if (control !== null && !control.ok) {
+      logWarn(`issue ${issue}: the control request is unreadable: ${control.reason}`);
+    }
+    if (control !== null && control.ok) {
+      if (control.request.kind === "stop") {
+        await applyStopRequest(issue, control.request);
+        await removeControlRequest({ paths, batchId: id, item: issue });
+        return;
+      }
+      await applyTaskRequest(issue, control.request, { relaunch: true });
+      await removeControlRequest({ paths, batchId: id, item: issue });
+      return;
+    }
     if (loop.status === "needs-owner") {
       const applied = await applyDecisionAnswer(issue, loop);
       if (applied.kind !== "resume") return;
@@ -1461,7 +1625,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // Fill the loop slots from the frozen set in order. A waiting issue and a pending decision
   // are polled outside the queue.
-  const remaining = new Set();
   for (const issue of manifest.issues) {
     const loop = loops.get(issue);
     if (loop.status === "waiting") waiting.add(issue);
@@ -1522,6 +1685,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
   waits.start();
   for (;;) {
+    await processControlRequests();
     while (!interrupted && !hard && pausedReason === null && canTake() && remaining.size > 0) {
       const issue = nextIssue();
       remaining.delete(issue);
@@ -1585,9 +1749,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (active.size > 0) {
       const racers = [...active.values()];
       let pollElapsed = false;
-      let pollController = null;
+      let controlElapsed = false;
+      const pollController = new AbortController();
+      const controlController = new AbortController();
+      const controlSignal = AbortSignal.any([controller.signal, controlController.signal]);
+      racers.push(
+        defaultSleep(CONTROL_POLL_INTERVAL_MS, controlSignal).then(() => {
+          controlElapsed = true;
+        }),
+      );
       if (waits.pollingNeeded()) {
-        pollController = new AbortController();
         const pollSignal = AbortSignal.any([controller.signal, pollController.signal]);
         racers.push(
           waits.waitForNext(pollSignal).then(() => {
@@ -1596,27 +1767,46 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         );
       }
       await Promise.race(racers);
-      pollController?.abort();
+      pollController.abort();
+      controlController.abort();
       if (interrupted || hard) break;
       if (pollElapsed) {
         waits.advance();
         await waits.poll();
         await notifyOwnerMergeOnly();
+      } else if (controlElapsed) {
+        await processControlRequests();
       }
       continue;
     }
     if (pausedReason !== null) break;
     if (!waits.anyWait()) break;
     if (waits.waitingPollNeeded()) {
-      await waits.waitForNext(controller.signal);
+      let controlElapsed = false;
+      const controlController = new AbortController();
+      const controlSignal = AbortSignal.any([controller.signal, controlController.signal]);
+      await Promise.race([
+        waits.waitForNext(controller.signal),
+        defaultSleep(CONTROL_POLL_INTERVAL_MS, controlSignal).then(() => {
+          controlElapsed = true;
+        }),
+      ]);
+      controlController.abort();
       if (interrupted || hard) break;
+      if (controlElapsed) {
+        await processControlRequests();
+        continue;
+      }
       waits.advance();
       await waits.poll();
       await notifyOwnerMergeOnly();
       continue;
     }
     // Only pending decisions remain. Apply a live answer that already arrived, then stop.
+    await processControlRequests();
     await waits.poll({ waiting: false });
+    if (remaining.size > 0) continue;
+    await processControlRequests();
     if (remaining.size > 0) continue;
     break;
   }

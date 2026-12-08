@@ -2,7 +2,10 @@
 // adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md,
 // adr/0110-release-batch-slots-on-owner-decisions.md). stdout carries one JSON
 // object; progress and logs go to stderr.
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { setLogsToStderr, logError } from "../lib/log.mjs";
+import { ownerAlive } from "../lib/process-identity.mjs";
 import { stateRoot } from "../lib/runstate.mjs";
 import { holdSleepAssertion } from "../lib/sleep-assertion.mjs";
 import { cancelOnSigInt } from "../lib/sigint.mjs";
@@ -20,9 +23,18 @@ import { runAudit } from "./audit.mjs";
 import { runGh } from "../lib/checks/gh-api.mjs";
 import { answerDecision } from "./decisions.mjs";
 import { readBatchStatus } from "./status.mjs";
-import { newBatchId } from "./loop-records.mjs";
+import { newBatchId, queuedLoop } from "./loop-records.mjs";
 import { runBatch } from "./supervisor.mjs";
-import { listBatches, readManifest } from "./store.mjs";
+import { batchPaths, listBatches, readLoop, readManifest } from "./store.mjs";
+import {
+  applyStopControl,
+  applyTaskControl,
+  CONTROL_TERMINAL,
+  createControlRequest,
+  isItemId,
+  removeControlRequest,
+  STOP_REASON,
+} from "./controls.mjs";
 
 const BATCH_USAGE = `
 Usage:
@@ -40,6 +52,10 @@ Usage:
   agent-loop batch status [--batch <id>]
   agent-loop batch resume --batch <id>
   agent-loop batch answer --batch <id> --decision <decision id> --option <key>
+  agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
+    [--keep-claim | --release-claim]
+  agent-loop batch set-task --batch <id> --item <item id> \
+    (--task <text> | --task-file <path>)
 
   agent-loop batch audit start --repo <dir> --reviewer <cli> --reviewer <cli> \\
     --worker <cli> [settings]
@@ -74,6 +90,17 @@ flags means --trial-merge-all. The step runs --setup-cmd and --test-cmd when eve
 clean, and pushes nothing. It is off by default, and batch status shows the stored result. With
 no --test-cmd, no setup runs and tests are skipped. When no trial merge result is recorded, the
 summary holds trialMergeNotRun with the reason, and batch status shows it for a stored batch.
+
+\`batch stop\` stops one item of a running batch, leaves every other loop running, and keeps the
+stopped loop's work tree, branch, and pull request. --item is the identity that \`batch status\`
+shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the local claim;
+--release-claim releases it, and the two flags cannot be combined. The default reason is
+"stopped by owner". A queued, waiting, or paused loop is marked stopped before it launches.
+\`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
+--task-file are mutually exclusive, and a missing or blank text is refused. A running loop's child
+is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
+replacement is stored in the batch state, so \`batch resume\` uses it instead of the start text,
+and \`batch status\` shows its source.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -175,6 +202,223 @@ function readAnswerArgs(argv) {
   return values;
 }
 
+// The `--item` value of a stop or set-task command, as the identity `batch status` shows.
+function parseItemArg(value) {
+  if (/^[0-9]+$/.test(value)) {
+    const number = Number(value);
+    if (Number.isSafeInteger(number) && number >= 1) return number;
+  }
+  if (isItemId(value)) return value;
+  throw usage(`--item must be a batch item id such as 12, pr-7, or task-setup, got: ${value}`);
+}
+
+function readStopArgs(argv) {
+  const values = { batch: null, item: null, reason: null, keepClaim: null, help: false };
+  let keepSeen = false;
+  let releaseSeen = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const raw = argv[i];
+    const eq = raw.startsWith("--") ? raw.indexOf("=") : -1;
+    const flag = eq === -1 ? raw : raw.slice(0, eq);
+    if (flag === "--help" || flag === "-h") {
+      values.help = true;
+      continue;
+    }
+    if (flag === "--keep-claim" || flag === "--release-claim") {
+      if (eq !== -1) throw usage(`${flag} does not take a value.`);
+      if (flag === "--keep-claim") keepSeen = true;
+      else releaseSeen = true;
+      continue;
+    }
+    const key = { "--batch": "batch", "--item": "item", "--reason": "reason" }[flag];
+    if (key === undefined) throw usage(`Unknown argument: ${raw}`);
+    const value = eq === -1 ? argv[++i] : raw.slice(eq + 1);
+    if (!value) throw usage(`Missing value for ${flag}.`);
+    values[key] = value;
+  }
+  if (keepSeen && releaseSeen) {
+    throw usage("--keep-claim and --release-claim cannot be combined.");
+  }
+  values.keepClaim = releaseSeen ? false : true;
+  return values;
+}
+
+function readSetTaskArgs(argv) {
+  const values = { batch: null, item: null, task: null, taskFile: null, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const raw = argv[i];
+    const eq = raw.startsWith("--") ? raw.indexOf("=") : -1;
+    const flag = eq === -1 ? raw : raw.slice(0, eq);
+    if (flag === "--help" || flag === "-h") {
+      values.help = true;
+      continue;
+    }
+    const key = {
+      "--batch": "batch",
+      "--item": "item",
+      "--task": "task",
+      "--task-file": "taskFile",
+    }[flag];
+    if (key === undefined) throw usage(`Unknown argument: ${raw}`);
+    const value = eq === -1 ? argv[++i] : raw.slice(eq + 1);
+    if (!value) throw usage(`Missing value for ${flag}.`);
+    values[key] = value;
+  }
+  if (values.task !== null && values.taskFile !== null) {
+    throw usage("--task and --task-file cannot be combined.");
+  }
+  if (values.task === null && values.taskFile === null) {
+    throw usage("Missing required --task or --task-file.");
+  }
+  return values;
+}
+
+// The stored loop of one control command, created as queued when no checkpoint exists yet.
+async function controlLoop({ runsRoot, manifest, item }) {
+  const paths = batchPaths(runsRoot);
+  const loop = await readLoop(runsRoot, manifest.id, item);
+  if (loop !== null) return loop;
+  const entry = (manifest.items ?? []).find((current) => current.key === item);
+  if (entry === undefined) return null;
+  return queuedLoop(paths, manifest.id, entry, manifest.settings?.maxSteps ?? 0);
+}
+
+async function readControlTarget({ runsRoot, batchId, item }) {
+  if (batchId === null) throw usage("Missing required --batch.");
+  if (item === null) throw usage("Missing required --item.");
+  const manifest = await readManifest(runsRoot, batchId);
+  if (manifest === null) throw usage(`No batch ${batchId}.`);
+  const key = parseItemArg(item);
+  if (!manifest.issues.includes(key)) {
+    throw usage(`No item ${item} in batch ${batchId}.`);
+  }
+  const loop = await controlLoop({ runsRoot, manifest, item: key });
+  if (loop === null) throw usage(`No loop for item ${item} in batch ${batchId}.`);
+  if (CONTROL_TERMINAL.has(loop.status)) {
+    throw usage(`Item ${item} already ended as ${loop.status}.`);
+  }
+  return { manifest, item: key, loop };
+}
+
+// Applies a control request directly when this command finds no live child for the loop. A live
+// child belongs to the supervisor, which consumes the request file and stops only that loop.
+async function applyControlDirect({ runsRoot, manifest, item, loop, request }) {
+  if (request.kind === "stop") {
+    await applyStopControl({ runsRoot, manifest, item, request, initial: loop });
+  } else {
+    await applyTaskControl({
+      runsRoot,
+      manifest,
+      item,
+      request,
+      initial: loop,
+      relaunch: loop.status === "running",
+    });
+  }
+  await removeControlRequest({ paths: batchPaths(runsRoot), batchId: manifest.id, item });
+}
+
+async function runStopCommand(argv, runsRoot) {
+  const values = readStopArgs(argv);
+  if (values.help) {
+    console.log(BATCH_USAGE);
+    return 0;
+  }
+  const { manifest, item, loop } = await readControlTarget({
+    runsRoot,
+    batchId: values.batch,
+    item: values.item,
+  });
+  const request = {
+    kind: "stop",
+    batchId: manifest.id,
+    item,
+    reason: values.reason,
+    keepClaim: values.keepClaim,
+    createdAt: new Date().toISOString(),
+  };
+  const created = await createControlRequest({
+    paths: batchPaths(runsRoot),
+    batchId: manifest.id,
+    record: request,
+  });
+  if (!created.created) throw usage(created.reason);
+  const live = loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
+  if (!live) await applyControlDirect({ runsRoot, manifest, item, loop, request });
+  console.log(
+    JSON.stringify(
+      {
+        batchId: manifest.id,
+        item,
+        kind: "stop",
+        status: live ? "requested" : "stopped",
+        reason: request.reason ?? STOP_REASON,
+        claim: request.keepClaim ? "kept" : "released",
+      },
+      null,
+      2,
+    ),
+  );
+  return 0;
+}
+
+async function runSetTaskCommand(argv, runsRoot) {
+  const values = readSetTaskArgs(argv);
+  if (values.help) {
+    console.log(BATCH_USAGE);
+    return 0;
+  }
+  const { manifest, item, loop } = await readControlTarget({
+    runsRoot,
+    batchId: values.batch,
+    item: values.item,
+  });
+  let text = values.task;
+  let source;
+  if (values.taskFile !== null) {
+    try {
+      text = await readFile(values.taskFile, "utf8");
+    } catch (err) {
+      throw usage(`The task file is unreadable: ${err.message}`);
+    }
+    source = { kind: "file", name: basename(values.taskFile), at: new Date().toISOString() };
+  } else {
+    source = { kind: "inline", name: null, at: new Date().toISOString() };
+  }
+  if (typeof text !== "string" || text.trim() === "") {
+    throw usage("The replaced task text is blank.");
+  }
+  const request = {
+    kind: "set-task",
+    batchId: manifest.id,
+    item,
+    task: text,
+    source,
+    createdAt: new Date().toISOString(),
+  };
+  const created = await createControlRequest({
+    paths: batchPaths(runsRoot),
+    batchId: manifest.id,
+    record: request,
+  });
+  if (!created.created) throw usage(created.reason);
+  const live = loop.pid != null && (await ownerAlive({ pid: loop.pid, startTime: loop.startTime }));
+  if (!live) await applyControlDirect({ runsRoot, manifest, item, loop, request });
+  console.log(
+    JSON.stringify(
+      {
+        batchId: manifest.id,
+        item,
+        kind: "set-task",
+        status: live ? "requested" : loop.status === "running" ? "queued" : loop.status,
+        taskSource: source,
+      },
+      null,
+      2,
+    ),
+  );
+  return 0;
+}
 const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
 
 async function preparedForResume(manifest) {
@@ -410,6 +654,12 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
         ),
       );
       return 0;
+    }
+    if (command === "stop") {
+      return await runStopCommand(argv.slice(1), runsRoot);
+    }
+    if (command === "set-task") {
+      return await runSetTaskCommand(argv.slice(1), runsRoot);
     }
     if (command === "resume") {
       const { help, id } = readBatchFlag(argv.slice(1));
