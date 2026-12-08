@@ -84,6 +84,7 @@ Andro Marces
 ## Links
 
 - [Issue #2184: A worker push still runs the pre-push test suite outside the test slot after #1602](https://github.com/andromarces/agent-loops/issues/2184)
+- [PR #2192: Report a hooked commit or push outside the test slot](https://github.com/andromarces/agent-loops/pull/2192)
 - [ADR 0039: Gate full-suite test runs with a machine-wide test slot](0039-machine-wide-test-slot.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
 - [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md)
