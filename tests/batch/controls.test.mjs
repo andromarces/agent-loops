@@ -526,15 +526,15 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { loops: 1 });
   const runsRoot = join(prepared.workTreeRoot, "runs");
+  let releaseChild;
   const spawn = async () => {
-    let release;
-    const gate = new Promise((resolve) => (release = resolve));
+    const gate = new Promise((resolve) => (releaseChild = resolve));
     return {
       pid: process.pid,
       startTime: null,
       done: gate,
-      kill: () => release({ exitCode: 130 }),
-      hardKill: () => release({ exitCode: 130 }),
+      kill: () => releaseChild({ exitCode: 130 }),
+      hardKill: () => releaseChild({ exitCode: 130 }),
       close: () => {},
     };
   };
@@ -568,6 +568,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     const { exitCode } = await deadline.wait(run, "run settlement");
     expect(exitCode).toBe(1);
   } finally {
+    releaseChild?.({ exitCode: 130 });
     await cleanupRepo(repo);
   }
 });
