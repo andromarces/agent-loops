@@ -115,7 +115,7 @@ the original lock path. It uses the state lock acquire and release of `tryStateL
 refusal or a failure before the rename releases the lock this call owns, and a rename consumes
 it. No other caller of the shared lock helper changes behavior.
 
-The acquire passes `createDirectory: false`, an option that no other caller passes, so it never
+The acquire passes `createParent: false` so it never
 creates the state directory. When the directory is gone at acquire time, the command runs the
 same-key tombstone sweep and returns the nothing-to-remove envelope. A remover that inspected
 the directory before another remover removed it therefore leaves no empty directory behind.

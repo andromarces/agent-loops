@@ -81,7 +81,7 @@ export async function removeState(args, deps = {}) {
     release = await tryStateLock(paths.lockFile, {
       label: "State",
       noun: "state",
-      createDirectory: false,
+      createParent: false,
     });
   } catch (err) {
     if (err?.code === "ENOENT") {
@@ -307,7 +307,7 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
       claim = await tryStateLock(join(paths.root, `${name}.claim`), {
         label: "State",
         noun: "state",
-        createDirectory: false,
+        createParent: false,
       });
     } catch (err) {
       if (err?.code === "ENOENT") {

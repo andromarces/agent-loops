@@ -1,7 +1,7 @@
-// `agent-loop batch start|status|resume|answer|audit` (adr/0106-foreground-batch-scheduling.md,
+// `agent-loop batch start|status|resume|answer|remove|audit` (adr/0106-foreground-batch-scheduling.md,
 // adr/0109-coordinate-reviewer-audits-and-consolidated-issue-creation.md,
-// adr/0110-release-batch-slots-on-owner-decisions.md). stdout carries one JSON
-// object; progress and logs go to stderr.
+// adr/0110-release-batch-slots-on-owner-decisions.md, adr/0205-remove-a-finished-batch-store.md).
+// stdout carries one JSON object; progress and logs go to stderr.
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { setLogsToStderr, logError } from "../lib/log.mjs";
@@ -20,6 +20,7 @@ import {
   removeAudit,
 } from "./audit-store.mjs";
 import { runAudit } from "./audit.mjs";
+import { removeBatch } from "./remove.mjs";
 import { runGh } from "../lib/checks/gh-api.mjs";
 import { answerDecision } from "./decisions.mjs";
 import { readBatchStatus } from "./status.mjs";
@@ -58,6 +59,7 @@ Usage:
     [--keep-claim | --release-claim]
   agent-loop batch set-task --batch <id> --item <item id> \
     (--task <text> | --task-file <path>)
+  agent-loop batch remove --batch <id>
 
   agent-loop batch audit start --repo <dir> --reviewer <cli> --reviewer <cli> \\
     --worker <cli> [settings]
@@ -103,6 +105,11 @@ shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the
 is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
 replacement is stored in the batch state, so \`batch resume\` uses it instead of the start text,
 and \`batch status\` shows its source.
+
+\`batch remove\` deletes the store of a \`completed\` batch only after every loop is terminal,
+no decision is pending, no loop of this batch holds a live claim, no live supervisor or lock
+holds the batch, and the batch work-tree root is gone. Any other state keeps the store and names
+the reason. It deletes no claim and follows no link or junction.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -684,6 +691,17 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
     }
     if (command === "set-task") {
       return await runSetTaskCommand(argv.slice(1), runsRoot);
+    }
+    if (command === "remove") {
+      const { help, id } = readBatchFlag(argv.slice(1));
+      if (help) {
+        console.log(BATCH_USAGE);
+        return 0;
+      }
+      if (id === null) throw usage("Missing required --batch.");
+      const { exitCode, summary } = await removeBatch({ runsRoot, id });
+      console.log(JSON.stringify(summary, null, 2));
+      return exitCode;
     }
     if (command === "resume") {
       const { help, id } = readBatchFlag(argv.slice(1));
