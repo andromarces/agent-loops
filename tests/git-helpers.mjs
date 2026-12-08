@@ -111,7 +111,8 @@ export async function copyLinkedWorkTree(source) {
 // `cleanRepoGit` answers the Git guards and reads from memory: `assertGitWorkTree` and `snapshot`
 // (`src/lib/snapshot.mjs`), `locateLocalFiles` (`src/lib/local-files.mjs`), `readSharedGit`
 // (`src/lib/evidence/shared-git.mjs`), `readMainWorkTree` (`src/lib/evidence/main-work-tree-change.mjs`),
-// `readLockfiles` (`src/lib/evidence/lockfile-change.mjs`), and `resolveWorkerPr` (`src/lib/worker-pr.mjs`).
+// `readLockfiles` (`src/lib/evidence/lockfile-change.mjs`), `resolveWorkerPr` (`src/lib/worker-pr.mjs`),
+// and `readWorkTreePr` (`src/lib/work-tree-pr.mjs`).
 // These cases assert no Git result.
 export const CLEAN_REPO_HEAD = "1111111111111111111111111111111111111111";
 export const CLEAN_REPO_BRANCH = "main";
@@ -149,6 +150,9 @@ export function cleanRepoGit(command, args, options) {
       return { exitCode: 1, stdout: "", stderr: "" };
     case '["remote","get-url","origin"]':
       return { exitCode: 2, stdout: "", stderr: "" };
+    // No remote is configured, so `git remote` lists nothing and exits 0.
+    case '["remote"]':
+      return answer("");
     // The directory is the only work tree, on branch `main`, in the `--porcelain -z`
     // format: NUL-ended `worktree`, `HEAD`, and `branch` fields, then an empty field.
     // The init copy of local files has no main work tree to copy from.

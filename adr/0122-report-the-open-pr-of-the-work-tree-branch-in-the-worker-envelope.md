@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0203: Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md): the consequence that the worker envelope read is one extra `git` read and two extra `gh` reads per worker turn is replaced. A repository with no remote now makes one `git remote` read and no GitHub read, with no warning. Every other decision stays in force.
 
 ## Supersedes
 
