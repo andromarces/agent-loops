@@ -152,6 +152,7 @@ Andro Marces
 ## Links
 
 - [Issue #2179: Stop one loop of a running batch, or replace its task text, without interrupting the others](https://github.com/andromarces/agent-loops/issues/2179)
+- [Pull request #2182: Stop one batch loop or replace its task without interrupting the others](https://github.com/andromarces/agent-loops/pull/2182)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
 - Code:
