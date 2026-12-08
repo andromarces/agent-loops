@@ -602,6 +602,41 @@ test("a failed tombstone lookup warns and keeps the orphan claim", async () => {
   }
 });
 
+// Usefulness: the second lookup runs after the claim is acquired, so its failure must name the
+// release of that claim, and the sweep must leave no lock of this process behind.
+test("a failed second tombstone lookup warns that the acquired claim was released", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const claim = join(paths.root, `${name}.claim`);
+  const tombstone = join(paths.root, name);
+  await writeClaim(claim, await deadPid());
+  let lookups = 0;
+  const failingSecondLookup = async (path, options) => {
+    if (path === tombstone) {
+      lookups += 1;
+      if (lookups === 2) {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }
+    }
+    return lstat(path, options);
+  };
+  const logs = captureWarnings();
+  try {
+    const result = await removeState(cwd, { lstat: failingSecondLookup });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload).toMatchObject({ status: "ok", removed: false });
+    const warning = logs.warnings.find((line) => line.includes(basename(claim)));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("EACCES");
+    expect(warning).toContain("released");
+    expect(warning).not.toContain("stays");
+    expect(await exists(claim)).toBe(false);
+  } finally {
+    logs.restore();
+  }
+});
+
 // Usefulness: the tombstone pass owns a tombstone's claim, so the orphan sweep must leave a claim
 // alone whenever the matching tombstone path exists in any form, here a regular file.
 test("a claim whose tombstone path exists is left to the tombstone pass", async () => {
@@ -630,9 +665,9 @@ test("a directory with a claim name is kept", async () => {
   expect(await readFile(join(claim, "keep.txt"), "utf8")).toBe("keep\n");
 });
 
-// Usefulness: lstat must decide the claim kind, so a symlink with a claim name is kept, while a
-// stat-based follow would treat its aged dead-owner target as a removable claim. Skips on Windows
-// without the symlink privilege.
+// Usefulness: lstat must decide the claim kind, so the symlink is kept; a stat-based follow would
+// read its aged dead-owner target as a lock and unlink the link itself. Skips on Windows without the
+// symlink privilege.
 test("a symlink with a claim name is kept", async (ctx) => {
   const cwd = await newRunsRoot();
   const paths = statePaths({ cwd });

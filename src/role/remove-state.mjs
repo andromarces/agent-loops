@@ -376,7 +376,8 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
 // Removes a stale claim whose tombstone is gone, so a crash between the tombstone delete and the
 // claim release leaves nothing behind. Only a regular file of the exact claim name is a claim: a
 // live owner keeps it, and a tombstone that exists in any form is left to the tombstone pass.
-// Best-effort: a failure leaves the claim for a later call and never fails the sweep.
+// Best-effort: a failure before a claim is acquired keeps it for a later call, a failure after
+// acquisition releases this call's claim, and neither fails the sweep.
 async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath }) {
   const source = join(paths.root, `${tombstoneName}${CLAIM_SUFFIX}`);
   const claimName = basename(source);
@@ -419,7 +420,7 @@ async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath })
   }
   try {
     // The previous claim holder can have created the tombstone after the first read.
-    if (await tombstoneExists(tombstone, statPath, claimName)) {
+    if (await tombstoneExists(tombstone, statPath, claimName, true)) {
       return;
     }
   } finally {
@@ -437,8 +438,10 @@ async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath })
 }
 
 // True when the tombstone path exists in any form, and when it cannot be read: only a proven
-// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns.
-async function tombstoneExists(path, statPath, claimName) {
+// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns;
+// `released` marks the lookup after acquisition, where the caller releases the claim in its
+// `finally` block, so the warning names that release instead of a kept claim.
+async function tombstoneExists(path, statPath, claimName, released = false) {
   try {
     await statPath(path, { bigint: true });
     return true;
@@ -446,8 +449,11 @@ async function tombstoneExists(path, statPath, claimName) {
     if (err?.code === "ENOENT") {
       return false;
     }
+    const code = err?.code ?? "unknown error";
     logWarn(
-      `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${err?.code ?? "unknown error"})`,
+      released
+        ? `the orphan claim ${claimName} was released: the tombstone could not be checked (${code})`
+        : `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${code})`,
     );
     return true;
   }
