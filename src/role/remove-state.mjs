@@ -28,6 +28,8 @@ const TOMBSTONE_PREFIX = ".removing-";
 // The exact suffix that the rename generates: 8 random bytes as lowercase hex.
 const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
 const TOMBSTONE_RANDOM_BYTES = 8;
+// The suffix of the claim lock that guards one tombstone of this key.
+const CLAIM_SUFFIX = ".claim";
 
 const keep = (reason, lifecycle, extra = {}) => ({
   exitCode: KEPT_EXIT,
@@ -263,7 +265,8 @@ async function removeAtAbsentKey(paths, { listDir, removePath, statPath }) {
 // Deletes the tombstones of this key directly below the runs root. Only a real directory with the
 // exact generated name format is a tombstone. A sibling claim lock named <name>.claim makes one
 // contender delete each leftover, and a tombstone that is already gone is not reported. A failure
-// names the remaining leftover.
+// names the remaining leftover. A stale sibling claim whose tombstone is gone is removed
+// best-effort and is not reported.
 async function removeLeftovers(paths, { listDir, removePath, statPath }) {
   const prefix = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-`;
   let names;
@@ -282,7 +285,20 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
   const removed = [];
   for (const name of names) {
     const suffix = name.startsWith(prefix) ? name.slice(prefix.length) : null;
-    if (suffix === null || !TOMBSTONE_SUFFIX.test(suffix)) {
+    if (suffix === null) {
+      continue;
+    }
+    if (suffix.endsWith(CLAIM_SUFFIX)) {
+      const tombstoneSuffix = suffix.slice(0, -CLAIM_SUFFIX.length);
+      if (TOMBSTONE_SUFFIX.test(tombstoneSuffix)) {
+        await removeOrphanClaim(paths, name.slice(0, -CLAIM_SUFFIX.length), {
+          statPath,
+          removePath,
+        });
+      }
+      continue;
+    }
+    if (!TOMBSTONE_SUFFIX.test(suffix)) {
       continue;
     }
     const source = join(paths.root, name);
@@ -355,6 +371,109 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
     }
   }
   return { ok: true, removed };
+}
+
+// Removes a stale claim whose tombstone is gone, so a crash between the tombstone delete and the
+// claim release leaves nothing behind. Only a regular file of the exact claim name is a claim: a
+// live owner keeps it, and a tombstone that exists in any form is left to the tombstone pass.
+// Best-effort: a failure before a claim is acquired keeps it for a later call, a failure after
+// acquisition releases this call's claim, and neither fails the sweep.
+async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath }) {
+  const source = join(paths.root, `${tombstoneName}${CLAIM_SUFFIX}`);
+  const claimName = basename(source);
+  const tombstone = join(paths.root, tombstoneName);
+  let entry;
+  try {
+    entry = await statPath(source, { bigint: true });
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `the orphan claim ${claimName} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
+      );
+    }
+    return;
+  }
+  if (!entry.isFile()) {
+    return;
+  }
+  if (await tombstoneExists(tombstone, statPath, claimName)) {
+    return;
+  }
+  let release;
+  try {
+    release = await tryStateLock(source, {
+      label: "State",
+      noun: "state",
+      createParent: false,
+    });
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `the orphan claim ${claimName} was not claimed (${err?.code ?? "unknown error"}); a retry removes it`,
+      );
+    }
+    return;
+  }
+  // A live claim belongs to another retry that owns this key.
+  if (release === null) {
+    return;
+  }
+  // One warning per call, decided after the release: a failed release leaves the claim, and a
+  // successful release removes the claim that this acquisition created in place of the orphan.
+  let tombstonePresent = false;
+  let lookupError;
+  let releaseError;
+  try {
+    // The previous claim holder can have created the tombstone after the first read.
+    const lookup = await tombstoneLookup(tombstone, statPath);
+    tombstonePresent = lookup.exists;
+    lookupError = lookup.error;
+  } finally {
+    // The injected remove is the same unlink that the returned release performs.
+    try {
+      await removePath(source, { force: true });
+    } catch (err) {
+      releaseError = err?.code ?? "unknown error";
+    }
+  }
+  if (releaseError !== undefined) {
+    logWarn(
+      `the orphan claim ${claimName} stays for a later call (the release failed: ${releaseError}${lookupError === undefined ? "" : `; the tombstone could not be checked: ${lookupError}`})`,
+    );
+  } else if (!tombstonePresent && lookupError !== undefined) {
+    logWarn(
+      `the orphan claim ${claimName} was released: the tombstone could not be checked (${lookupError})`,
+    );
+  }
+}
+
+// Reads the tombstone path without following a link. `exists` is true in any form and `error`
+// names a non-ENOENT failure code, so only an absent `error` proves the tombstone gone.
+async function tombstoneLookup(path, statPath) {
+  try {
+    await statPath(path, { bigint: true });
+    return { exists: true };
+  } catch (err) {
+    return err?.code === "ENOENT"
+      ? { exists: false }
+      : { exists: false, error: err?.code ?? "unknown error" };
+  }
+}
+
+// True when the tombstone path exists in any form, and when it cannot be read: only a proven
+// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns.
+async function tombstoneExists(path, statPath, claimName) {
+  const lookup = await tombstoneLookup(path, statPath);
+  if (lookup.exists) {
+    return true;
+  }
+  if (lookup.error !== undefined) {
+    logWarn(
+      `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${lookup.error})`,
+    );
+    return true;
+  }
+  return false;
 }
 
 // Classifies the derived state directory without writing. A non-directory, a link, a junction, a

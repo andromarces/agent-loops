@@ -6,7 +6,7 @@ import { errorLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
 import { INHERITED_TMPDIR_ENV, inheritedTmpdirsForChild } from "./inherited-tmpdir.mjs";
 import { logDebug, logWarn } from "./log.mjs";
-import { readProcessTable } from "./process-ancestry.mjs";
+import { readProcessTableWithCreation } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
@@ -198,9 +198,11 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
  * the turn that the dispatcher added after the spawn. The directory stays, with a warning, while a
  * process of the dead turn may still use it: a record with no child, a child that `ownerAlive`
  * reads as running or cannot read, on POSIX, a live process group that the child led, and, on
- * Windows, a live process below the recorded pid. The group is the one that `exec` makes with
- * `killDescendants`: its id is the pid of the child and stays reserved while any member runs, so
- * the group names a descendant that was reparented. A Windows `.cmd` shim ends with its dispatcher
+ * Windows, a live process below the recorded pid whose creation time does not precede the child
+ * start time. A row of the table that carries no readable creation time, and a child without a
+ * valid `win32-creation` stamp, keep the row as a possible descendant. The group is the one that
+ * `exec` makes with `killDescendants`: its id is the pid of the child and stays reserved while
+ * any member runs, so the group names a descendant that was reparented. A Windows `.cmd` shim ends with its dispatcher
  * while the CLI that it started keeps running, and the table keeps the parent pid of that CLI. A
  * process table that cannot be read keeps the directory too. Otherwise the removal is the one of a
  * normal turn: it acts only on a directory with the recorded device and inode, so a directory that is gone or
@@ -214,7 +216,11 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
  * (codex-cli 0.166.0 on macOS). The group of the dead CLI does not name its descendant. A group id
  * that the OS reused for a new group after the old one ended keeps the directory, with the warning.
  */
-export async function removeAbandonedTurnTmpdir(record, boundMs = REMOVAL_BOUND_MS) {
+export async function removeAbandonedTurnTmpdir(
+  record,
+  boundMs = REMOVAL_BOUND_MS,
+  { readTable = readProcessTableWithCreation } = {},
+) {
   if (record === undefined || record === null) return;
   const { dir, parentReal, device, inode, child } = record;
   const wellFormed =
@@ -253,7 +259,7 @@ export async function removeAbandonedTurnTmpdir(record, boundMs = REMOVAL_BOUND_
   if (process.platform === "win32") {
     let below;
     try {
-      below = liveBelow(child.pid, await readProcessTable());
+      below = liveBelow(child.pid, await readTable(), child.startTime);
     } catch (err) {
       logWarn(
         `turn temporary directory kept, the process table cannot be read: ${dir}: ${errorLine(err)}`,
@@ -286,9 +292,9 @@ function processGroupAlive(pgid) {
  * process of the dead child runs. Every guard of the first removal holds. A failure
  * warns and never throws, so the later call keeps its exit code and envelope.
  */
-export async function recheckKeptTurnTmpdir(record) {
+export async function recheckKeptTurnTmpdir(record, options) {
   try {
-    await removeAbandonedTurnTmpdir(record);
+    await removeAbandonedTurnTmpdir(record, undefined, options);
   } catch (err) {
     logWarn(`turn temporary directory not re-checked: ${errorLine(err)}`);
   }
@@ -303,13 +309,37 @@ async function inInheritedTmpdir(parentReal) {
   }
 }
 
-// The pid of a live process that descends from `rootPid` through the parent pids of `table`, or null.
-function liveBelow(rootPid, table) {
+const WIN32_CREATION = /^win32-creation:(\d{1,15})$/;
+
+// The whole second of a `win32-creation` child stamp, or null when the stamp is absent or invalid.
+function childCreationSecond(startTime) {
+  if (typeof startTime !== "string") return null;
+  const match = WIN32_CREATION.exec(startTime);
+  return match === null ? null : Number(match[1]);
+}
+
+// True only when the creation second of `row` is readable and strictly precedes the child start
+// second. A missing or unparseable creation time never excludes a row.
+function predatesChild(row, childSecond) {
+  if (childSecond === null) return false;
+  const created =
+    typeof row.created === "string" && /^\d+$/.test(row.created)
+      ? Number(row.created)
+      : row.created;
+  return Number.isInteger(created) && created < childSecond;
+}
+
+// The pid of a live process that descends from `rootPid` through the parent pids of `table` and
+// was created at or after `childStartTime`, or null. Each link of the walk applies the creation
+// filter: a process created before the child started cannot descend from it.
+function liveBelow(rootPid, table, childStartTime) {
+  const childSecond = childCreationSecond(childStartTime);
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
-    for (const { pid, ppid } of table) {
-      if (reached.has(ppid) && !reached.has(pid)) {
+    for (const row of table) {
+      const { pid, ppid } = row;
+      if (reached.has(ppid) && !reached.has(pid) && !predatesChild(row, childSecond)) {
         reached.add(pid);
         grew = true;
       }
