@@ -10,7 +10,7 @@ import {
 import { spawn } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   recheckKeptTurnTmpdir,
@@ -42,6 +42,30 @@ async function withRoot(body) {
     await removePath(base);
   }
 }
+
+// Usefulness: acceptance (#2185) — a relative body-lock override must not resolve against each
+// turn directory: the parent pins one absolute root that two turns inherit.
+test("two turns with different temporary directories inherit one absolute body-lock root", async () => {
+  await withRoot(async () => {
+    const saved = process.env.AGENT_LOOP_BODY_LOCKS_ROOT;
+    process.env.AGENT_LOOP_BODY_LOCKS_ROOT = "relative-body-locks";
+    try {
+      const turns = [];
+      for (let i = 0; i < 2; i++) {
+        await withTurnTmpdir(async (env) => {
+          turns.push({ root: env.AGENT_LOOP_BODY_LOCKS_ROOT, dir: env.TMPDIR });
+        });
+      }
+      expect(turns[0].root).toBeDefined();
+      expect(isAbsolute(turns[0].root)).toBe(true);
+      expect(turns[1].root).toBe(turns[0].root);
+      expect(turns[0].dir).not.toBe(turns[1].dir);
+    } finally {
+      if (saved === undefined) delete process.env.AGENT_LOOP_BODY_LOCKS_ROOT;
+      else process.env.AGENT_LOOP_BODY_LOCKS_ROOT = saved;
+    }
+  });
+});
 
 // Usefulness: verifies a directory that replaces the turn directory before the removal starts keeps
 // its content, because the removal acts only on the directory that the runtime created.

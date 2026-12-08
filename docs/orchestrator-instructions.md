@@ -555,7 +555,7 @@ of this file.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before you
   dispatch several runs in one repository, before concurrent runs can edit one issue body, and
   when a run can create a shared tracking issue or take a sequential identifier such as an ADR
-  number, and put its read-write-read rule in each worker prompt.
+  number, and put its body-lock rule in each worker prompt.
 - [Batch runs](orchestrator/batch-runs.md): read it when the user asks for a batch of several
   items, or when a run reports an audit or batch decision.
 - [Work tree setup details](orchestrator/work-tree-setup.md): read it before you create the work
@@ -611,7 +611,7 @@ A turn runs one test command at a time, with no concurrent or background run.
 
 Runs on one host share the test slot table (default 1). A targeted test run with `--if-held` waits while any slot is held. Without a local test run, a reviewer turn's only test evidence is the required CI checks ([Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md)). A parent can raise `AGENT_LOOP_TEST_SLOTS` before dispatch.
 
-When two worker prompts of concurrent runs can edit one issue body, put the read-write-read rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; it narrows the race and does not remove it.
+When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; keep the restore and cover only same-machine writers.
 
 ## Loop policy
 

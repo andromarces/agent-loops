@@ -11,6 +11,7 @@ const ROOT_VARS = [
   "AGENT_LOOP_RUNS_ROOT",
   "AGENT_LOOP_TEST_SLOTS_ROOT",
   "AGENT_LOOP_SESSION_RECORDS_ROOT",
+  "AGENT_LOOP_BODY_LOCKS_ROOT",
 ];
 // The turn runtime also lists its own temporary directories in this variable (issue #1087). A suite
 // that inherits it would make the installer treat the system temporary directory as a temporary root

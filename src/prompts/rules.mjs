@@ -281,6 +281,29 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - ${NO_LOAD_GENERATORS}`;
 }
 
+const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+
+/**
+ * The shared-body edit rule of every worker turn (ADR 0208). The worker runs the read to a file,
+ * the edit, the line compare, the write, and the re-read inside one body-lock call, which holds a
+ * machine-wide exclusive lock for one repository and number. Every loop of a batch on this machine
+ * takes the same lock, so no write drops another loop's lines. It names the run's Node binary and
+ * CLI script, never a bare command that needs `agent-loop` on PATH. A path that cannot be quoted
+ * leaves the read-write-read rule with the restore, and states that no lock is taken.
+ */
+export function bodyLockRule(options) {
+  const lead =
+    "Run the whole edit of a shared issue or pull request body, the read to a file, the edit, the line compare, the write, and the re-read, inside one body-lock call for that repository and number, so no other loop on this machine writes the same body between your read and your write. Put those steps in a scratch script outside the repository and pass the script as the command of the lock.";
+  const limit =
+    "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races, so restore any item that the first read held and the re-read lacks.";
+  const forms = cliCommandForms(BODY_LOCK_COMMAND, options);
+  if (forms === null) {
+    return "Run the body edit as a read-write-read: read the body to a file right before the write, compare the edited file with the first read, write it, and re-read it, then restore any item that the first read held and the re-read lacks. This run cannot render the body-lock command for its paths, so no lock is taken and a concurrent writer can still drop a line.";
+  }
+  const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
+  return `${lead} The command names the Node binary and the CLI script of this run: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+}
+
 // The line sits beside the task text, where a task, a repository doc, or a script names its own test
 // command (ADR 0166).
 /**
