@@ -148,18 +148,18 @@ for (const [name, stderr, masked] of [
   });
 }
 
-// Usefulness: two quoted URLs on one line are masked on their own, so the text between them stays
-// and neither URL leaves a credential in the reason.
+// Usefulness: two quoted URLs on one line are masked on their own, so the plain gap between them
+// stays visible and neither URL leaves a credential in the reason.
 test("a remote read error masks two quoted URLs and keeps the text between them", async () => {
-  remoteRead.stderr = `fatal: unable to access 'https://${SECRET}@one.test/a?${TOKEN}' ('retry') and 'https://${SECRET}@two.test/b?${TOKEN}' failed`;
+  remoteRead.stderr = `fatal: unable to access 'https://u:secret@a.test/x' to 'https://v:secret2@b.test/y': URL rejected: Bad path`;
   const result = await runCleanup();
   expect(result.reason).toBe(
-    "the remote read failed: fatal: unable to access '<remote>' ('retry') and '<remote>' failed",
+    "the remote read failed: fatal: unable to access '<remote>' to '<remote>': URL rejected: Bad path",
   );
-  expect(result.reason).not.toContain(SECRET);
-  expect(result.reason).not.toContain(TOKEN);
-  expect(result.reason).not.toContain("one.test");
-  expect(result.reason).not.toContain("two.test");
+  expect(result.reason).not.toContain("secret");
+  expect(result.reason).not.toContain("secret2");
+  expect(result.reason).not.toContain("a.test");
+  expect(result.reason).not.toContain("b.test");
   expect((await stat(workTree)).isDirectory()).toBe(true);
 });
 
@@ -258,3 +258,43 @@ for (const [name, stderr, masked] of [
     expect((await stat(workTree)).isDirectory()).toBe(true);
   });
 }
+
+// Usefulness: a single quoted URL that holds an apostrophe and a space stays whole, so a query token
+// after it is masked exactly as the previous function masked it.
+test("a remote read error masks a single quoted URL with an apostrophe and a space", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/repo' ?token=SECRETTOKEN': URL rejected: Bad path`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>': URL rejected: Bad path",
+  );
+  expect(result.reason).not.toContain("secret");
+  expect(result.reason).not.toContain("SECRETTOKEN");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a single quoted URL that holds an apostrophe, a dot, and a space stays whole, so a
+// query token after it is masked exactly as the previous function masked it.
+test("a remote read error masks a single quoted URL with an apostrophe, dot, and space", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/repo'. ?token=SECRETTOKEN': URL rejected: Bad path`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>': URL rejected: Bad path",
+  );
+  expect(result.reason).not.toContain("secret");
+  expect(result.reason).not.toContain("SECRETTOKEN");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: the first of two quoted URLs holds an apostrophe and a space, so the early close is
+// rejected and the token before the second URL is masked with the first URL.
+test("a remote read error masks a first quoted URL that holds a space and a query token", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/repo' ?token=SECRETTOKEN' then 'https://v:secret2@host/b': URL rejected: Bad path`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>' then '<remote>': URL rejected: Bad path",
+  );
+  expect(result.reason).not.toContain("secret");
+  expect(result.reason).not.toContain("secret2");
+  expect(result.reason).not.toContain("SECRETTOKEN");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});

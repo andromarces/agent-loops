@@ -27,55 +27,83 @@ const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
 const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
 const QUOTE_END = ":;,.)";
-const QUOTE_FAIL = /[@/?#=']/;
+const GAP_TEXT = /^[A-Za-z0-9\s,.;:()-]*$/;
+
+/** The index just after the unquoted scheme token that starts at `from`. */
+function tokenEnd(line, from) {
+  let index = from;
+  while (index < line.length && !/[\s'"]/.test(line[index])) index++;
+  return index;
+}
 
 /**
- * The first apostrophe after `from` that closes a quoted URL: it ends the text, or is followed by
- * whitespace, or by one of :;,.) that is itself followed by the end of the text or whitespace. A
- * candidate whose token still holds a URL or quote character is rejected, so the closed span cannot
- * leave a credential visible. Returns -1 when no apostrophe is accepted.
+ * The first early closing apostrophe of the quoted URL that starts at `from`, before `limit`, or
+ * -1. The apostrophe must end the text, or be followed by whitespace, or by one of :;,.) followed by
+ * whitespace, and the text from the gap start to `limit` must be plain gap text.
  */
-function closingQuote(text, from) {
-  for (let index = from; index < text.length; index++) {
-    if (text[index] !== "'") continue;
-    const next = text[index + 1];
-    if (!(next === undefined || /\s/.test(next))) {
-      if (!QUOTE_END.includes(next)) continue;
-      const after = text[index + 2];
-      if (!(after === undefined || /\s/.test(after))) continue;
+function earlyClose(line, from, limit) {
+  for (let index = from; index < limit; index++) {
+    if (line[index] !== "'") continue;
+    const next = line[index + 1];
+    let gapStart;
+    if (next === undefined || /\s/.test(next)) {
+      gapStart = index + 1;
+    } else if (QUOTE_END.includes(next) && /\s/.test(line[index + 2] ?? "")) {
+      gapStart = index + 2;
+    } else {
+      continue;
     }
-    let rest = index + 1;
-    while (rest < text.length && !/\s/.test(text[rest])) rest++;
-    if (QUOTE_FAIL.test(text.slice(index + 1, rest))) continue;
-    return index;
+    if (GAP_TEXT.test(line.slice(gapStart, limit))) return index;
   }
   return -1;
 }
 
 /**
- * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
- * scheme URL closes at the first apostrophe followed by the end of the text or whitespace, or by one
- * of :;,.) that is itself followed by the end of the text or whitespace; any other apostrophe stays
- * inside the URL path, so a URL that holds `.git` or a credential fragment is masked whole. Each of
- * several quoted URLs is masked on its own. A candidate that would leave a URL or quote character in
- * its token is rejected, and a URL with no accepted apostrophe keeps the earlier masking through the
- * last apostrophe or the scheme token.
+ * The [start, end) spans that the quoted-URL pass replaces. The last opener keeps the earlier
+ * masking through the last apostrophe. An opener before a later opener closes early only when the
+ * gap to that opener is plain text; otherwise it merges into the next URL's span.
+ */
+function quotedSpans(line) {
+  const openers = [...line.matchAll(new RegExp(QUOTED_SCHEME_URL.source, "g"))].map((match) => ({
+    quote: match.index,
+    start: match.index + 1,
+  }));
+  const ends = openers.map(() => null);
+  const tailEnd = openers.length === 0 ? 0 : tokenEnd(line, openers.at(-1).start);
+  for (let index = openers.length - 1; index >= 0; index--) {
+    const { start } = openers[index];
+    if (index === openers.length - 1) {
+      const last = line.lastIndexOf("'");
+      ends[index] = last > start ? last : null;
+      continue;
+    }
+    const close = earlyClose(line, start, openers[index + 1].quote);
+    ends[index] = close !== -1 ? close : (ends[index + 1] ?? tailEnd);
+  }
+  const spans = [];
+  let position = 0;
+  for (let index = 0; index < openers.length; index++) {
+    const end = ends[index];
+    if (end === null || openers[index].start < position) continue;
+    spans.push([openers[index].start, end]);
+    position = end;
+  }
+  return spans;
+}
+
+/**
+ * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. The last
+ * quoted URL on a line keeps the earlier masking through the last apostrophe, so a line with one
+ * quoted URL matches the previous output. A quoted URL before a later quoted URL closes early only
+ * when the gap before that opener is plain text; otherwise it merges into the next URL's span. Each
+ * span becomes `<remote>`, then the unquoted scheme and scp passes run as before.
  */
 function maskRemoteUrls(line) {
   let text = "";
   let position = 0;
-  const quoted = new RegExp(QUOTED_SCHEME_URL.source, "g");
-  let match;
-  while ((match = quoted.exec(line)) !== null) {
-    const schemeStart = match.index + 1;
-    let close = closingQuote(line, schemeStart);
-    if (close === -1) {
-      close = line.lastIndexOf("'");
-      if (close <= schemeStart) continue;
-    }
-    text += `${line.slice(position, schemeStart)}<remote>`;
-    position = close;
-    quoted.lastIndex = close;
+  for (const [start, end] of quotedSpans(line)) {
+    text += `${line.slice(position, start)}<remote>`;
+    position = end;
   }
   text += line.slice(position);
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
