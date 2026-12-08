@@ -62,7 +62,7 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 });
 
 import { parseTestSlotArgs, runTestSlot } from "../../src/lib/test-slot-cli.mjs";
-import { SLOT_LOG_ENV, parseSlotIntervals } from "../../src/lib/test-slot-log.mjs";
+import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
@@ -310,7 +310,10 @@ test("a wrapper run with the slot log set records its interval", async () => {
       [SLOT_LOG_ENV]: file,
     }),
   ).toBe(0);
-  const intervals = parseSlotIntervals(await readFile(file, "utf8"));
+  const intervals = (await readFile(file, "utf8"))
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line));
   expect(intervals).toHaveLength(1);
   expect(Number.isInteger(intervals[0].start)).toBe(true);
   expect(intervals[0].start).toBeLessThanOrEqual(intervals[0].end);

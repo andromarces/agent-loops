@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import {
   hookOutsideSlotEntries,
   readHookEvidence,
@@ -144,6 +144,28 @@ test("a malformed slot log omits the evidence", async () => {
 test("a missing trace2 directory omits the evidence", async () => {
   const current = await beginTurn({ withTrace2: false });
   expect(await evidence(current)).toBeNull();
+});
+
+// Usefulness: ADR 0207 — a hook event without a parseable time omits the field and logs a warning,
+// so a Git build or a record that loses the time can never read as a clean turn.
+test("a hook event without a time omits the evidence", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const current = await beginTurn();
+  const start = {
+    event: "child_start",
+    sid: "s",
+    child_id: 0,
+    child_class: "hook",
+    hook_name: "pre-commit",
+  };
+  const exit = { event: "child_exit", sid: "s", child_id: 0, time: "2026-12-08T00:00:01.000000Z" };
+  await writeFile(
+    join(current.trace2Dir, "event"),
+    `${JSON.stringify(start)}\n${JSON.stringify(exit)}\n`,
+  );
+  expect(await evidence(current)).toBeNull();
+  expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
 });
 
 // Usefulness: acceptance (#2184) — two uncovered runs of one hook give one entry with a count, so a

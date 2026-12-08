@@ -25,33 +25,42 @@ zero intervals.
 
 ## Decision
 
-1. **Runtime-owned advisory envelope field.** A worker turn reports each hook run that happened
-   outside every test-slot interval of the turn in the envelope field `hookOutsideSlot`. The runtime
-   reads the evidence itself, so the child report is not the signal.
-2. **Turn-scoped trace2 target.** The runtime sets `GIT_TRACE2_EVENT` in the child environment to a
-   directory in the turn temporary directory that it creates (ADR 0068). Only the processes of that
-   turn inherit the variable, so another work tree and an earlier turn cannot write there, and each
-   Git process writes its own file. Full event records are kept, not brief ones: the brief form omits
-   the `time` field that the comparison needs (Git 2.56.1). If the runtime environment already sets
+1. **Runtime-owned advisory envelope field.** A worker turn reports each hook run that counts as
+   outside in the envelope field `hookOutsideSlot`. A run counts as outside when its start-to-exit
+   span is not fully inside one test-slot interval of the turn; an endpoint outside either edge is
+   enough. The runtime reads the evidence itself, so the child report is not the signal.
+2. **Turn-scoped trace2 target.** Only a worker turn gets the target, and only when the runtime
+   environment sets no `GIT_TRACE2_EVENT`. The runtime sets `GIT_TRACE2_EVENT` in the child
+   environment to a directory in the turn temporary directory that it creates (ADR 0068), and it also
+   sets `GIT_TRACE2_EVENT_BRIEF=0` and `GIT_TRACE2_MAX_FILES=0`. Only the processes of that turn
+   inherit the variables, so another work tree and an earlier turn cannot write there, and each Git
+   process writes its own file. The two forced values keep full event records and remove the file
+   limit, so an inherited or configured brief or max-file setting cannot hide a hook run: the brief
+   form omits the `time` field that the comparison needs. If the runtime environment already sets
    `GIT_TRACE2_EVENT`, the runtime does not override it; that turn carries no field and logs one
    warning.
 3. **Wrapper intervals stay.** The runtime still sets `AGENT_LOOP_TEST_SLOT_LOG`, and
    `agent-loop test-slot` still appends the interval in which it held a slot and ran its command. A
    nested call and an `--if-held` direct run hold no slot and record nothing.
-4. **Read at the turn end.** After a worker turn, the runtime reads the turn's trace2 files and its
-   interval log under one overall 10 s deadline. The read spawns no Git process and ends on the
-   second-SIGINT evidence signal. It takes the `child_start` and `child_exit` events whose
-   `child_class` is `hook` and whose `hook_name` is `pre-commit` or `pre-push`.
-5. **Coverage rule.** A hook run is covered when its start-to-exit span lies inside one recorded slot
-   interval. The comparison uses the event `time` at microsecond resolution, and no tolerance is
-   added: a tolerance can span turns, which is the defect that rejected the reflog. Each uncovered
-   run gives one field entry that names the hook only, such as `pre-commit`, and repeated runs add a
-   count, such as `pre-push x2`. The field holds at most 20 entries.
-6. **Fail closed.** Any read failure or parse failure of either log omits the field and logs a
-   warning. This covers a locked file, a missing trace2 directory when the turn expected one, and a
-   malformed interval record. An unreadable interval log is never read as zero intervals. A malformed
-   single trace2 line may be skipped only when the other lines still give a definite result;
-   otherwise the field is omitted.
+4. **Read at the turn end.** After each child call of a worker turn, the runtime reads that call's
+   trace2 files and interval log under its own 10 s deadline, which starts when that read starts, so
+   a slow earlier call cannot discard a later one. Every file system step is raced against the
+   deadline and the second-SIGINT evidence signal, and no evidence is returned after either. The read
+   spawns no Git process. It takes the `child_start` and `child_exit` events whose `child_class`
+   is `hook` and whose `hook_name` is `pre-commit` or `pre-push`, and it reads all trace2 files of
+   the call under one aggregate 64 MiB cap.
+5. **Coverage rule.** A hook run is covered when its start-to-exit span lies fully inside one
+   recorded slot interval; a span that crosses an edge or lies wholly outside counts as outside. The
+   comparison uses the event `time` at microsecond resolution, and no tolerance is added: a
+   tolerance can span turns, which is the defect that rejected the reflog. Each run that counts as
+   outside gives one field entry that names the hook only, such as `pre-commit`, and repeated runs
+   add a count, such as `pre-push x2`. The field holds at most 20 entries.
+6. **Fail closed.** Any read failure or parse failure of either log, and any deadline or abort that
+   ends the read, omits the field and logs a warning. This covers a locked file, a missing trace2
+   directory when the turn expected one, an aggregate size above the cap, and a malformed interval
+   record. An unreadable interval log is never read as zero intervals. A malformed single trace2 line
+   may be skipped only when the other lines still give a definite result; otherwise the field is
+   omitted. A hook event with no parseable `time` omits the field.
 7. **Parent rule.** The parent reports the field in the finish summary under `notes`, with no
    `open` item, and does not treat it as a reason to reject.
 
@@ -68,7 +77,8 @@ zero intervals.
 - A concurrent slot interval of the same turn can cover an unwrapped hook.
 - A hook killed before its `child_exit`, and any read or parse failure, omit the field, so an absent
   field then proves nothing.
-- The read adds no Git process. It lists and reads the turn's files only, under the 10 s deadline.
+- The read adds no Git process. It lists and reads the turn's files only, under its own 10 s deadline
+  and the aggregate 64 MiB cap.
 
 ## Alternatives
 
@@ -87,8 +97,10 @@ zero intervals.
    `core.hooksPath` would trip the `sharedGitChanged` evidence.
 4. **Reflog without a turn window.** Rejected. A reflog entry from another turn would be reported
    against a turn that did not make it.
-5. **Brief trace2 records.** Rejected. `GIT_TRACE2_EVENT_BRIEF=1` omits the event `time` on Git
-   2.56.1, so the hook span cannot be compared with an interval.
+5. **Brief trace2 records and a file limit.** Rejected as sufficient. `GIT_TRACE2_EVENT_BRIEF=1`
+   omits the event `time`, so the hook span cannot be compared, and `trace2.maxFiles` drops older
+   files that can hold a hook run. The runtime therefore forces both settings off in the child
+   environment.
 
 ## Authors
 
@@ -108,5 +120,5 @@ Andro Marces
   - Source: `recordSlotInterval` in `src/lib/test-slot-log.mjs`
   - Source: `withTurnTmpdir` in `src/lib/turn-tmpdir.mjs`
   - Source: `runChild` in `src/child-turn.mjs`
-- Tests: `tests/lib/evidence/hook-outside-slot.test.mjs`, `tests/lib/test-slot.test.mjs`, `tests/role/dispatch.reports.test.mjs`
+- Tests: `tests/lib/evidence/hook-outside-slot.test.mjs`, `tests/lib/evidence/hook-outside-slot.deadline.test.mjs`, `tests/child-turn.hook-outside-slot.test.mjs`, `tests/lib/test-slot.test.mjs`, `tests/role/dispatch.reports.test.mjs`
 - [ADR Index](README.md)

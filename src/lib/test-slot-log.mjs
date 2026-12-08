@@ -12,8 +12,6 @@ import { logWarn } from "./log.mjs";
 export const SLOT_LOG_ENV = "AGENT_LOOP_TEST_SLOT_LOG";
 // The file name inside the turn temporary directory that the runtime owns.
 export const SLOT_LOG_FILE = "test-slot-intervals.log";
-// One record is at most this many bytes; a longer line is a malformed record and is skipped.
-const MAX_LINE_BYTES = 4096;
 
 /** The child-turn environment entry that names the slot log file under `dir`. */
 export const slotLogEnv = (dir) => ({ [SLOT_LOG_ENV]: join(dir, SLOT_LOG_FILE) });
@@ -31,28 +29,4 @@ export function recordSlotInterval({ start, end }, env = process.env) {
   } catch (err) {
     logWarn(`test slot log not written: ${errorLine(err)}`);
   }
-}
-
-/**
- * The intervals of a slot log text, in file order. A line that is not a `{ start, end }` object
- * with two finite numbers and `end >= start` is skipped, so a partial write or a foreign line
- * changes no interval.
- * @returns {{ start: number, end: number }[]}
- */
-export function parseSlotIntervals(text) {
-  const intervals = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (line.length === 0 || line.length > MAX_LINE_BYTES) continue;
-    try {
-      const value = JSON.parse(line);
-      if (
-        Number.isFinite(value?.start) &&
-        Number.isFinite(value?.end) &&
-        value.end >= value.start
-      ) {
-        intervals.push({ start: value.start, end: value.end });
-      }
-    } catch {}
-  }
-  return intervals;
 }

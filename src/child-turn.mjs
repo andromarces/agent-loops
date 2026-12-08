@@ -485,17 +485,17 @@ export async function runChild(options) {
   const hookRuns = [];
   const slotIntervals = [];
   let hookEvidenceFailed = false;
-  let hookDeadlineMs = null;
   const onTurnEvidence =
     isWorker && !inheritedTrace2
       ? async ({ trace2Dir, slotLogPath }) => {
-          hookDeadlineMs ??= Date.now() + HOOK_EVIDENCE_READ_BOUND_MS;
+          // Each read gets its own bound, so a slow earlier child call cannot discard this one.
+          const deadlineMs = Date.now() + HOOK_EVIDENCE_READ_BOUND_MS;
           const end = beginEvidenceRead(forceSignal);
           try {
             const read = await readHookEvidence({
               trace2Dir,
               slotLogPath,
-              deadlineMs: hookDeadlineMs,
+              deadlineMs,
               signal: forceSignal,
             });
             if (read === null) {

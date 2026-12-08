@@ -5,18 +5,40 @@ import { logWarn } from "../log.mjs";
 import { withTimeBound } from "../time-bound.mjs";
 
 // The subdirectory of the turn temporary directory that Git writes its trace2 files into. The
-// runtime sets GIT_TRACE2_EVENT to it for the child turn only, so the files hold that turn's events.
+// runtime sets GIT_TRACE2_EVENT to it for a worker turn only, so the files hold that turn's events.
 export const TRACE2_DIR_NAME = "trace2";
-// The whole post-turn read ends at this bound. It starts with the first read of the turn.
+// Each post-turn evidence read ends at this bound, which starts when that read starts.
 export const HOOK_EVIDENCE_READ_BOUND_MS = 10_000;
 // A turn that starts more Git processes than this omits the field rather than read without a bound.
 const MAX_TRACE2_FILES = 2000;
 // A trace2 file is small. A larger one is not read, and the turn carries no field.
 const MAX_TRACE2_FILE_BYTES = 8 << 20;
+// All trace2 files of the turn share this bound, so many files cannot exhaust memory either.
+const MAX_TRACE2_TOTAL_BYTES = 64 << 20;
 // A wrapper appends about one line per run. A larger slot log is malformed for this read.
 const MAX_SLOT_LOG_BYTES = 64 * 1024;
 const HOOKS = new Set(["pre-commit", "pre-push"]);
 const TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
+
+// Runs one file system request, and stops waiting for it when `signal` aborts. The request itself
+// cannot be stopped, so a slow step never holds the read past its bound.
+function raceAbort(signal, request) {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("the read was aborted"));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("the read was aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    request().then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 // The event time as whole microseconds since the epoch. Git writes UTC with up to six fractional
 // digits, and no other form is accepted.
@@ -69,13 +91,13 @@ async function readSlotIntervals(file, signal) {
   if (!file) throw new Error("the slot log path is not known");
   let size;
   try {
-    ({ size } = await stat(file));
+    ({ size } = await raceAbort(signal, () => stat(file)));
   } catch (err) {
     if (err?.code === "ENOENT") return [];
     throw err;
   }
   if (size > MAX_SLOT_LOG_BYTES) throw new Error("the slot log is larger than the read bound");
-  const text = await readFile(file, { encoding: "utf8", signal });
+  const text = await raceAbort(signal, () => readFile(file, { encoding: "utf8", signal }));
   const intervals = [];
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (line.length === 0) continue;
@@ -98,16 +120,23 @@ async function readSlotIntervals(file, signal) {
 // omits the field. No Git process starts: the files are read only.
 async function readTrace2Runs(dir, signal) {
   if (!dir) throw new Error("the trace2 directory is not known");
-  const names = (await readdir(dir)).sort();
+  const names = (await raceAbort(signal, () => readdir(dir))).sort();
   if (names.length > MAX_TRACE2_FILES) throw new Error("the trace2 directory holds too many files");
   const runs = [];
+  let total = 0;
   for (const name of names) {
     const path = join(dir, name);
-    const { size } = await stat(path);
+    const { size } = await raceAbort(signal, () => stat(path));
     if (!Number.isFinite(size) || size > MAX_TRACE2_FILE_BYTES) {
       throw new Error("a trace2 file is larger than the read bound");
     }
-    runs.push(...parseTrace2(await readFile(path, { encoding: "utf8", signal })));
+    total += size;
+    if (total > MAX_TRACE2_TOTAL_BYTES) {
+      throw new Error("the trace2 files are larger than the read bound");
+    }
+    runs.push(
+      ...parseTrace2(await raceAbort(signal, () => readFile(path, { encoding: "utf8", signal }))),
+    );
   }
   return runs;
 }
@@ -116,9 +145,10 @@ async function readTrace2Runs(dir, signal) {
  * Reads the hook evidence of one worker turn: the interval records in `slotLogPath` and the Git
  * trace2 files in `trace2Dir`. Both are turn-scoped: only processes of the turn inherit the trace2
  * target, so another work tree and an earlier turn cannot enter. The whole read is bounded by
- * `deadlineMs` and ends on `signal`. Returns `{ intervals, runs }`, or null after a warning when a
- * read or a parse fails: the turn then carries no field, and the absent field proves nothing
- * (ADR 0207).
+ * `deadlineMs` and ends on `signal`; every file system step is raced against both, so a slow step
+ * never holds the read past them. Returns `{ intervals, runs }`, or null after a warning when a read
+ * or a parse fails or the bound or the abort ends the read: the turn then carries no field, and the
+ * absent field proves nothing (ADR 0207).
  * @param {{ trace2Dir: string | null, slotLogPath: string | null, deadlineMs: number,
  *   signal?: AbortSignal }} options
  * @returns {Promise<{ intervals: { start: number, end: number }[],
@@ -135,6 +165,8 @@ export async function readHookEvidence({ trace2Dir, slotLogPath, deadlineMs, sig
         const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
         const intervals = await readSlotIntervals(slotLogPath, stop);
         const runs = await readTrace2Runs(trace2Dir, stop);
+        // An abort that lands after the last read still omits the evidence.
+        stop.throwIfAborted();
         return { intervals, runs };
       },
     );

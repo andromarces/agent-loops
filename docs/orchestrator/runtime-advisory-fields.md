@@ -84,16 +84,19 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     interrupted dispatch. Report `packageStoreEntries` under `open` in the finish summary, and do not treat
     it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` only when a `pre-commit` or `pre-push` hook run of
-  the turn started and exited outside every interval in which a test-slot wrapper held a slot
-  during that turn. The runtime sets `GIT_TRACE2_EVENT` to a directory in the turn temporary
-  directory, so only processes of the turn write there, and it reads the hook start and exit events
-  at microsecond resolution from that turn's files. Each entry names the hook only, such as
-  `pre-commit`, and repeated runs add a count, such as `pre-push x2`, at most 20. The field is
-  advisory, so report it in the finish summary under `notes`, with no `open` item, and do not
-  treat it as a reason to reject. It cannot tell whether the hook ran tests. A user
-  `trace2.eventTarget` config loses events during turns. A Git build without trace2 hook events
-  gives no field, and an absent field then proves nothing. A read failure or a parse failure of the
-  interval log or a trace2 file carries no field and logs a warning, so an absent field then proves
-  nothing too. A concurrent slot interval of the same turn can cover an unwrapped hook.
+  the turn counts as outside. A run counts as outside when its start-to-exit span is not fully
+  inside one interval in which a test-slot wrapper held a slot during that turn; an endpoint outside
+  either edge is enough. Only a worker turn gets the trace2 target, and only when the runtime
+  environment sets no `GIT_TRACE2_EVENT`. The runtime sets `GIT_TRACE2_EVENT` to a directory in the
+  turn temporary directory, so only processes of the turn write there, and it forces
+  `GIT_TRACE2_EVENT_BRIEF=0` and `GIT_TRACE2_MAX_FILES=0` so an inherited or configured brief or
+  max-file setting cannot hide a run. It reads the hook start and exit events at microsecond
+  resolution from that turn's files. Each entry names the hook only, such as `pre-commit`, and
+  repeated runs add a count, such as `pre-push x2`, at most 20. It cannot tell whether the hook ran
+  tests. A user `trace2.eventTarget` config loses events during turns. A Git build without trace2
+  hook events gives no field, and an absent field then proves nothing. A read failure or a parse
+  failure of the interval log or a trace2 file carries no field and logs a warning, so an absent
+  field then proves nothing too. A concurrent slot interval of the same turn can cover an unwrapped
+  hook.
   advisory: the parent reports it in the finish summary under `notes`, creates no `open` item, and
   does not reject on it.
