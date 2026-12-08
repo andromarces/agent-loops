@@ -10,6 +10,7 @@ import { readProcessTable } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
+import { SLOT_LOG_FILE, parseSlotIntervals, readSlotLog, slotLogEnv } from "./test-slot-log.mjs";
 import {
   TURN_DIR_NAME,
   registerTurnTmpdir,
@@ -50,8 +51,13 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
  * `run` never starts, the directory is removed, and the error is thrown to the caller.
+ * `onTurnLog(intervals)` is awaited after `run` and before the removal, with the test-slot intervals
+ * that the child wrote in the directory. A failed call warns and never changes the turn (ADR 0207).
  */
-export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, onCreated } = {}) {
+export async function withTurnTmpdir(
+  run,
+  { removalBoundMs = REMOVAL_BOUND_MS, onCreated, onTurnLog } = {},
+) {
   let created = null;
   const pins = rootPins();
   const inherited = inheritedTmpdirsForChild(tmpdir());
@@ -69,10 +75,28 @@ export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, o
     return await run(
       created === null
         ? undefined
-        : { ...pins, [INHERITED_TMPDIR_ENV]: inherited, TMPDIR: dir, TEMP: dir, TMP: dir },
+        : {
+            ...pins,
+            [INHERITED_TMPDIR_ENV]: inherited,
+            TMPDIR: dir,
+            TEMP: dir,
+            TMP: dir,
+            ...slotLogEnv(dir),
+          },
     );
   } finally {
-    if (created !== null) await removeTurnTmpdir(created, removalBoundMs);
+    if (created !== null) {
+      // The log lives in the directory that the removal ends, so it is read first.
+      if (onTurnLog) {
+        try {
+          const log = await readSlotLog(join(created.dir, SLOT_LOG_FILE));
+          await onTurnLog(parseSlotIntervals(log));
+        } catch (err) {
+          logWarn(`test slot log not reported: ${errorLine(err)}`);
+        }
+      }
+      await removeTurnTmpdir(created, removalBoundMs);
+    }
   }
 }
 

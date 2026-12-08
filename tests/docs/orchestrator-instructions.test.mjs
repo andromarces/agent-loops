@@ -278,6 +278,10 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /packageStoreEntries/, /reviewer/i, /package store/i),
   (text) => expectRule(text, /advisory/i, /cannot attribute/i, /not revert/i),
   (text) => expectRule(text, /packageStoreEntries/, /Report/, /open/, /not .*reject/i),
+  // Issue #2184: a worker envelope names a hooked commit or push outside every slot interval, and
+  // the parent reports it under notes, with no open item and no reject.
+  (text) => expectRule(text, /hookOutsideSlot/, /hooked commit or push/i, /slot interval/i),
+  (text) => expectRule(text, /advisory/i, /notes/, /no .?open.? item/i, /no reject/i),
   // Issue #1002: after a push to a branch with an open PR, the worker updates the PR body in place
   // and adds no revision log.
   (text) => expectRule(text, /no revision log/i, /body/i, /comment/i),
@@ -388,6 +392,15 @@ function expectRuleInCopy(name, text, ...terms) {
   );
   expect(stated, `${name} does not state ${terms.map(String).join(" ")}`).toBe(true);
 }
+
+// Usefulness: verifies issue #2184: the runtime advisory docs alone state the two known limits of
+// the hook field, so a reader learns what an absent field cannot prove.
+test("the runtime advisory docs name the hook field limits", async () => {
+  const text = await readSectionText("runtime-advisory-fields.md");
+  expectRule(text, /rejected push/i, /failed hook/i, /no reflog entry/i);
+  expectRule(text, /cannot tell/i, /hook ran tests/i);
+  expectRule(text, /read failure/i, /no field/i, /proves nothing/i);
+});
 
 // Usefulness: verifies issue #2040: every parent copy alone names the OpenCode pty daemon folder as
 // an expected `literal-tmp/` entry with a numeric user id on any turn, and adds no finish item for

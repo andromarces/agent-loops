@@ -28,6 +28,7 @@ import {
   pickTurnEvidence,
 } from "./lib/evidence/turn-evidence.mjs";
 import { createTurnEvidence } from "./lib/evidence/turn-evidence-window.mjs";
+import { readHooksOutsideSlot } from "./lib/evidence/hook-outside-slot.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
 import { closingBlockRepairPrompt } from "./prompts/rules.mjs";
 import { workerPrompt } from "./prompts/worker.mjs";
@@ -235,6 +236,7 @@ export async function runChild(options) {
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
         ...(onTurnChild ? { onTurnChild } : {}),
+        ...(onTurnLog ? { onTurnLog } : {}),
         timeout,
         signal,
       },
@@ -465,6 +467,30 @@ export async function runChild(options) {
     tmpdirLiteralRoots,
   });
 
+  // The intervals in which a test-slot wrapper held a slot during this turn, collected from the
+  // log file of each turn temporary directory, and the turn window that the reflog read compares
+  // with (ADR 0207).
+  const turnStartedAt = Date.now();
+  const slotIntervals = [];
+  const onTurnLog = (intervals) => {
+    slotIntervals.push(...intervals);
+  };
+  // The post-turn hook evidence, read once. A failed read gives null, which carries no field.
+  let hookEvidence;
+  const readHookOutsideSlot = async () => {
+    if (hookEvidence === undefined) {
+      hookEvidence = isWorker
+        ? await readHooksOutsideSlot({
+            cwd,
+            intervals: slotIntervals,
+            startMs: turnStartedAt,
+            endMs: Date.now(),
+          })
+        : [];
+    }
+    return hookEvidence;
+  };
+
   try {
     let reviewed = null;
     let prChecks = null;
@@ -534,9 +560,10 @@ export async function runChild(options) {
     // Read after the last child call before the closing-block repair, the task-only turn included.
     // A repair turn runs after these reads, so an entry that it creates stays unseen (ADR 0094,
     // ADR 0095).
-    const [localSourceChangedInTurn, advisory] = await settleInOrder([
+    const [localSourceChangedInTurn, advisory, hookEntries] = await settleInOrder([
       evidence.localSourceChangedInTurn,
       evidence.advisory,
+      readHookOutsideSlot,
     ]);
     const { inheritedTmpdirEntries, packageStoreEntries } = advisory;
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
@@ -648,6 +675,7 @@ export async function runChild(options) {
         localSourceChangedInTurn,
         inheritedTmpdirEntries,
         packageStoreEntries,
+        hookOutsideSlot: hookEntries,
         testRun,
       }),
     };
@@ -669,6 +697,7 @@ export async function runChild(options) {
       if (err && typeof err === "object") {
         carryTurnEvidence(err, {
           testRun,
+          hookOutsideSlot: await readHookOutsideSlot(),
           ...(await evidence.failed()),
         });
       }
@@ -694,7 +723,10 @@ export async function runChild(options) {
     }
     // The failed turn can change the shared state before it fails. The four reads take no turn
     // signal, so a cancel never loses what they read.
-    const failedEvidence = await evidence.failed();
+    const failedEvidence = {
+      ...(await evidence.failed()),
+      hookOutsideSlot: await readHookOutsideSlot(),
+    };
     // A cancel that landed during these reads ends the turn as a cancel, not as a failed turn. This
     // throw leaves the catch block, so it carries the evidence just read, as the fatal path does.
     try {

@@ -16,7 +16,10 @@ const ROOT_VARS = [
 // that inherits it would make the installer treat the system temporary directory as a temporary root
 // and refuse every fixture below the per-file directory, so it is unset for the file as well.
 const INHERITED_TMPDIR_VAR = "AGENT_LOOP_INHERITED_TMPDIR";
-const UNSET_VARS = [...ROOT_VARS, INHERITED_TMPDIR_VAR];
+// A suite that inherits this would append to the slot log of the worker turn that runs it, so the
+// wrapper test of ADR 0207 could not prove an unset variable writes nothing.
+const SLOT_LOG_VAR = "AGENT_LOOP_TEST_SLOT_LOG";
+const UNSET_VARS = [...ROOT_VARS, INHERITED_TMPDIR_VAR, SLOT_LOG_VAR];
 const ISOLATED_VARS = [...TMP_VARS, ...UNSET_VARS];
 
 /**

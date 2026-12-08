@@ -1,11 +1,10 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, or a reviewer envelope carries `packageStoreEntries`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`.
 
 - A reviewer envelope has `inheritedTmpdirEntries` only for entries appearing directly in the
-  inherited temporary directory or a literal system temporary directory during the turn. One
-  example is a probe directory that a turn created there. A worker envelope carries it only for a
-  literal system temporary directory. A worker turn can write in the inherited directory. When
+  inherited temporary directory or a literal system temporary directory during the turn. A worker
+  envelope carries it only for a literal system temporary directory. A worker turn can write in the inherited directory. When
   that directory is itself a literal root, a new entry there is reported too.
 - The field names the entries, redacted like the test command output, and never their content, at most 20.
   It is a diagnostic. The directories are shared with other processes. The runtime cannot
@@ -84,3 +83,12 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch. Report `packageStoreEntries` under `open` in the finish summary, and do not treat
     it as a reason to reject.
+- A worker envelope carries `hookOutsideSlot` only when the turn window holds a reflog entry for a
+  HEAD commit, amend included, or a remote-tracking ref update by push, the work tree resolves the
+  matching `pre-commit` or `pre-push` hook, and the entry time falls outside every interval in
+  which a test-slot wrapper held a slot during the turn. Each entry names the hook and the ref only,
+  such as `pre-push refs/remotes/origin/<branch>`, at most 20. It cannot tell whether the hook ran
+  tests. A rejected push or a failed hook leaves no reflog entry and stays unseen. A read failure
+  carries no field and logs a warning, so an absent field then proves nothing. The field is
+  advisory: the parent reports it in the finish summary under `notes`, creates no `open` item, and
+  does not reject on it.

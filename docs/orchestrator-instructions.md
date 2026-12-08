@@ -335,8 +335,7 @@ Apply these parent rules:
   inherited temporary directory or a literal system temporary directory during the turn. A
   worker envelope carries it only for a literal system temporary directory. A worker turn can
   write in the inherited directory. One example is a probe directory that a turn created
-  there. Field rules:
-  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md).
+  there.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. It is a diagnostic. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
@@ -375,8 +374,9 @@ Apply these parent rules:
 - A reviewer envelope carries `packageStoreEntries` only when entries changed during the turn in
   the pnpm package store that the work tree records as `storeDir`. It is advisory: the runtime
   cannot attribute a change to the turn, and it does not revert one. Report it in the finish
-  summary under `open`, and do not treat it as a reason to reject. Field rules:
-  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md).
+  summary under `open`, and do not treat it as a reason to reject.
+- A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
+  interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a Checks line as not accepted. Only the reviewer
   Checks line is a gate input, so a worker Checks line is reported evidence and
   never an accept.
