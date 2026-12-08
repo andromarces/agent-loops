@@ -36,6 +36,7 @@ import {
   noNotify,
   preparedFor,
   waitForLaunch,
+  waitForRunningChild,
   waitForStatus,
 } from "./supervisor-helpers.mjs";
 
@@ -483,7 +484,8 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
       gh: fakeGh(),
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
     });
-    await waitForStatus(runsRoot, prepared.id, 1, "running");
+    const running = await waitForRunningChild(runsRoot, prepared.id, 1);
+    expect(running.pid).not.toBeNull();
     const result = await withRunsRoot(runsRoot, () =>
       runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
     );
@@ -1210,7 +1212,8 @@ test("an idle resume waiting on an unanswered decision creates no supervisors di
 });
 
 // Usefulness: a concurrent resume overlapping an initial start's spawn window leaves the stop
-// control and claim for the starting supervisor. Not redundant: this is the start-side lock.
+// control and claim for the starting supervisor, and the post-stop control-file check waits for
+// the run to settle. Not redundant: this is the start-side lock and the cleanup ordering.
 test("a resume leaves a start-side spawn stop for the starting supervisor", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { loops: 1 });
@@ -1241,12 +1244,22 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     };
   };
   const secondSpawn = childDouble();
+  const releaseControlRemoval = deferred();
   try {
     const firstRun = runBatch({
       prepared,
       runsRoot,
       gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        removeControlRequest: async (args) => {
+          await releaseControlRemoval.promise;
+          return removeControlRequest(args);
+        },
+      },
     });
     await spawnEntered.promise;
     const request = {
@@ -1279,11 +1292,13 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
     expect(stopped.pr).toBe(42);
     await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    releaseControlRemoval.resolve();
     const first = await firstRun;
     expect(first.summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     releaseSpawn.resolve();
+    releaseControlRemoval.resolve();
     releaseChild({ exitCode: 130 });
     await cleanupRepo(repo);
   }

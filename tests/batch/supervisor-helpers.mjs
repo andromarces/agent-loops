@@ -417,6 +417,23 @@ export async function waitForStatus(runsRoot, batchId, issue, status) {
   }, 10_000);
 }
 
+// The running checkpoint is written before the child is spawned. A control sent at that point has
+// no live child, so the supervisor applies it directly and ends the launch instead of cancelling a
+// child. Wait for the recorded pid, which is written after the supervisor registers the handle.
+export async function waitForRunningChild(runsRoot, batchId, issue) {
+  let last = null;
+  try {
+    return await pollUntil(async () => {
+      last = await readLoop(runsRoot, batchId, issue);
+      return last?.status === "running" && last.pid != null ? last : undefined;
+    }, 10_000);
+  } catch {
+    throw new Error(
+      `the child of item ${issue} was not registered within 10000 ms (last status ${last?.status ?? "missing"}).`,
+    );
+  }
+}
+
 // One immutable repository and bare remote for the file. Each case gets its own work-tree root
 // and batch id. No case runs git init or an initial push, so mutable state is per test.
 export const roots = [];
