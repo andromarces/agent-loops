@@ -102,9 +102,10 @@ const ownNodeModulesRule =
 const workTreeEditRule =
   "Edit, create, and delete files only under the run work tree. Before an edit with an absolute path, check that the path starts with the work tree root. A path that a tool returns for another checkout maps to the same relative path in the run work tree.";
 
-// A program can act on a target outside the work tree when its own path stays inside it.
+// A program can act on a target outside the work tree when its own path stays inside it. The rule
+// names system and host targets, so it leaves the commands these rules already require unchanged.
 const programTargetRule =
-  "A script or program that deletes, moves, or changes files runs only after every target path is redirected into the turn temporary directory or the run work tree. Never run it against its real system or host targets.";
+  "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into the turn temporary directory or the run work tree. Never run it against its real system or host targets. This rule does not cover Git, the test slot wrapper, a tool that writes its own default cache, or another command that these rules name.";
 
 // A restore in another checkout can discard an uncommitted change of the user.
 const foreignCheckoutEditRule =

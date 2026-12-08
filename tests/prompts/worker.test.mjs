@@ -153,14 +153,18 @@ test("first worker turn limits every edit to the run work tree", () => {
 });
 
 // Usefulness: acceptance #2208: a worker ran a scratch copy of a host maintenance script whose
-// deletion target stayed on the real host temporary directory. The rule requires every target path
-// to point into the turn temporary directory or the run work tree before such a program runs.
+// deletion target stayed on the real host temporary directory. The rule requires every system or
+// host target path to point into the turn temporary directory or the run work tree, and exempts the
+// commands that the prompts already require, such as Git and the test slot wrapper.
 test("first worker turn bounds a program it runs to the turn temporary directory and the run work tree", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "A script or program that deletes, moves, or changes files runs only after every target path is redirected into the turn temporary directory or the run work tree.",
+    "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into the turn temporary directory or the run work tree.",
   );
   expect(prompt).toContain("Never run it against its real system or host targets.");
+  expect(prompt).toContain(
+    "This rule does not cover Git, the test slot wrapper, a tool that writes its own default cache, or another command that these rules name.",
+  );
 });
 
 // Usefulness: acceptance #1551: a worker whose edit landed in another checkout restored the files
