@@ -87,6 +87,31 @@ test("two loops get distinct numbers above every remote branch", async () => {
   ]);
 });
 
+// Usefulness: two loops of one start launch with distinct numbers above the remote branches, and
+// the numbers reach each child task. Not redundant: the reservation case above does not run a
+// start, and the resume case does not reserve from the repository.
+test("a start gives two loops distinct task lines", async () => {
+  const preparedRun = await preparedFor({ main: repo, base }, [1, 2], { loops: 2 });
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const { exitCode, summary } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+  expect(exitCode).toBe(0);
+  const numbers = summary.loops.map((loop) => loop.adrNumber).sort((left, right) => left - right);
+  expect(numbers).toEqual([10, 11]);
+  for (const call of child.calls) {
+    const task = call.args[call.args.indexOf("--task") + 1];
+    expect(task).toMatch(/Reserved ADR number: 00(?:10|11)\./);
+  }
+  expect(new Set(child.calls.map((call) => call.args[call.args.indexOf("--task") + 1])).size).toBe(
+    2,
+  );
+});
+
 // Usefulness: a base with no ADR file reserves nothing even when a remote branch holds one, and
 // the loop task gains no reservation line. Not redundant: the other case has a base that holds ADR
 // files.
