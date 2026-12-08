@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { execa } from "execa";
 import { afterAll } from "vite-plus/test";
 import { prepareBatch } from "../../src/batch/args.mjs";
@@ -420,18 +421,22 @@ export async function waitForStatus(runsRoot, batchId, issue, status) {
 // The running checkpoint is written before the child is spawned. A control sent at that point has
 // no live child, so the supervisor applies it directly and ends the launch instead of cancelling a
 // child. Wait for the recorded pid, which is written after the supervisor registers the handle.
+// The loop checks the deadline before each read, so no read starts after it. A checkpoint read
+// error surfaces unchanged; a missing checkpoint is null until its first write.
 export async function waitForRunningChild(runsRoot, batchId, issue) {
+  const deadline = performance.now() + 10_000;
   let last = null;
-  try {
-    return await pollUntil(async () => {
-      last = await readLoop(runsRoot, batchId, issue);
-      return last?.status === "running" && last.pid != null ? last : undefined;
-    }, 10_000);
-  } catch {
-    throw new Error(
-      `the child of item ${issue} was not registered within 10000 ms (last status ${last?.status ?? "missing"}).`,
-    );
+  for (;;) {
+    if (performance.now() >= deadline) break;
+    last = await readLoop(runsRoot, batchId, issue);
+    if (last?.status === "running" && last.pid != null) return last;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await delay(Math.min(25, remaining));
   }
+  throw new Error(
+    `the child of item ${issue} was not registered within 10000 ms (last status ${last?.status ?? "missing"}, pid ${last?.pid ?? "missing"}).`,
+  );
 }
 
 // One immutable repository and bare remote for the file. Each case gets its own work-tree root

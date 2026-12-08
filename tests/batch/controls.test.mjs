@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -70,6 +71,66 @@ async function withRunsRoot(runsRoot, fn) {
 
 const taskOf = (call) => call.args[call.args.indexOf("--task") + 1];
 const byIssue = (child, issue) => child.calls.filter((call) => call.cwd.endsWith(`issue-${issue}`));
+
+class DeadlineError extends Error {}
+
+// One deadline for a changed case. It starts at the trigger, and every later read checks it before
+// it starts. A timeout names the phase and the last checkpoint status that the case observed.
+function createDeadline(budget, label) {
+  const end = performance.now() + budget;
+  const state = { phase: "trigger", last: null };
+  const message = () =>
+    `the ${label} case passed its ${budget} ms deadline in the ${state.phase} phase (last status ${state.last?.status ?? "missing"})`;
+  async function wait(promise, phase) {
+    state.phase = phase;
+    if (performance.now() >= end) throw new DeadlineError(message());
+    // A late rejection stays handled when the deadline abandons the wait.
+    promise.catch(() => {});
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new DeadlineError(message())), end - performance.now());
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return {
+    note(loop) {
+      state.last = loop;
+    },
+    wait,
+    read(phase, read) {
+      state.phase = phase;
+      if (performance.now() >= end) return Promise.reject(new DeadlineError(message()));
+      return wait(Promise.resolve().then(read), phase);
+    },
+    async poll(phase, read, ready) {
+      for (;;) {
+        state.phase = phase;
+        if (performance.now() >= end) throw new DeadlineError(message());
+        const value = await wait(Promise.resolve().then(read), phase);
+        state.last = value;
+        if (ready(value)) return value;
+        const remaining = end - performance.now();
+        if (remaining <= 0) throw new DeadlineError(message());
+        await delay(Math.min(25, remaining));
+      }
+    },
+  };
+}
+
+async function captureError(promise) {
+  try {
+    await promise;
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
 
 // Usefulness: a stop ends only the named running loop, records the reason and kept claim, and the
 // other loop still reaches its own success. Not redundant: no other test stops one loop of two.
@@ -484,16 +545,27 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
       gh: fakeGh(),
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
     });
+    // A deadline timeout may abandon the run wait; keep a late rejection handled.
+    run.catch(() => {});
     const running = await waitForRunningChild(runsRoot, prepared.id, 1);
     expect(running.pid).not.toBeNull();
-    const result = await withRunsRoot(runsRoot, () =>
-      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+    const deadline = createDeadline(10_000, "set-task needs-owner");
+    deadline.note(running);
+    const result = await deadline.wait(
+      withRunsRoot(runsRoot, () =>
+        runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
+      ),
+      "set-task command",
     );
     expect(result.code).toBe(0);
-    const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "needs-owner");
+    const finalLoop = await deadline.poll(
+      "needs-owner status",
+      () => readLoop(runsRoot, prepared.id, 1),
+      (loop) => loop?.status === "needs-owner",
+    );
     expect(finalLoop.reason).toBe("unverified-steps");
     expect(finalLoop.taskText).toBe("new task");
-    const { exitCode } = await run;
+    const { exitCode } = await deadline.wait(run, "run settlement");
     expect(exitCode).toBe(1);
   } finally {
     await cleanupRepo(repo);
@@ -1261,6 +1333,8 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
         },
       },
     });
+    // A deadline timeout may abandon the run wait; keep a late rejection handled.
+    firstRun.catch(() => {});
     await spawnEntered.promise;
     const request = {
       kind: "stop",
@@ -1270,32 +1344,60 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
       keepClaim: false,
       createdAt: new Date().toISOString(),
     };
-    await createControlRequest({ paths, batchId: prepared.id, record: request });
-    const second = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        notifier: noNotify,
-        spawn: secondSpawn.spawn,
-        installSignal: false,
-      },
-    });
+    const deadline = createDeadline(10_000, "start-side stop");
+    await deadline.wait(
+      createControlRequest({ paths, batchId: prepared.id, record: request }),
+      "stop request",
+    );
+    const second = await deadline.wait(
+      runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: secondSpawn.spawn,
+          installSignal: false,
+        },
+      }),
+      "resume run",
+    );
     expect(second.summary.status).toBe("paused");
-    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("running");
-    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
-    const control = await readControlRequest({ paths, batchId: prepared.id, item: 1 });
+    expect(
+      (await deadline.read("running checkpoint read", () => readLoop(runsRoot, prepared.id, 1)))
+        .status,
+    ).toBe("running");
+    expect(
+      (
+        await deadline.read("claim presence check", () => stat(paths.claim(prepared.repoKey, 1)))
+      ).isFile(),
+    ).toBe(true);
+    const control = await deadline.read("control request read", () =>
+      readControlRequest({ paths, batchId: prepared.id, item: 1 }),
+    );
     expect(control?.ok).toBe(true);
     expect(secondSpawn.calls).toHaveLength(0);
     releaseSpawn.resolve();
-    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    const stopped = await deadline.poll(
+      "stopped status",
+      () => readLoop(runsRoot, prepared.id, 1),
+      (loop) => loop?.status === "stopped",
+    );
     expect(stopped.pr).toBe(42);
-    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const claimError = await captureError(
+      deadline.read("claim removal check", () => stat(paths.claim(prepared.repoKey, 1))),
+    );
+    if (claimError instanceof DeadlineError) throw claimError;
+    expect(claimError).toMatchObject({ code: "ENOENT" });
     releaseControlRemoval.resolve();
-    const first = await firstRun;
+    const first = await deadline.wait(firstRun, "run settlement");
     expect(first.summary.status).toBe("completed");
-    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const controlError = await captureError(
+      deadline.read("control file check", () => stat(paths.control(prepared.id, 1))),
+    );
+    if (controlError instanceof DeadlineError) throw controlError;
+    expect(controlError).toMatchObject({ code: "ENOENT" });
   } finally {
     releaseSpawn.resolve();
     releaseControlRemoval.resolve();
