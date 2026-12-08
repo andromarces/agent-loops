@@ -75,8 +75,8 @@ repository and number instead of a slot table.
   when every writer takes the lock. That race needs no restore turn; the restore rule stays for a
   human edit or a writer that takes no lock.
 - A lock left by a dead process is reclaimed, so a crashed loop does not block the batch.
-- A worker that waits on a stuck holder delays its edit by up to the wait bound, and then reports
-  exit 75 as unresolved.
+- A worker that waits on a stuck holder delays its edit until the wait bound, and then reports
+  exit 75 as unresolved. One attempt in progress can finish after that bound.
 - The lock directory is machine-wide and not per user. Where the OS temp directory is shared
   between users, as `/tmp` on Linux, `AGENT_LOOP_BODY_LOCKS_ROOT` must name a directory per user,
   as the test-slot root does.

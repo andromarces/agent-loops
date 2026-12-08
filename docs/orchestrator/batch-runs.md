@@ -41,3 +41,31 @@ Name each loop that `batch status` marks `needsCombinedValidation` from a base a
 After a batch ends, list each loop's `report.summary` items: `deferred`, `notDone`, `open`, and `notes`. List a `review-only` report's `reviewerFindings`, `reviewerBlockers`, `reviewerNotes`, and `reviewerDeferred` too. A `read` report with no finish summary also holds `lastTurnItems`. Name each loop whose `report.state` is not `read`, and name its `transcript`. A loop whose setup failed reads `state: "no-attempt"` with `report.error` naming the exit code, the timeout, or the cancel and the redacted stderr tail. Name that cause. Name each loop with `partial: true` and its `partialReasons` as a loop that did not deliver its item, and name its `report.summary.notDone`. A delivery reason names a missing pull request, a pull request that does not close the issue, or closing evidence that could not be read, and unreadable closing evidence is unverified delivery: never report that loop as delivered.
 
 Open no issue for one of these items unless the user asks. On that request, dispatch a worker to check each item for a duplicate issue before it opens one.
+
+## Selecting issues for a batch
+
+A batch task that excludes issues with open PRs reads the links that GitHub has recorded before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
+
+```bash
+gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000
+```
+
+Exclude every issue that the list names in `closingIssuesReferences`.
+
+GitHub records a closing link only when the PR base is the default branch. Read the default branch name before you compare:
+
+```bash
+gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+```
+
+For each open PR whose `baseRefName` is not that default branch, read its `body` for closing keywords. Exclude every issue that the body closes.
+
+Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text.
+
+A closing keyword in a PR commit message also closes an issue at merge. `closingIssuesReferences` shows only the links that GitHub has recorded, so read the commit messages of each open PR number from the first reply. The paginated read covers every page that the API returns:
+
+```bash
+gh api --paginate "repos/{owner}/{repo}/pulls/<n>/commits" --jq '.[].commit.message'
+```
+
+Exclude every issue that a commit message closes. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes before you select any issue.

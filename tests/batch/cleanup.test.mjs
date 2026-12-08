@@ -18,6 +18,7 @@ const trees = {};
 let merged;
 let mergedUndeclared;
 let rewoundBase;
+let remoteFailed;
 
 async function createRepo() {
   const main = await createTempRepo();
@@ -66,6 +67,11 @@ beforeAll(async () => {
   shared = await createRepo();
   trees.pushed = await makeTree(shared, { name: "pushed" });
   trees.unpushed = await makeTree(shared, { name: "unpushed", push: false });
+  trees.openPrUnpushed = await makeTree(shared, { name: "open-pr-unpushed", push: false });
+  trees.localAhead = await makeTree(shared, { name: "local-ahead" });
+  await execa("git", ["commit", "--allow-empty", "-m", "local work"], {
+    cwd: trees.localAhead.workTree,
+  });
   trees.baseHead = await makeTree(shared, { name: "base-head", commit: false, push: false });
   trees.missingBase = await makeTree(shared, { name: "missing-base", commit: false, push: false });
   trees.dirty = await makeTree(shared, { name: "dirty", dirty: true });
@@ -141,6 +147,26 @@ beforeAll(async () => {
     cwd: rewoundRepo.remote,
   });
   rewoundBase = rewoundTree;
+
+  // Process-level exception: these cases point origin at a path that does not exist, so the branch
+  // fetch and the base branch read both fail. Their own repository keeps that URL away from the
+  // other cases.
+  const offlineRepo = await createRepo();
+  const offlineTrees = [];
+  for (const name of [
+    "offline-open",
+    "offline-other-head",
+    "offline-read-fails",
+    "offline-no-gh",
+  ]) {
+    const tree = await makeTree(offlineRepo, { name, push: false });
+    const head = (await git(["rev-parse", "HEAD"], tree.workTree)).stdout;
+    offlineTrees.push({ ...tree, head });
+  }
+  await execa("git", ["remote", "set-url", "origin", join(offlineRepo.remote, "unreachable")], {
+    cwd: offlineRepo.main,
+  });
+  remoteFailed = offlineTrees;
 }, 60_000);
 
 afterAll(async () => {
@@ -210,12 +236,13 @@ test("a clean head on the base branch is removed", async () => {
   expect(await releaseClaim(fixture.runsRoot, REPO_KEY, 7, { batchId: "b1" })).toBe(false);
 });
 
-// Usefulness: a base branch read that fails is no proof and keeps the work tree with its reason.
-test("a failed base branch read keeps the work tree", async () => {
+// Usefulness: a base branch read that fails names the remote read and not unpushed work.
+test("a failed base branch read keeps the work tree and names the remote read", async () => {
   const fixture = await fixtureFor(trees.missingBase);
   const result = await fixture.cleanup({ manifest: { base: "absent-base" } });
   expect(result.removed).toBe(false);
-  expect(result.reason).toContain("base branch read failed");
+  expect(result.reason).toContain("the remote read failed:");
+  expect(result.reason).not.toContain("unpushed");
   expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
 });
 
@@ -225,6 +252,28 @@ test("an unpushed work tree is kept", async () => {
   const result = await fixture.cleanup();
   expect(result.removed).toBe(false);
   expect(result.reason).toContain("unpushed");
+  expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a missing remote
+// branch with a readable base keeps the origin/main reason even when the open PR head matches.
+test("a missing remote branch with a readable base keeps the origin/main reason", async () => {
+  const fixture = await fixtureFor(trees.openPrUnpushed, { pr: 5 });
+  const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(head) });
+  expect(result.removed).toBe(false);
+  expect(result.reason).toBe("pull request 5 is not merged (unpushed)");
+  expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a local commit ahead
+// of a fetched remote branch keeps the origin/main reason even when the open PR head matches.
+test("a local-ahead branch with a matching open pull request keeps the origin/main reason", async () => {
+  const fixture = await fixtureFor(trees.localAhead, { pr: 5 });
+  const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(head) });
+  expect(result.removed).toBe(false);
+  expect(result.reason).toBe("pull request 5 is not merged (unpushed)");
   expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
 });
 
@@ -317,6 +366,17 @@ test("a rewound base branch keeps a head on no remote ref", async () => {
   expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
 });
 
+const ghOpen = (head) => async (args) => {
+  if (args[0] === "pr" && args[1] === "view") {
+    return {
+      status: 0,
+      stdout: JSON.stringify({ state: "OPEN", headRefOid: head, mergeCommit: null }),
+      stderr: "",
+    };
+  }
+  return { status: 1, stdout: "", stderr: "unexpected" };
+};
+
 // Usefulness: a merged pull request proves the push when the remote branch was deleted.
 test("a merged pull request proves a deleted remote branch", async () => {
   const fixture = await fixtureFor(merged, { pr: 5 });
@@ -337,3 +397,34 @@ test("a merged pull request proves a deleted remote branch", async () => {
   const result = await fixture.cleanup({ gh });
   expect(result.removed).toBe(true);
 });
+
+// Usefulness: acceptance item 1 — an open pull request whose head is the clean local head proves
+// the push when the branch fetch and the base branch read both fail.
+test("an open pull request proves the head when the remote read fails", async () => {
+  const fixture = await fixtureFor(remoteFailed[0], { pr: 5 });
+  const result = await fixture.cleanup({ gh: ghOpen(remoteFailed[0].head) });
+  expect(result).toEqual({ removed: true, reason: null });
+  await expect(stat(fixture.workTree)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await releaseClaim(fixture.runsRoot, REPO_KEY, 7, { batchId: "b1" })).toBe(false);
+});
+
+// Usefulness: acceptance item 2 — a failed remote read with no pull request proof keeps the work
+// tree and names the failed read without calling the work unpushed. Each case has its own tree.
+for (const [name, index, gh] of [
+  ["a pull request head that differs", 1, ghOpen("f".repeat(40))],
+  [
+    "a pull request read that fails",
+    2,
+    async () => ({ status: 1, stdout: "", stderr: "the test pull request read failed" }),
+  ],
+  ["no gh", 3, null],
+]) {
+  test(`a failed remote read with ${name} keeps the work tree`, async () => {
+    const fixture = await fixtureFor(remoteFailed[index], { pr: 5 });
+    const result = await fixture.cleanup({ gh });
+    expect(result.removed).toBe(false);
+    expect(result.reason).toContain("the remote read failed:");
+    expect(result.reason).not.toContain("unpushed");
+    expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+  });
+}

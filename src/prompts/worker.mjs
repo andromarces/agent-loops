@@ -155,7 +155,7 @@ const laterTurnTempRemovalRule =
 // reports there as kept for later use is gone before the next turn reads it. A resumed turn gets no
 // preamble, so every turn carries the rule (issue #2183).
 const turnArtifactRule =
-  "Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use, for example for a later turn or for the operator. When an artifact must outlive the turn and no durable path was named, ask the parent for a durable path in the closing block instead.";
+  "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
 
 // A resumed turn restates the labels and their order in one sentence before the block, because a
 // child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The

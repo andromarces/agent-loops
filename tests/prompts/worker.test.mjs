@@ -364,7 +364,7 @@ test("later worker turns keep cleanup off the turn temporary directory", () => {
 // the scratch path and cleanup, not an artifact kept for a later turn or the operator.
 test("worker turns keep no artifact in the private turn directory for later use", () => {
   const rule =
-    "Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use, for example for a later turn or for the operator. When an artifact must outlive the turn and no durable path was named, ask the parent for a durable path in the closing block instead.";
+    "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
   for (const firstTurn of [true, false]) {
     const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
     expect(prompt).toContain(rule);
