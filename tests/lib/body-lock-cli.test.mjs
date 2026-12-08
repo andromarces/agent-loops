@@ -9,6 +9,7 @@ import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
+const BODY_LOCK_MODULE = new URL("../../src/lib/body-lock.mjs", import.meta.url).href;
 const ENV = ["AGENT_LOOP_BODY_LOCKS_ROOT", "AGENT_LOOP_BODY_LOCK_WAIT"];
 const dirs = [];
 let savedEnv;
@@ -91,6 +92,19 @@ test("a missing or invalid repository, number, or command is a usage error", () 
   }
 });
 
+// Usefulness: acceptance (#2185) — the help states that no attempt starts at or after the bound,
+// that one attempt in progress can finish past it, and that the command never runs after a timeout.
+test("the body-lock help states the wait bound rule", async () => {
+  const logs = [];
+  vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
+  expect(await runBodyLock(["--help"])).toBe(0);
+  const help = logs.join(" ").replace(/\s+/g, " ");
+  expect(help).toMatch(/no attempt starts at or after the bound/i);
+  expect(help).toMatch(/one attempt in progress can finish past it/i);
+  expect(help).toMatch(/command never runs after a timeout/i);
+  expect(help).not.toMatch(/longest wait/i);
+});
+
 // Usefulness: acceptance (#2185) — an invalid wait environment value is refused only when no flag
 // replaces it, as the test slot reads its own bound, so one bad variable never blocks a valid call.
 test("a valid --wait wins over an invalid environment value", () => {
@@ -131,12 +145,28 @@ test("at the wait bound the command does not run and the wrapper exits 75", asyn
   expect(JSON.parse(await readFile(bodyLockFile("owner/repo", 7), "utf8")).nonce).toBe("live");
 }, 30_000);
 
-// Usefulness: acceptance (#2185) — the entry point holds the lock, runs the command, returns the
-// command's code, and releases the lock, so a caller reads the edit result through the wrapper.
-// Process: only a separate CLI process reports the exit code to its caller.
-test("the CLI runs the command under the lock and exits with its code", async () => {
+// Usefulness: acceptance (#2185) — the wrapper holds the lock while its command runs, so the
+// command can read the body, edit, write, and re-read with no other loop in between.
+// Process: the command is a separate process that observes the lock held by the wrapper.
+test("the CLI holds the lock while its command runs", async () => {
   const ctx = await setup();
-  await writeFile(join(ctx.cwd, "exit7.mjs"), "process.exit(7);\n", "utf8");
+  await writeFile(
+    join(ctx.cwd, "held-check.mjs"),
+    `import { holdBodyLock } from ${JSON.stringify(BODY_LOCK_MODULE)};
+const lock = await holdBodyLock({
+  repo: "owner/repo",
+  number: 7,
+  waitSeconds: 0,
+  signal: new AbortController().signal,
+});
+if (lock) {
+  await lock.release();
+  process.exit(8);
+}
+process.exit(7);
+`,
+    "utf8",
+  );
   const child = spawn(
     process.execPath,
     [
@@ -150,7 +180,7 @@ test("the CLI runs the command under the lock and exits with its code", async ()
       "10",
       "--",
       process.execPath,
-      "exit7.mjs",
+      "held-check.mjs",
     ],
     { cwd: ctx.cwd, env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] },
   );

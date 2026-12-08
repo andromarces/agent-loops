@@ -25,23 +25,25 @@ repository and number instead of a slot table.
 ## Decision
 
 1. **Machine-wide lock per body.** One lock file per repository and number, under
-   `<os tmpdir>/agent-loops/body-locks`. `AGENT_LOOP_BODY_LOCKS_ROOT` overrides the directory, and
-   a relative override resolves against `<os tmpdir>` rather than the current directory, so every
-   work tree of one machine that passes the same relative value shares one root. The file name is
-   a SHA-256 of the lowercased repository and the number, so any repository or number length stays
-   a safe file name and `Owner/Repo` takes the lock of `owner/repo`, as GitHub treats them as one
-   repository. Every loop of a batch on one machine resolves the same root and takes the same
-   lock, so the scope is a superset of one batch.
+   `<os tmpdir>/agent-loops/body-locks`. The parent pins `AGENT_LOOP_BODY_LOCKS_ROOT` to the
+   absolute body-lock root before any turn directory exists, whether the override is unset,
+   relative, or absolute. A relative override resolves against the parent's `<os tmpdir>`, so a
+   child turn inherits one absolute value and never resolves it against its own temporary
+   directory. The file name is a SHA-256 of the lowercased repository and the number, so any
+   repository or number length stays a safe file name and `Owner/Repo` takes the lock of
+   `owner/repo`, as GitHub treats them as one repository. Every loop of a batch on one machine
+   resolves the same root and takes the same lock, so the scope is a superset of one batch.
 2. **Subcommand.** `agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] -- <command>`
    waits for the lock, runs one command while it holds the lock, releases it, and exits with the
    command's code. It keeps the two command forms of `test-slot` (ADR 0104): one argument after
    `--` is a shell string in the platform shell, and two or more form an argument vector spawned
    without a shell. `--repo` and `--number` are required.
-3. **Default wait.** 300 seconds, from `--wait` or `AGENT_LOOP_BODY_LOCK_WAIT`. A flag wins over its
+3. **Wait bound.** 300 seconds, from `--wait` or `AGENT_LOOP_BODY_LOCK_WAIT`. A flag wins over its
    environment value, which is read only when the flag is absent; an empty value counts as unset,
-   and an invalid one is a usage error. No acquisition attempt starts at or after the bound, a lock
-   won at or after it is freed unused, and the command never runs after a timeout. The bound stays
-   below the shell-tool bound of a worker turn. `--wait 0` is one attempt with no bound check.
+   and an invalid one is a usage error. The value is a bound, not an exact maximum: no attempt
+   starts at or after the bound, one attempt in progress can finish past it, and the command never
+   runs after a timeout. A lock won at or after the bound is freed unused. The bound stays below
+   the shell-tool bound of a worker turn. `--wait 0` is one attempt with no bound check.
 4. **Exit codes.** The command's code, 128 plus the signal number for a command ended by a signal,
    64 for a usage error, 75 at the wait bound with no command run, 130 or 143 for SIGINT or SIGTERM
    at the wrapper, and 1 for any other wrapper failure. These follow `test-slot` (ADR 0039).

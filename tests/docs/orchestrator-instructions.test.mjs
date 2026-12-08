@@ -1889,9 +1889,11 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /two workers of concurrent runs/i, /same issue/i);
-  expectRule(section, /one `agent-loop body-lock` call/i, /repository and number/i);
+  expectRule(section, /one body-lock call/i, /repository and number/i);
   expectRule(section, /machine-wide exclusive lock/i, /read and its write/i);
   expectRule(section, /scratch script outside the repository/i);
+  expectRule(section, /worker prompt/i, /Node binary and CLI script/i);
+  expect(section).not.toContain("agent-loop body-lock --repo");
   expectRule(section, /straight to a file with stderr discarded/i);
   expectRule(section, /--body-file <file>/i);
   expect(section).toContain(
@@ -2043,6 +2045,19 @@ test("a sentence that the headless prompt shares with the instructions is in the
     SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.filter((_, index) => !matched.has(index)),
     "allowlist entries that match no reference sentence",
   ).toEqual([]);
+});
+
+// Usefulness: acceptance (#2185) — the body-lock reference states the wait bound rule, so a
+// reader never treats --wait as an exact maximum or expects the command after a timeout.
+test("the body-lock reference states the wait bound rule", async () => {
+  const text = (await readFile(join(docsRoot, "docs/reference/body-lock.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  expectRule(text, /no attempt starts at or after the bound/i);
+  expectRule(text, /one attempt in progress can finish past it/i);
+  expectRule(text, /command never runs after a timeout/i);
+  expect(text).not.toMatch(/longest wait/i);
 });
 
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.

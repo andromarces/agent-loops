@@ -11,9 +11,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## Concurrent edits of one issue body
 
-- When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one `agent-loop body-lock` call for that repository and number.
+- When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one body-lock call for that repository and number.
 - The command holds the machine-wide exclusive lock of that body while it runs one command, so no other loop on this machine writes the body between the worker's read and its write. Every loop of a batch on this machine takes the same lock.
-- Put the read, edit, compare, write, and re-read in a scratch script outside the repository, and pass the script as the command of the lock, for example `agent-loop body-lock --repo <owner>/<repo> --number <n> -- node <scratch script>`.
+- Put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the worker to pass the script to the body-lock command form that its worker prompt renders: the Node binary and CLI script of the run, never a bare `agent-loop body-lock`.
 - Read the body straight to a file with stderr discarded.
 - In bash or sh, read the body inside that command with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
 - In cmd, read it with `gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`.

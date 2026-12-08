@@ -38,9 +38,9 @@ Options:
 
   --repo <owner>/<repo>  Repository that holds the body. Required.
   --number <n>           Issue or pull request number. Required. A positive integer.
-  --wait <seconds>       Longest wait for the lock. Defaults to __WAIT_DEFAULT__.
-                         0 is one attempt: run if the lock is free now, else exit 75
-                         at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
+  --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
+                         __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
+                         now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
   -h, --help             Print this help.
 
 A flag wins over its env, and an env value is read only when its flag is absent.
@@ -51,15 +51,16 @@ inline form too.
 The lock is a lock file under <os tmpdir>/agent-loops/body-locks (env
 AGENT_LOOP_BODY_LOCKS_ROOT overrides the directory), with a name derived from
 the repository and number. The repository is lowercased first, because GitHub
-owner and repository names are case-insensitive. A relative root resolves
-against the OS temp directory, so every work tree of one machine that passes
-the same relative value shares one root. A lock whose owner process is gone is
-reclaimed. The directory is not per user: where the OS temp directory is shared
+owner and repository names are case-insensitive. The parent pins the absolute
+root before a turn directory exists, and a relative value resolves against the
+parent's OS temp directory, so every work tree and child turn of one machine
+shares one root. A lock whose owner process is gone is reclaimed. The directory is not per user: where the OS temp directory is shared
 between users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory
 per user.
 
-No acquisition attempt starts at or after the wait bound, and a lock won at or
-after it is freed unused, so the command never runs after a timeout.
+No attempt starts at or after the bound. One attempt in progress can finish past
+it. The command never runs after a timeout, and a lock won at or after the bound
+is freed unused.
 
 A command that calls body-lock again for the same body waits for the lock that
 its own outer call holds. SIGINT or SIGTERM ends the command's process tree,

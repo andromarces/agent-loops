@@ -15,9 +15,15 @@ const ROOTS = {
   runs: { env: "AGENT_LOOP_RUNS_ROOT", leaf: "runs" },
   testSlots: { env: "AGENT_LOOP_TEST_SLOTS_ROOT", leaf: "test-slots" },
   sessionRecords: { env: "AGENT_LOOP_SESSION_RECORDS_ROOT", leaf: "session-records" },
-  // A relative body-lock root resolves against the OS temp directory, not the current directory,
-  // so every work tree of one machine that passes the same relative value shares one lock root.
-  bodyLocks: { env: "AGENT_LOOP_BODY_LOCKS_ROOT", leaf: "body-locks", base: tmpdir },
+  // The body-lock root is always pinned, so a relative override resolves once against the
+  // parent's OS temp directory before a turn directory exists, and every child turn inherits the
+  // same absolute lock root.
+  bodyLocks: {
+    env: "AGENT_LOOP_BODY_LOCKS_ROOT",
+    leaf: "body-locks",
+    base: tmpdir,
+    alwaysPin: true,
+  },
 };
 
 /**
@@ -34,12 +40,13 @@ export function rootPath(name) {
  * directory of a child to the paths that this process resolves, so a `TMP`, `TEMP`, or `TMPDIR`
  * override inside the child cannot move them. A root that the user set to a
  * non-empty value is left out, because an empty value counts as unset and a kept empty value would
- * let the child's `TMP` move the root.
+ * let the child's `TMP` move the root. A root with `alwaysPin` is pinned whether it is unset,
+ * relative, or absolute, so a child turn cannot resolve it against its own temporary directory.
  */
 export function rootPins() {
   const pins = {};
-  for (const [name, { env }] of Object.entries(ROOTS)) {
-    if (!process.env[env]) pins[env] = rootPath(name);
+  for (const [name, { env, alwaysPin }] of Object.entries(ROOTS)) {
+    if (alwaysPin || !process.env[env]) pins[env] = rootPath(name);
   }
   return pins;
 }

@@ -74,8 +74,9 @@ Subcommands:
                                 lock of one issue or pull request body. Requires --repo
                                 <owner>/<repo>, matched case-insensitively, and --number <n>;
                                 --wait <seconds> (env AGENT_LOOP_BODY_LOCK_WAIT, default 300)
-                                bounds the wait. One
-                                quoted argument runs through the platform shell, and two or
+                                bounds the wait: no attempt starts at or after the bound, and
+                                the command never runs after a timeout. One quoted argument
+                                runs through the platform shell, and two or
                                 more arguments after -- (-- <executable> <arg> [<arg>...]) run
                                 without a shell. It exits with the command's code, 75 on a wait
                                 timeout, 64 on a usage error, or 130 or 143 on a signal. See
