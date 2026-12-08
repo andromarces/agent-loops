@@ -418,45 +418,62 @@ async function removeOrphanClaim(paths, tombstoneName, { statPath, removePath })
   if (release === null) {
     return;
   }
+  // One warning per call, decided after the release: a failed release leaves the claim, and a
+  // successful release removes the claim that this acquisition created in place of the orphan.
+  let tombstonePresent = false;
+  let lookupError;
+  let releaseError;
   try {
     // The previous claim holder can have created the tombstone after the first read.
-    if (await tombstoneExists(tombstone, statPath, claimName, true)) {
-      return;
-    }
+    const lookup = await tombstoneLookup(tombstone, statPath);
+    tombstonePresent = lookup.exists;
+    lookupError = lookup.error;
   } finally {
-    // The release unlinks the claim file that this acquisition created in place of the orphan. The
-    // injected remove is the same unlink that the returned release performs, so a failed release is
-    // reported and leaves the claim for a later call.
+    // The injected remove is the same unlink that the returned release performs.
     try {
       await removePath(source, { force: true });
     } catch (err) {
-      logWarn(
-        `the orphan claim ${claimName} stays for a later call (the release failed: ${err?.code ?? "unknown error"})`,
-      );
+      releaseError = err?.code ?? "unknown error";
     }
+  }
+  if (releaseError !== undefined) {
+    logWarn(
+      `the orphan claim ${claimName} stays for a later call (the release failed: ${releaseError}${lookupError === undefined ? "" : `; the tombstone could not be checked: ${lookupError}`})`,
+    );
+  } else if (!tombstonePresent && lookupError !== undefined) {
+    logWarn(
+      `the orphan claim ${claimName} was released: the tombstone could not be checked (${lookupError})`,
+    );
+  }
+}
+
+// Reads the tombstone path without following a link. `exists` is true in any form and `error`
+// names a non-ENOENT failure code, so only an absent `error` proves the tombstone gone.
+async function tombstoneLookup(path, statPath) {
+  try {
+    await statPath(path, { bigint: true });
+    return { exists: true };
+  } catch (err) {
+    return err?.code === "ENOENT"
+      ? { exists: false }
+      : { exists: false, error: err?.code ?? "unknown error" };
   }
 }
 
 // True when the tombstone path exists in any form, and when it cannot be read: only a proven
-// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns;
-// `released` marks the lookup after acquisition, where the caller releases the claim in its
-// `finally` block, so the warning names that release instead of a kept claim.
-async function tombstoneExists(path, statPath, claimName, released = false) {
-  try {
-    await statPath(path, { bigint: true });
+// absence lets the orphan claim sweep act. A non-ENOENT lookup error keeps the claim and warns.
+async function tombstoneExists(path, statPath, claimName) {
+  const lookup = await tombstoneLookup(path, statPath);
+  if (lookup.exists) {
     return true;
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      return false;
-    }
-    const code = err?.code ?? "unknown error";
+  }
+  if (lookup.error !== undefined) {
     logWarn(
-      released
-        ? `the orphan claim ${claimName} was released: the tombstone could not be checked (${code})`
-        : `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${code})`,
+      `the orphan claim ${claimName} stays for a later call (the tombstone could not be read: ${lookup.error})`,
     );
     return true;
   }
+  return false;
 }
 
 // Classifies the derived state directory without writing. A non-directory, a link, a junction, a

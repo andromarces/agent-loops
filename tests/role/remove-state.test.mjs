@@ -637,6 +637,48 @@ test("a failed second tombstone lookup warns that the acquired claim was release
   }
 });
 
+// Usefulness: a failed release after a failed second lookup must report the claim as staying, so it
+// emits one warning with both codes and never claims a release that did not happen.
+test("a failed second lookup and release leaves one warning that the claim stays", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const claim = join(paths.root, `${name}.claim`);
+  const tombstone = join(paths.root, name);
+  await writeClaim(claim, await deadPid());
+  let lookups = 0;
+  const failingSecondLookup = async (path, options) => {
+    if (path === tombstone) {
+      lookups += 1;
+      if (lookups === 2) {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }
+    }
+    return lstat(path, options);
+  };
+  const failingRemove = async (path, options) => {
+    if (path === claim) {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    }
+    return rm(path, options);
+  };
+  const logs = captureWarnings();
+  try {
+    const result = await removeState(cwd, { lstat: failingSecondLookup, remove: failingRemove });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload).toMatchObject({ status: "ok", removed: false });
+    const warnings = logs.warnings.filter((line) => line.includes(basename(claim)));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("stays");
+    expect(warnings[0]).toContain("EBUSY");
+    expect(warnings[0]).toContain("EACCES");
+    expect(warnings[0]).not.toContain("released");
+    expect(await exists(claim)).toBe(true);
+  } finally {
+    logs.restore();
+  }
+});
+
 // Usefulness: the tombstone pass owns a tombstone's claim, so the orphan sweep must leave a claim
 // alone whenever the matching tombstone path exists in any form, here a regular file.
 test("a claim whose tombstone path exists is left to the tombstone pass", async () => {
