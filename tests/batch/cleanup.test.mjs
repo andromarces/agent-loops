@@ -67,6 +67,11 @@ beforeAll(async () => {
   shared = await createRepo();
   trees.pushed = await makeTree(shared, { name: "pushed" });
   trees.unpushed = await makeTree(shared, { name: "unpushed", push: false });
+  trees.openPrUnpushed = await makeTree(shared, { name: "open-pr-unpushed", push: false });
+  trees.localAhead = await makeTree(shared, { name: "local-ahead" });
+  await execa("git", ["commit", "--allow-empty", "-m", "local work"], {
+    cwd: trees.localAhead.workTree,
+  });
   trees.baseHead = await makeTree(shared, { name: "base-head", commit: false, push: false });
   trees.missingBase = await makeTree(shared, { name: "missing-base", commit: false, push: false });
   trees.dirty = await makeTree(shared, { name: "dirty", dirty: true });
@@ -247,6 +252,28 @@ test("an unpushed work tree is kept", async () => {
   const result = await fixture.cleanup();
   expect(result.removed).toBe(false);
   expect(result.reason).toContain("unpushed");
+  expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a missing remote
+// branch with a readable base keeps the origin/main reason even when the open PR head matches.
+test("a missing remote branch with a readable base keeps the origin/main reason", async () => {
+  const fixture = await fixtureFor(trees.openPrUnpushed, { pr: 5 });
+  const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(head) });
+  expect(result.removed).toBe(false);
+  expect(result.reason).toBe("pull request 5 is not merged (unpushed)");
+  expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a local commit ahead
+// of a fetched remote branch keeps the origin/main reason even when the open PR head matches.
+test("a local-ahead branch with a matching open pull request keeps the origin/main reason", async () => {
+  const fixture = await fixtureFor(trees.localAhead, { pr: 5 });
+  const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(head) });
+  expect(result.removed).toBe(false);
+  expect(result.reason).toBe("pull request 5 is not merged (unpushed)");
   expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
 });
 

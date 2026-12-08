@@ -1,7 +1,8 @@
 // Cleanup of one batch loop (ADR 0106 decision 13, ADR 0210). Only a pushed success is removed,
 // and only while every identity, branch, cleanliness, claim, and work-tree-lock check passes. A
-// head that is an ancestor of the current `origin/<base>` tip also proves the push, and so does
-// a head that equals an open pull request's head when the remote base read fails.
+// head that is an ancestor of the current `origin/<base>` tip also proves the push. An open
+// pull request proves it only on the remote-base-read-failure path; every readable-base path
+// keeps the earlier behavior and reasons exactly.
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import {
@@ -22,10 +23,18 @@ const keep = (reason) => ({ removed: false, reason });
 
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** The first non-empty stderr line of a failed Git read, or its exit status, redacted. */
+const REMOTE_URL = /(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+|[^\s'"]+@[^\s'"]+:[^\s'"]+)/g;
+
+/** Replaces every URL-like token, so a credential in a remote URL never reaches a reason. */
+function maskRemoteUrls(line) {
+  return line.replace(REMOTE_URL, "<remote>");
+}
+
+/** The first non-empty stderr line of a failed Git read, or its exit status, masked and redacted. */
 function gitReadError(result) {
   const line = result.stderr.split(/\r?\n/).find((entry) => entry.trim() !== "");
-  return redactAndClean(line ?? `exit status ${result.exitCode}`);
+  const text = line === undefined ? `exit status ${result.exitCode}` : maskRemoteUrls(line);
+  return redactAndClean(text);
 }
 
 /**
@@ -50,7 +59,7 @@ async function remoteBaseTip(repo, base) {
   return { tip, error: null };
 }
 
-async function prProof({ loop, repo, base, gh, head }) {
+async function prProof({ loop, repo, base, gh, head, allowOpen = false }) {
   const pr = loop.pr ?? loop.prUndeclared ?? null;
   if (pr === null) return keep("the loop has no pushed proof (unpushed)");
   let view;
@@ -65,7 +74,7 @@ async function prProof({ loop, repo, base, gh, head }) {
       err?.kind === "empty" || (err?.kind === "status" && (err.reply?.stderr ?? "").trim() === "");
     return keep(`the pull request read failed: ${noReply ? "no reply" : (err?.message ?? err)}`);
   }
-  if (view?.state === "OPEN") {
+  if (allowOpen && view?.state === "OPEN") {
     if (typeof view.headRefOid !== "string" || !COMMIT_SHA.test(view.headRefOid)) {
       return keep(`pull request ${pr} has no head commit (unpushed)`);
     }
@@ -148,19 +157,31 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null }) {
   let remoteError = null;
   if (!pushed) {
     const baseTip = await remoteBaseTip(manifest.repo, manifest.base);
-    remoteError = baseTip.error;
-    if (remoteError === null) pushed = await isAncestor(head, baseTip.tip, manifest.repo);
+    if (baseTip.error === null) {
+      pushed = await isAncestor(head, baseTip.tip, manifest.repo);
+    } else {
+      remoteError = baseTip.error;
+    }
   }
   if (!pushed) {
-    const proof =
-      gh === null
-        ? keep("no pushed proof (unpushed)")
-        : await prProof({ loop, repo: manifest.repo, base: manifest.base, gh, head });
-    if (!proof.removed) {
-      if (remoteError === null) return proof;
+    if (remoteError === null) {
+      if (gh === null) return keep("no pushed proof (unpushed)");
+      const proof = await prProof({ loop, repo: manifest.repo, base: manifest.base, gh, head });
+      if (!proof.removed) return proof;
+    } else {
       if (gh === null) return keep(`the remote read failed: ${remoteError}`);
-      const reason = proof.reason.replaceAll(" (unpushed)", "");
-      return keep(`the remote read failed: ${remoteError}; ${reason}`);
+      const proof = await prProof({
+        loop,
+        repo: manifest.repo,
+        base: manifest.base,
+        gh,
+        head,
+        allowOpen: true,
+      });
+      if (!proof.removed) {
+        const reason = proof.reason.replaceAll(" (unpushed)", "");
+        return keep(`the remote read failed: ${remoteError}; ${reason}`);
+      }
     }
   }
 
