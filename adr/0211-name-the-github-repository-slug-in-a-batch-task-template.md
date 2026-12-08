@@ -84,6 +84,7 @@ Andro Marces
 ## Links
 
 - [Issue #2193: Name what the {repo} task-template placeholder renders, and offer the GitHub OWNER/NAME](https://github.com/andromarces/agent-loops/issues/2193)
+- [PR #2203: Add the GitHub repository slug task-template placeholder](https://github.com/andromarces/agent-loops/pull/2203)
 - [ADR 0165: Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md)
 - [ADR 0196: Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md)
 - Implementation: `src/batch/args.mjs`, `src/batch/worker.mjs`, `src/batch/cli.mjs`
