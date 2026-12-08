@@ -4,6 +4,7 @@ import { constants } from "node:os";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
 import { logError, logInfo, setLogsToStderr } from "./log.mjs";
+import { recordSlotInterval } from "./test-slot-log.mjs";
 import { holdTestSlot, slotCount, testSlotOptions, usageError, waitSeconds } from "./test-slot.mjs";
 
 const TEST_SLOT_USAGE_EXIT = 64;
@@ -215,9 +216,13 @@ export async function runTestSlot(argv) {
       logError(`no test slot won within ${options.waitSeconds}s; the command did not run`);
       return TEST_SLOT_TIMEOUT_EXIT;
     }
+    const startedAt = Date.now();
     try {
       return await run(slot.env, !slot.nested);
     } finally {
+      // Only a wrapper that holds a slot records one interval. A nested call and a direct
+      // `--if-held` run hold no slot, so they record nothing (ADR 0207).
+      if (slot.env) recordSlotInterval({ start: startedAt, end: Date.now() });
       await slot.release();
     }
   } finally {

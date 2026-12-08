@@ -28,6 +28,12 @@ import {
   pickTurnEvidence,
 } from "./lib/evidence/turn-evidence.mjs";
 import { createTurnEvidence } from "./lib/evidence/turn-evidence-window.mjs";
+import {
+  HOOK_EVIDENCE_READ_BOUND_MS,
+  hookOutsideSlotEntries,
+  readHookEvidence,
+} from "./lib/evidence/hook-outside-slot.mjs";
+import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
 import { closingBlockRepairPrompt } from "./prompts/rules.mjs";
 import { workerPrompt } from "./prompts/worker.mjs";
@@ -235,6 +241,7 @@ export async function runChild(options) {
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
         ...(onTurnChild ? { onTurnChild } : {}),
+        ...(onTurnEvidence ? { onTurnEvidence } : {}),
         timeout,
         signal,
       },
@@ -465,6 +472,51 @@ export async function runChild(options) {
     tmpdirLiteralRoots,
   });
 
+  // The hook evidence of this turn: the Git trace2 hook events of each child call, and the
+  // test-slot intervals that its wrapper recorded. The files live in the turn temporary directory,
+  // so each child call hands its evidence back before the removal (ADR 0207).
+  const inheritedTrace2 = isWorker && Boolean(process.env.GIT_TRACE2_EVENT);
+  if (inheritedTrace2) {
+    logWarn(
+      "worker: GIT_TRACE2_EVENT is set in the runtime environment; the hook evidence is omitted",
+    );
+  }
+  const forceSignal = forceCancelSignal(signal);
+  const hookRuns = [];
+  const slotIntervals = [];
+  let hookEvidenceFailed = false;
+  const onTurnEvidence =
+    isWorker && !inheritedTrace2
+      ? async ({ trace2Dir, slotLogPath }) => {
+          // Each read gets its own bound, so a slow earlier child call cannot discard this one.
+          const deadlineMs = Date.now() + HOOK_EVIDENCE_READ_BOUND_MS;
+          const end = beginEvidenceRead(forceSignal);
+          try {
+            const read = await readHookEvidence({
+              trace2Dir,
+              slotLogPath,
+              deadlineMs,
+              signal: forceSignal,
+            });
+            if (read === null) {
+              hookEvidenceFailed = true;
+              return;
+            }
+            hookRuns.push(...read.runs);
+            slotIntervals.push(...read.intervals);
+          } finally {
+            end();
+          }
+        }
+      : null;
+  // The field entries of this turn, or null when it carries none. A failed read omits the field,
+  // because an unreadable log is never zero intervals.
+  const hookEntries = () => {
+    if (!isWorker || inheritedTrace2 || hookEvidenceFailed) return null;
+    const entries = hookOutsideSlotEntries({ runs: hookRuns, intervals: slotIntervals });
+    return entries.length > 0 ? entries : null;
+  };
+
   try {
     let reviewed = null;
     let prChecks = null;
@@ -648,6 +700,7 @@ export async function runChild(options) {
         localSourceChangedInTurn,
         inheritedTmpdirEntries,
         packageStoreEntries,
+        hookOutsideSlot: hookEntries(),
         testRun,
       }),
     };
@@ -669,6 +722,7 @@ export async function runChild(options) {
       if (err && typeof err === "object") {
         carryTurnEvidence(err, {
           testRun,
+          hookOutsideSlot: hookEntries(),
           ...(await evidence.failed()),
         });
       }
@@ -694,7 +748,10 @@ export async function runChild(options) {
     }
     // The failed turn can change the shared state before it fails. The four reads take no turn
     // signal, so a cancel never loses what they read.
-    const failedEvidence = await evidence.failed();
+    const failedEvidence = {
+      ...(await evidence.failed()),
+      hookOutsideSlot: hookEntries(),
+    };
     // A cancel that landed during these reads ends the turn as a cancel, not as a failed turn. This
     // throw leaves the catch block, so it carries the evidence just read, as the fatal path does.
     try {

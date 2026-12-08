@@ -43,6 +43,35 @@ async function withRoot(body) {
   }
 }
 
+// Usefulness: ADR 0207 — an inherited GIT_TRACE2_EVENT belongs to the caller, so the runtime neither
+// overrides it nor reads a turn trace2 directory, and the turn carries no hook evidence.
+test("withTurnTmpdir keeps an inherited trace2 target", async () => {
+  await withRoot(async (root) => {
+    const saved = process.env.GIT_TRACE2_EVENT;
+    process.env.GIT_TRACE2_EVENT = join(root, "caller-trace2");
+    try {
+      let env;
+      let evidence;
+      await withTurnTmpdir(
+        async (turnEnv) => {
+          env = turnEnv;
+        },
+        {
+          onTurnEvidence: async (value) => {
+            evidence = value;
+          },
+        },
+      );
+      expect(env.GIT_TRACE2_EVENT).toBeUndefined();
+      expect(existsSync(join(env.TMPDIR, "trace2"))).toBe(false);
+      expect(evidence).toEqual({ trace2Dir: null, slotLogPath: expect.any(String) });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_TRACE2_EVENT;
+      else process.env.GIT_TRACE2_EVENT = saved;
+    }
+  });
+});
+
 // Usefulness: acceptance (#2185) — a relative body-lock override must not resolve against each
 // turn directory: the parent pins one absolute root that two turns inherit.
 test("two turns with different temporary directories inherit one absolute body-lock root", async () => {

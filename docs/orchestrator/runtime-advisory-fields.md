@@ -1,11 +1,10 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, or a reviewer envelope carries `packageStoreEntries`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`.
 
 - A reviewer envelope has `inheritedTmpdirEntries` only for entries appearing directly in the
-  inherited temporary directory or a literal system temporary directory during the turn. One
-  example is a probe directory that a turn created there. A worker envelope carries it only for a
-  literal system temporary directory. A worker turn can write in the inherited directory. When
+  inherited temporary directory or a literal system temporary directory during the turn. A worker
+  envelope carries it only for a literal system temporary directory. A worker turn can write in the inherited directory. When
   that directory is itself a literal root, a new entry there is reported too.
 - The field names the entries, redacted like the test command output, and never their content, at most 20.
   It is a diagnostic. The directories are shared with other processes. The runtime cannot
@@ -84,3 +83,20 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch. Report `packageStoreEntries` under `open` in the finish summary, and do not treat
     it as a reason to reject.
+- A worker envelope carries `hookOutsideSlot` only when a `pre-commit` or `pre-push` hook run of
+  the turn counts as outside. A run counts as outside when its start-to-exit span is not fully
+  inside one interval in which a test-slot wrapper held a slot during that turn; an endpoint outside
+  either edge is enough. Only a worker turn gets the trace2 target, and only when the runtime
+  environment sets no `GIT_TRACE2_EVENT`. The runtime sets `GIT_TRACE2_EVENT` to a directory in the
+  turn temporary directory, so only processes of the turn write there, and it forces
+  `GIT_TRACE2_EVENT_BRIEF=0` and `GIT_TRACE2_MAX_FILES=0` so an inherited or configured brief or
+  max-file setting cannot hide a run. It reads the hook start and exit events at microsecond
+  resolution from that turn's files. Each entry names the hook only, such as `pre-commit`, and
+  repeated runs add a count, such as `pre-push x2`, at most 20. It cannot tell whether the hook ran
+  tests. A user `trace2.eventTarget` config loses events during turns. A Git build without trace2
+  hook events gives no field, and an absent field then proves nothing. A read failure or a parse
+  failure of the interval log or a trace2 file carries no field and logs a warning, so an absent
+  field then proves nothing too. A concurrent slot interval of the same turn can cover an unwrapped
+  hook.
+  advisory: the parent reports it in the finish summary under `notes`, creates no `open` item, and
+  does not reject on it.

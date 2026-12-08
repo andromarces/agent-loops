@@ -167,7 +167,7 @@ export async function runCodex(state, prompt, options = {}) {
           ...turnExecOptions({ ...options, env }, prompt),
           treeEnd: true,
         }),
-      { onCreated: onTurnTmpdir },
+      { onCreated: onTurnTmpdir, onTurnEvidence: options.onTurnEvidence },
     ));
   } catch (err) {
     // A failed first turn still emits `thread.started` before the failure. Keep that id, then rethrow.

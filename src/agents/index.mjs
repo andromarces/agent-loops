@@ -65,6 +65,7 @@ export async function runAgent(state, prompt, options = {}, agents = defaultAgen
         (env) => adapter.run(state, prompt, { ...options, ...(env && { env }) }),
         {
           onCreated: options.onTurnTmpdir,
+          onTurnEvidence: options.onTurnEvidence,
         },
       )
     : await adapter.run(state, prompt, options);

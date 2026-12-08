@@ -17,7 +17,20 @@ const ROOT_VARS = [
 // that inherits it would make the installer treat the system temporary directory as a temporary root
 // and refuse every fixture below the per-file directory, so it is unset for the file as well.
 const INHERITED_TMPDIR_VAR = "AGENT_LOOP_INHERITED_TMPDIR";
-const UNSET_VARS = [...ROOT_VARS, INHERITED_TMPDIR_VAR];
+// A suite that inherits the slot log or the trace2 target of the worker turn that runs it would
+// write into that turn's evidence, so the tests of ADR 0207 unset both for the file.
+const SLOT_LOG_VAR = "AGENT_LOOP_TEST_SLOT_LOG";
+const TRACE2_EVENT_VAR = "GIT_TRACE2_EVENT";
+const TRACE2_BRIEF_VAR = "GIT_TRACE2_EVENT_BRIEF";
+const TRACE2_MAX_FILES_VAR = "GIT_TRACE2_MAX_FILES";
+const UNSET_VARS = [
+  ...ROOT_VARS,
+  INHERITED_TMPDIR_VAR,
+  SLOT_LOG_VAR,
+  TRACE2_EVENT_VAR,
+  TRACE2_BRIEF_VAR,
+  TRACE2_MAX_FILES_VAR,
+];
 const ISOLATED_VARS = [...TMP_VARS, ...UNSET_VARS];
 
 /**

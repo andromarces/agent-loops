@@ -23,6 +23,9 @@ import { readProp } from "../error-message.mjs";
 //   open item (ADR 0095, ADR 0108).
 // - packageStoreEntries: names that changed in the pnpm package store during a reviewer turn.
 //   Advisory, like the temporary directory entries.
+// - hookOutsideSlot: a hooked commit or push that a worker turn ran outside every test-slot
+//   interval of the turn, from the turn-scoped Git trace2 hook events. Advisory: each entry names
+//   the hook only, and a failed read gives none (ADR 0207).
 // - testRun: the test command result the runtime ran before a reviewer turn (ADR 0017), for the
 //   comparison with the Checks line. The state file keeps it beside the response in `lastResult`,
 //   and the turn history keeps its fixed shape.
@@ -35,6 +38,7 @@ const mainWorkTreeFastForwardCarrier = entryCarrier("mainWorkTreeFastForward");
 const lockfileCarrier = entryCarrier("lockfileChanged");
 const inheritedTmpdirCarrier = entryCarrier("inheritedTmpdirEntries");
 const packageStoreCarrier = entryCarrier("packageStoreEntries");
+const hookOutsideSlotCarrier = entryCarrier("hookOutsideSlot");
 const testRunCarrier = entryCarrier("testRun");
 // A canceled test command sets the result directly, which `carry` never recorded.
 const failedTestRun = (err) => testRunCarrier.failed(err) ?? readProp(err, "testRun");
@@ -52,6 +56,7 @@ const TURN_EVIDENCE = [
   ["lockfileChanged", "lockfile", "paths", lockfileCarrier],
   ["inheritedTmpdirEntries", "inherited-tmpdir", "entries", inheritedTmpdirCarrier],
   ["packageStoreEntries", "package-store", "entries", packageStoreCarrier],
+  ["hookOutsideSlot", "hook-outside-slot", "entries", hookOutsideSlotCarrier],
   ["testRun", "test-run", "testRun", testRunCarrier, { emitFirst: true, failed: failedTestRun }],
 ].map(([field, type, key, carrier, extra = {}]) => ({
   field,
@@ -98,7 +103,7 @@ export function pickTurnEvidence(source) {
 
 /**
  * Carries the evidence of a failed turn on a fatal error. The evidence is the `--test-cmd` result,
- * the shared Git items, the main work tree paths, the lockfile paths, and the two advisory lists.
+ * the shared Git items, the main work tree paths, the lockfile paths, and the advisory lists.
  * An absent or empty field is skipped, and so is an error that cannot take it.
  */
 export function carryTurnEvidence(err, evidence) {
@@ -113,4 +118,4 @@ export function failedTurnEvidence(err) {
   return Object.fromEntries(TURN_EVIDENCE.map(({ field, failed }) => [field, failed(err)]));
 }
 
-/** @typedef {{ sharedGitChanged?: string[], mainWorkTreeChanged?: string[], mainWorkTreeChangedInTurn?: string[], mainWorkTreeFastForward?: { before: string, after: string }, localSourceChangedInTurn?: string[], lockfileChanged?: string[], inheritedTmpdirEntries?: string[], packageStoreEntries?: string[], testRun?: object }} TurnEvidence */
+/** @typedef {{ sharedGitChanged?: string[], mainWorkTreeChanged?: string[], mainWorkTreeChangedInTurn?: string[], mainWorkTreeFastForward?: { before: string, after: string }, localSourceChangedInTurn?: string[], lockfileChanged?: string[], inheritedTmpdirEntries?: string[], packageStoreEntries?: string[], hookOutsideSlot?: string[], testRun?: object }} TurnEvidence */

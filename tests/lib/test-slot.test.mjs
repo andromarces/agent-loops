@@ -62,6 +62,7 @@ vi.mock("../../src/lib/exec.mjs", async (importOriginal) => {
 });
 
 import { parseTestSlotArgs, runTestSlot } from "../../src/lib/test-slot-cli.mjs";
+import { SLOT_LOG_ENV } from "../../src/lib/test-slot-log.mjs";
 import { holdTestSlot } from "../../src/lib/test-slot.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
@@ -70,6 +71,7 @@ const SLOT_ENV = [
   "AGENT_LOOP_TEST_SLOTS",
   "AGENT_LOOP_TEST_SLOT_WAIT",
   "AGENT_LOOP_TEST_SLOT_HELD",
+  SLOT_LOG_ENV,
 ];
 
 const dirs = [];
@@ -295,6 +297,43 @@ test("a nested wrapper inside a wrapped command runs without waiting", async () 
   const result = await done;
   expect(result.code).toBe(0);
   expect(existsSync(join(ctx.cwd, "mark"))).toBe(true);
+}, 30_000);
+
+// Usefulness: acceptance (#2184) — a wrapper that holds a slot records its interval in the file
+// that AGENT_LOOP_TEST_SLOT_LOG names, so the runtime can compare a Git trace2 hook event with it.
+// In process: the log file content is the whole outcome.
+test("a wrapper run with the slot log set records its interval", async () => {
+  const ctx = await setup({ "mark.mjs": MARK });
+  const file = join(ctx.cwd, "intervals.log");
+  expect(
+    await runInProcess(ctx, ["--", inProcess(ctx, "mark.mjs")], {
+      [SLOT_LOG_ENV]: file,
+    }),
+  ).toBe(0);
+  const intervals = (await readFile(file, "utf8"))
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line));
+  expect(intervals).toHaveLength(1);
+  expect(Number.isInteger(intervals[0].start)).toBe(true);
+  expect(intervals[0].start).toBeLessThanOrEqual(intervals[0].end);
+  expect(existsSync(join(ctx.cwd, "mark"))).toBe(true);
+}, 30_000);
+
+// Usefulness: acceptance (#2184) — a run without the log variable, and a direct --if-held run that
+// holds no slot, write no interval, so no wrapped run is ever read as a held one.
+// In process: the absent log file is the whole outcome.
+test("a run outside a slot writes no interval", async () => {
+  const ctx = await setup({ "mark.mjs": MARK });
+  const file = join(ctx.cwd, "intervals.log");
+  expect(await runInProcess(ctx, ["--", inProcess(ctx, "mark.mjs")])).toBe(0);
+  expect(existsSync(file)).toBe(false);
+  expect(
+    await runInProcess(ctx, ["--if-held", "--", inProcess(ctx, "mark.mjs")], {
+      [SLOT_LOG_ENV]: file,
+    }),
+  ).toBe(0);
+  expect(existsSync(file)).toBe(false);
 }, 30_000);
 
 // Usefulness: acceptance (#847) — a signal ends the command's tree before the slot is

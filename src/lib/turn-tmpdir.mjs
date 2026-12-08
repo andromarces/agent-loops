@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, realpath } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,8 @@ import { readProcessTable } from "./process-ancestry.mjs";
 import { ownerAlive } from "./process-identity.mjs";
 import { rootPins } from "./root-pins.mjs";
 import { recordRunWarning } from "./run-warnings.mjs";
+import { TRACE2_DIR_NAME } from "./evidence/hook-outside-slot.mjs";
+import { SLOT_LOG_FILE, slotLogEnv } from "./test-slot-log.mjs";
 import {
   TURN_DIR_NAME,
   registerTurnTmpdir,
@@ -50,9 +52,18 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * after the creation and before `run`, with the record that `removeAbandonedTurnTmpdir` needs, so
  * a caller can persist it ahead of a process death. A failed `onCreated` is a precondition failure:
  * `run` never starts, the directory is removed, and the error is thrown to the caller.
+ * `onTurnEvidence({ trace2Dir, slotLogPath })` is awaited after `run` and before the removal, so
+ * the caller reads the turn-scoped Git trace2 files and the wrapper intervals while they exist. The
+ * trace2 target is set in the child environment only when the caller asks for the evidence and the
+ * runtime environment carries no GIT_TRACE2_EVENT, with the brief and max-file settings forced off.
+ * A failed call warns and never changes the turn (ADR 0207).
  */
-export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, onCreated } = {}) {
+export async function withTurnTmpdir(
+  run,
+  { removalBoundMs = REMOVAL_BOUND_MS, onCreated, onTurnEvidence } = {},
+) {
   let created = null;
+  let trace2Dir = null;
   const pins = rootPins();
   const inherited = inheritedTmpdirsForChild(tmpdir());
   try {
@@ -63,15 +74,53 @@ export async function withTurnTmpdir(run, { removalBoundMs = REMOVAL_BOUND_MS, o
       `turn temporary directory not created, the turn uses the inherited one: ${errorLine(err)}`,
     );
   }
+  // Git writes one trace2 file per process into an existing directory. A target that the runtime
+  // environment already sets is never overridden, because that target belongs to the caller.
+  if (created !== null && onTurnEvidence && !process.env.GIT_TRACE2_EVENT) {
+    trace2Dir = join(created.dir, TRACE2_DIR_NAME);
+    try {
+      await mkdir(trace2Dir);
+    } catch (err) {
+      logWarn(`turn trace2 directory not created: ${errorLine(err)}`);
+      trace2Dir = null;
+    }
+  }
   try {
     if (created !== null && onCreated) await onCreated({ ...created });
     const dir = created?.dir;
     return await run(
       created === null
         ? undefined
-        : { ...pins, [INHERITED_TMPDIR_ENV]: inherited, TMPDIR: dir, TEMP: dir, TMP: dir },
+        : {
+            ...pins,
+            [INHERITED_TMPDIR_ENV]: inherited,
+            TMPDIR: dir,
+            TEMP: dir,
+            TMP: dir,
+            ...slotLogEnv(dir),
+            // Full records and no file limit, whatever the inherited environment or the trace2
+            // config sets: a brief record loses the event time, and a file limit hides hook runs.
+            ...(trace2Dir
+              ? {
+                  GIT_TRACE2_EVENT: `${trace2Dir}/`,
+                  GIT_TRACE2_EVENT_BRIEF: "0",
+                  GIT_TRACE2_MAX_FILES: "0",
+                }
+              : {}),
+          },
     );
   } finally {
+    if (onTurnEvidence) {
+      // The files live in the directory that the removal ends, so they are read first.
+      try {
+        await onTurnEvidence({
+          trace2Dir,
+          slotLogPath: created === null ? null : join(created.dir, SLOT_LOG_FILE),
+        });
+      } catch (err) {
+        logWarn(`turn evidence not read: ${errorLine(err)}`);
+      }
+    }
     if (created !== null) await removeTurnTmpdir(created, removalBoundMs);
   }
 }
