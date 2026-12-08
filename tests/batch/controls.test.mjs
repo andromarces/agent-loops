@@ -539,6 +539,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
   const prepared = await preparedFor(repo, [1], { loops: 1 });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   let releaseChild;
+  let run;
   const spawn = async () => {
     const gate = new Promise((resolve) => (releaseChild = resolve));
     return {
@@ -551,7 +552,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     };
   };
   try {
-    const run = runBatch({
+    run = runBatch({
       prepared,
       runsRoot,
       gh: fakeGh(),
@@ -580,6 +581,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     expect(exitCode).toBe(1);
   } finally {
     releaseChild?.({ exitCode: 130 });
+    await run?.catch(() => {});
     await cleanupRepo(repo);
   }
 });
@@ -1329,8 +1331,10 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
   };
   const secondSpawn = childDouble();
   const releaseControlRemoval = deferred();
+  let firstRun;
+  let secondRun;
   try {
-    const firstRun = runBatch({
+    firstRun = runBatch({
       prepared,
       runsRoot,
       gh: fakeGh(),
@@ -1360,7 +1364,7 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     const stopRequest = createControlRequest({ paths, batchId: prepared.id, record: request });
     stopRequest.catch(() => {});
     await deadline.wait(stopRequest, "stop request");
-    const secondRun = runBatch({
+    secondRun = runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
       gh: fakeGh(),
@@ -1413,6 +1417,8 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     releaseSpawn.resolve();
     releaseControlRemoval.resolve();
     releaseChild({ exitCode: 130 });
+    await firstRun?.catch(() => {});
+    await secondRun?.catch(() => {});
     await cleanupRepo(repo);
   }
 });
