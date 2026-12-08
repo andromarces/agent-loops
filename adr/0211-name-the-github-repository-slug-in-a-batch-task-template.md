@@ -56,8 +56,10 @@ the same `origin` remote that preparation reads the base branch from.
    placeholder set, so `{{repoSlug}}` renders the literal `{repoSlug}`. The `{issue}`
    requirement and the unknown-placeholder refusal hold.
 6. **The docs state every value.** `docs/reference/batch.md`, the batch-runs skill page, and the
-   `batch` help text state what `{issue}`, `{title}`, `{branch}`, `{repo}`, and
-   `{repoSlug}` render, and that a `gh ... --repo` argument needs `{repoSlug}`.
+   `batch` help text state that `{issue}` is the item number or `task-<id>`, `{title}` is the
+   loop title or task text, `{branch}` is the loop branch, `{repo}` is the canonical
+   main-work-tree path, and `{repoSlug}` is the origin remote's `OWNER/NAME`, and that a
+   `gh ... --repo` argument needs `{repoSlug}`.
 
 ## Acceptance checks
 
