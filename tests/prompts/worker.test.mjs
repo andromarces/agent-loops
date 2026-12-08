@@ -152,6 +152,17 @@ test("first worker turn limits every edit to the run work tree", () => {
   );
 });
 
+// Usefulness: acceptance #2208: a worker ran a scratch copy of a host maintenance script whose
+// deletion target stayed on the real host temporary directory. The rule requires every target path
+// to point into the turn temporary directory or the run work tree before such a program runs.
+test("first worker turn bounds a program it runs to the turn temporary directory and the run work tree", () => {
+  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "A script or program that deletes, moves, or changes files runs only after every target path is redirected into the turn temporary directory or the run work tree.",
+  );
+  expect(prompt).toContain("Never run it against its real system or host targets.");
+});
+
 // Usefulness: acceptance #1551: a worker whose edit landed in another checkout restored the files
 // there, which can discard an uncommitted change of the user, and its own envelope named no path.
 // The rule reports the paths and stops, and never restores or discards a file in another checkout.

@@ -102,6 +102,10 @@ const ownNodeModulesRule =
 const workTreeEditRule =
   "Edit, create, and delete files only under the run work tree. Before an edit with an absolute path, check that the path starts with the work tree root. A path that a tool returns for another checkout maps to the same relative path in the run work tree.";
 
+// A program can act on a target outside the work tree when its own path stays inside it.
+const programTargetRule =
+  "A script or program that deletes, moves, or changes files runs only after every target path is redirected into the turn temporary directory or the run work tree. Never run it against its real system or host targets.";
+
 // A restore in another checkout can discard an uncommitted change of the user.
 const foreignCheckoutEditRule =
   "If an edit lands in another checkout, report the paths in the closing block and stop. Never restore or discard a file there. A restore can discard an uncommitted change of the user.";
@@ -254,6 +258,7 @@ Your role:
   switch it, and leave it in place after the push. Every later turn of
   this run targets the same \`--cwd\`.
 - ${workTreeEditRule}
+- ${programTargetRule}
 - ${foreignCheckoutEditRule}
 - Report what changed, what was verified, and state any disagreements with evidence.
 - State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line. The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it. Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.

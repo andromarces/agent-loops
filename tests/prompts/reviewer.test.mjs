@@ -12,6 +12,17 @@ const FILE_CHANGE_RULE =
 const SCRATCH_WRITE_ALLOWED =
   "A test, build, or probe is allowed when every write goes to an ignored path or to a temporary file outside the repository";
 
+// Usefulness: acceptance #2208: a reviewer runs probes and tests, so a script or program it runs
+// is bounded to the same targets its write rule allows. The rule requires every deletion, move, or
+// change target to point into an ignored path or a temporary directory of this turn.
+test("reviewer prompt bounds a program it runs to an ignored path or a temporary directory", () => {
+  const prompt = reviewerPrompt({ prompt: "check the tests" }).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "A script or program that deletes, moves, or changes files runs only after every target path is redirected into an ignored path or a temporary directory of this turn.",
+  );
+  expect(prompt).toContain("Never run it against its real system or host targets.");
+});
+
 // Usefulness: verifies every reviewer turn keeps the read-only guard and asks
 // for the closing report block plus the optional checks, notes, and deferred
 // labels, so the orchestrator receives the reviewer's reasoning, reported

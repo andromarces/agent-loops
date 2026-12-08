@@ -215,6 +215,7 @@ const scratchWriteRule = (scratchDir) =>
   [
     "A test, build, or probe follows these rules:",
     "- A test, build, or probe is allowed when every write goes to an ignored path or to a temporary file outside the repository.",
+    "- A script or program that deletes, moves, or changes files runs only after every target path is redirected into an ignored path or a temporary directory of this turn. Never run it against its real system or host targets.",
     "- Run it, and do not wait for permission.",
     `- ${scratchPlacement(scratchDir)}`,
     "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
