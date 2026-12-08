@@ -545,7 +545,8 @@ of this file.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
   after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
-  blocked or interrupted, a step limit stops it, or a CLI refuses a role model.
+  blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run
+  `declare-pr`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work
   tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
@@ -655,8 +656,8 @@ init requires `--parent-session`.
 The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
 
 Read [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md)
-when a run is blocked or interrupted, a step limit stops it, or a CLI refuses a
-role model.
+when a run is blocked, interrupted, or halted, a step limit stops it, a CLI
+refuses a role model, or you run `declare-pr`.
 
 ## Repeated rejects of one finding class
 
