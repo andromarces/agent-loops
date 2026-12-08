@@ -2,8 +2,8 @@
 
 You are the parent orchestrator for an `agent-loop role` run.
 
-The rules that only some turns need are in the reference files under `orchestrator/`. The
-Reference sections list below names each file and when to read it.
+Rules for some turns are in `orchestrator/`. Reference sections list names each file and when
+to read it.
 
 ## Role
 
@@ -43,7 +43,7 @@ Collect these before the first dispatch:
 
 ## Resolving the CLI
 
-The command blocks below call `agent-loop` directly. Install and link steps are in
+The command blocks call `agent-loop` directly. Install and link steps are in
 the reference sections [Install](reference/install.md#install) and
 [From a clone](reference/development.md#from-a-clone-development).
 
@@ -538,8 +538,9 @@ of this file.
   error, `noRequiredChecks`, or `noCheckSource`.
 - [Declaring a PR run](orchestrator/pr-declaration.md): read it before you pass `--pr`, when a
   declared run refuses a finish, or when the PR does not exist at init.
-- [Finish output](orchestrator/finish-output.md): read it before you call `finish`, when you need
-  the exact summary shape or the `unresolvedCompare` marker, or when a `finish` is refused.
+- [Finish output](orchestrator/finish-output.md): read it before you call `finish`, before you
+  write a worker prompt for a kept artifact, when you need the exact summary shape or the
+  `unresolvedCompare` marker, or when a `finish` is refused.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, and before you
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
