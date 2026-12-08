@@ -1,6 +1,6 @@
 // Reads the open pull request of the checked-out branch of a work tree for a worker envelope.
 // A detached head, no match, several matches, a cross-repository match, or a failed read yields null.
-import { oneLine, readableErrorText } from "./error-message.mjs";
+import { errorCode, oneLine, readableErrorText } from "./error-message.mjs";
 import {
   DEFAULT_READ_TIMEOUT_MS,
   ghFailureText,
@@ -22,6 +22,14 @@ const isEntry = (entry) => isPrListEntry(entry) && isFullSha(entry.headRefOid.to
 function warnFailure(reason) {
   const line = oneLine(redactAndClean(reason));
   logWarn(`worker: the work tree PR read failed: ${line}`);
+}
+
+/** The diagnostic of a failed `git remote` read: its stderr, else its message, else its code. */
+function remoteFailureDetail(failure) {
+  const stderr = typeof failure?.stderr === "string" ? failure.stderr.trim() : "";
+  if (stderr) return stderr;
+  const message = typeof failure?.message === "string" ? failure.message.trim() : "";
+  return message || errorCode(failure);
 }
 
 /** Drops `GH_REPO`, so `gh` resolves the repository of the work tree and not another one. */
@@ -88,12 +96,12 @@ export async function readWorkTreePr({
         remotes.exitCode == null
           ? "git remote failed to start"
           : `git remote failed (exit ${remotes.exitCode})`;
-      const detail = remotes.stderr.trim();
+      const detail = remoteFailureDetail(remotes);
       warnFailure(detail ? `${cause}: ${detail}` : cause);
     }
   } catch (err) {
     if (signal?.aborted || err?.isCanceled) return null;
-    warnFailure(readableErrorText(err));
+    warnFailure(remoteFailureDetail(err) || readableErrorText(err));
   }
   if (noRemote) return null;
   try {

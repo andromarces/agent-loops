@@ -185,6 +185,31 @@ test("a failed remote read warns and keeps the PR read", async () => {
   }
 });
 
+// Usefulness: verifies a remote read that fails to start keeps its ENOENT diagnostic in the
+// warning and still reads the PR, so a missing working directory stays observable.
+test("a remote read that fails to start warns with its code and keeps the PR read", async () => {
+  const gh = ghDouble({
+    entries: [{ number: 7, headRefOid: HEAD, isCrossRepository: false }],
+  });
+  const git = async (_cwd, args) =>
+    args[0] === "remote"
+      ? { exitCode: undefined, failed: true, code: "ENOENT", stdout: "", stderr: "" }
+      : { exitCode: 0, stdout: "feat/1755\n", stderr: "" };
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(read(gh, git)).resolves.toEqual({
+      number: 7,
+      head: HEAD,
+      repo: "github.com/owner/repo",
+    });
+    const warnings = errorSpy.mock.calls.map((call) => String(call[0]));
+    expect(warnings.some((line) => line.includes("ENOENT"))).toBe(true);
+    expect(gh.calls.some((call) => call.args[0] === "repo")).toBe(true);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
 // Usefulness: verifies an unreadable repository yields no field and one warning line, so a
 // multiline gh error cannot flood the log.
 test("an unreadable repository yields no field and one warning line", async () => {
