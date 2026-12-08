@@ -141,9 +141,10 @@ test("a failed ADR tree read on start exits 2 before any state write", async () 
       ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
       { cwd: repo },
     );
-    const refDir = join(repo, ".git", "refs", "remotes", "origin");
-    await mkdir(refDir, { recursive: true });
-    await writeFile(join(refDir, "broken"), `${"1".repeat(40)}\n`);
+    // A valid object that is not a tree makes the tree read fail while the fetch succeeds.
+    const blob = (await execa("git", ["rev-parse", "HEAD:adr/0001-first.md"], { cwd: repo }))
+      .stdout;
+    await execa("git", ["update-ref", "refs/remotes/origin/broken", blob], { cwd: repo });
     process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
     const { code, out, err } = await runQuiet([
       "start",
@@ -164,14 +165,61 @@ test("a failed ADR tree read on start exits 2 before any state write", async () 
     ]);
     expect(code).toBe(2);
     expect(out).toBe("");
-    expect(err.flat().join("\n")).toContain(
-      "The ADR tree read of refs/remotes/origin/broken failed",
-    );
+    const message = err.flat().join("\n");
+    expect(message).toContain("The ADR tree read of refs/remotes/origin/broken failed");
+    expect(message).not.toContain(repo);
     await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
     await removePath(remote);
+    await removePath(repo);
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a failed ADR fetch is a refusal before any state write, so start exits 2 and names
+// the fetch. Not redundant: the tree-read case fetches successfully first.
+test("a failed ADR fetch on start exits 2 before any state write", async () => {
+  const repo = await createTempRepo();
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-adr-fetch-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], repo)).stdout;
+  try {
+    await execa("git", ["remote", "add", "origin", join(repo, "missing-remote")], { cwd: repo });
+    await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
+    await execa(
+      "git",
+      ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
+      { cwd: repo },
+    );
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const { code, out, err } = await runQuiet([
+      "start",
+      "--repo",
+      repo,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+    ]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    const message = err.flat().join("\n");
+    expect(message).toContain("The ADR reservation fetch of origin failed");
+    expect(message).not.toContain(repo);
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
     await removePath(repo);
     await removePath(runsRoot);
   }

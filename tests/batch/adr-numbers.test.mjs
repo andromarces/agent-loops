@@ -103,13 +103,127 @@ test("a start gives two loops distinct task lines", async () => {
   expect(exitCode).toBe(0);
   const numbers = summary.loops.map((loop) => loop.adrNumber).sort((left, right) => left - right);
   expect(numbers).toEqual([10, 11]);
+  const byIssue = new Map(summary.loops.map((loop) => [loop.issue, loop.adrNumber]));
+  const labels = [];
   for (const call of child.calls) {
+    const issue = Number(/issue-(\d+)$/.exec(call.cwd)[1]);
+    const expected = `Reserved ADR number: ${String(byIssue.get(issue)).padStart(4, "0")}.`;
     const task = call.args[call.args.indexOf("--task") + 1];
-    expect(task).toMatch(/Reserved ADR number: 00(?:10|11)\./);
+    expect(task).toContain(expected);
+    const line = task.match(/Reserved ADR number: (\d{4})\./);
+    labels.push(line[1]);
+    expect(Number(line[1])).toBeGreaterThan(9);
   }
-  expect(new Set(child.calls.map((call) => call.args[call.args.indexOf("--task") + 1])).size).toBe(
-    2,
+  expect(new Set(labels).size).toBe(2);
+});
+
+// Usefulness: an origin branch that the local clone has not fetched yet is counted, because the
+// reservation fetches origin first. Not redundant: every other repository case already holds its
+// remote-tracking refs.
+test("a start counts a branch that only origin holds", async () => {
+  const main = await createTempRepo();
+  bases.push(main);
+  const bare = await mkdtemp(join(tmpdir(), "adr-unfetched-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  const mainBase = await currentBranch(main);
+  await addAdr(main, "0001-first.md");
+  await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
+
+  const cloneRoot = await mkdtemp(join(tmpdir(), "adr-unfetched-clone-"));
+  bases.push(cloneRoot);
+  const clone = join(cloneRoot, "clone");
+  await execa("git", ["clone", bare, clone]);
+  await addAdr(clone, "0009-nine.md");
+  await execa("git", ["push", "origin", "HEAD:feature"], { cwd: clone });
+
+  const preparedRun = await preparedFor({ main, base: mainBase }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const { exitCode, summary } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+  expect(exitCode).toBe(0);
+  expect(summary.loops[0].adrNumber).toBe(10);
+  const task = child.calls[0].args[child.calls[0].args.indexOf("--task") + 1];
+  expect(task).toContain("Reserved ADR number: 0010.");
+});
+
+// Usefulness: a non-ASCII file name counts toward the highest number, so raw tree paths are read
+// instead of Git's quoted display form. Not redundant: the shared repository uses ASCII names only.
+test("a non-ASCII ADR file name counts", async () => {
+  const main = await createTempRepo();
+  bases.push(main);
+  const bare = await mkdtemp(join(tmpdir(), "adr-unicode-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  const mainBase = await currentBranch(main);
+  await addAdr(main, "0001-first.md");
+  await addAdr(main, "0020-café.md");
+  await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
+
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const numbers = await reserveAdrNumbers({ repo: main, base: mainBase, items });
+  expect(numbers.get(1)).toBe(21);
+});
+
+// Usefulness: a repository with no origin remote skips the fetch and reads its base branch only,
+// instead of refusing the start. Not redundant: every other repository case has an origin remote.
+test("a repository with no origin remote reads its base branch", async () => {
+  const plain = await createTempRepo();
+  bases.push(plain);
+  const plainBase = await currentBranch(plain);
+  await addAdr(plain, "0001-first.md");
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const numbers = await reserveAdrNumbers({ repo: plain, base: plainBase, items });
+  expect(numbers.get(1)).toBe(2);
+});
+
+// Usefulness: a failed tree read names the ref without raw stderr or an absolute repository path,
+// so the refusal is safe to show. Not redundant: the CLI failure case uses a real Git message,
+// which does not hold a path.
+test("a failed read names the ref without an absolute path", async () => {
+  const main = await createTempRepo();
+  bases.push(main);
+  const gitRun = async (args) => {
+    if (args[0] === "remote")
+      return { exitCode: 0, stdout: "https://example.test/o/r.git", stderr: "" };
+    if (args[0] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "ls-tree" && args.includes("refs/remotes/origin/main")) {
+      const zero = args.includes("-z");
+      return {
+        exitCode: 0,
+        stdout: zero ? "adr/0001-first.md\0" : "adr/0001-first.md\n",
+        stderr: "",
+      };
+    }
+    if (args[0] === "for-each-ref") {
+      return {
+        exitCode: 0,
+        stdout: "refs/remotes/origin/main\nrefs/remotes/origin/broken\n",
+        stderr: "",
+      };
+    }
+    return {
+      exitCode: 128,
+      stdout: "",
+      stderr: `fatal: cannot read ${main}/objects`,
+    };
+  };
+  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
+  const error = await reserveAdrNumbers({ repo: main, base: "main", items, gitRun }).catch(
+    (caught) => caught,
   );
+  expect(error.usage).toBe(true);
+  expect(error.message).toContain("refs/remotes/origin/broken");
+  expect(error.message).not.toContain(main);
 });
 
 // Usefulness: a base with no ADR file reserves nothing even when a remote branch holds one, and

@@ -83,8 +83,9 @@ brace in the template and in a task, so {{mg}} renders {mg}; an unknown single-b
 placeholder is refused, and the message names the escape. An escaped {{issue}} is literal
 text. id is required for a task item only. The default mode is work-first for an issue and
 a task, and review-first for a pull request.
-When the base branch holds an ADR, start reserves one ADR number above every remote branch
-for each issue or task item in a work mode, states it in the loop task, and status shows it.
+When the base branch holds an ADR, start fetches origin, reserves one ADR number above
+every remote branch for each issue or task item in a work mode, states it in the loop
+task, and status shows it. A failed fetch or read is a refusal before any state write.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or

@@ -37,13 +37,16 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    exactly four digits and the rest of the name is not empty. A migration, a changelog version,
    and any other sequential kind are out of scope.
 2. **The reservation runs before the batch writes state.** After the repository preparation and
-   before the frozen item list is written, the batch reads the highest ADR number on the base
-   branch and on every remote-tracking branch of `origin`. It then assigns `max + 1`,
-   `max + 2`, ... in launch order, one number for each issue or task item whose mode is
-   `work-first` or `review-first`. A pull request item and a `review-only` item get none.
+   before the frozen item list is written, a batch with at least one issue or task item in
+   `work-first` or `review-first` fetches every origin branch into the remote-tracking refs.
+   It then reads the highest ADR number on the base branch and on every remote-tracking branch
+   of `origin`. It assigns `max + 1`, `max + 2`, ... in launch order, one number for each
+   such item. A pull request item and a `review-only` item get none, and a batch with no such
+   item reads nothing. A repository with no origin remote skips the fetch and reads its local
+   base branch only.
 3. **A base branch with no ADR file reserves nothing.** The batch then adds no task text and
    reads no other ref. A base branch with at least one ADR file is the switch that enables the
-   reservation.
+   reservation. The tree paths are read in raw form, so a non-ASCII file name counts.
 4. **The number is stored in the batch state.** The frozen item and the loop checkpoint hold
    `adrNumber`. `batch resume` and `batch set-task` keep it, and `batch status` shows it.
    A resume never reads the repository for a new number.
@@ -52,35 +55,40 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    and to add no ADR if the change does not need one, and says that a new row in
    `adr/README.md` can conflict with a sibling loop at merge and belongs under `open`. No
    task-template placeholder is added.
-6. **A failed read refuses the start.** A failed ref or tree read exits 2 before any state
-   write, and the message names the failed read. The batch never launches with a guessed number.
+6. **A failed read refuses the start.** A failed fetch, ref list, or tree read exits 2 before
+   any state write, store, work tree, or branch. The message names the failed read, and it holds
+   no raw Git stderr and no absolute path. The batch never launches with a guessed number.
 7. **The rule and the reference state the behavior.** The "Sequential identifiers" section of
    `docs/orchestrator/shared-tracking-artifacts.md` counts numbers that a remote branch or an
-   open pull request already uses and states that a batch reserves ADR numbers itself.
-   `docs/reference/batch.md` and the `batch` help text state the reservation, the stored
-   field, and the task line.
+   open pull request already uses, states that a batch fetches origin before that read, and
+   states that a batch reserves ADR numbers itself. `docs/reference/batch.md` and the
+   `batch` help text state the fetch, the reservation, the stored field, and the task line.
 
 ## Acceptance checks
 
 1. Two issue or task items in a work mode of one batch receive distinct numbers above every
    number on the base and on every remote-tracking branch of `origin`.
 2. A pull request item and a `review-only` item receive no number.
-3. A base branch with no `adr/NNNN-*.md` file reserves nothing and adds no task line.
-4. A resume and a `set-task` replacement keep the stored number, and `batch status` shows it.
-5. The loop task of a reserved item holds the one rule line.
-6. A failed ref or tree read exits 2 before any state write and names the read.
-7. The orchestrator rule, the batch reference, and the help text state the behavior.
+3. A branch that only origin holds is counted after the batch fetches origin.
+4. A repository with no origin remote skips the fetch and reads its local base branch only.
+5. A non-ASCII ADR file name counts toward the highest number.
+6. A base branch with no `adr/NNNN-*.md` file reserves nothing and adds no task line.
+7. A resume and a `set-task` replacement keep the stored number, and `batch status` shows it.
+8. The loop task of a reserved item holds the one rule line.
+9. A failed fetch, ref list, or tree read exits 2 before any state write, names the read, and
+   holds no raw stderr or absolute path.
+10. The orchestrator rule, the batch reference, and the help text state the behavior.
 
 ## Consequences
 
 - Two loops of one batch cannot take the same ADR number, and neither reuses a number that the
-  remote-tracking branches held at start.
+  remote-tracking branches hold after the fetch.
 - A reserved number can stay unused when its loop needs no ADR. Unused numbers are allowed, so a
   gap is acceptable.
-- A remote branch that was never fetched is not counted. A pull request head in a fork is not
-  counted either.
+- A batch start contacts `origin` before it reserves a number. A pull request head in a fork is
+  not counted.
 - A base branch with no ADR file keeps the earlier behavior, so a repository that does not use
-  ADR files pays one tree read and no new task text.
+  ADR files pays one fetch and one tree read and gains no new task text.
 - A worker still resolves the `adr/README.md` row conflict at merge, but the loop task tells it
   to name that conflict under `open`.
 
@@ -92,9 +100,13 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    most loops do not create.
 3. **Read only the base branch.** Rejected by issue #2209. An unmerged remote branch already
    holds a number that the base does not.
-4. **Reserve through a new task-template placeholder.** Rejected. The template is user text, and
+4. **Read only the local remote-tracking refs.** Rejected. A branch that only origin holds then
+   escapes the count, and a fresh batch can reserve below an origin branch's number.
+5. **Forward the Git stderr on a failed read.** Rejected. A Git message can carry an absolute
+   machine path, so the refusal names only the failed read and its exit code.
+6. **Reserve through a new task-template placeholder.** Rejected. The template is user text, and
    the rule belongs beside the rendered task, not in a token that an owner can omit.
-5. **Exit 1 for a failed read.** Rejected. The batch help and reference page assign exit 2 to a
+7. **Exit 1 for a failed read.** Rejected. The batch help and reference page assign exit 2 to a
    refusal before any state write.
 
 ## Authors
