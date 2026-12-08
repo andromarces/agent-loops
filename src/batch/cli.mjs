@@ -315,7 +315,11 @@ async function applyControlDirect({ runsRoot, manifest, item, loop, request }) {
       relaunch: loop.status === "running",
     });
   }
-  await removeControlRequest({ paths: batchPaths(runsRoot), batchId: manifest.id, item });
+  // A running loop whose child is already dead is settled by the supervisor, or by a later
+  // resume. Keeping the request lets that path record the stop instead of a normal finish.
+  if (loop.status !== "running") {
+    await removeControlRequest({ paths: batchPaths(runsRoot), batchId: manifest.id, item });
+  }
 }
 
 async function runStopCommand(argv, runsRoot) {
