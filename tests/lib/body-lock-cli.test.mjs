@@ -145,6 +145,56 @@ test("at the wait bound the command does not run and the wrapper exits 75", asyn
   expect(JSON.parse(await readFile(bodyLockFile("owner/repo", 7), "utf8")).nonce).toBe("live");
 }, 30_000);
 
+// Usefulness: acceptance (#2194) — stdin piped to the wrapper reaches the wrapped command byte for
+// byte in both command forms, so a body edit that reads `--body-file -` never writes an empty body.
+// Process: the wrapper and the wrapped command are real processes, and a payload past one pipe
+// buffer catches a zero-byte or partial forward.
+test("piped stdin reaches the wrapped command in both command forms", async () => {
+  const ctx = await setup();
+  const script = join(ctx.cwd, "echo-stdin.mjs");
+  await writeFile(script, "process.stdin.pipe(process.stdout);\n", "utf8");
+  const payload = Buffer.from(
+    Array.from({ length: 4000 }, (_, index) => `line ${index} ${"x".repeat(40)}`).join("\n") + "\n",
+    "utf8",
+  );
+  const run = (commandArgs) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          CLI,
+          "body-lock",
+          "--repo",
+          "owner/repo",
+          "--number",
+          "7",
+          "--wait",
+          "10",
+          "--",
+          ...commandArgs,
+        ],
+        { cwd: ctx.cwd, env: { ...process.env }, stdio: ["pipe", "pipe", "pipe"] },
+      );
+      const chunks = [];
+      let stderr = "";
+      child.stdout.on("data", (chunk) => chunks.push(chunk));
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks), stderr }));
+      // The wrapper can end before the write finishes when it drops stdin, so the test ignores EPIPE.
+      child.stdin.on("error", () => {});
+      child.stdin.end(payload);
+    });
+  const argvRun = await run([process.execPath, script]);
+  expect(argvRun.code, argvRun.stderr).toBe(0);
+  expect(argvRun.stdout.equals(payload)).toBe(true);
+  const shellRun = await run([`"${process.execPath}" "${script}"`]);
+  expect(shellRun.code, shellRun.stderr).toBe(0);
+  expect(shellRun.stdout.equals(payload)).toBe(true);
+}, 60_000);
+
 // Usefulness: acceptance (#2185) — the wrapper holds the lock while its command runs, so the
 // command can read the body, edit, write, and re-read with no other loop in between.
 // Process: the command is a separate process that observes the lock held by the wrapper.
