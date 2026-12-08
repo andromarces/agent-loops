@@ -20,14 +20,18 @@ import {
   walkFlags,
 } from "../lib/args.mjs";
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { boundedRunner } from "../lib/checks/bounded-call.mjs";
+import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
+import { repoIdentity } from "../lib/worker-pr.mjs";
+import { readRepositoryIdentity } from "./eligibility.mjs";
 import { gitOrThrow } from "./git.mjs";
 import { normalizeItems } from "./items.mjs";
 
 const ROLE_FLAGS = roleFlags(ROLE_KINDS);
-const PLACEHOLDERS = new Set(["issue", "title", "branch", "repo"]);
+const PLACEHOLDERS = new Set(["issue", "title", "branch", "repo", "repoSlug"]);
 const MAX_LOOPS = 64;
 
 // The model and effort values that a supported CLI accepts. The adapters pass these through, so a
@@ -142,6 +146,14 @@ function tokenizeTemplate(template) {
   }
   flush();
   return tokens;
+}
+
+/** Whether `template` renders `name` as a placeholder after the doubled-brace escape. */
+function usesPlaceholder(template, name) {
+  return (
+    typeof template === "string" &&
+    tokenizeTemplate(template).some((token) => token.type === "placeholder" && token.name === name)
+  );
 }
 
 /** Throws a usage error for an unknown placeholder, or for a template with no {issue} when required. */
@@ -530,12 +542,63 @@ export async function prepareRepository({
 }
 
 /**
- * Resolves the repository, base branch, and work-tree root of a batch, refusing before any state
- * write or child process exists. `id` names the default work-tree root.
- * @param {object} options parsed options
- * @param {{ gitRun?: (args: string[], cwd: string) => Promise<string> }} [deps]
+ * The GitHub `OWNER/NAME` of the `origin` remote of `repo` when the template or a per-item task
+ * names `{repoSlug}`, or null. The origin URL is parsed to a `[HOST/]OWNER/NAME` selector before
+ * any `gh` read, so a credential in its userinfo never reaches an argument or an error. The read
+ * names that selector explicitly, because `gh` would otherwise choose its own default remote. A
+ * failed read is a usage refusal, so no task renders a local path, an empty value, or the literal
+ * placeholder.
  */
-export async function prepareBatch(options, { gitRun = gitOrThrow } = {}) {
+async function resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs) {
+  const texts = [options.taskTemplate, ...(options.items ?? []).map((item) => item.task)];
+  if (!texts.some((text) => usesPlaceholder(text, "repoSlug"))) return null;
+  if (typeof gh !== "function") {
+    throw usage("The GitHub repository name read is unavailable for {repoSlug}.");
+  }
+  let remote;
+  try {
+    remote = (await gitRun(["remote", "get-url", "origin"], repo)).trim();
+  } catch {
+    throw usage("The origin remote URL read failed for {repoSlug}.");
+  }
+  if (remote === "") {
+    throw usage("The origin remote URL is empty, so {repoSlug} cannot be resolved.");
+  }
+  let selector;
+  try {
+    selector = await repoIdentity(remote, { cwd: repo, timeoutMs: ghTimeoutMs });
+  } catch {
+    selector = null;
+  }
+  if (selector === null) {
+    throw usage(
+      "The origin remote URL is not a readable repository URL, so {repoSlug} cannot be resolved.",
+    );
+  }
+  const bounded = boundedRunner(gh, ghTimeoutMs);
+  try {
+    const identity = await readRepositoryIdentity({ gh: bounded, repo, selector });
+    return identity.nameWithOwner;
+  } catch (err) {
+    throw usage(`The GitHub repository name read failed: ${err?.message ?? err}`);
+  }
+}
+
+/**
+ * Resolves the repository, base branch, and work-tree root of a batch, refusing before any state
+ * write or child process exists. `id` names the default work-tree root. `gh` performs the
+ * repository name read that `{repoSlug}` needs.
+ * @param {object} options parsed options
+ * @param {{
+ *   gitRun?: (args: string[], cwd: string) => Promise<string>,
+ *   gh?: (args: string[], cwd: string, options?: object) => Promise<object>,
+ *   ghTimeoutMs?: number,
+ * }} [deps]
+ */
+export async function prepareBatch(
+  options,
+  { gitRun = gitOrThrow, gh = null, ghTimeoutMs = DEFAULT_READ_TIMEOUT_MS } = {},
+) {
   const repo = await canonicalPath(options.repo);
   const entries = await workTreeEntries(repo);
   const prepared = await prepareRepository({
@@ -548,9 +611,11 @@ export async function prepareBatch(options, { gitRun = gitOrThrow } = {}) {
     rootError: "throw",
     defaultRoot: join(dirname(repo), `${basename(repo)}-batch-${options.id ?? "preview"}`),
   });
+  const repoSlug = await resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs);
   return {
     ...options,
     repo,
+    repoSlug,
     base: prepared.base,
     workTreeRoot: prepared.workTreeRoot,
     repoKey: prepared.repoKey,
@@ -569,14 +634,20 @@ export async function prepareBatch(options, { gitRun = gitOrThrow } = {}) {
 
 /**
  * Renders a template in one pass, so a substituted value that holds braces is not read again as an
- * escape or a placeholder. An unknown placeholder stays literal; validation refuses it first.
+ * escape or a placeholder. An unknown placeholder stays literal; validation refuses it first. A
+ * `{repoSlug}` with no value throws, because a task must never receive a missing repository name.
  */
-export function renderTask(template, { issue, title, branch, repo }) {
-  const values = { issue: String(issue), title, branch, repo };
+export function renderTask(template, { issue, title, branch, repo, repoSlug = null }) {
+  const values = { issue: String(issue), title, branch, repo, repoSlug };
   return tokenizeTemplate(template)
     .map((token) => {
       if (token.type === "text") return token.value;
-      if (token.type === "placeholder") return values[token.name];
+      if (token.type === "placeholder") {
+        if (token.name === "repoSlug" && values.repoSlug == null) {
+          throw new Error("No value for task placeholder {repoSlug}.");
+        }
+        return values[token.name];
+      }
       return token.raw;
     })
     .join("");

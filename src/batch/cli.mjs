@@ -73,11 +73,16 @@ The item list is explicit --issue entries, a JSON --items-file list, or the froz
 set of a created audit with --from-audit; exactly one source is required.
 An items-file entry is { kind, number | text, mode, task, id }: kind is issue, pr, or
 task; mode is work-first, review-first, or review-only; task replaces the template for
-that item and renders {issue}, {title}, {branch}, and {repo}. A doubled brace renders one
-literal brace in the template and in a task, so {{mg}} renders {mg}; an unknown
-single-brace placeholder is refused, and the message names the escape. An escaped
-{{issue}} is literal text. id is required for a task item only. The default mode is
-work-first for an issue and a task, and review-first for a pull request.
+that item and renders {issue}, {title}, {branch}, {repo}, and {repoSlug}. {issue} is the
+item number, or task-<id> for a free-text task; {title} is the loop title, or the item text
+for a free-text task; {branch} is the loop branch; {repo} is the canonical path of the main
+work tree named by --repo, so
+--repo . renders an absolute path; {repoSlug} is the GitHub OWNER/NAME of the origin
+remote, so a gh --repo argument needs {repoSlug}. A doubled brace renders one literal
+brace in the template and in a task, so {{mg}} renders {mg}; an unknown single-brace
+placeholder is refused, and the message names the escape. An escaped {{issue}} is literal
+text. id is required for a task item only. The default mode is work-first for an issue and
+a task, and review-first for a pull request.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
@@ -455,35 +460,39 @@ const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
 async function preparedForResume(manifest) {
   const settings = manifest.settings ?? {};
   const roles = settings.roles ?? {};
-  return prepareBatch({
-    id: manifest.id,
-    repo: manifest.repo,
-    issues: manifest.issues,
-    base: manifest.base,
-    workTreeRoot: manifest.workTreeRoot,
-    loops: settings.loops,
-    maxSteps: settings.maxSteps,
-    taskTemplate: settings.taskTemplate,
-    requireSpecification: settings.requireSpecification === true,
-    trialMerge: settings.trialMerge === true,
-    trialMergeAll: settings.trialMergeAll === true,
-    setupCmd: settings.setupCmd ?? null,
-    setupTimeout: settings.setupTimeout,
-    testCmd: settings.testCmd ?? null,
-    testCmdTimeout: settings.testCmdTimeout ?? null,
-    timeout: settings.timeout,
-    reviewerSandbox: settings.reviewerSandbox ?? null,
-    reportFormat: settings.reportFormat ?? "markdown",
-    orchestrator: roles.orchestrator?.kind ?? null,
-    worker: roles.worker?.kind ?? null,
-    reviewer: roles.reviewer?.kind ?? null,
-    orchestratorModel: roles.orchestrator?.model ?? null,
-    workerModel: roles.worker?.model ?? null,
-    reviewerModel: roles.reviewer?.model ?? null,
-    orchestratorEffort: roles.orchestrator?.effort ?? null,
-    workerEffort: roles.worker?.effort ?? null,
-    reviewerEffort: roles.reviewer?.effort ?? null,
-  });
+  return prepareBatch(
+    {
+      id: manifest.id,
+      repo: manifest.repo,
+      issues: manifest.issues,
+      items: Array.isArray(manifest.items) ? manifest.items : null,
+      base: manifest.base,
+      workTreeRoot: manifest.workTreeRoot,
+      loops: settings.loops,
+      maxSteps: settings.maxSteps,
+      taskTemplate: settings.taskTemplate,
+      requireSpecification: settings.requireSpecification === true,
+      trialMerge: settings.trialMerge === true,
+      trialMergeAll: settings.trialMergeAll === true,
+      setupCmd: settings.setupCmd ?? null,
+      setupTimeout: settings.setupTimeout,
+      testCmd: settings.testCmd ?? null,
+      testCmdTimeout: settings.testCmdTimeout ?? null,
+      timeout: settings.timeout,
+      reviewerSandbox: settings.reviewerSandbox ?? null,
+      reportFormat: settings.reportFormat ?? "markdown",
+      orchestrator: roles.orchestrator?.kind ?? null,
+      worker: roles.worker?.kind ?? null,
+      reviewer: roles.reviewer?.kind ?? null,
+      orchestratorModel: roles.orchestrator?.model ?? null,
+      workerModel: roles.worker?.model ?? null,
+      reviewerModel: roles.reviewer?.model ?? null,
+      orchestratorEffort: roles.orchestrator?.effort ?? null,
+      workerEffort: roles.worker?.effort ?? null,
+      reviewerEffort: roles.reviewer?.effort ?? null,
+    },
+    { gh: runGh },
+  );
 }
 
 function preparedFromAudit(state, mode) {
@@ -625,7 +634,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
         });
       }
       const id = newBatchId();
-      const prepared = await prepareBatch({ ...options, id });
+      const prepared = await prepareBatch({ ...options, id }, { gh: runGh });
       await refuseRootInGitWorkTree(runsRoot, "runs root");
       if (holdSleep) holdSleepAssertion();
       const { exitCode, summary } = await runBatch({

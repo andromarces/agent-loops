@@ -124,7 +124,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0162 — [Run every OpenCode call of a turn on a private server](0162-run-every-opencode-call-of-a-turn-on-a-private-server.md) — accepted
 - 0163 — [State the plan-mode guard in the Claude orchestrator prompt](0163-state-the-plan-mode-guard-in-the-claude-orchestrator-prompt.md) — partially-superseded — Partially superseded by [ADR 0164](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md).
 - 0164 — [Retry a first-turn Claude orchestrator abort that names plan mode](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md) — accepted
-- 0165 — [Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md) — partially-superseded — Partially superseded by [ADR 0196](0196-allow-a-literal-brace-word-in-a-batch-task-template.md).
+- 0165 — [Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md) — partially-superseded — Partially superseded by [ADR 0196](0196-allow-a-literal-brace-word-in-a-batch-task-template.md). Partially superseded by [ADR 0211](0211-name-the-github-repository-slug-in-a-batch-task-template.md).
 - 0166 — [Restate the full-suite rule beside the worker task text](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md) — accepted
 - 0167 — [Fold a second dash list and a prose line under one closing-block label](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md) — partially-superseded — Partially superseded by [ADR 0168](0168-fold-a-plain-label-list-item.md). Partially superseded by [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md).
 - 0168 — [Fold a closing-block list item that opens with a plain label name](0168-fold-a-plain-label-list-item.md) — accepted
@@ -151,7 +151,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0193 — [Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md) — accepted
 - 0194 — [Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md) — accepted
 - 0195 — [Report a base-branch advance that overlaps a loop's pull request](0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md) — accepted
-- 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — accepted
+- 0196 — [Allow a literal brace word in a batch task template](0196-allow-a-literal-brace-word-in-a-batch-task-template.md) — partially-superseded — Partially superseded by [ADR 0211](0211-name-the-github-repository-slug-in-a-batch-task-template.md).
 - 0197 — [Gate a not-verified live check on the task's tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md) — accepted
 - 0198 — [Trial-merge every batch pull request as one opt-in group](0198-trial-merge-every-batch-pull-request-as-one-opt-in-group.md) — accepted
 - 0199 — [Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md) — accepted
@@ -165,4 +165,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — accepted
 - 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted
 - 0210 — [Prove a push from an open pull request and name a failed remote read](0210-prove-a-push-from-an-open-pull-request.md) — accepted
+- 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — accepted

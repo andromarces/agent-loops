@@ -1148,6 +1148,14 @@ test("a lone brace with no pair stays literal through validation and rendering",
   }
 });
 
+// Usefulness: {repoSlug} must obey the doubled-brace escape, so a template can also quote the
+// literal placeholder name.
+test("a doubled {repoSlug} renders the literal placeholder", () => {
+  const values = { issue: 1, title: "t", branch: "b", repo: "r", repoSlug: "owner/name" };
+  expect(renderTask("Work {issue} with {{repoSlug}}", values)).toBe("Work 1 with {repoSlug}");
+  expect(renderTask("Work {issue} with {repoSlug}", values)).toBe("Work 1 with owner/name");
+});
+
 // Usefulness: a free-text item has no issue number or pull request title, so a per-item task renders
 // its identity and its own text rather than a null title.
 test("a per-item task on a free-text item renders its identity and text", async () => {

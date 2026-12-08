@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterAll, expect, test, vi } from "vite-plus/test";
 import { execa } from "execa";
@@ -9,6 +9,7 @@ import {
   prepareBatch,
   refuseRootInGitWorkTree,
 } from "../../src/batch/args.mjs";
+import { taskTextFor } from "../../src/batch/worker.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { canonicalPath } from "../../src/lib/canonical-path.mjs";
@@ -308,6 +309,149 @@ test("the default task template names the delivery commands", () => {
   expect(options.taskTemplate).toContain("Closes #{issue}");
 });
 
+// Usefulness: a template can pass the GitHub OWNER/NAME to `gh --repo` even when --repo is a
+// local path, which `gh` does not accept.
+test("a {repoSlug} template renders the GitHub name of a local-path repository", async () => {
+  const repo = await sharedSlugRepo();
+  const gh = async () => ({
+    status: 0,
+    stdout: JSON.stringify({
+      nameWithOwner: "owner/name",
+      defaultBranchRef: { name: "main" },
+    }),
+    stderr: "",
+  });
+  const prepared = await prepareBatch(
+    args({ repo, taskTemplate: "Work {issue} of {repoSlug} at {repo}" }),
+    { gh },
+  );
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  expect(taskTextFor({ item, loop: null, prepared, title: "A title", branch: "work/1" })).toBe(
+    `Work 1 of owner/name at ${prepared.repo}`,
+  );
+});
+
+// Usefulness: a template that names {repoSlug} must refuse to launch when the repository name
+// cannot be read, so no task reaches a worker with an empty or wrong value.
+test("a {repoSlug} template fails when the repository name read fails", async () => {
+  const repo = await sharedSlugRepo();
+  const gh = async () => ({ status: 1, stdout: "", stderr: "not found" });
+  await expect(
+    prepareBatch(args({ repo, taskTemplate: "Work {issue} of {repoSlug}" }), { gh }),
+  ).rejects.toThrow("The GitHub repository name read failed: not found");
+});
+
+// Usefulness: an HTTPS origin can hold a credential in its userinfo, and neither gh nor a refusal
+// may receive or show it.
+test("a credentialed origin URL never reaches gh or an error", async () => {
+  const repo = await sharedSlugRepo();
+  const calls = [];
+  const gh = async (argv) => {
+    calls.push(argv);
+    return { status: 1, stdout: "", stderr: "not found" };
+  };
+  let failure;
+  try {
+    await prepareBatch(args({ repo, taskTemplate: "Work {issue} of {repoSlug}" }), { gh });
+  } catch (err) {
+    failure = err;
+  }
+  expect(failure).toMatchObject({ usage: true });
+  expect(failure.message).not.toContain("secret");
+  expect(JSON.stringify(calls)).not.toContain("secret");
+  expect(calls[0]).toContain("github.com/owner/name");
+});
+
+// Usefulness: gh chooses its own default remote, so {repoSlug} must name the origin remote that
+// batch preparation reads the base branch from.
+test("a {repoSlug} template reads the GitHub name of the origin remote", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["remote", "add", "origin", "https://github.com/base-owner/base-repo.git"], {
+      cwd: repo,
+    });
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repo,
+    });
+    const seen = [];
+    const gh = async (argv) => {
+      seen.push(argv);
+      const slug =
+        argv[2] === "github.com/base-owner/base-repo" ? "base-owner/base-repo" : "cli/cli";
+      return {
+        status: 0,
+        stdout: JSON.stringify({ nameWithOwner: slug, defaultBranchRef: { name: "main" } }),
+        stderr: "",
+      };
+    };
+    const prepared = await prepareBatch(
+      args({ repo, taskTemplate: "Work {issue} of {repoSlug}" }),
+      { gh },
+    );
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    expect(taskTextFor({ item, loop: null, prepared, title: "A title", branch: "work/1" })).toBe(
+      "Work 1 of base-owner/base-repo",
+    );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a repository read that stalls must end at the batch read bound and leave no state,
+// because the start or resume preflight runs before the supervisor installs its guard.
+test("a stalled {repoSlug} read ends at the read bound", async () => {
+  const repo = await sharedSlugRepo();
+  const reply = {
+    status: 0,
+    stdout: JSON.stringify({
+      nameWithOwner: "owner/name",
+      defaultBranchRef: { name: "main" },
+    }),
+    stderr: "",
+  };
+  let aborted = false;
+  const gh = (argv, cwd, options = {}) =>
+    new Promise((resolve) => {
+      const done = () => resolve({ ...reply, timedOut: true });
+      const timer = setTimeout(done, 300);
+      options.signal?.addEventListener(
+        "abort",
+        () => {
+          aborted = true;
+          clearTimeout(timer);
+          done();
+        },
+        { once: true },
+      );
+    });
+  await expect(
+    prepareBatch(args({ repo, taskTemplate: "Work {issue} of {repoSlug}" }), {
+      gh,
+      ghTimeoutMs: 20,
+    }),
+  ).rejects.toMatchObject({
+    usage: true,
+    message: expect.stringMatching(/timed out|reached its bound/),
+  });
+  expect(aborted).toBe(true);
+  const root = join(dirname(repo), `${basename(repo)}-batch-preview`);
+  await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a batch whose template names no {repoSlug} performs no repository read, so the
+// default template keeps its launch cost.
+test("a template without {repoSlug} performs no repository read", async () => {
+  const { main } = await sharedBatchRepo();
+  let calls = 0;
+  const gh = async () => {
+    calls += 1;
+    throw new Error("no repository read expected");
+  };
+  await prepareBatch(args({ repo: main, taskTemplate: "Work {issue}" }), { gh });
+  expect(calls).toBe(0);
+});
+
 // Usefulness: --repo must name the main work tree, and the refusal names it.
 test("a linked work tree as --repo is refused with the main work tree", async () => {
   const { base, main } = await sharedBatchRepo();
@@ -345,12 +489,37 @@ function sharedBatchRepo() {
   return sharedRepoPromise;
 }
 
+// One immutable repository with a GitHub origin for the slug cases. The userinfo is synthetic and
+// exercises the credential path without holding a real secret.
+let slugRepoPromise;
+function sharedSlugRepo() {
+  slugRepoPromise ??= (async () => {
+    const repo = await createTempRepo();
+    await execa(
+      "git",
+      ["remote", "add", "origin", "https://user:secret@github.com/owner/name.git"],
+      { cwd: repo },
+    );
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repo,
+    });
+    return repo;
+  })();
+  return slugRepoPromise;
+}
+
 afterAll(async () => {
   const repo = await sharedRepoPromise;
   if (repo) {
     await removePath(repo.base);
     await removePath(repo.main);
     sharedRepoPromise = undefined;
+  }
+  const slugRepo = await slugRepoPromise;
+  if (slugRepo) {
+    await removePath(slugRepo);
+    slugRepoPromise = undefined;
   }
 });
 

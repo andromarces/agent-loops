@@ -345,13 +345,17 @@ export function hasStructuralMinimum(body) {
 }
 
 /**
- * The repository name and default branch of `repo`, read through `gh repo view`.
+ * The repository name and default branch of `repo`, read through `gh repo view`. A non-null
+ * `selector` is passed as the repository argument, so the read names that `[HOST/]OWNER/NAME`
+ * instead of the remote that `gh` would choose for the work tree.
  * @returns {Promise<{ nameWithOwner: string, defaultBranch: string }>}
  */
-export async function readRepositoryIdentity({ gh, repo }) {
+export async function readRepositoryIdentity({ gh, repo, selector = null }) {
   const view = await readGhJson(
     gh,
-    ["repo", "view", "--json", "nameWithOwner,defaultBranchRef"],
+    selector === null
+      ? ["repo", "view", "--json", "nameWithOwner,defaultBranchRef"]
+      : ["repo", "view", selector, "--json", "nameWithOwner,defaultBranchRef"],
     repo,
   );
   if (!isJsonObject(view) || typeof view.nameWithOwner !== "string") {
