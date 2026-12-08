@@ -260,12 +260,18 @@ async function readTurnLiveness({ lockFile, lockPid, child, fake }, boundMs) {
  * it, or null. A console host of the cmd shim belongs to the table tree too, so the wait applies
  * the same rule as the removal instead of the recorded pids alone.
  */
-function liveBelow(rootPid, table) {
+function liveBelow(rootPid, table, childStartTime) {
+  const match = /^win32-creation:(\d{1,15})$/.exec(childStartTime ?? "");
+  const childSecond = match === null ? null : Number(match[1]);
+  const predates = (created) => {
+    const value = typeof created === "string" && /^\d+$/.test(created) ? Number(created) : created;
+    return childSecond !== null && Number.isInteger(value) && value < childSecond;
+  };
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
-    for (const { pid, ppid } of table) {
-      if (reached.has(ppid) && !reached.has(pid)) {
+    for (const { pid, ppid, created } of table) {
+      if (reached.has(ppid) && !reached.has(pid) && !predates(created)) {
         reached.add(pid);
         grew = true;
       }
@@ -278,14 +284,14 @@ function liveBelow(rootPid, table) {
 }
 
 const PROCESS_TABLE_READ =
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress";
+  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}},Name | ConvertTo-Json -Compress";
 
 /**
  * Maps one reader outcome and its output to `{ value }` or `{ error }`. As the product's
  * process-table read does, an error event, a signal exit, a nonzero exit, or output that is not
  * JSON is a failed read, never a table with no descendants.
  */
-function descendantReadResult(outcome, stdout, rootPid) {
+function descendantReadResult(outcome, stdout, rootPid, childStartTime) {
   if (outcome.error !== undefined) {
     return {
       error: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
@@ -306,9 +312,10 @@ function descendantReadResult(outcome, stdout, rootPid) {
   const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
     pid: Number(row?.ProcessId),
     ppid: Number(row?.ParentProcessId),
+    created: row?.CreationSeconds ?? null,
     name: String(row?.Name ?? ""),
   }));
-  return { value: liveBelow(rootPid, rows) };
+  return { value: liveBelow(rootPid, rows, childStartTime) };
 }
 
 /**
@@ -380,7 +387,9 @@ function readBelow(
     timer = setTimeout(kill, untilKill);
   }
   return {
-    result: settled.then((outcome) => descendantReadResult(outcome, stdout, turn.child.pid)),
+    result: settled.then((outcome) =>
+      descendantReadResult(outcome, stdout, turn.child.pid, turn.child.startTime),
+    ),
     get timedOut() {
       return timedOut;
     },

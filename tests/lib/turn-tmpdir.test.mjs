@@ -261,6 +261,55 @@ test("an abandoned directory whose recorded child has ended is removed", async (
   });
 });
 
+// Usefulness: issue #2195 — after PID reuse, a boot-time process whose parent pid equals the dead
+// child pid but whose creation time precedes the child start time is not a live descendant, so the
+// directory is removed instead of leaking forever.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose reused parent-pid row predates the child is removed",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          {
+            pid: 4242,
+            ppid: record.child.pid,
+            created: childSecond - 60,
+            name: "csrss.exe",
+          },
+          { pid: 4244, ppid: 4242, created: childSecond + 5, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(record.dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: issue #2195 — a genuine descendant created in the same second as the child is still a
+// live descendant, so whole-second tolerance never removes a directory that a live process uses.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose same-second descendant keeps it",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await recheckKeptTurnTmpdir(record, {
+        readTable: async () => [
+          { pid: 4243, ppid: record.child.pid, created: childSecond, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
 // Usefulness: verifies issue #1216 POSIX descendants, that a descendant which outlives a dead child
 // keeps the directory. The child leads its own process group (execa `killDescendants`), and the
 // group stays while any member runs, which the table no longer shows after the reparent. Not
