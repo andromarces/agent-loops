@@ -225,6 +225,7 @@ batch commands do.
 
 - [Issue #2180: Remove the store of a finished batch](https://github.com/andromarces/agent-loops/issues/2180)
 - [PR #2190: Add batch remove for a finished batch store](https://github.com/andromarces/agent-loops/pull/2190)
+- [PR #2213: Narrow batch.lock scope wording in Decision 7](https://github.com/andromarces/agent-loops/pull/2213)
 - [Implementation: batch removal](../src/batch/remove.mjs)
 - [Implementation: batch command](../src/batch/cli.mjs)
 - [Implementation: link-safe delete](../src/batch/git.mjs)
