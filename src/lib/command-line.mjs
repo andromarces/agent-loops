@@ -131,6 +131,8 @@ export async function refuseHeldSessions(roles, deps = {}) {
  * The check of `refuseHeldSessions` for a list of `{ role, sessionId }` entries of claude roles.
  * `deps.label` prefixes the warning and the refusal. `deps.platform` (default `process.platform`)
  * selects the command-line rules. `deps.heldSessionIds` (default `heldSessionIds`) reads the ids of one command line. Entries whose id is not a UUID are ignored, and an id that repeats is checked once. `isUuid` accepts lowercase ids only, so an exact match is enough.
+ * `deps.failOnReadFailure` rethrows a process-table read failure instead of warning and returning,
+ * for a caller that must not act without the check.
  */
 export async function refuseHeldIds(entries, deps = {}) {
   const roleById = new Map();
@@ -151,6 +153,11 @@ export async function refuseHeldIds(entries, deps = {}) {
     });
   } catch (err) {
     if (readProp(err, "isCanceled")) {
+      throw err;
+    }
+    // A caller that must not act without the check, such as a state removal, sets
+    // `failOnReadFailure` and handles the error. Init leaves it unset and keeps the warning.
+    if (deps.failOnReadFailure) {
       throw err;
     }
     // Only the reason class of a `ProcessReadError` is printed: the process table holds the command

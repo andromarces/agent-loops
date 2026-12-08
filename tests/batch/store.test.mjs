@@ -198,7 +198,20 @@ test("the batch list skips the claims directory", async () => {
   }
 });
 
-// Usefulness: a failed update does not poison the in-process chain and leaves no unhandled
+// Usefulness: a removal tombstone is not a batch, so the batch list skips it (ADR 0205).
+test("the batch list skips a removal tombstone", async () => {
+  const root = await tempRoot();
+  try {
+    await createBatchStore(root, manifest("b1"), [loop(1)]);
+    const tombstone = join(batchPaths(root).root, ".remove-b1");
+    await mkdir(tombstone, { recursive: true });
+    await writeFile(join(tombstone, "batch.json"), `${JSON.stringify(manifest("b1"), null, 2)}\n`);
+    const ids = (await listBatches(root)).map((entry) => entry.id);
+    expect(ids).toEqual(["b1"]);
+  } finally {
+    await removePath(root);
+  }
+}); // Usefulness: a failed update does not poison the in-process chain and leaves no unhandled
 // rejection for the next update.
 test("a failed checkpoint update does not break the next update", async () => {
   const root = await tempRoot();
