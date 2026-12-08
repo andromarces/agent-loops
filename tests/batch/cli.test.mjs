@@ -24,6 +24,20 @@ import { batchPaths } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
+const slugRead = vi.hoisted(() => ({ fail: false }));
+vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    runGh: async (args, cwd, options) => {
+      if (slugRead.fail && args[0] === "repo" && args[1] === "view") {
+        return { status: 1, stdout: "", stderr: "not found" };
+      }
+      return real.runGh(args, cwd, options);
+    },
+  };
+});
+
 async function runQuiet(argv) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -62,6 +76,47 @@ test("a missing flag value exits 2 for batch and audit starts", async () => {
 test("status of an unknown batch exits 2", async () => {
   const { code } = await runQuiet(["status", "--batch", "no-such-batch"]);
   expect(code).toBe(2);
+});
+
+// Usefulness: a failed {repoSlug} read is a refusal before any state write, so start exits 2 as
+// the batch help and reference page state.
+test("a failed {repoSlug} read on start exits 2", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["remote", "add", "origin", "https://github.com/owner/name.git"], {
+      cwd: repo,
+    });
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repo,
+    });
+    slugRead.fail = true;
+    const { code, out, err } = await runQuiet([
+      "start",
+      "--repo",
+      repo,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+      "--task-template",
+      "Work {issue} of {repoSlug}",
+    ]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    expect(err.flat().join("\n")).toContain("The GitHub repository name read failed");
+  } finally {
+    slugRead.fail = false;
+    await removePath(repo);
+  }
 });
 
 // Usefulness: resume requires the batch id.

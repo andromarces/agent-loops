@@ -20,6 +20,8 @@ import {
   walkFlags,
 } from "../lib/args.mjs";
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { boundedRunner } from "../lib/checks/bounded-call.mjs";
+import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { logWarn } from "../lib/log.mjs";
@@ -539,21 +541,32 @@ export async function prepareRepository({
 }
 
 /**
- * The GitHub `OWNER/NAME` of `repo` when the template or a per-item task names `{repoSlug}`, or
- * null. A failed read throws, so no task renders a local path, an empty value, or the literal
- * placeholder.
+ * The GitHub `OWNER/NAME` of the `origin` remote of `repo` when the template or a per-item task
+ * names `{repoSlug}`, or null. The read names the origin remote explicitly, because `gh` would
+ * otherwise choose its own default remote. A failed read is a usage refusal, so no task renders a
+ * local path, an empty value, or the literal placeholder.
  */
-async function resolveRepoSlug(options, repo, gh) {
+async function resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs) {
   const texts = [options.taskTemplate, ...(options.items ?? []).map((item) => item.task)];
   if (!texts.some((text) => usesPlaceholder(text, "repoSlug"))) return null;
   if (typeof gh !== "function") {
-    throw new Error("The GitHub repository name read is unavailable for {repoSlug}.");
+    throw usage("The GitHub repository name read is unavailable for {repoSlug}.");
   }
+  let remote;
   try {
-    const identity = await readRepositoryIdentity({ gh, repo });
+    remote = (await gitRun(["remote", "get-url", "origin"], repo)).trim();
+  } catch (err) {
+    throw usage(`The origin remote URL read failed for {repoSlug}: ${err?.message ?? err}`);
+  }
+  if (remote === "") {
+    throw usage("The origin remote URL is empty, so {repoSlug} cannot be resolved.");
+  }
+  const bounded = boundedRunner(gh, ghTimeoutMs);
+  try {
+    const identity = await readRepositoryIdentity({ gh: bounded, repo, remote });
     return identity.nameWithOwner;
   } catch (err) {
-    throw new Error(`The GitHub repository name read failed: ${err?.message ?? err}`);
+    throw usage(`The GitHub repository name read failed: ${err?.message ?? err}`);
   }
 }
 
@@ -565,9 +578,13 @@ async function resolveRepoSlug(options, repo, gh) {
  * @param {{
  *   gitRun?: (args: string[], cwd: string) => Promise<string>,
  *   gh?: (args: string[], cwd: string, options?: object) => Promise<object>,
+ *   ghTimeoutMs?: number,
  * }} [deps]
  */
-export async function prepareBatch(options, { gitRun = gitOrThrow, gh = null } = {}) {
+export async function prepareBatch(
+  options,
+  { gitRun = gitOrThrow, gh = null, ghTimeoutMs = DEFAULT_READ_TIMEOUT_MS } = {},
+) {
   const repo = await canonicalPath(options.repo);
   const entries = await workTreeEntries(repo);
   const prepared = await prepareRepository({
@@ -580,7 +597,7 @@ export async function prepareBatch(options, { gitRun = gitOrThrow, gh = null } =
     rootError: "throw",
     defaultRoot: join(dirname(repo), `${basename(repo)}-batch-${options.id ?? "preview"}`),
   });
-  const repoSlug = await resolveRepoSlug(options, repo, gh);
+  const repoSlug = await resolveRepoSlug(options, repo, gh, gitRun, ghTimeoutMs);
   return {
     ...options,
     repo,

@@ -1,5 +1,5 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterAll, expect, test, vi } from "vite-plus/test";
 import { execa } from "execa";
@@ -339,6 +339,85 @@ test("a {repoSlug} template fails when the repository name read fails", async ()
   await expect(
     prepareBatch(args({ repo: main, taskTemplate: "Work {issue} of {repoSlug}" }), { gh }),
   ).rejects.toThrow("The GitHub repository name read failed: not found");
+});
+
+// Usefulness: gh chooses its own default remote, so {repoSlug} must name the origin remote that
+// batch preparation reads the base branch from.
+test("a {repoSlug} template reads the GitHub name of the origin remote", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["remote", "add", "origin", "https://github.com/base-owner/base-repo.git"], {
+      cwd: repo,
+    });
+    await execa("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: repo });
+    await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], {
+      cwd: repo,
+    });
+    const seen = [];
+    const gh = async (argv) => {
+      seen.push(argv);
+      const slug =
+        argv[2] === "https://github.com/base-owner/base-repo.git"
+          ? "base-owner/base-repo"
+          : "cli/cli";
+      return {
+        status: 0,
+        stdout: JSON.stringify({ nameWithOwner: slug, defaultBranchRef: { name: "main" } }),
+        stderr: "",
+      };
+    };
+    const prepared = await prepareBatch(
+      args({ repo, taskTemplate: "Work {issue} of {repoSlug}" }),
+      { gh },
+    );
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    expect(taskTextFor({ item, loop: null, prepared, title: "A title", branch: "work/1" })).toBe(
+      "Work 1 of base-owner/base-repo",
+    );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a repository read that stalls must end at the batch read bound and leave no state,
+// because the start or resume preflight runs before the supervisor installs its guard.
+test("a stalled {repoSlug} read ends at the read bound", async () => {
+  const { main } = await sharedBatchRepo();
+  const reply = {
+    status: 0,
+    stdout: JSON.stringify({
+      nameWithOwner: "owner/name",
+      defaultBranchRef: { name: "main" },
+    }),
+    stderr: "",
+  };
+  let aborted = false;
+  const gh = (argv, cwd, options = {}) =>
+    new Promise((resolve) => {
+      const done = () => resolve({ ...reply, timedOut: true });
+      const timer = setTimeout(done, 300);
+      options.signal?.addEventListener(
+        "abort",
+        () => {
+          aborted = true;
+          clearTimeout(timer);
+          done();
+        },
+        { once: true },
+      );
+    });
+  await expect(
+    prepareBatch(args({ repo: main, taskTemplate: "Work {issue} of {repoSlug}" }), {
+      gh,
+      ghTimeoutMs: 20,
+    }),
+  ).rejects.toMatchObject({
+    usage: true,
+    message: expect.stringMatching(/timed out|reached its bound/),
+  });
+  expect(aborted).toBe(true);
+  const root = join(dirname(main), `${basename(main)}-batch-preview`);
+  await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // Usefulness: a batch whose template names no {repoSlug} performs no repository read, so the

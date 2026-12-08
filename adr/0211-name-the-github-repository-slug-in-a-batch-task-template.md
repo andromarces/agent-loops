@@ -24,26 +24,34 @@ check of ADR 0196 stays in force.
 
 ## Context
 
-The task-template placeholder `{repo}` renders the `--repo` value as given. A batch started with
-`--repo "$PWD"` therefore renders a local path, which is what `gh ... --repo` refuses. A template
-that edited a shared tracking issue from a local batch passed the local path to `gh`. The worker
-recovered only by reading the repository itself.
+The task-template placeholder `{repo}` renders the canonical path of the main work tree named
+by `--repo`. A batch started with `--repo .` therefore renders an absolute local path, which is
+what `gh ... --repo` refuses. A template that edited a shared tracking issue from a local batch
+passed that path to `gh`. The worker recovered only by reading the repository itself.
+
+A bare `gh repo view` also chooses its own default remote, so in a checkout whose `origin` is the
+target repository the reply can name another repository. The batch must read the `OWNER/NAME` of
+the same `origin` remote that preparation reads the base branch from.
 
 `readRepositoryIdentity` already reads the GitHub `OWNER/NAME` and default branch with one
 `gh repo view --json nameWithOwner,defaultBranchRef` call for the batch delivery checks.
 
 ## Decision
 
-1. **`{repo}` keeps its value.** It renders the `--repo` value as given, which can be a local
-   path. Existing templates do not change behavior.
-2. **`{repoSlug}` renders the GitHub `OWNER/NAME`.** It renders the `nameWithOwner` of the
-   repository that the batch targets, so a template can pass it to `gh ... --repo`.
-3. **The read is lazy.** The batch reads the repository name only when `--task-template` or a
-   per-item `task` names `{repoSlug}`, and reuses `readRepositoryIdentity`. A batch with the
-   default template reads nothing new.
-4. **A failed read fails closed.** When a task text names `{repoSlug}` and the read fails, the
-   start or resume stops before any state write. No task renders an empty value, a local path, or
-   the literal placeholder.
+1. **`{repo}` keeps its current rendering.** It renders the canonical path of the main work
+   tree named by `--repo`. A relative form such as `.` renders the absolute path, and a linked
+   work tree is refused before this point. Existing templates do not change behavior.
+2. **`{repoSlug}` renders the GitHub `OWNER/NAME` of the origin remote.** It renders the
+   `nameWithOwner` of the `origin` remote, which is the remote that preparation reads the base
+   branch from. The read passes that remote's URL to `gh repo view`, so `gh` never chooses its
+   own default remote.
+3. **The read is lazy and bounded.** The batch reads the repository name only when
+   `--task-template` or a per-item `task` names `{repoSlug}`, and reuses
+   `readRepositoryIdentity`. The read runs under the same 60-second bound and cancellation as
+   the other batch `gh` reads. A batch with the default template reads nothing new.
+4. **A failed read fails closed.** When a task text names `{repoSlug}` and the origin URL or the
+   repository read fails, the start or resume exits 2 before any state write. No task renders an
+   empty value, a local path, or the literal placeholder.
 5. **The escape, validation, and rendering are unchanged.** `{repoSlug}` joins the known
    placeholder set, so `{{repoSlug}}` renders the literal `{repoSlug}`. The `{issue}`
    requirement and the unknown-placeholder refusal hold.
@@ -54,18 +62,23 @@ recovered only by reading the repository itself.
 ## Acceptance checks
 
 1. A template with `{repoSlug}` and `--repo` given as a local path renders the GitHub
-   `OWNER/NAME`.
-2. A template with `{repoSlug}` whose repository read fails stops before any task renders.
-3. A template with no `{repoSlug}` performs no repository read.
-4. `{{repoSlug}}` renders the literal `{repoSlug}`.
-5. The batch reference, the skill page, and the help text state each placeholder value.
+   `OWNER/NAME` of the `origin` remote.
+2. A checkout whose base remote differs from the remote that `gh` would choose still renders the
+   base remote's `OWNER/NAME`.
+3. A template with `{repoSlug}` whose repository read fails exits 2 before any state write and
+   before any task renders.
+4. A stalled `{repoSlug}` read ends at the batch read bound.
+5. A template with no `{repoSlug}` performs no repository read.
+6. `{{repoSlug}}` renders the literal `{repoSlug}`.
+7. The batch reference, the skill page, and the help text state each placeholder value.
 
 ## Consequences
 
-- A template can name the GitHub repository for a `gh` command while `{repo}` keeps the local
-  path.
-- A batch whose template names `{repoSlug}` depends on a successful `gh repo view` before it
-  starts.
+- A template can name the GitHub repository for a `gh` command while `{repo}` keeps the
+  canonical local path.
+- A batch whose template names `{repoSlug}` depends on a successful `gh repo view` of the
+  `origin` remote before it starts.
+- A failed read exits 2, the documented code for a refusal before any state write.
 - A resumed batch that names `{repoSlug}` reads the repository name again at resume.
 
 ## Alternatives
@@ -76,6 +89,10 @@ recovered only by reading the repository itself.
    eager read would add a `gh` call and a failure mode to every batch.
 3. **Render a local path or an empty value when the read fails.** Rejected. A `gh --repo`
    command would then edit the wrong repository or fail late in the worker.
+4. **Let `gh repo view` choose the remote.** Rejected. A checkout can set a different default
+   remote, so the slug could name a repository other than the one that holds the base branch.
+5. **Exit 1 for a failed read.** Rejected. The batch help and reference page assign exit 2 to a
+   refusal before any state write, and the read runs before the batch writes state.
 
 ## Authors
 
