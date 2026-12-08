@@ -460,6 +460,7 @@ export function createLoopLauncher({
       text: loop.text ?? null,
       mode: loop.mode ?? "work-first",
       task: loop.taskOverride ?? null,
+      adrNumber: loop.adrNumber ?? null,
       head: loop.head ?? null,
       headRefName: loop.headRefName ?? null,
       foreign: loop.foreign === true,
