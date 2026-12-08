@@ -158,10 +158,6 @@ export function cleanRepoGit(command, args, options) {
     // The init copy of local files has no main work tree to copy from.
     case '["worktree","list","--porcelain","-z"]':
       return answer(`worktree ${options.cwd}\0HEAD ${CLEAN_REPO_HEAD}\0branch refs/heads/main\0\0`);
-    // The hook-outside-slot evidence reads no entry in a clean repository, so it reports no hook.
-    case '["reflog","show","HEAD","--date=unix","--format=%gD%x1f%gs"]':
-    case '["for-each-ref","--format=%(refname)","refs/remotes/"]':
-      return answer("");
     default:
       throw new Error(`unexpected git call: ${JSON.stringify(args)}`);
   }
@@ -243,13 +239,6 @@ export function gitAbortingPostTurn(controller) {
  * to real `git`. A group is true when the case asserts no result from it: `sharedGit`, `lockfile`,
  * and `mainWorkTree`. The work tree snapshot and the local-file copy always stay real.
  */
-// The evidence reads that every worker turn makes. A clean repository has no reflog entry in
-// the turn window, so the hook-outside-slot field carries nothing.
-const NO_HOOK_EVIDENCE = new Set([
-  '["reflog","show","HEAD","--date=unix","--format=%gD%x1f%gs"]',
-  '["for-each-ref","--format=%(refname)","refs/remotes/"]',
-]);
-
 export function roleReadsGit({ sharedGit = false, lockfile = false, mainWorkTree = false } = {}) {
   const groups = [
     [
@@ -267,7 +256,6 @@ export function roleReadsGit({ sharedGit = false, lockfile = false, mainWorkTree
   return (command, args, options) => {
     if (command !== "git") return undefined;
     const key = JSON.stringify(args);
-    if (NO_HOOK_EVIDENCE.has(key)) return cleanRepoGit(command, args, options);
     for (const [enabled, answers] of groups) {
       if (enabled && answers.has(key)) return cleanRepoGit(command, args, options);
     }

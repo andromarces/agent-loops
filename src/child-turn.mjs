@@ -28,7 +28,12 @@ import {
   pickTurnEvidence,
 } from "./lib/evidence/turn-evidence.mjs";
 import { createTurnEvidence } from "./lib/evidence/turn-evidence-window.mjs";
-import { readHooksOutsideSlot } from "./lib/evidence/hook-outside-slot.mjs";
+import {
+  HOOK_EVIDENCE_READ_BOUND_MS,
+  hookOutsideSlotEntries,
+  readHookEvidence,
+} from "./lib/evidence/hook-outside-slot.mjs";
+import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
 import { closingBlockRepairPrompt } from "./prompts/rules.mjs";
 import { workerPrompt } from "./prompts/worker.mjs";
@@ -236,7 +241,7 @@ export async function runChild(options) {
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
         ...(onTurnChild ? { onTurnChild } : {}),
-        ...(onTurnLog ? { onTurnLog } : {}),
+        ...(onTurnEvidence ? { onTurnEvidence } : {}),
         timeout,
         signal,
       },
@@ -467,28 +472,49 @@ export async function runChild(options) {
     tmpdirLiteralRoots,
   });
 
-  // The intervals in which a test-slot wrapper held a slot during this turn, collected from the
-  // log file of each turn temporary directory, and the turn window that the reflog read compares
-  // with (ADR 0207).
-  const turnStartedAt = Date.now();
+  // The hook evidence of this turn: the Git trace2 hook events of each child call, and the
+  // test-slot intervals that its wrapper recorded. The files live in the turn temporary directory,
+  // so each child call hands its evidence back before the removal (ADR 0207).
+  const inheritedTrace2 = isWorker && Boolean(process.env.GIT_TRACE2_EVENT);
+  if (inheritedTrace2) {
+    logWarn(
+      "worker: GIT_TRACE2_EVENT is set in the runtime environment; the hook evidence is omitted",
+    );
+  }
+  const forceSignal = forceCancelSignal(signal);
+  const hookRuns = [];
   const slotIntervals = [];
-  const onTurnLog = (intervals) => {
-    slotIntervals.push(...intervals);
-  };
-  // The post-turn hook evidence, read once. A failed read gives null, which carries no field.
-  let hookEvidence;
-  const readHookOutsideSlot = async () => {
-    if (hookEvidence === undefined) {
-      hookEvidence = isWorker
-        ? await readHooksOutsideSlot({
-            cwd,
-            intervals: slotIntervals,
-            startMs: turnStartedAt,
-            endMs: Date.now(),
-          })
-        : [];
-    }
-    return hookEvidence;
+  let hookEvidenceFailed = false;
+  let hookDeadlineMs = null;
+  const onTurnEvidence =
+    isWorker && !inheritedTrace2
+      ? async ({ trace2Dir, slotLogPath }) => {
+          hookDeadlineMs ??= Date.now() + HOOK_EVIDENCE_READ_BOUND_MS;
+          const end = beginEvidenceRead(forceSignal);
+          try {
+            const read = await readHookEvidence({
+              trace2Dir,
+              slotLogPath,
+              deadlineMs: hookDeadlineMs,
+              signal: forceSignal,
+            });
+            if (read === null) {
+              hookEvidenceFailed = true;
+              return;
+            }
+            hookRuns.push(...read.runs);
+            slotIntervals.push(...read.intervals);
+          } finally {
+            end();
+          }
+        }
+      : null;
+  // The field entries of this turn, or null when it carries none. A failed read omits the field,
+  // because an unreadable log is never zero intervals.
+  const hookEntries = () => {
+    if (!isWorker || inheritedTrace2 || hookEvidenceFailed) return null;
+    const entries = hookOutsideSlotEntries({ runs: hookRuns, intervals: slotIntervals });
+    return entries.length > 0 ? entries : null;
   };
 
   try {
@@ -560,10 +586,9 @@ export async function runChild(options) {
     // Read after the last child call before the closing-block repair, the task-only turn included.
     // A repair turn runs after these reads, so an entry that it creates stays unseen (ADR 0094,
     // ADR 0095).
-    const [localSourceChangedInTurn, advisory, hookEntries] = await settleInOrder([
+    const [localSourceChangedInTurn, advisory] = await settleInOrder([
       evidence.localSourceChangedInTurn,
       evidence.advisory,
-      readHookOutsideSlot,
     ]);
     const { inheritedTmpdirEntries, packageStoreEntries } = advisory;
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
@@ -675,7 +700,7 @@ export async function runChild(options) {
         localSourceChangedInTurn,
         inheritedTmpdirEntries,
         packageStoreEntries,
-        hookOutsideSlot: hookEntries,
+        hookOutsideSlot: hookEntries(),
         testRun,
       }),
     };
@@ -697,7 +722,7 @@ export async function runChild(options) {
       if (err && typeof err === "object") {
         carryTurnEvidence(err, {
           testRun,
-          hookOutsideSlot: await readHookOutsideSlot(),
+          hookOutsideSlot: hookEntries(),
           ...(await evidence.failed()),
         });
       }
@@ -725,7 +750,7 @@ export async function runChild(options) {
     // signal, so a cancel never loses what they read.
     const failedEvidence = {
       ...(await evidence.failed()),
-      hookOutsideSlot: await readHookOutsideSlot(),
+      hookOutsideSlot: hookEntries(),
     };
     // A cancel that landed during these reads ends the turn as a cancel, not as a failed turn. This
     // throw leaves the catch block, so it carries the evidence just read, as the fatal path does.

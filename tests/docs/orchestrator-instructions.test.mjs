@@ -397,9 +397,11 @@ function expectRuleInCopy(name, text, ...terms) {
 // the hook field, so a reader learns what an absent field cannot prove.
 test("the runtime advisory docs name the hook field limits", async () => {
   const text = await readSectionText("runtime-advisory-fields.md");
-  expectRule(text, /rejected push/i, /failed hook/i, /no reflog entry/i);
   expectRule(text, /cannot tell/i, /hook ran tests/i);
-  expectRule(text, /read failure/i, /no field/i, /proves nothing/i);
+  expectRule(text, /trace2\.eventTarget/i, /loses events/i);
+  expectRule(text, /without trace2 hook events/i, /no field/i, /proves nothing/i);
+  expectRule(text, /concurrent slot interval/i, /cover an unwrapped hook/i);
+  expectRule(text, /read failure/i, /parse failure/i, /no field/i);
 });
 
 // Usefulness: verifies issue #2040: every parent copy alone names the OpenCode pty daemon folder as

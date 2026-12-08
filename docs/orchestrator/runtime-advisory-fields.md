@@ -83,12 +83,17 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch. Report `packageStoreEntries` under `open` in the finish summary, and do not treat
     it as a reason to reject.
-- A worker envelope carries `hookOutsideSlot` only when the turn window holds a reflog entry for a
-  HEAD commit, amend included, or a remote-tracking ref update by push, the work tree resolves the
-  matching `pre-commit` or `pre-push` hook, and the entry time falls outside every interval in
-  which a test-slot wrapper held a slot during the turn. Each entry names the hook and the ref only,
-  such as `pre-push refs/remotes/origin/<branch>`, at most 20. It cannot tell whether the hook ran
-  tests. A rejected push or a failed hook leaves no reflog entry and stays unseen. A read failure
-  carries no field and logs a warning, so an absent field then proves nothing. The field is
+- A worker envelope carries `hookOutsideSlot` only when a `pre-commit` or `pre-push` hook run of
+  the turn started and exited outside every interval in which a test-slot wrapper held a slot
+  during that turn. The runtime sets `GIT_TRACE2_EVENT` to a directory in the turn temporary
+  directory, so only processes of the turn write there, and it reads the hook start and exit events
+  at microsecond resolution from that turn's files. Each entry names the hook only, such as
+  `pre-commit`, and repeated runs add a count, such as `pre-push x2`, at most 20. The field is
+  advisory, so report it in the finish summary under `notes`, with no `open` item, and do not
+  treat it as a reason to reject. It cannot tell whether the hook ran tests. A user
+  `trace2.eventTarget` config loses events during turns. A Git build without trace2 hook events
+  gives no field, and an absent field then proves nothing. A read failure or a parse failure of the
+  interval log or a trace2 file carries no field and logs a warning, so an absent field then proves
+  nothing too. A concurrent slot interval of the same turn can cover an unwrapped hook.
   advisory: the parent reports it in the finish summary under `notes`, creates no `open` item, and
   does not reject on it.

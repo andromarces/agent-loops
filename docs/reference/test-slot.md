@@ -21,7 +21,7 @@ agent-loop test-slot --if-held -- "pnpm exec vp test run tests/foo.test.mjs"
   and ran its command. The runtime sets it for each child turn, to a file in the turn temporary
   directory that the runtime owns. A nested call and an `--if-held` direct run hold no slot, so they
   append nothing. A write failure changes no exit code and no behavior. The runtime reads the file
-  after the turn and compares it with the reflog entries (ADR 0207).
+  after the turn and compares it with the Git trace2 hook events of the same turn (ADR 0207).
 - **Signals.** SIGINT or SIGTERM ends the process group (POSIX) or process tree (Windows) of the command, then frees the slot. The outer kill also ends a nested wrapper and its command. A hard kill of the wrapper leaves the slot to the stale-owner recovery and can leave the command running.
 - **Runtime and child turns (ADR 0040).** The runtime runs `--test-cmd` inside a slot through the slot module, with the same count, directory, and wait environment variables. Its wait bound is separate from `--test-cmd-timeout`: at the bound the command does not run and `testRun.status` is `slot-timeout`.
   - Every worker and reviewer turn is told to run a targeted test file through this wrapper with `--if-held`. It runs directly while all slots are free. It waits for a slot while any slot is held (ADR 0044, which partially supersedes ADR 0040, and ADR 0099 for the text-reader tier). A full suite runs only through the plain wrapper. Its command names the Node binary and the CLI script of the run, or the run relies on the required CI checks.

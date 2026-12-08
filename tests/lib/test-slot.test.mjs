@@ -300,7 +300,7 @@ test("a nested wrapper inside a wrapped command runs without waiting", async () 
 }, 30_000);
 
 // Usefulness: acceptance (#2184) — a wrapper that holds a slot records its interval in the file
-// that AGENT_LOOP_TEST_SLOT_LOG names, so the runtime can compare a reflog entry against it.
+// that AGENT_LOOP_TEST_SLOT_LOG names, so the runtime can compare a Git trace2 hook event with it.
 // In process: the log file content is the whole outcome.
 test("a wrapper run with the slot log set records its interval", async () => {
   const ctx = await setup({ "mark.mjs": MARK });

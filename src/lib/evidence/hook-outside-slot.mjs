@@ -1,132 +1,169 @@
-import { access, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { resolve } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { errorLine } from "../error-message.mjs";
-import { gitRead, stripLf } from "../git-read.mjs";
 import { logWarn } from "../log.mjs";
-import { reportedEntryNames } from "./entry-report.mjs";
+import { withTimeBound } from "../time-bound.mjs";
 
-// A reflog records whole seconds, so an entry within this distance of a turn-window edge or a slot
-// interval counts as inside it.
-const TOLERANCE_MS = 1000;
-// The whole read ends at this bound. It takes no turn signal, so a canceled turn is read too.
-const READ_BOUND_MS = 10_000;
-// A repository with more remote-tracking refs reads no further. A push updates one ref, and the
-// bound keeps the read bounded on a mirror.
-const MAX_REMOTE_REFS = 100;
-const HEAD_COMMIT = /^commit\b/;
-const PUSH_SUBJECT = "update by push";
+// The subdirectory of the turn temporary directory that Git writes its trace2 files into. The
+// runtime sets GIT_TRACE2_EVENT to it for the child turn only, so the files hold that turn's events.
+export const TRACE2_DIR_NAME = "trace2";
+// The whole post-turn read ends at this bound. It starts with the first read of the turn.
+export const HOOK_EVIDENCE_READ_BOUND_MS = 10_000;
+// A turn that starts more Git processes than this omits the field rather than read without a bound.
+const MAX_TRACE2_FILES = 2000;
+// A trace2 file is small. A larger one is not read, and the turn carries no field.
+const MAX_TRACE2_FILE_BYTES = 8 << 20;
+// A wrapper appends about one line per run. A larger slot log is malformed for this read.
+const MAX_SLOT_LOG_BYTES = 64 * 1024;
+const HOOKS = new Set(["pre-commit", "pre-push"]);
+const TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
 
-// One reflog entry: the time in milliseconds and the subject Git recorded.
-function parseReflog(stdout) {
-  const entries = [];
-  for (const line of stdout.split("\n")) {
+// The event time as whole microseconds since the epoch. Git writes UTC with up to six fractional
+// digits, and no other form is accepted.
+function parseTime(value) {
+  const match = typeof value === "string" ? TIME.exec(value) : null;
+  if (!match) throw new Error("a hook event carries no trace2 time");
+  const [, year, month, day, hour, minute, second, fraction = ""] = match;
+  const ms = Date.UTC(+year, +month - 1, +day, +hour, +minute, +second);
+  return ms * 1000 + Number(fraction.padEnd(6, "0"));
+}
+
+// The hook runs of one trace2 file. Git writes the events of one process to one file, so a
+// child_start and its child_exit pair by the session id and the child id in that file.
+function parseTrace2(text) {
+  const runs = [];
+  const starts = new Map();
+  for (const line of text.split("\n")) {
     if (line.length === 0) continue;
-    const separator = line.indexOf("\u001f");
-    if (separator === -1) continue;
-    const selector = line.slice(0, separator);
-    const match = /@\{(-?\d+)\}$/.exec(selector);
-    if (!match) continue;
-    entries.push({
-      at: Number(match[1]) * 1000,
-      ref: selector.slice(0, match.index),
-      subject: line.slice(separator + 1),
-    });
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      throw new Error("a trace2 line is not JSON");
+    }
+    if (
+      event?.event === "child_start" &&
+      event.child_class === "hook" &&
+      HOOKS.has(event.hook_name)
+    ) {
+      starts.set(`${event.sid}\0${event.child_id}`, {
+        hook: event.hook_name,
+        startUs: parseTime(event.time),
+      });
+    } else if (event?.event === "child_exit") {
+      const key = `${event.sid}\0${event.child_id}`;
+      const start = starts.get(key);
+      if (!start) continue;
+      runs.push({ hook: start.hook, startUs: start.startUs, endUs: parseTime(event.time) });
+      starts.delete(key);
+    }
   }
-  return entries;
+  if (starts.size > 0) throw new Error("a hook child_start has no child_exit");
+  return runs;
 }
 
-// The bounded text of one successful Git read. A non-zero exit is a failed read.
-async function gitText(cwd, args) {
-  const result = await gitRead(cwd, args, { timeoutMs: READ_BOUND_MS });
-  if (result.exitCode !== 0) {
-    throw new Error(`git ${args[0]} exited ${result.exitCode}`);
-  }
-  return result.stdout;
-}
-
-// True when the work tree resolves an active hook `name`. On Windows the resolved file must
-// exist; on POSIX it must also be executable, as Git requires.
-async function activeHook(cwd, name) {
-  const path = resolve(
-    cwd,
-    stripLf(await gitText(cwd, ["rev-parse", "--git-path", `hooks/${name}`])),
-  );
-  let info;
+// The intervals of the slot log that the wrapper of this turn wrote. A missing file is no interval,
+// because no wrapper ran. Any other read failure and any malformed line is an error: the caller then
+// omits the field rather than read the log as zero intervals.
+async function readSlotIntervals(file, signal) {
+  if (!file) throw new Error("the slot log path is not known");
+  let size;
   try {
-    info = await stat(path);
+    ({ size } = await stat(file));
   } catch (err) {
-    if (err?.code === "ENOENT") return false;
+    if (err?.code === "ENOENT") return [];
     throw err;
   }
-  if (!info.isFile()) return false;
-  if (process.platform === "win32") return true;
-  try {
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
+  if (size > MAX_SLOT_LOG_BYTES) throw new Error("the slot log is larger than the read bound");
+  const text = await readFile(file, { encoding: "utf8", signal });
+  const intervals = [];
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    if (line.length === 0) continue;
+    let value;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      throw new Error(`slot log line ${index + 1} is not JSON`);
+    }
+    if (!Number.isFinite(value?.start) || !Number.isFinite(value?.end) || value.end < value.start) {
+      throw new Error(`slot log line ${index + 1} is not an interval`);
+    }
+    intervals.push({ start: value.start, end: value.end });
   }
+  return intervals;
 }
 
-const inside = (at, startMs, endMs) => at >= startMs - TOLERANCE_MS && at <= endMs + TOLERANCE_MS;
-
-// The reflog entries of the turn window: a HEAD commit, amend included, and a remote-tracking ref
-// update by push.
-async function windowEntries(cwd, startMs, endMs) {
-  const entries = [];
-  for (const entry of parseReflog(
-    await gitText(cwd, ["reflog", "show", "HEAD", "--date=unix", "--format=%gD%x1f%gs"]),
-  )) {
-    if (HEAD_COMMIT.test(entry.subject) && inside(entry.at, startMs, endMs)) {
-      entries.push({ ...entry, hook: "pre-commit", ref: "HEAD" });
+// The hook runs of every trace2 file in the turn directory. A missing directory, a file that is
+// larger than the read bound, a malformed line, and an unfinished pair are all errors, so the caller
+// omits the field. No Git process starts: the files are read only.
+async function readTrace2Runs(dir, signal) {
+  if (!dir) throw new Error("the trace2 directory is not known");
+  const names = (await readdir(dir)).sort();
+  if (names.length > MAX_TRACE2_FILES) throw new Error("the trace2 directory holds too many files");
+  const runs = [];
+  for (const name of names) {
+    const path = join(dir, name);
+    const { size } = await stat(path);
+    if (!Number.isFinite(size) || size > MAX_TRACE2_FILE_BYTES) {
+      throw new Error("a trace2 file is larger than the read bound");
     }
+    runs.push(...parseTrace2(await readFile(path, { encoding: "utf8", signal })));
   }
-  const names = (await gitText(cwd, ["for-each-ref", "--format=%(refname)", "refs/remotes/"]))
-    .split("\n")
-    .filter((name) => name.length > 0 && !name.endsWith("/HEAD"))
-    .slice(0, MAX_REMOTE_REFS);
-  for (const ref of names) {
-    for (const entry of parseReflog(
-      await gitText(cwd, ["reflog", "show", ref, "--date=unix", "--format=%gD%x1f%gs"]),
-    )) {
-      if (entry.subject === PUSH_SUBJECT && inside(entry.at, startMs, endMs)) {
-        entries.push({ ...entry, hook: "pre-push", ref });
-      }
-    }
-  }
-  return entries;
+  return runs;
 }
 
 /**
- * The hooked commits and pushes of a worker turn that ran outside every interval in which a
- * test-slot wrapper held a slot. Each entry names the hook and the ref only, sorted and capped at
- * 20, such as `pre-commit HEAD` or `pre-push refs/remotes/origin/<branch>`. The read covers a
- * HEAD commit, amend included, that resolves a `pre-commit` hook, and a remote-tracking ref
- * update by push that resolves a `pre-push` hook. It is advisory: it cannot tell whether the
- * hook ran tests, and a rejected push or a failed hook leaves no reflog entry, so it stays unseen.
- * Returns [] when no entry qualifies, and null after a warning when a read fails, so the turn then
- * carries no field and the absent field proves nothing (ADR 0207).
- * @param {{ cwd: string, intervals?: { start: number, end: number }[], startMs: number, endMs: number }} options
- * @returns {Promise<string[] | null>}
+ * Reads the hook evidence of one worker turn: the interval records in `slotLogPath` and the Git
+ * trace2 files in `trace2Dir`. Both are turn-scoped: only processes of the turn inherit the trace2
+ * target, so another work tree and an earlier turn cannot enter. The whole read is bounded by
+ * `deadlineMs` and ends on `signal`. Returns `{ intervals, runs }`, or null after a warning when a
+ * read or a parse fails: the turn then carries no field, and the absent field proves nothing
+ * (ADR 0207).
+ * @param {{ trace2Dir: string | null, slotLogPath: string | null, deadlineMs: number,
+ *   signal?: AbortSignal }} options
+ * @returns {Promise<{ intervals: { start: number, end: number }[],
+ *   runs: { hook: string, startUs: number, endUs: number }[] } | null>}
  */
-export async function readHooksOutsideSlot({ cwd, intervals = [], startMs, endMs }) {
+export async function readHookEvidence({ trace2Dir, slotLogPath, deadlineMs, signal }) {
   try {
-    const entries = await windowEntries(cwd, startMs, endMs);
-    if (entries.length === 0) return [];
-    const hooks = new Map();
-    const outside = [];
-    for (const entry of entries) {
-      if (!hooks.has(entry.hook)) {
-        hooks.set(entry.hook, await activeHook(cwd, entry.hook));
-      }
-      if (!hooks.get(entry.hook)) continue;
-      if (intervals.some(({ start, end }) => inside(entry.at, start, end))) continue;
-      outside.push(`${entry.hook} ${entry.ref}`);
-    }
-    return reportedEntryNames(new Set(outside));
+    const remaining = deadlineMs - Date.now();
+    if (remaining <= 0) throw new Error("the hook evidence deadline has passed");
+    return await withTimeBound(
+      remaining,
+      `the hook evidence read took over ${remaining} ms`,
+      async ({ signal: deadline }) => {
+        const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        const intervals = await readSlotIntervals(slotLogPath, stop);
+        const runs = await readTrace2Runs(trace2Dir, stop);
+        return { intervals, runs };
+      },
+    );
   } catch (err) {
-    logWarn(`worker: the hook reflog read failed: ${errorLine(err)}`);
+    logWarn(`worker: the hook evidence read failed: ${errorLine(err)}`);
     return null;
   }
+}
+
+/**
+ * The hooked runs that no recorded slot interval contains, as field entries. Each entry names the
+ * hook only, such as `pre-commit`, and repeated runs add a count, such as `pre-push x2`. A run is
+ * covered when its start-to-exit span lies inside one interval; no tolerance is added, because the
+ * timestamps are microseconds and both records belong to the same turn. It cannot tell whether the
+ * hook ran tests, and a concurrent interval of the turn can cover an unwrapped hook (ADR 0207).
+ * @param {{ runs: { hook: string, startUs: number, endUs: number }[],
+ *   intervals: { start: number, end: number }[] }} evidence
+ * @returns {string[]}
+ */
+export function hookOutsideSlotEntries({ runs, intervals }) {
+  const counts = new Map();
+  for (const run of runs) {
+    const covered = intervals.some(
+      ({ start, end }) => run.startUs >= start * 1000 && run.endUs <= end * 1000,
+    );
+    if (!covered) counts.set(run.hook, (counts.get(run.hook) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .slice(0, 20)
+    .map(([hook, count]) => (count === 1 ? hook : `${hook} x${count}`));
 }

@@ -24,8 +24,8 @@ import { readProp } from "../error-message.mjs";
 // - packageStoreEntries: names that changed in the pnpm package store during a reviewer turn.
 //   Advisory, like the temporary directory entries.
 // - hookOutsideSlot: a hooked commit or push that a worker turn ran outside every test-slot
-//   interval of the turn. Advisory: each entry names the hook and the ref only, and a failed read
-//   gives none (ADR 0207).
+//   interval of the turn, from the turn-scoped Git trace2 hook events. Advisory: each entry names
+//   the hook only, and a failed read gives none (ADR 0207).
 // - testRun: the test command result the runtime ran before a reviewer turn (ADR 0017), for the
 //   comparison with the Checks line. The state file keeps it beside the response in `lastResult`,
 //   and the turn history keeps its fixed shape.

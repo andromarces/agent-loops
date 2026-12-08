@@ -1437,34 +1437,44 @@ test("reviewer dispatch reports a package store change, halted or not", async ()
 });
 
 // Usefulness: verifies acceptance #2184 — a worker dispatch whose hooked commit runs outside every
-// test-slot interval carries the hook and ref in the envelope and the state file, and a later turn
-// with no hooked entry carries no field. Only a dispatch covers the envelope and the state file.
+// test-slot interval carries the hook in the envelope and the state file, and a later private-tmpdir
+// turn that runs no hook carries no field. Only a dispatch covers the envelope and the state file.
 test("worker dispatch reports a hooked commit outside a test slot", async () => {
   const repo = await newRunRepo();
   const hook = join(repo, ".git", "hooks", "pre-commit");
   await mkdir(join(repo, ".git", "hooks"), { recursive: true });
   await writeFile(hook, "#!/bin/sh\nexit 0\n");
   if (process.platform !== "win32") await chmod(hook, 0o755);
-  // The copy starts with the template reflog, whose commits predate the turn window. Emptying it
-  // keeps the case independent of how soon the suite reaches this file.
-  await execa("git", ["reflog", "expire", "--expire=all", "--all"], { cwd: repo });
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
-  const committing = recordingAdapter([
-    async (_state, _prompt, options) => {
-      await execa("git", ["commit", "--allow-empty", "-m", "hooked"], { cwd: options.cwd });
+  // The turn's trace2 directory comes from the private temporary directory of the adapter, so the
+  // adapter runs its git command with the turn environment it receives.
+  const committing = {
+    privateTmpdir: true,
+    async run(_state, _prompt, options) {
+      await execa("git", ["commit", "--allow-empty", "-m", "hooked"], {
+        cwd: options.cwd,
+        env: options.env,
+      });
       return WORKER_REPLY;
     },
-  ]);
+  };
   const hooked = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
     agents: { fake1: committing, fake2: recordingAdapter([]) },
     stdin: stdinPrompt,
   });
-  expect(hooked.payload.hookOutsideSlot).toEqual(["pre-commit HEAD"]);
-  expect((await readRepoState(repo)).lastResult.hookOutsideSlot).toEqual(["pre-commit HEAD"]);
+  expect(hooked.payload.hookOutsideSlot).toEqual(["pre-commit"]);
+  expect((await readRepoState(repo)).lastResult.hookOutsideSlot).toEqual(["pre-commit"]);
 
-  const clean = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
-    agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+  const clean = {
+    privateTmpdir: true,
+    async run(_state, _prompt, options) {
+      await execa("git", ["status", "--porcelain"], { cwd: options.cwd, env: options.env });
+      return WORKER_REPLY;
+    },
+  };
+  const next = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents: { fake1: clean, fake2: recordingAdapter([]) },
     stdin: stdinPrompt,
   });
-  expect(clean.payload).not.toHaveProperty("hookOutsideSlot");
+  expect(next.payload).not.toHaveProperty("hookOutsideSlot");
 });

@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, openSync, readSync, statSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorLine } from "./error-message.mjs";
 import { logWarn } from "./log.mjs";
@@ -12,8 +12,6 @@ import { logWarn } from "./log.mjs";
 export const SLOT_LOG_ENV = "AGENT_LOOP_TEST_SLOT_LOG";
 // The file name inside the turn temporary directory that the runtime owns.
 export const SLOT_LOG_FILE = "test-slot-intervals.log";
-// A child can write the file, so a read stays bounded whatever it holds.
-const MAX_LOG_BYTES = 64 * 1024;
 // One record is at most this many bytes; a longer line is a malformed record and is skipped.
 const MAX_LINE_BYTES = 4096;
 
@@ -57,38 +55,4 @@ export function parseSlotIntervals(text) {
     } catch {}
   }
   return intervals;
-}
-
-/**
- * Reads a slot log up to `MAX_LOG_BYTES`, or "" when the file is missing or unreadable. A read
- * failure warns and returns "", so it never changes a turn. `file` is undefined when the turn
- * received no private temporary directory.
- */
-export async function readSlotLog(file) {
-  if (!file) return "";
-  let fd;
-  try {
-    fd = openSync(file, "r");
-    const { size } = statSync(file);
-    const length = Math.min(size, MAX_LOG_BYTES);
-    const buffer = Buffer.alloc(length);
-    let total = 0;
-    while (total < length) {
-      const read = readSync(fd, buffer, total, length - total, total);
-      if (read === 0) break;
-      total += read;
-    }
-    return buffer.subarray(0, total).toString("utf8");
-  } catch (err) {
-    if (err?.code !== "ENOENT") {
-      logWarn(`test slot log not read: ${errorLine(err)}`);
-    }
-    return "";
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {}
-    }
-  }
 }
