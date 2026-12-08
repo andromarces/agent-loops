@@ -1,6 +1,6 @@
 // Reads the open pull request of the checked-out branch of a work tree for a worker envelope.
 // A detached head, no match, several matches, a cross-repository match, or a failed read yields null.
-import { oneLine, readableErrorText } from "./error-message.mjs";
+import { errorCode, oneLine, readableErrorText } from "./error-message.mjs";
 import {
   DEFAULT_READ_TIMEOUT_MS,
   ghFailureText,
@@ -22,6 +22,14 @@ const isEntry = (entry) => isPrListEntry(entry) && isFullSha(entry.headRefOid.to
 function warnFailure(reason) {
   const line = oneLine(redactAndClean(reason));
   logWarn(`worker: the work tree PR read failed: ${line}`);
+}
+
+/** The diagnostic of a failed `git remote` read: its stderr, else its message, else its code. */
+function remoteFailureDetail(failure) {
+  const stderr = typeof failure?.stderr === "string" ? failure.stderr.trim() : "";
+  if (stderr) return stderr;
+  const message = typeof failure?.message === "string" ? failure.message.trim() : "";
+  return message || errorCode(failure);
 }
 
 /** Drops `GH_REPO`, so `gh` resolves the repository of the work tree and not another one. */
@@ -47,8 +55,11 @@ async function repoWithHost(call, cwd) {
 /**
  * Reads the one open PR whose head branch is the checked-out branch of `cwd`. The `head` is the
  * one GitHub returned, so it can differ from the local work tree head, for example before a push.
- * A detached head returns null with no read. Every other failure warns once. A cancel returns
- * null with no warn, so the dispatch decides the turn outcome. No failure throws.
+ * A detached head returns null with no read. A repository with no remote returns null with no
+ * GitHub read, because no PR can name it. A failed or timed-out remote read warns and then reads
+ * the PR anyway, so a repository with an accessible PR keeps its field. Every other failure warns
+ * once. A cancel returns null with no warn, so the dispatch decides the turn outcome. No failure
+ * throws.
  * @param {{ cwd: string, gh?: Function, signal?: AbortSignal | null, timeoutMs?: number,
  *   git?: Function }} options
  * @returns {Promise<{ number: number, head: string, repo: string } | null>}
@@ -71,6 +82,28 @@ export async function readWorkTreePr({
     return null;
   }
   if (branch === "") return null;
+  // A repository with no remote has no GitHub repository, so the read neither names one nor
+  // warns. A failed or timed-out remote read warns with the Git diagnostic and still reads the
+  // PR, so a repository with an accessible PR keeps its field.
+  let noRemote = false;
+  try {
+    const remotes = await git(cwd, ["remote"], { signal });
+    if (signal?.aborted) return null;
+    if (remotes.exitCode === 0) {
+      noRemote = remotes.stdout.trim() === "";
+    } else {
+      const cause =
+        remotes.exitCode == null
+          ? "git remote failed to start"
+          : `git remote failed (exit ${remotes.exitCode})`;
+      const detail = remoteFailureDetail(remotes);
+      warnFailure(detail ? `${cause}: ${detail}` : cause);
+    }
+  } catch (err) {
+    if (signal?.aborted || err?.isCanceled) return null;
+    warnFailure(remoteFailureDetail(err) || readableErrorText(err));
+  }
+  if (noRemote) return null;
   try {
     const call = boundedCall(withoutGhRepo(gh), timeoutMs, signal);
     // The repository read names the work tree repository and its host. The list read is pinned to

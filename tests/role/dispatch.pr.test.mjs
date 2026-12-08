@@ -50,12 +50,19 @@ function prListGh({
   return gh;
 }
 
+/** A run repository with an `origin` remote, as a GitHub-backed work tree has. */
+async function newRemoteRunRepo() {
+  const repo = await newRunRepo();
+  await execa("git", ["remote", "add", "origin", "https://github.com/owner/repo"], { cwd: repo });
+  return repo;
+}
+
 const agents = () => ({ fake1: recordingAdapter([]), fake2: recordingAdapter([]) });
 
 // Usefulness: verifies a worker turn that opens a PR carries its number and head in the envelope
 // and the state. The parent then reads no free text for the PR source.
 test("a worker turn carries the open PR of its branch", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   const gh = prListGh({
     entries: [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }],
   });
@@ -91,7 +98,7 @@ test("a worker turn carries the open PR of its branch", async () => {
 
 // Usefulness: verifies a worker turn with no open PR carries no field and stays ok.
 test("a worker turn with no open PR carries no field and stays ok", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
 
   const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
@@ -104,9 +111,32 @@ test("a worker turn with no open PR carries no field and stays ok", async () => 
   expect(result.payload.workTree).not.toHaveProperty("pr");
 });
 
+// Usefulness: verifies a worker turn in a repository with no remote reads no GitHub state and
+// emits no failed-read warning, so a local-only run stays quiet.
+test("a worker turn in a repository with no remote reads no PR and warns nothing", async () => {
+  const repo = await newRunRepo();
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      agents: agents(),
+      stdin: stdinPrompt,
+      gh: async () => {
+        throw new Error("a repository with no remote read GitHub");
+      },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.payload.workTree).not.toHaveProperty("pr");
+    const warnings = errorSpy.mock.calls.map((call) => call.join(" "));
+    expect(warnings.some((line) => line.includes("work tree PR read failed"))).toBe(false);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
 // Usefulness: verifies a failed PR read carries no field, logs one warning, and keeps the turn ok.
 test("a failed PR read carries no field and keeps the turn ok", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
@@ -128,7 +158,7 @@ test("a failed PR read carries no field and keeps the turn ok", async () => {
 // Usefulness: verifies a cancel during the PR read keeps the turn evidence. The turn exits 130
 // with the interrupted lifecycle, not an ok turn.
 test("a cancel during the PR read keeps the turn evidence and exits 130", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   const controller = new AbortController();
   const gh = async (args, cwd, options = {}) => {
     controller.abort();
@@ -159,7 +189,7 @@ test("a cancel during the PR read keeps the turn evidence and exits 130", async 
 // Usefulness: verifies #2090 on the interactive path: a reviewer prompt after a worker turn reads
 // an open PR. The prompt names it, carries the title and body check, and the run declares no PR.
 test("a reviewer prompt names the open PR of the worker envelope without declaring it", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
@@ -191,7 +221,7 @@ test("a reviewer prompt names the open PR of the worker envelope without declari
 
 // Usefulness: verifies #2090: a role-path PR on an Enterprise host names that host.
 test("a reviewer prompt names an Enterprise repository with its host", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
@@ -221,7 +251,7 @@ test("a reviewer prompt names an Enterprise repository with its host", async () 
 
 // Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
 test("two reviewer prompts after one worker turn both name the envelope PR", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
@@ -250,7 +280,7 @@ test("two reviewer prompts after one worker turn both name the envelope PR", asy
 
 // Usefulness: verifies #2090: a state without workerPr recovers the last worker result and saves it.
 test("a state saved before workerPr recovers the last worker result for later reviews", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
@@ -288,7 +318,7 @@ test("a state saved before workerPr recovers the last worker result for later re
 
 // Usefulness: verifies #2090: a later worker turn that reads no PR clears the prompt PR.
 test("a worker turn with no open PR clears the PR of the next reviewer prompt", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
@@ -316,7 +346,7 @@ test("a worker turn with no open PR clears the PR of the next reviewer prompt", 
 
 // Usefulness: verifies a reviewer turn reads no PR, so the field belongs to the worker only.
 test("a reviewer turn reads no PR", async () => {
-  const repo = await newRunRepo();
+  const repo = await newRemoteRunRepo();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: agents(),
     stdin: stdinPrompt,
