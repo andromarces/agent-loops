@@ -540,12 +540,13 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
   const runsRoot = join(prepared.workTreeRoot, "runs");
   let releaseChild;
   let run;
+  let setTask;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
   const spawn = async () => {
-    const gate = new Promise((resolve) => (releaseChild = resolve));
     return {
       pid: process.pid,
       startTime: null,
-      done: gate,
+      done: childGate,
       kill: () => releaseChild({ exitCode: 130 }),
       hardKill: () => releaseChild({ exitCode: 130 }),
       close: () => {},
@@ -564,7 +565,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     expect(running.pid).not.toBeNull();
     const deadline = createDeadline(10_000, "set-task needs-owner");
     deadline.note(running);
-    const setTask = withRunsRoot(runsRoot, () =>
+    setTask = withRunsRoot(runsRoot, () =>
       runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "new task"]),
     );
     setTask.catch(() => {});
@@ -581,6 +582,7 @@ test("batch set-task stops an unreadable-step child as needs-owner", async () =>
     expect(exitCode).toBe(1);
   } finally {
     releaseChild?.({ exitCode: 130 });
+    await setTask?.catch(() => {});
     await run?.catch(() => {});
     await cleanupRepo(repo);
   }
@@ -1333,6 +1335,7 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
   const releaseControlRemoval = deferred();
   let firstRun;
   let secondRun;
+  let stopRequest;
   try {
     firstRun = runBatch({
       prepared,
@@ -1361,7 +1364,7 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
       createdAt: new Date().toISOString(),
     };
     const deadline = createDeadline(10_000, "start-side stop");
-    const stopRequest = createControlRequest({ paths, batchId: prepared.id, record: request });
+    stopRequest = createControlRequest({ paths, batchId: prepared.id, record: request });
     stopRequest.catch(() => {});
     await deadline.wait(stopRequest, "stop request");
     secondRun = runBatch({
@@ -1417,6 +1420,7 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     releaseSpawn.resolve();
     releaseControlRemoval.resolve();
     releaseChild({ exitCode: 130 });
+    await stopRequest?.catch(() => {});
     await firstRun?.catch(() => {});
     await secondRun?.catch(() => {});
     await cleanupRepo(repo);
