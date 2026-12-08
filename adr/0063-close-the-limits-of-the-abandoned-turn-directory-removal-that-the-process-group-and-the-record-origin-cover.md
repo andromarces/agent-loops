@@ -2,11 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0058: Remove the turn directory of a dispatch that died mid-turn](0058-remove-the-turn-directory-of-a-dispatch-that-died-mid-turn.md). This ADR replaces the keep conditions of decision 3, the refusal set of decision 4, and the consequence "On POSIX only the recorded child is checked". Decisions 1, 2, and 5 of ADR 0058 hold, with the addition of decision 3 below.
 
-Partially superseded by [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md). The Windows process-table check of decision 1 is replaced; decisions 2 to 5 hold.
+Superseded by: the Windows process-table rule of decision 1, replaced by [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md). In force: the POSIX portion of decision 1, and decisions 2 to 5.
 
 ## Date
 

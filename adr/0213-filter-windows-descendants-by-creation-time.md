@@ -4,7 +4,7 @@
 
 accepted
 
-Partially supersedes [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md). This ADR replaces the Windows process-table check of decision 1. Decisions 2 to 5 of ADR 0063 hold.
+Partially supersedes [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md). Supersedes: the Windows process-table rule of decision 1. In force: the POSIX portion of decision 1, and decisions 2 to 5.
 
 ## Date
 
@@ -48,5 +48,6 @@ Andro Marces
 - [Issue #2195](https://github.com/andromarces/agent-loops/issues/2195)
 - Depends on [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - Partially supersedes [ADR 0063](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md)
+- [PR #2200](https://github.com/andromarces/agent-loops/pull/2200)
 - Implementation: `readProcessTableWithCreation` in `src/lib/process-ancestry.mjs`; `removeAbandonedTurnTmpdir`, `recheckKeptTurnTmpdir`, and `liveBelow` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
 - [ADR Index](README.md)
