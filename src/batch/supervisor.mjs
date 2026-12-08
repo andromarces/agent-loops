@@ -287,6 +287,7 @@ export async function runBatch(options) {
     throw err;
   } finally {
     if (!keepListeners) run.stopListening();
+    await run.releaseLocks?.();
     if (run.lease !== null) await removeSupervisorLease(run.lease);
   }
 }
@@ -364,6 +365,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlIntent = new Map();
   const launching = new Set();
   const controlApplied = new Set();
+  const loopLocks = new Map();
+  const ownLoopLockNonces = new Set();
 
   const forward = (signal) => {
     for (const child of children.values()) {
@@ -983,8 +986,24 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
     const owner = await readLockOwner(lockFile);
     if (owner === null) return await lockHeld(lockFile);
-    if (owner.pid === process.pid) return false;
+    if (owner.pid === process.pid && ownLoopLockNonces.has(owner.nonce)) return false;
     return ownerAlive(owner);
+  };
+
+  // Releases the ownership lock that this supervisor holds for a launched loop, after settlement.
+  const releaseLoopLock = async (issue) => {
+    const release = loopLocks.get(issue);
+    if (release === undefined) return;
+    loopLocks.delete(issue);
+    ownLoopLockNonces.delete(release.nonce);
+    await release();
+  };
+
+  // A throw releases every lock whose child is no longer live, so the next resume can own it.
+  run.releaseLocks = async () => {
+    for (const issue of loopLocks.keys()) {
+      if (!children.has(issue) && !active.has(issue)) await releaseLoopLock(issue);
+    }
   };
 
   // A stop or set-task that a command applied directly leaves no request file behind. This pass
@@ -1301,10 +1320,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         });
       } else await applyTaskRequest(issue, intent, { relaunch: true, patch });
       await removeControlRequest({ paths, batchId: id, item: issue });
+      await releaseLoopLock(issue);
       await notifyOwnerMergeOnly();
       return;
     }
     await finishChild(issue, exitCode, { interrupted: interruptedNow() });
+    await releaseLoopLock(issue);
     await notifyOwnerMergeOnly();
   };
 
@@ -1426,8 +1447,24 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
 
   const withLoopOwnership = async (issue, fn) => {
-    if ((await withLoopLock(issue, fn)) === LOCK_SKIPPED) {
+    const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+    const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    if (release === null) {
+      lockSkipped.add(issue);
       progress(`issue ${issue}: another resume owns the loop`);
+      return;
+    }
+    ownLoopLockNonces.add(release.nonce);
+    try {
+      await fn();
+    } finally {
+      // A launched child keeps the lock until its settlement. Every other path releases now.
+      if (children.has(issue) || active.has(issue)) {
+        loopLocks.set(issue, release);
+      } else {
+        ownLoopLockNonces.delete(release.nonce);
+        await release();
+      }
     }
   };
 
@@ -1838,13 +1875,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           }
         };
         if (start && appliedAnswer) {
-          await withLoopOwnership(issue, launch);
+          await launch();
           return;
         }
         await launch();
       };
-      if (start) await runOne();
-      else await withLoopOwnership(issue, runOne);
+      await withLoopOwnership(issue, runOne);
       await new Promise((resolve) => setImmediate(resolve));
     }
     await notifyOwnerMergeOnly();

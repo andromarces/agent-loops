@@ -1206,3 +1206,83 @@ test("an idle resume waiting on an unanswered decision creates no supervisors di
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: a concurrent resume overlapping an initial start's spawn window leaves the stop
+// control and claim for the starting supervisor. Not redundant: this is the start-side lock.
+test("a resume leaves a start-side spawn stop for the starting supervisor", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const spawnEntered = deferred();
+  const releaseSpawn = deferred();
+  let releaseChild;
+  const childGate = new Promise((resolve) => (releaseChild = resolve));
+  const spawn = async ({ args }) => {
+    const transcript = args[args.indexOf("--transcript") + 1];
+    spawnEntered.resolve();
+    await releaseSpawn.promise;
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    return {
+      pid: process.pid,
+      startTime: null,
+      done: childGate,
+      kill: () => releaseChild({ exitCode: 130 }),
+      hardKill: () => releaseChild({ exitCode: 130 }),
+      close: () => {},
+    };
+  };
+  const secondSpawn = childDouble();
+  try {
+    const firstRun = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await spawnEntered.promise;
+    const request = {
+      kind: "stop",
+      batchId: prepared.id,
+      item: 1,
+      reason: null,
+      keepClaim: false,
+      createdAt: new Date().toISOString(),
+    };
+    await createControlRequest({ paths, batchId: prepared.id, record: request });
+    const second = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: secondSpawn.spawn,
+        installSignal: false,
+      },
+    });
+    expect(second.summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("running");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    const control = await readControlRequest({ paths, batchId: prepared.id, item: 1 });
+    expect(control?.ok).toBe(true);
+    expect(secondSpawn.calls).toHaveLength(0);
+    releaseSpawn.resolve();
+    const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+    expect(stopped.pr).toBe(42);
+    await expect(stat(paths.claim(prepared.repoKey, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const first = await firstRun;
+    expect(first.summary.status).toBe("completed");
+  } finally {
+    releaseSpawn.resolve();
+    releaseChild({ exitCode: 130 });
+    await cleanupRepo(repo);
+  }
+});

@@ -958,8 +958,7 @@ describe("batch decisions and waits", () => {
     const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
     const controller = new AbortController();
     const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-224.resume.lock");
-    const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
-    expect(release).not.toBe(null);
+    let release = null;
     const run = runBatch({
       prepared,
       runsRoot,
@@ -978,6 +977,8 @@ describe("batch decisions and waits", () => {
       expect(loop).toMatchObject({ status: "needs-owner", reason: "pr-head-unresolved" });
       await waitForLaunch(holding);
       expect(holding.calls).toHaveLength(1);
+      release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+      expect(release).not.toBeNull();
       const answered = await answerDecision({
         runsRoot,
         batchId: prepared.id,

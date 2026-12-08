@@ -96,12 +96,13 @@ command with exit 2 and writes nothing. A malformed or unreadable file fails clo
 reported; it is never guessed.
 
 The running supervisor reads the control files before each scheduling pass and on a short wait
-while children run. A supervisor lease records the live owner; it is created only after the batch
-store commits and after a resume finds actionable work, so a canceled preflight, an all-skipped
-start, or an idle resume waiting on an unanswered decision leaves no batch directory or supervisor
-lease. When it
-owns a live child for the item, it signals only that child, waits for it, and applies the recorded
-outcome. A control that arrives after the child spawns but before its handle is registered takes
+while children run. A supervisor lease records the live owner. A preflight-canceled or all-skipped
+`batch start` creates no batch directory and no supervisor lease. An idle `batch resume` that
+returns `waiting` with no actionable work preserves the existing batch directory and manifest and
+creates no supervisor lease. Both start and resume hold the per-loop ownership lock from before the
+spawn through child settlement, so a concurrent resume leaves a pending control for that loop. When
+the supervisor owns a live child for the item, it signals only that child, waits for it, and applies
+the recorded outcome. A control that arrives after the child spawns but before its handle is registered takes
 the same cancel, exit, transcript, claim, and checkpoint path; the attempt is never rolled back and
 the claim is never released before the child exits. When no child is live, it applies the outcome to the
 checkpoint directly. A control command that finds no live child applies the change directly under the short control
