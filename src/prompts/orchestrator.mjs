@@ -752,8 +752,9 @@ A task whose change is outside the work tree, such as a service configuration th
 - An accept is the reviewer report on the out-of-tree state at the time of that turn, not an identity that the runtime checks.
 - Name the out-of-tree system and its read-only limits in the reviewer prompt, for example no service restart and no file write on the host. The runtime mutation check does not see a write to that system.
 - State in verified that reviewed identifies no change, and name what the reviewer checked on the out-of-tree system.
-- Name a durable path outside the private turn directory for any artifact that must outlive the turn, such as a rollback backup or an export for the operator: the operator's scratch path, or a path that the task names. Never name a path under the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, because the runtime removes that directory after the turn.
 - The operator chose the reviewer mode in the command, and a reviewer turn can keep the credentials of the user for that system.
+
+Name a durable path for a kept artifact, such as the operator's scratch path or a task-named path. Never name a path under the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names.
 
 The work tree arrives with its dependencies installed. Before the first dispatch, the operator that created it ran the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example \`pnpm install --frozen-lockfile\`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file. No worker or reviewer installs them. Never tell a worker to link or junction the \`node_modules\` of another checkout into the work tree, or to run an install in another checkout.
 

@@ -402,9 +402,11 @@ A headless turn at the default 3600-second timeout allows five waits of 300 seco
 
 ## Work tree ownership
 
-The parent creates the run's work tree and owns it, or uses a pre-existing work
-tree that the user passes as `--cwd`. Keep that work tree in place for the whole
-run, and never tell a worker to remove it.
+The parent creates the run's work tree or uses a pre-existing one that the user
+passes as `--cwd`, and owns it. Keep it in place for the whole run, and never
+tell a worker to remove it.
+
+Name a durable path for a kept artifact, such as the operator's scratch path or a task-named path. Never name a path under the directory that `TMPDIR`, `TEMP`, or `TMP` names.
 
 When a worker report says its edit landed in another checkout, stop the run,
 and leave that checkout to the user. Report the paths under `open` in the finish
@@ -431,14 +433,7 @@ run on the PR head branch. A repository with no remote has no `origin/<default>`
 The setup for both, and the per-work-tree `push.default` override, are in
 [Work tree setup details](orchestrator/work-tree-setup.md).
 
-The parent installs the work tree's own dependencies, such as `node_modules`, for
-every turn, and no worker or reviewer does. After you create the work tree and
-before the first dispatch, run inside it the dependency setup that the repository
-documents for its tests. For a Node project, that is the lockfile install, for
-example `pnpm install --frozen-lockfile`. For another toolchain, it is the
-documented setup, for example a virtual environment built from a hashed
-requirements file. Never link or junction the `node_modules` of another checkout
-into the work tree. Never run an install in another checkout.
+The parent installs the work tree's dependencies, such as `node_modules`, and no worker or reviewer does. Before the first dispatch, run the dependency setup that the repository documents for its tests, such as `pnpm install --frozen-lockfile` for a Node project or a virtual environment from a hashed requirements file for another toolchain. Never link or junction another checkout's `node_modules` into the work tree, and never run an install in another checkout.
 
 `dispatch` checks the work tree before it reads the run state, charges a step, or
 spawns a child, so a refused `--cwd` leaves the run as it was: the init call
@@ -452,9 +447,8 @@ because the CLI has no such session, the runtime clears the id and reruns the tu
 once as a first turn, with the worker preamble and the `Init task:` block. A reviewer rerun gets the
 `Init task:` block too. That rerun is part of the step the dispatch already charged: it charges no second step and adds no `turns` entry.
 
-When `--cwd` is a linked work tree, the init call copies the untracked local files of the
-main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. The
+When `--cwd` is a linked work tree, the init call copies the untracked local files of
+the main work tree that `--cwd` ignores, such as agent instructions and `.env`, into `--cwd`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 

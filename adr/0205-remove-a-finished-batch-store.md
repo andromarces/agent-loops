@@ -91,11 +91,15 @@ tombstone, prints the summary with the failure, and exits 1; a later `batch remo
 finishes that deletion and exits 0, even when the store is already gone. The tombstone is the
 only retry state, and a partial delete cannot name a store that still exists.
 
-A second remove that paused before its lock acquisition can recreate an empty store path beside
-the tombstone. When the store path holds nothing, or only lock files with no live owner, the next
-remove removes that directory non-recursively, releases the stale locks through the guarded lock
-path, and finishes the tombstone. A store path with real content beside a tombstone keeps both and
-names the reason.
+The remove command's own locks never create the store path, because both pass
+`createParent: false`. A stranded store path beside a tombstone, or stale lock files there, can
+still come from another batch command or an older build. A `batch resume` of a completed batch that
+read the store before the rename then takes the batch lock through `updateManifest`, whose default
+`createParent` recreates the store path. A removal from a build that predates the opt-in
+recreated it the same way. When the store path holds nothing, or only lock files with no live owner, the next remove
+removes that directory non-recursively, releases the stale locks through the guarded lock path, and
+finishes the tombstone. A store path with real content beside a tombstone keeps both and names the
+reason.
 
 ### 5. Only the store is deleted
 

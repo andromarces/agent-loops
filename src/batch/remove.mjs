@@ -303,9 +303,10 @@ async function finishTombstone({ paths, id, tombstone, deps }) {
   }
 }
 
-// A second remove that paused before its lock acquisition can have recreated an empty store path
-// beside the tombstone. Only an empty store, or one that holds just stale lock files, is removed
-// here without touching real content.
+// The removal locks never create the store path, because they pass `createParent: false`. Another
+// batch command's default lock call, or an older build that took its removal locks before the
+// opt-in, can still leave an empty store or stale lock files beside the tombstone. Only such a path
+// is removed here without touching real content.
 async function recoverStranded({ paths, id, store, tombstone, deps }) {
   let entries;
   try {
