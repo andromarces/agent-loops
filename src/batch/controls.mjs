@@ -222,9 +222,31 @@ export async function createControlRequest({ paths, batchId, record }) {
   return { created: true, request: record };
 }
 
+const REMOVE_RETRY_CODES = new Set(["EPERM", "EBUSY"]);
+const REMOVE_RETRY_ATTEMPTS = 20;
+const REMOVE_RETRY_DELAY_MS = 25;
+
+/** Whether a remove failed in a way that a short retry can clear, such as a Windows share. */
+export function isTransientRemoveError(err) {
+  return REMOVE_RETRY_CODES.has(err?.code);
+}
+
+/** Runs one remove, retrying only transient sharing failures. A persistent failure is rethrown. */
+export async function removeWithRetry(remove) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await remove();
+      return;
+    } catch (err) {
+      if (!isTransientRemoveError(err) || attempt >= REMOVE_RETRY_ATTEMPTS) throw err;
+      await delay(REMOVE_RETRY_DELAY_MS);
+    }
+  }
+}
+
 /** Removes one control request. A missing file is not an error. */
 export async function removeControlRequest({ paths, batchId, item }) {
-  await rm(controlPath(paths, batchId, item), { force: true });
+  await removeWithRetry(() => rm(controlPath(paths, batchId, item), { force: true }));
 }
 
 /**

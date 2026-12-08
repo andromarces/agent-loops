@@ -62,10 +62,12 @@ import {
   applyStopControl,
   applyTaskControl,
   createSupervisorLease,
+  isTransientRemoveError,
   listControlRequests,
   readControlRequest,
   removeControlRequest,
   removeSupervisorLease,
+  removeWithRetry,
   withControlGate,
 } from "./controls.mjs";
 
@@ -299,6 +301,7 @@ export async function runBatch(options) {
 async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run) {
   const paths = batchPaths(runsRoot);
   const id = prepared.id;
+  const removeControl = deps.removeControlRequest ?? removeControlRequest;
   let manifest;
   const loops = new Map();
   let start = true;
@@ -368,6 +371,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
   const pendingRequeue = new Set();
+  const pendingControlCleanup = new Set();
   const controlSettling = new Set();
   // A replaced loop becomes schedulable only after its ownership lock is gone.
   const requeueReplacement = (issue) => {
@@ -477,6 +481,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       status = "waiting";
     } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
       status = "failed";
+    } else if (
+      pendingRequeue.size > 0 ||
+      pendingControlCleanup.size > 0 ||
+      [...loops.values()].some((loop) => loop.status === "queued")
+    ) {
+      status = "paused";
+      pausedReason ??= "a replacement cleanup is incomplete";
     } else status = "completed";
     const storedTrialBefore = manifest.trialMergeGroups;
     // The generation a finalizer read. A clear that lands while this command computes invalidates
@@ -1001,16 +1012,43 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const releaseLoopLock = async (issue) => {
     const release = loopLocks.get(issue);
     if (release === undefined) return;
+    // Keep the tracking entry and nonce until the lock file is gone, so a retry can still find it.
+    await removeWithRetry(() => deps.unlinkLoopLock?.(release) ?? release());
     loopLocks.delete(issue);
     ownLoopLockNonces.delete(release.nonce);
-    await release();
     if (pendingRequeue.delete(issue)) remaining.add(issue);
+  };
+
+  // Retries cleanup that a transient Windows sharing violation left behind.
+  const retryPendingCleanup = async () => {
+    for (const issue of pendingControlCleanup) {
+      try {
+        await removeControl({ paths, batchId: id, item: issue });
+        pendingControlCleanup.delete(issue);
+      } catch (err) {
+        logWarn(`issue ${issue}: the control-file cleanup failed: ${err?.message ?? err}`);
+      }
+    }
+    for (const issue of pendingRequeue) {
+      if (children.has(issue) || active.has(issue) || !loopLocks.has(issue)) continue;
+      try {
+        await releaseLoopLock(issue);
+      } catch (err) {
+        logWarn(`issue ${issue}: the ownership lock cleanup failed: ${err?.message ?? err}`);
+      }
+    }
   };
 
   // A throw releases every lock whose child is no longer live, so the next resume can own it.
   run.releaseLocks = async () => {
     for (const issue of loopLocks.keys()) {
-      if (!children.has(issue) && !active.has(issue)) await releaseLoopLock(issue);
+      if (children.has(issue) || active.has(issue)) continue;
+      try {
+        await releaseLoopLock(issue);
+      } catch (err) {
+        // A persistent sharing failure keeps the lock and the pending requeue for a later resume.
+        logWarn(`issue ${issue}: the ownership lock cleanup failed: ${err?.message ?? err}`);
+      }
     }
   };
 
@@ -1035,20 +1073,27 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (controlsRunning || interrupted || hard) return;
     controlsRunning = true;
     try {
+      await retryPendingCleanup();
       await retireStoppedLoops();
       const requests = await listControlRequests({ paths, batchId: id });
       for (const request of requests) {
         if (interrupted || hard) break;
         const issue = request.item;
-        if (controlIntent.has(issue) || controlSettling.has(issue)) continue;
+        if (
+          controlIntent.has(issue) ||
+          controlSettling.has(issue) ||
+          pendingControlCleanup.has(issue)
+        ) {
+          continue;
+        }
         if (!manifest.issues.includes(issue)) {
           logWarn(`control request for item ${issue}: the item is not in this batch`);
-          await removeControlRequest({ paths, batchId: id, item: issue });
+          await removeControl({ paths, batchId: id, item: issue });
           continue;
         }
         const loop = await loopForControl(issue);
         if (loop === null) {
-          await removeControlRequest({ paths, batchId: id, item: issue });
+          await removeControl({ paths, batchId: id, item: issue });
           continue;
         }
         const child = children.get(issue);
@@ -1068,11 +1113,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         if (terminal(loop.status)) {
           if (request.kind === "stop" && loop.status === "stopped") {
-            await removeControlRequest({ paths, batchId: id, item: issue });
+            await removeControl({ paths, batchId: id, item: issue });
             continue;
           }
           logWarn(`control request for item ${issue}: the loop is already ${loop.status}`);
-          await removeControlRequest({ paths, batchId: id, item: issue });
+          await removeControl({ paths, batchId: id, item: issue });
           continue;
         }
         try {
@@ -1088,7 +1133,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         if (launching.has(issue)) controlApplied.add(issue);
-        await removeControlRequest({ paths, batchId: id, item: issue });
+        await removeControl({ paths, batchId: id, item: issue });
       }
     } finally {
       controlsRunning = false;
@@ -1283,59 +1328,71 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (intent !== null && !interruptedNow()) {
       controlSettling.add(issue);
-      const loop = await readLoop(runsRoot, id, issue);
-      const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
-      const steps =
-        loop === null
-          ? { ok: false }
-          : stepsFromRead(transcript, {
-              checkpointSteps: loop.stepsUsed,
-              attempts: loop.attempts,
-            });
-      const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
-      const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
-      if (intent.kind === "stop") {
-        let declared = { declaredPr: loop?.pr ?? null, prUndeclared: loop?.prUndeclared ?? null };
-        if (loop !== null && transcript !== null) {
-          try {
-            declared = pullRequestOf(loop, transcript);
-          } catch {
-            // A stored pull request stays when the transcript declaration is unreadable.
+      try {
+        const loop = await readLoop(runsRoot, id, issue);
+        const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
+        const steps =
+          loop === null
+            ? { ok: false }
+            : stepsFromRead(transcript, {
+                checkpointSteps: loop.stepsUsed,
+                attempts: loop.attempts,
+              });
+        const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
+        const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
+        if (intent.kind === "stop") {
+          let declared = { declaredPr: loop?.pr ?? null, prUndeclared: loop?.prUndeclared ?? null };
+          if (loop !== null && transcript !== null) {
+            try {
+              declared = pullRequestOf(loop, transcript);
+            } catch {
+              // A stored pull request stays when the transcript declaration is unreadable.
+            }
           }
+          await applyStopRequest(issue, intent, {
+            ...patch,
+            pr: declared.declaredPr,
+            prUndeclared: declared.prUndeclared,
+          });
+        } else if (!steps.ok) {
+          await applyTaskRequest(issue, intent, { relaunch: false });
+          await markNeedsOwner(issue, "unverified-steps", {
+            evidence: steps.reason ?? "the step count is unreadable",
+            extra: {
+              stepsUsed: loop?.stepsUsed ?? 0,
+              remainingSteps: patch.remainingSteps,
+              pid: null,
+              startTime: null,
+              prUndeclared: loop?.prUndeclared ?? null,
+            },
+          });
+        } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+          // The failed checkpoint never appears beside a claim that the same stop just released.
+          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+          await applyTaskRequest(issue, intent, {
+            relaunch: false,
+            patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
+          });
+        } else {
+          await applyTaskRequest(issue, intent, { relaunch: true, patch });
+          await deps.afterTaskReplacementQueued?.(issue);
         }
-        await applyStopRequest(issue, intent, {
-          ...patch,
-          pr: declared.declaredPr,
-          prUndeclared: declared.prUndeclared,
-        });
-      } else if (!steps.ok) {
-        await applyTaskRequest(issue, intent, { relaunch: false });
-        await markNeedsOwner(issue, "unverified-steps", {
-          evidence: steps.reason ?? "the step count is unreadable",
-          extra: {
-            stepsUsed: loop?.stepsUsed ?? 0,
-            remainingSteps: patch.remainingSteps,
-            pid: null,
-            startTime: null,
-            prUndeclared: loop?.prUndeclared ?? null,
-          },
-        });
-      } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
-        // The failed checkpoint never appears beside a claim that the same stop just released.
-        await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
-        await applyTaskRequest(issue, intent, {
-          relaunch: false,
-          patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
-        });
-      } else {
-        await applyTaskRequest(issue, intent, { relaunch: true, patch });
-        await deps.afterTaskReplacementQueued?.(issue);
+        try {
+          await removeControl({ paths, batchId: id, item: issue });
+        } catch (err) {
+          if (!isTransientRemoveError(err)) throw err;
+          pendingControlCleanup.add(issue);
+        }
+        try {
+          await releaseLoopLock(issue);
+        } catch (err) {
+          if (!isTransientRemoveError(err)) throw err;
+        }
+        await notifyOwnerMergeOnly();
+        return;
+      } finally {
+        controlSettling.delete(issue);
       }
-      await removeControlRequest({ paths, batchId: id, item: issue });
-      await releaseLoopLock(issue);
-      controlSettling.delete(issue);
-      await notifyOwnerMergeOnly();
-      return;
     }
     await finishChild(issue, exitCode, { interrupted: interruptedNow() });
     await releaseLoopLock(issue);
@@ -1761,11 +1818,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (control !== null && control.ok) {
       if (control.request.kind === "stop") {
         await applyStopRequest(issue, control.request);
-        await removeControlRequest({ paths, batchId: id, item: issue });
+        await removeControl({ paths, batchId: id, item: issue });
         return;
       }
       await applyTaskRequest(issue, control.request, { relaunch: true });
-      await removeControlRequest({ paths, batchId: id, item: issue });
+      await removeControl({ paths, batchId: id, item: issue });
       return;
     }
     if (loop.status === "needs-owner") {

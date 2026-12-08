@@ -9,6 +9,7 @@ import {
   applyStopControl,
   createControlRequest,
   readControlRequest,
+  removeControlRequest,
 } from "../../src/batch/controls.mjs";
 import { createDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
@@ -1334,6 +1335,146 @@ test("a replaced loop relaunches after a sibling finishes during settlement", as
     expect(summary.loops.map((loop) => loop.status)).toEqual(["succeeded", "succeeded"]);
   } finally {
     hookRelease.resolve();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a one-time EPERM removing the control file is retried, and the replacement relaunches
+// to completion while a sibling runs. Not redundant: this is the Windows cleanup recovery path.
+test("a one-time control-file EPERM recovers the replacement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  let failed = false;
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: async (args) => {
+          if (!failed) {
+            failed = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+          }
+          return removeControlRequest(args);
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a one-time EPERM removing the per-loop lock file is retried, and the replacement
+// relaunches to completion. Not redundant: this is the lock cleanup recovery path.
+test("a one-time lock-file EPERM recovers the replacement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  let failed = false;
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: async (release) => {
+          if (!failed) {
+            failed = true;
+            throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+          }
+          return release();
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    await expect(
+      stat(join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a persistent cleanup failure leaves the replacement queued and finishes the batch
+// unfinished instead of reporting completed with exit 0.
+test("a persistent cleanup EPERM does not finish the batch completed", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+        unlinkLoopLock: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    const { exitCode, summary } = await run;
+    expect(exitCode).not.toBe(0);
+    expect(summary.status).not.toBe("completed");
+    expect(summary.status).toBe("paused");
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+  } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
   }

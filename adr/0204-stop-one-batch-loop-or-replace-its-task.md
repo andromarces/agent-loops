@@ -113,7 +113,10 @@ direct stop of a stale running checkpoint reads the PR declared in a readable tr
 whose per-loop ownership lock another live process holds is left to that owner.
 
 The supervisor removes a request after it applies it. A repeated command then creates a new
-request. A stop request for an already stopped loop is consumed without a second write.
+request. A stop request for an already stopped loop is consumed without a second write. A replaced
+loop is queued only after the control file and the per-loop ownership lock are gone. A transient
+Windows sharing failure on either unlink is retried; a persistent failure keeps the recoverable
+control file or lock on disk and finishes the batch as unfinished, never as completed with exit 0.
 
 ### 5. A stopped loop is terminal and does not fail the batch
 
