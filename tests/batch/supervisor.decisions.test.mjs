@@ -977,7 +977,13 @@ describe("batch decisions and waits", () => {
       expect(loop).toMatchObject({ status: "needs-owner", reason: "pr-head-unresolved" });
       await waitForLaunch(holding);
       expect(holding.calls).toHaveLength(1);
-      release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+      release = await pollUntil(async () => {
+        const candidate = await tryStateLock(lockFile, {
+          label: "Batch loop",
+          noun: "batch loop",
+        });
+        return candidate ?? undefined;
+      }, 5000);
       expect(release).not.toBeNull();
       const answered = await answerDecision({
         runsRoot,

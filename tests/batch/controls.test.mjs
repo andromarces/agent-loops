@@ -1610,12 +1610,17 @@ test("a fresh resume handles a retained dead lock before completing", async () =
         notifier: noNotify,
         spawn: childDouble().spawn,
         installSignal: false,
-        removeLoopLockFile: busy,
+        releaseOwnedLock: busy,
       },
     });
     expect(stillBusy.exitCode).toBe(1);
     expect(stillBusy.summary.status).toBe("paused");
     expect((await stat(lockFile)).isFile()).toBe(true);
+    // The paused process exits, so its acquired lock is stale for the next fresh resume.
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
     const cleared = await runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
@@ -1688,6 +1693,133 @@ test("a fresh resume keeps a persistent control EPERM paused", async () => {
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.status).toBe("paused");
   } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh resume removes a terminal item's leftover control file before completed, and
+// stays paused while EPERM persists. Not redundant: terminal early resume has no queued work.
+test("a fresh resume removes a leftover control file before completing", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const child = childDouble({ hold: true });
+  const persistent = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const stillBlocked = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        removeControlRequest: persistent,
+      },
+    });
+    expect(stillBlocked.exitCode).toBe(1);
+    expect(stillBlocked.summary.status).toBe("paused");
+    expect((await stat(paths.control(prepared.id, 1))).isFile()).toBe(true);
+    const cleared = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(cleared.exitCode).toBe(0);
+    expect(cleared.summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a live owner that acquires the residual lock between inspection and reaping keeps it;
+// the resume reports paused instead of deleting the new owner's lock.
+test("a fresh resume preserves a lock acquired by a new live owner", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  let liveRelease = null;
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    await first;
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        beforeResidualLockReap: async (file) => {
+          liveRelease = await tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+        },
+      },
+    });
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(liveRelease).not.toBeNull();
+    expect((await stat(lockFile)).isFile()).toBe(true);
+  } finally {
+    await liveRelease?.();
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
   }

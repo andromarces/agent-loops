@@ -1,13 +1,13 @@
 // The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It launches
 // one headless child per item, prints progress on stderr, and returns one summary for stdout.
-import { rm, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
-import { lockHeld, readLockOwner, tryStateLock } from "../lib/state-lock.mjs";
+import { lockHeld, readLockOwner, releaseOwnedLock, tryStateLock } from "../lib/state-lock.mjs";
 import {
   pidAlive,
   processStartTime,
@@ -495,10 +495,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       pausedReason ??= "a replacement cleanup is incomplete";
     } else {
       const residualLock = await inspectResidualLoopLocks();
-      if (residualLock === null) status = "completed";
+      const residualControl = residualLock === null ? await inspectResidualControlFiles() : null;
+      const residual = residualLock ?? residualControl;
+      if (residual === null) status = "completed";
       else {
         status = "paused";
-        pausedReason ??= residualLock;
+        pausedReason ??= residual;
       }
     }
     const storedTrialBefore = manifest.trialMergeGroups;
@@ -1034,7 +1036,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // Reaps dead-owner locks before a batch reads as completed. A live or unremovable lock keeps the
   // batch unfinished so a fresh resume cannot report success over recoverable state.
   async function inspectResidualLoopLocks() {
-    const removeLockFile = deps.removeLoopLockFile ?? ((file) => rm(file, { force: true }));
     for (const issue of manifest.issues) {
       const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
       const owner = await readLockOwner(file);
@@ -1045,10 +1046,48 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (await ownerAlive(owner)) {
         return `the ownership lock of item ${issue} is held by a live process`;
       }
+      await deps.beforeResidualLockReap?.(file, issue);
+      let release;
       try {
-        await removeWithRetry(() => removeLockFile(file));
+        release = await tryStateLock(file, { label: "Batch loop", noun: "batch loop" });
+      } catch (err) {
+        return `the ownership lock of item ${issue} cannot be acquired: ${err?.message ?? err}`;
+      }
+      if (release === null) {
+        return `the ownership lock of item ${issue} is held by a live process`;
+      }
+      try {
+        const removed = await removeWithRetry(
+          () =>
+            deps.releaseOwnedLock?.(file, release.nonce, { label: "Batch loop" }) ??
+            releaseOwnedLock(file, release.nonce, { label: "Batch loop" }),
+        );
+        if (removed === false) {
+          return `the ownership lock of item ${issue} is held by a live process`;
+        }
       } catch (err) {
         return `the ownership lock of item ${issue} cannot be removed: ${err?.message ?? err}`;
+      }
+    }
+    return null;
+  }
+
+  // A terminal item's leftover control file is removed before the batch reads as completed.
+  async function inspectResidualControlFiles() {
+    for (const issue of manifest.issues) {
+      const loop = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
+      if (!terminal(loop?.status)) continue;
+      const file = paths.control(id, issue);
+      try {
+        await stat(file);
+      } catch (err) {
+        if (err?.code === "ENOENT") continue;
+        return `the control file of item ${issue} is unreadable`;
+      }
+      try {
+        await removeControl({ paths, batchId: id, item: issue });
+      } catch (err) {
+        return `the control file of item ${issue} cannot be removed: ${err?.message ?? err}`;
       }
     }
     return null;

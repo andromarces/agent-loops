@@ -201,6 +201,18 @@ async function removeStaleFile(file, staleText, { label, depth, rootLockFile }) 
   }
 }
 
+/**
+ * Releases a lock only when it still holds `nonce`. Uses the guarded stale-file removal so a new
+ * owner that acquired the path in between is never removed. Returns false when another owner holds
+ * the path.
+ */
+export async function releaseOwnedLock(lockFile, nonce, { label = "State" } = {}) {
+  const text = await readLockText(lockFile);
+  const owner = parseLockOwner(text);
+  if (owner === null || owner.nonce !== nonce) return false;
+  await removeStaleFile(lockFile, text, { label, depth: 0, rootLockFile: lockFile });
+  return true;
+}
 // True when the file still holds the content read as stale. A parsed owner's
 // content is unique (nonce), so equal content is the same file. An unparseable
 // file has no unique content, so it is stale only while the same file (same
