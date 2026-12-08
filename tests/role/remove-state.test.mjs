@@ -36,6 +36,13 @@ async function writeRunState(cwd, lifecycle, extra = {}) {
 const removeState = (cwd, deps) =>
   executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", cwd]), deps);
 
+/** Writes claim lock content that names `pid` as its owner and returns that content. */
+async function writeClaim(file, pid) {
+  const text = JSON.stringify({ pid, startedAt: new Date().toISOString() });
+  await writeFile(file, text, "utf8");
+  return text;
+}
+
 // Usefulness: the acceptance names finished, aborted, and halted as the lifecycles whose state
 // directory is removed, so a regression in any one leaves a directory behind.
 test("a finished, aborted, or halted run removes its state directory", async () => {
@@ -484,6 +491,76 @@ test("two overlapping retries claim one tombstone once", async () => {
     [a, b].filter((result) => /nothing to remove/i.test(result.payload.reason ?? "")),
   ).toHaveLength(1);
   expect(await exists(join(paths.root, name))).toBe(false);
+});
+
+// Usefulness: a crash between the tombstone delete and the claim release leaves a claim with no
+// tombstone, and nothing else deletes it, so the sweep must remove a dead owner's orphan claim.
+test("a stale orphan claim with no tombstone is removed", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const claim = join(paths.root, `${name}.claim`);
+  await writeClaim(claim, await deadPid());
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await exists(join(paths.root, name))).toBe(false);
+  expect(await exists(claim)).toBe(false);
+});
+
+// Usefulness: a claim whose owner still runs belongs to that owner, so the sweep must keep it
+// unchanged even when its tombstone is gone.
+test("a live orphan claim is kept", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const claim = join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef.claim`);
+  const owner = await writeClaim(claim, process.pid);
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(claim, "utf8")).toBe(owner);
+});
+
+// Usefulness: the tombstone pass owns a tombstone's claim, so the orphan sweep must leave a claim
+// alone whenever the matching tombstone path exists in any form, here a regular file.
+test("a claim whose tombstone path exists is left to the tombstone pass", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  await writeFile(join(paths.root, name), "not a tombstone directory\n", "utf8");
+  const claim = join(paths.root, `${name}.claim`);
+  await writeClaim(claim, await deadPid());
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(paths.root, name), "utf8")).toBe("not a tombstone directory\n");
+  expect(await exists(claim)).toBe(true);
+});
+
+// Usefulness: an entry with a claim name that is not a regular file is not a claim, so the sweep
+// must keep it and must not recurse into it.
+test("a directory with a claim name is kept", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const claim = join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef.claim`);
+  await mkdir(claim);
+  await writeFile(join(claim, "keep.txt"), "keep\n");
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(claim, "keep.txt"), "utf8")).toBe("keep\n");
+});
+
+// Usefulness: lstat must decide the claim kind, so a symlink with a claim name is kept as a link
+// and its target content survives. Skips on Windows without the symlink privilege.
+test("a symlink with a claim name is kept", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const outside = await mkdtemp(join(tmpdir(), "role-remove-state-outside-"));
+  roots.push(outside);
+  await writeFile(join(outside, "keep.txt"), "keep\n");
+  const claim = join(paths.root, `.removing-${basename(paths.stateDir)}-0123456789abcdef.claim`);
+  await symlinkOrSkip(ctx, join(outside, "keep.txt"), claim, "file");
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
+  expect(await exists(claim)).toBe(true);
 });
 
 // Usefulness: a runs root reached through a link keeps the same containment after a remover

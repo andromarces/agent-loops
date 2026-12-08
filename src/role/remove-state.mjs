@@ -28,6 +28,8 @@ const TOMBSTONE_PREFIX = ".removing-";
 // The exact suffix that the rename generates: 8 random bytes as lowercase hex.
 const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
 const TOMBSTONE_RANDOM_BYTES = 8;
+// The suffix of the claim lock that guards one tombstone of this key.
+const CLAIM_SUFFIX = ".claim";
 
 const keep = (reason, lifecycle, extra = {}) => ({
   exitCode: KEPT_EXIT,
@@ -263,7 +265,8 @@ async function removeAtAbsentKey(paths, { listDir, removePath, statPath }) {
 // Deletes the tombstones of this key directly below the runs root. Only a real directory with the
 // exact generated name format is a tombstone. A sibling claim lock named <name>.claim makes one
 // contender delete each leftover, and a tombstone that is already gone is not reported. A failure
-// names the remaining leftover.
+// names the remaining leftover. A stale sibling claim whose tombstone is gone is removed
+// best-effort and is not reported.
 async function removeLeftovers(paths, { listDir, removePath, statPath }) {
   const prefix = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-`;
   let names;
@@ -282,7 +285,17 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
   const removed = [];
   for (const name of names) {
     const suffix = name.startsWith(prefix) ? name.slice(prefix.length) : null;
-    if (suffix === null || !TOMBSTONE_SUFFIX.test(suffix)) {
+    if (suffix === null) {
+      continue;
+    }
+    if (suffix.endsWith(CLAIM_SUFFIX)) {
+      const tombstoneSuffix = suffix.slice(0, -CLAIM_SUFFIX.length);
+      if (TOMBSTONE_SUFFIX.test(tombstoneSuffix)) {
+        await removeOrphanClaim(paths, name.slice(0, -CLAIM_SUFFIX.length), statPath);
+      }
+      continue;
+    }
+    if (!TOMBSTONE_SUFFIX.test(suffix)) {
       continue;
     }
     const source = join(paths.root, name);
@@ -355,6 +368,71 @@ async function removeLeftovers(paths, { listDir, removePath, statPath }) {
     }
   }
   return { ok: true, removed };
+}
+
+// Removes a stale claim whose tombstone is gone, so a crash between the tombstone delete and the
+// claim release leaves nothing behind. Only a regular file of the exact claim name is a claim: a
+// live owner keeps it, and a tombstone that exists in any form is left to the tombstone pass.
+// Best-effort: a failure leaves the claim for a later call and never fails the sweep.
+async function removeOrphanClaim(paths, tombstoneName, statPath) {
+  const source = join(paths.root, `${tombstoneName}${CLAIM_SUFFIX}`);
+  const tombstone = join(paths.root, tombstoneName);
+  let entry;
+  try {
+    entry = await statPath(source, { bigint: true });
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `the orphan claim ${basename(source)} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
+      );
+    }
+    return;
+  }
+  if (!entry.isFile()) {
+    return;
+  }
+  if (await tombstoneExists(tombstone, statPath)) {
+    return;
+  }
+  let release;
+  try {
+    release = await tryStateLock(source, {
+      label: "State",
+      noun: "state",
+      createParent: false,
+    });
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `the orphan claim ${basename(source)} was not claimed (${err?.code ?? "unknown error"}); a retry removes it`,
+      );
+    }
+    return;
+  }
+  // A live claim belongs to another retry that owns this key.
+  if (release === null) {
+    return;
+  }
+  try {
+    // The previous claim holder can have created the tombstone after the first read.
+    if (await tombstoneExists(tombstone, statPath)) {
+      return;
+    }
+    // The release unlinks the claim file that this acquisition created in place of the orphan.
+  } finally {
+    await release().catch(() => {});
+  }
+}
+
+// True when the tombstone path exists in any form, and when it cannot be read: only a proven
+// absence lets the orphan claim sweep act.
+async function tombstoneExists(path, statPath) {
+  try {
+    await statPath(path, { bigint: true });
+    return true;
+  } catch (err) {
+    return err?.code !== "ENOENT";
+  }
 }
 
 // Classifies the derived state directory without writing. A non-directory, a link, a junction, a
