@@ -961,11 +961,28 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     timer.unref?.();
   };
 
+  // A stop or set-task that a command applied directly leaves no request file behind. This pass
+  // drops a loop that is now stopped on disk from the in-memory queue and waits.
+  const retireStoppedLoops = async () => {
+    for (const issue of new Set([...waiting, ...pendingDecisions, ...remaining])) {
+      if (children.has(issue) || controlIntent.has(issue)) continue;
+      const current = await readLoop(runsRoot, id, issue);
+      if (current === null) continue;
+      loops.set(issue, current);
+      if (current.status !== "stopped") continue;
+      waiting.delete(issue);
+      pendingDecisions.delete(issue);
+      remaining.delete(issue);
+      slots.delete(issue);
+    }
+  };
+
   let controlsRunning = false;
   const processControlRequests = async () => {
     if (controlsRunning || interrupted || hard) return;
     controlsRunning = true;
     try {
+      await retireStoppedLoops();
       const requests = await listControlRequests({ paths, batchId: id });
       for (const request of requests) {
         if (interrupted || hard) break;
