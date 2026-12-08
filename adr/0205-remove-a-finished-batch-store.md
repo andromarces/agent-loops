@@ -96,10 +96,10 @@ The remove command's own locks never create the store path, because both pass
 still come from another batch command or an older build. A `batch resume` of a completed batch that
 read the store before the rename then takes the batch lock through `updateManifest`, whose default
 `createParent` recreates the store path. A removal from a build that predates the opt-in
-recreated it the same way. When the store path holds nothing, or only lock files with no live owner, the next remove
-removes that directory non-recursively, releases the stale locks through the guarded lock path, and
-finishes the tombstone. A store path with real content beside a tombstone keeps both and names the
-reason.
+recreated it the same way. When the store path holds nothing, or only `batch.lock` or `controls.lock` with no
+live owner, the next remove removes that directory non-recursively, releases the stale locks
+through the guarded lock path, and finishes the tombstone. Any other entry beside a tombstone keeps both and
+names the reason.
 
 ### 5. Only the store is deleted
 
@@ -116,9 +116,10 @@ the acquisition makes the acquisition fail into a keep, and the command deletes 
 lock. The command releases only the locks it took, through the owner-checked release in
 `src/lib/state-lock.mjs`. The lock helper takes an opt-in `createParent: false`: a missing parent
 fails the acquisition with ENOENT and creates nothing, while the default still creates the parent.
-No other caller passes the option. The remove command passes it for both locks and maps the missing
-parent to the missing-store case, or to the tombstone retry when a tombstone of the id exists,
-after releasing any lock it already holds.
+The `role remove-state` command also passes it, for its state lock and its stale-claim lock, so a
+lock never recreates a removed state directory. The remove command passes it for both locks and
+maps the missing parent to the missing-store case, or to the tombstone retry when a tombstone of
+the id exists, after releasing any lock it already holds.
 
 ### 7. The lock spans the final checks and the rename
 

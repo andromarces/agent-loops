@@ -2,6 +2,10 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you call `finish`, when you need the exact summary shape or the `unresolvedCompare` marker, or when a `finish` is refused.
 
+## Kept artifacts
+
+Name a durable path for a kept artifact, such as the operator's scratch path or a task-named path. Never name a path under the directory that `TMPDIR`, `TEMP`, or `TMP` names.
+
 ## Completion in `review-only`
 
 The gate is on the turn, not on a report. A turn that ended in an error satisfies
