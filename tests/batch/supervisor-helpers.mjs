@@ -345,29 +345,42 @@ export function childDouble({
     const stop = () => {
       if (!gate) return Promise.resolve();
       stopPromise ??= (async () => {
-        // A late timer may cancel after the test removed the transcript. The gate still ends.
         await written.promise.catch(() => {});
-        let data;
+        let text;
         try {
-          data = JSON.parse(await readFile(transcript, "utf8"));
-        } catch {
-          data = { events: [], exitCode: 130 };
+          text = await readFile(transcript, "utf8");
+        } catch (err) {
+          // Only teardown's missing file is tolerated. An unreadable transcript is a test error.
+          if (err?.code === "ENOENT") {
+            gate.resolve({ exitCode: 130 });
+            return;
+          }
+          throw err;
         }
+        const data = JSON.parse(text);
         try {
           await writeFile(transcript, JSON.stringify({ ...data, exitCode: 130 }));
-        } catch {
-          // A removed work tree needs no transcript update.
+        } catch (err) {
+          if (err?.code === "ENOENT") {
+            gate.resolve({ exitCode: 130 });
+            return;
+          }
+          throw err;
         }
         gate.resolve({ exitCode: 130 });
       })();
       return stopPromise;
     };
+    const recordStopError = (err) => {
+      call.stopError = err;
+    };
     return {
       pid: process.pid,
       startTime: null,
       done,
-      kill: () => void stop().catch(() => {}),
-      hardKill: () => void stop().catch(() => {}),
+      stop,
+      kill: () => void stop().catch(recordStopError),
+      hardKill: () => void stop().catch(recordStopError),
       close: () => {},
     };
   };

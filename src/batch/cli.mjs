@@ -315,7 +315,7 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
   const paths = batchPaths(runsRoot);
   return withControlGate({ paths, batchId: manifest.id }, async () => {
     if (await supervisorLive({ paths, batchId: manifest.id })) return false;
-    const current = await readLoop(runsRoot, manifest.id, item);
+    const current = await controlLoop({ runsRoot, manifest, item });
     if (current === null) {
       await removeControlRequest({ paths, batchId: manifest.id, item });
       throw usage(`No loop for item ${item} in batch ${manifest.id}.`);

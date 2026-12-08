@@ -7,7 +7,7 @@ import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
-import { tryStateLock } from "../lib/state-lock.mjs";
+import { lockHeld, readLockOwner, tryStateLock } from "../lib/state-lock.mjs";
 import {
   pidAlive,
   processStartTime,
@@ -708,7 +708,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!pending) {
       return finalizeBatch();
     }
-    await run.createLease();
     const actionable = [];
     for (const issue of manifest.issues) {
       const loop = loops.get(issue);
@@ -754,6 +753,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return finalizeBatch();
       }
     }
+    await run.createLease();
     // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
     // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
     // batch running before it runs setup
@@ -977,6 +977,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     timer.unref?.();
   };
 
+  // Whether another live process holds the per-loop ownership lock. A request for such a loop
+  // stays for that owner; this process must not consume it or write its claim and checkpoint.
+  const loopLockHeldElsewhere = async (issue) => {
+    const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+    const owner = await readLockOwner(lockFile);
+    if (owner === null) return await lockHeld(lockFile);
+    if (owner.pid === process.pid) return false;
+    return ownerAlive(owner);
+  };
+
   // A stop or set-task that a command applied directly leaves no request file behind. This pass
   // drops a loop that is now stopped on disk from the in-memory queue and waits.
   const retireStoppedLoops = async () => {
@@ -1017,6 +1027,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         const child = children.get(issue);
         if (child !== undefined) {
           startControlIntent(issue, request, child);
+          continue;
+        }
+        if (await loopLockHeldElsewhere(issue)) {
+          progress(`issue ${issue}: ${request.kind} waits for the owning resume lock`);
           continue;
         }
         const live =

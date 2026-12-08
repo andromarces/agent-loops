@@ -5,9 +5,20 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
-import { applyStopControl, createControlRequest } from "../../src/batch/controls.mjs";
+import {
+  applyStopControl,
+  createControlRequest,
+  readControlRequest,
+} from "../../src/batch/controls.mjs";
+import { createDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
-import { batchPaths, createBatchStore, readLoop, updateLoop } from "../../src/batch/store.mjs";
+import {
+  acquireClaim,
+  batchPaths,
+  createBatchStore,
+  readLoop,
+  updateLoop,
+} from "../../src/batch/store.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
@@ -999,5 +1010,199 @@ test("a late child double cancel tolerates a removed transcript", async () => {
     expect(await handle.done).toEqual({ exitCode: 130 });
   } finally {
     await removePath(dir);
+  }
+});
+
+// Usefulness: a corrupt transcript rejects the child-double stop instead of reading as a clean
+// cancellation. Not redundant: the late-teardown case tolerates only ENOENT.
+test("a corrupt child-double transcript rejects its stop", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-helper-corrupt-"));
+  const transcript = join(dir, "transcript.json");
+  const child = childDouble({ hold: true });
+  try {
+    const handle = await child.spawn({
+      args: ["--transcript", transcript],
+      cwd: dir,
+      logPath: join(dir, "log"),
+    });
+    await writeFile(transcript, "{not json");
+    await expect(handle.stop()).rejects.toThrow(SyntaxError);
+    expect(handle.done).toBeInstanceOf(Promise);
+    const outcome = await Promise.race([
+      handle.done.then(() => "resolved"),
+      Promise.resolve("pending"),
+    ]);
+    expect(outcome).toBe("pending");
+  } finally {
+    await removePath(dir);
+  }
+});
+// Usefulness: a second resume leaves a control for a loop whose ownership lock another live
+// process holds. Not redundant: this is the concurrent-resume ownership boundary.
+test("a resume leaves a control for a loop locked by another live process", async () => {
+  const { spawn } = await import("node:child_process");
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = queuedLoop(paths, prepared.id, manifest.items[0], 10);
+  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await acquireClaim(runsRoot, prepared.repoKey, 1, {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      workTree: prepared.workTreeRoot,
+      pid: process.pid,
+    });
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: true,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await mkdir(dirname(lockFile), { recursive: true });
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: other.pid, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    expect((await stat(paths.claim(prepared.repoKey, 1))).isFile()).toBe(true);
+    const control = await readControlRequest({ paths, batchId: prepared.id, item: 1 });
+    expect(control?.ok).toBe(true);
+    expect(resumed.summary.status).toBe("paused");
+  } finally {
+    other.kill();
+    await rm(lockFile, { force: true });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an offline stop applies the queued-item fallback to a never-launched PR item.
+test("an offline stop covers a never-launched queued PR item", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-stop-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: ["pr-7"],
+    items: [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null }],
+    settings: { maxSteps: 5 },
+  };
+  try {
+    await createBatchStore(root, manifest, []);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "pr-7", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", "pr-7");
+    expect(stored.status).toBe("stopped");
+    expect(stored.claimState).toBe("released");
+    await expect(stat(paths.control("b1", "pr-7"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline set-task applies the queued-item fallback to a never-launched PR item.
+test("an offline set-task covers a never-launched queued PR item", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pr-task-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: ["pr-7"],
+    items: [{ kind: "pr", number: 7, key: "pr-7", mode: "review-first", task: null }],
+    settings: { maxSteps: 5 },
+  };
+  try {
+    await createBatchStore(root, manifest, []);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "pr-7", "--task", "queued PR task"]),
+    );
+    expect(result.code).toBe(0);
+    const stored = await readLoop(root, "b1", "pr-7");
+    expect(stored.status).toBe("queued");
+    expect(stored.taskText).toBe("queued PR task");
+    await expect(stat(paths.control("b1", "pr-7"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an idle resume waiting on an unanswered decision creates no supervisor directory.
+test("an idle resume waiting on an unanswered decision creates no supervisors directory", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const decisionId = `${prepared.id}-issue-1-0-abcdef12`;
+  const loop = {
+    ...queuedLoop(paths, prepared.id, manifest.items[0], 10),
+    status: "needs-owner",
+    reason: "test decision",
+    decision: decisionId,
+    pid: null,
+    startTime: null,
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 0,
+      reason: "test decision",
+    });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.summary.status).toBe("waiting");
+    await expect(stat(paths.supervisors(prepared.id))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await cleanupRepo(repo);
   }
 });
