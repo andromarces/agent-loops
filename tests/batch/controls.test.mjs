@@ -981,3 +981,23 @@ test("an all-skipped start creates no batch or supervisors directory", async () 
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: a late child-double cancel after the transcript is removed resolves the gate instead
+// of raising an unhandled JSON parse. Not redundant: this is the observed Windows shard error.
+test("a late child double cancel tolerates a removed transcript", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-helper-late-"));
+  const transcript = join(dir, "transcript.json");
+  const child = childDouble({ hold: true });
+  try {
+    const handle = await child.spawn({
+      args: ["--transcript", transcript],
+      cwd: dir,
+      logPath: join(dir, "log"),
+    });
+    await rm(transcript, { force: true });
+    handle.hardKill();
+    expect(await handle.done).toEqual({ exitCode: 130 });
+  } finally {
+    await removePath(dir);
+  }
+});

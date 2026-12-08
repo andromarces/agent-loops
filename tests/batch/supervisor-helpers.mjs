@@ -341,19 +341,33 @@ export function childDouble({
     );
     written.resolve();
     const done = gate ? gate.promise : Promise.resolve({ exitCode });
-    const stop = async () => {
-      if (gate) {
-        const data = JSON.parse(await readFile(transcript, "utf8"));
-        await writeFile(transcript, JSON.stringify({ ...data, exitCode: 130 }));
+    let stopPromise = null;
+    const stop = () => {
+      if (!gate) return Promise.resolve();
+      stopPromise ??= (async () => {
+        // A late timer may cancel after the test removed the transcript. The gate still ends.
+        await written.promise.catch(() => {});
+        let data;
+        try {
+          data = JSON.parse(await readFile(transcript, "utf8"));
+        } catch {
+          data = { events: [], exitCode: 130 };
+        }
+        try {
+          await writeFile(transcript, JSON.stringify({ ...data, exitCode: 130 }));
+        } catch {
+          // A removed work tree needs no transcript update.
+        }
         gate.resolve({ exitCode: 130 });
-      }
+      })();
+      return stopPromise;
     };
     return {
       pid: process.pid,
       startTime: null,
       done,
-      kill: () => void stop(),
-      hardKill: () => void stop(),
+      kill: () => void stop().catch(() => {}),
+      hardKill: () => void stop().catch(() => {}),
       close: () => {},
     };
   };
