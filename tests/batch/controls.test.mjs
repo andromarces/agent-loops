@@ -125,6 +125,40 @@ test("batch stop can release the claim of the stopped loop", async () => {
   }
 });
 
+// Usefulness: stopping a queued loop marks it stopped so it never launches when a slot frees.
+// Not redundant: the running stop case does not cover the no-child queue path.
+test("batch stop marks a queued loop stopped before it launches", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "2"]),
+    );
+    expect(result.code).toBe(0);
+    expect((await readLoop(runsRoot, prepared.id, 2)).status).toBe("stopped");
+    child.pending[0].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.loops.find((loop) => loop.issue === 2)).toMatchObject({
+      status: "stopped",
+      reason: "stopped by owner",
+    });
+    expect(byIssue(child, 2)).toHaveLength(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a queued loop's task text can be replaced before launch, and batch status shows the
 // source. Not redundant: it covers the no-child control path and the stored source field.
 test("batch set-task replaces a queued task text and status shows the source", async () => {
