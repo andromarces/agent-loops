@@ -31,8 +31,10 @@ One argument after -- is a shell string, run through the platform shell
 its command. Quote it as one argument for the calling shell. Two or more
 arguments after -- form an argument vector, spawned without a shell, so no shell
 quoting applies. On Windows the vector must start with a real executable such as
-node, not a .cmd or .bat shim such as pnpm. stdout and stderr pass through, and
-stdin is closed.
+node, not a .cmd or .bat shim such as pnpm. stdout and stderr pass through, and a
+piped or redirected stdin passes through to the command. A terminal stdin is
+closed, so a command that leads its own process group on POSIX cannot stop on a
+terminal read (SIGTTIN).
 
 Options:
 
@@ -166,9 +168,13 @@ const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
 // run leads a process group of its own on POSIX. The command text is never logged.
 async function runCommand({ command, args }, { env, ownGroup }) {
   logInfo("body lock command started");
+  // A terminal stdin stays closed: the command leads its own process group on POSIX when
+  // killDescendants is set, and a read from a terminal in a background group stops it with
+  // SIGTTIN. A piped or redirected stdin is inherited, so the command reads the caller's bytes.
+  const stdin = process.stdin.isTTY ? "ignore" : "inherit";
   const result = await execBounded(command, args ?? [], {
     shell: args === undefined,
-    stdin: "ignore",
+    stdin,
     stdout: "inherit",
     stderr: "inherit",
     env,

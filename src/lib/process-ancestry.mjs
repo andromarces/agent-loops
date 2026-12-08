@@ -67,6 +67,12 @@ function readFailure(err, timeout) {
 const PROCESS_COLUMNS = {
   pid: { ps: "pid=", win: "ProcessId", numeric: true },
   ppid: { ps: "ppid=", win: "ParentProcessId", numeric: true },
+  created: {
+    win: "CreationSeconds",
+    winProjection:
+      "@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}}",
+    numeric: true,
+  },
   name: { ps: "comm=", win: "Name" },
   command: { ps: "command=", win: "CommandLine" },
 };
@@ -94,7 +100,7 @@ async function readProcessColumns(
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `Get-CimInstance Win32_Process | Select-Object ${specs.map((spec) => spec.win).join(",")} | ConvertTo-Json -Compress`,
+          `Get-CimInstance Win32_Process | Select-Object ${specs.map((spec) => spec.winProjection ?? spec.win).join(",")} | ConvertTo-Json -Compress`,
         ],
       ]
     : ["ps", ["-eo", specs.map((spec) => spec.ps).join(",")]];
@@ -160,6 +166,20 @@ export function readProcessCommands(options) {
  */
 export function readProcessTable(options) {
   return readProcessColumns(["pid", "ppid", "name"], options);
+}
+
+/**
+ * Lists every process with its parent, creation time, and name, for a descendant walk that must
+ * tell a live child from a reused parent pid. On Windows `created` holds epoch seconds of the
+ * process creation time, and a row whose creation time cannot be read carries none. On another
+ * platform the rows are the ones of `readProcessTable` and carry no `created`.
+ * @param {{ signal?: AbortSignal, timeout?: number, env?: object }} [options]
+ * @returns {Promise<{ pid: number, ppid: number, created?: number, name: string }[]>}
+ */
+export function readProcessTableWithCreation(options) {
+  return process.platform === "win32"
+    ? readProcessColumns(["pid", "ppid", "created", "name"], options)
+    : readProcessTable(options);
 }
 
 /**
