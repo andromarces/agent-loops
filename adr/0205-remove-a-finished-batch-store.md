@@ -23,13 +23,13 @@ has no equivalent command and no documented rule on when a hand delete is safe.
 
 ### 1. One foreground command removes one batch store
 
-`agent-loop batch remove --batch <id>` removes one store. It reads the manifest, prints progress
-on stderr, and prints one JSON summary on stdout. There is no daemon and no process that outlives
-the command.
+`agent-loop batch remove --batch <id>` removes one store. It checks containment, reads the
+manifest, prints progress on stderr, and prints one JSON summary on stdout. There is no daemon
+and no process that outlives the command.
 
-The exit code is 0 when the store is removed, 1 when the store is kept and the summary names the
-reason, and 2 for a missing or unknown batch id before any removal. A command that cannot take
-the batch lock keeps the store, reports `another command owns the batch`, and exits 1. An invalid
+The exit code is 0 when the store is removed, 1 when the store or its tombstone is kept and the
+summary names the reason, and 2 for a missing or unknown batch id or a runs root inside a Git
+work tree, before any removal. Every keep and removal failure prints the JSON summary. An invalid
 batch id is refused with exit 2 before any filesystem access.
 
 ### 2. Only a finished batch is removable
@@ -39,44 +39,89 @@ The command removes the store only when all of these hold:
 - The `batch.json` status is `completed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`,
   `waiting`, `running`, or `queued` loop keeps the store.
-- No decision under `decisions/` is pending. An answered decision does not keep it.
+- No loop record names a decision that has no answer. The loop record is the same source that
+  `batch status` and `batch answer` read, so a decision file left behind by a stop that cleared
+  the loop is history and does not keep the store.
 - No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor
   removed.
-- No live supervisor lease under `supervisors/` and no live `batch.lock` holds the batch.
+- No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
 A `running`, `interrupted`, or any other non-`completed` status keeps the store and the summary
 names the status as the reason. The command names the first failing reason, as `batch audit
 remove` does.
 
-### 3. The command deletes only the store directory
+### 3. Containment is checked before any store access
 
-The command deletes `<runs root>/batches/<batch id>/` and nothing else. It never deletes,
-releases, or edits a claim file or any other path, of this batch or another batch. A live claim
-of this batch is a keep reason, not something to clean up.
+Before the manifest read, a lock, or any other read or write inside the store, the command checks:
 
-### 4. A kept store gets no write
+- `batches` is a real directory, not a symbolic link or a Windows junction.
+- The store root is a real directory, not a link or junction.
+- The real path of the store sits directly inside the real path of `batches`.
 
-A kept store is left untouched: no `batch.json` update and no marker file. The batch lock is
-taken only after every keep check passes, so a kept run creates and removes no lock file in the
-store.
+Real paths are compared, so a Windows 8.3 name (`RUNNER~1`) and a macOS `/var` path that resolves
+to `/private/var` compare as the same directory. A failing check keeps the store, names the
+reason, writes nothing, and exits 1. A linked store or `batches` directory leaves the link target
+untouched.
 
-### 5. The delete follows no link or junction
+The command also applies the same runs-root Git work-tree guard that `batch start`, `batch
+resume`, and `batch audit remove` use, through the existing helper. A runs root inside any Git
+work tree is refused with exit 2.
 
-The store delete uses the shared remainder traversal of the batch cleanup. It inspects every
+### 4. The store is renamed to a tombstone before it is deleted
+
+The command renames the store atomically to `<runs root>/batches/.remove-<batch id>` inside the
+same `batches` directory, then deletes the tombstone with the link-safe traversal. A tombstone
+name cannot equal a valid batch id, and `listBatches` skips every dot-prefixed entry, so no
+enumerator of `batches/` reports a tombstone as a batch.
+
+A rename that fails leaves the store intact, prints the summary with the reason, and exits 1. A
+tombstone delete that fails prints the summary with the failure and exits 1. A later `batch
+remove --batch <id>` that finds the tombstone finishes its deletion and exits 0, even when the
+store is already gone. The tombstone is the only retry state, and a partial delete cannot name a
+store that still exists.
+
+### 5. Only the store is deleted
+
+The command deletes `<runs root>/batches/<batch id>/` and its tombstone, and nothing else. It
+never deletes, releases, or edits a claim file or any other path, of this batch or another batch.
+A live claim of this batch is a keep reason, not something to clean up.
+
+### 6. A kept store gets no write on a live-lock refusal
+
+Before taking a lock, the command probes the control lock and the batch lock read-only. When
+either is held by a live owner, it keeps the store with the reason and writes nothing; the other
+owner's lock stays. A `known-limit` applies: a lock that appears between the read-only probe and
+the acquisition makes the acquisition fail into a keep, and the command deletes no other owner's
+lock. The command releases only the locks it took, through the owner-checked release in
+`src/lib/state-lock.mjs`.
+
+### 7. The lock spans the final checks and the rename
+
+The command takes `controls.lock` first, because a supervisor registers its lease under that
+gate, then `batch.lock`, which guards every manifest and checkpoint write. It re-runs every keep
+check under both locks, then renames the store to the tombstone. The locks are released in
+reverse order, and only when their owner token still matches. The lock files move with the store
+into the tombstone, so a second remove sees a live lock and keeps. A tombstone retry takes the
+same two locks inside the tombstone.
+
+### 8. The delete follows no link or junction
+
+The tombstone delete uses the shared remainder traversal of the batch cleanup. It inspects every
 entry first, then deletes it. A symbolic link or a Windows junction is unlinked, never followed,
 so a link that names a path outside the store leaves the target intact. A real file is deleted
-only on this store path, which is the one difference from the work-tree remainder removal. A
-root that is a link or not a real directory is kept and reported.
+only on this store path, which is the one difference from the work-tree remainder removal. A root
+that is a link or not a real directory is kept and reported.
 
-### 6. No option beyond the batch id
+### 9. No option beyond the batch id
 
 The command takes `--batch <id>` only. It has no `--all`, no `--force`, and no dry run.
 
-### 7. The boundary is logged
+### 10. The boundary is logged
 
-The command logs the removal start, the kept reason at warn level, a removal failure at error
-level, and the removal success at the batch progress boundary, as the other batch commands do.
+The command logs the removal start, the tombstone move, the kept reason at warn level, a removal
+failure at error level, and the removal success at the batch progress boundary, as the other
+batch commands do.
 
 ## Acceptance
 
@@ -85,18 +130,27 @@ level, and the removal success at the batch progress boundary, as the other batc
 2. A `running` batch keeps its store and the summary names the reason.
 3. An `interrupted` batch keeps its store and the summary names the reason.
 4. A `needs-owner` loop keeps the store and the summary names the reason.
-5. A pending decision keeps the store and the summary names the reason.
+5. A pending decision keeps the store and the summary names the reason. A historical decision
+   file whose loop no longer names it does not keep the store.
 6. A live claim of this batch keeps the store, and the claim file stays.
 7. A claim of another batch survives a successful removal.
 8. A link inside the store that names a path outside it leaves the target intact.
-9. A kept store is unchanged, byte for byte, after the command.
-10. A missing `--batch`, an invalid batch id, and an unknown batch id exit 2 and remove nothing.
+9. A linked store root and a linked `batches` directory are refused with no write and no delete at
+   the link target.
+10. A kept store is unchanged, entries and contents, after the command, including a refusal
+    because another owner holds a live lock.
+11. A forced rename failure keeps the store and names the reason in the summary.
+12. A forced tombstone delete failure is finished by a later `remove`, which exits 0 with the
+    store gone.
+13. A missing `--batch`, an invalid batch id, and an unknown batch id exit 2 and remove nothing.
 
 ## Consequences
 
 - A finished batch costs no store after the owner runs one command.
 - A kept store stays resumable, inspectable, and answerable, so `batch resume`, `batch answer`,
   and a pending decision path still find their evidence.
+- A removal that fails after the rename leaves one tombstone that the same command finishes. The
+  store path is free, and no enumerator reports the tombstone as a batch.
 - A store whose custom work-tree root stays is kept, because the rule requires the root to be
   gone. The owner removes that root by hand before the store can be removed.
 - The store delete shares one link-safe traversal with the batch cleanup, so the Windows junction
@@ -112,11 +166,19 @@ level, and the removal success at the batch progress boundary, as the other batc
    decision and its evidence are owner work.
 4. **Release a live claim of the batch as part of the removal.** Rejected. A live claim proves a
    loop still runs, and the command changes no claim.
-5. **Delete the store with a recursive delete that follows links.** Rejected for the reason of
+5. **Delete the store in place.** Rejected. A failed recursive delete leaves a half store that the
+   next command cannot tell from a live one; the tombstone rename makes the retry explicit.
+6. **Scan `decisions/` for files without answers.** Rejected. A stop clears the loop decision and
+   leaves its historical decision file, so a file scan keeps a finished store forever.
+7. **Take only `batch.lock`.** Rejected. A supervisor registers its lease under `controls.lock`,
+   so both locks are needed in the fixed order.
+8. **Release a lock with an unconditional remove.** Rejected. A lock that another owner took in
+   the meantime must survive; the release compares the owner token.
+9. **Delete the store with a recursive delete that follows links.** Rejected for the reason of
    ADR 0106 alternative 8 and ADR 0118 alternative 5: a junction into the shared package store
    could delete another checkout.
-6. **Add `--all` or `--force`.** Rejected. The owner removes one named batch, and a keep reason is
-   never overridden.
+10. **Add `--all` or `--force`.** Rejected. The owner removes one named batch, and a keep reason is
+    never overridden.
 
 ## Links
 

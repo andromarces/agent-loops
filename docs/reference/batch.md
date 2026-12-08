@@ -96,14 +96,18 @@ Both commands write one exclusive control file per item under `controls/` in the
 
 - `batch.json` status is `completed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`, `waiting`, `running`, or `queued` loop keeps the store.
-- No decision is pending. An answered decision does not keep it.
+- No loop record names a decision without an answer. A historical decision file left by a stop that cleared the loop no longer keeps it.
 - No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor removed.
-- No live supervisor lease and no live batch lock hold the batch.
+- No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
-Any other state keeps the store and exits 1 with the first failing reason. A `running`, `interrupted`, or any other non-`completed` status keeps it with the status as the reason. A kept store gets no write: no `batch.json` update and no marker file.
+Any other state keeps the store and exits 1 with the first failing reason. A `running`, `interrupted`, or any other non-`completed` status keeps it with the status as the reason. A kept store gets no write: no `batch.json` update and no marker file. A refusal because another owner holds a lock writes nothing and leaves that lock in place.
+
+Before it reads the store, the command checks that `batches` and the store root are real directories, not a link or junction, and that the real path of the store sits directly inside the real path of `batches`. A linked store or `batches` directory is refused with exit 1 and its target is untouched. The command also refuses a runs root inside any Git work tree, as `batch start` and `batch resume` do.
 
 The command deletes only the batch store directory. It never deletes, releases, or edits a claim file or any other path, of this batch or another batch. A live claim of this batch is a keep reason. The delete follows no link or junction: a link inside the store is unlinked, and its target survives.
+
+A removal first renames the store to the tombstone `<runs root>/batches/.remove-<batch id>`, then deletes the tombstone. A rename that fails leaves the store intact, prints the summary with the reason, and exits 1. A tombstone delete that fails prints the summary with the failure and exits 1. A later `batch remove --batch <id>` that finds the tombstone finishes its deletion and exits 0, even when the store is already gone.
 
 An unknown batch id or a missing store exits 2 and removes nothing. An invalid batch id, such as one with a path separator or `..`, is refused with exit 2 before any filesystem access. A removed store exits 0 with `status: "removed"`. [ADR 0205](https://github.com/andromarces/agent-loops/blob/main/adr/0205-remove-a-finished-batch-store.md) is the design.
 
@@ -257,14 +261,3 @@ The runtime then creates one issue per finding that no issue covers. A finding w
 Before the write the runtime records that identity, and on a retry it reads the issue bodies and adopts the issue whose body carries it. The identity does not depend on the current title, so a reworded re-audit links the same issue instead of creating a duplicate. The worker never writes to GitHub.
 
 A failed audit pauses the run and creates no issue. `batch audit resume` retries only the reviewers that failed, then continues. `batch audit approve` records the owner's approval of the partial results, consolidates only the audits that succeeded, and continues. The approval is bound to the exact failed reviewer set and audited revision. A changed set, a changed revision, or a checkout drift discards it and requires a new approval. An approval never covers a failed consolidation.
-
-The audit store is `<runs root>/batches/audits/<audit id>.json`. It holds the revision, work tree identity, every reviewer result, the consolidation, the stored issue list, each created issue, and the frozen issue set. It is written atomically and only on a change; `batch audit status` writes nothing. After creation the issue set is frozen: a later `resume`, `approve`, or `status` changes no entry and creates no issue.
-
-Exit codes:
-
-- `0`: the audit created its issue set, or `remove` deleted a finished audit.
-- `1`: the audit paused at a failed audit, a failed consolidation, a failed read, or a failed creation. It also stopped as `needs-owner` at a changed checkout, or `remove` kept the audit.
-- `2`: a refused setting, or a refusal before any state write.
-- `130`: SIGINT ended the audit.
-
-The audit keeps its work tree and store for inspection until the owner removes them. `agent-loop batch audit remove --audit <id>` removes both only for a finished audit: status `created`, a frozen issue set, and no unreconciled issue write. It removes the work tree first, then the store, and the audit root only when it is empty. A `paused`, `needs-owner`, `interrupted`, or running audit, and an audit whose issue write is unreconciled, keeps both and the summary names the reason. The removal checks the recorded path, root, identity, registration, frozen revision, cleanliness, and work-tree lock, and it follows no link or junction. The audit creates no label, comments on no issue, and edits no issue.
