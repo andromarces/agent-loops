@@ -33,10 +33,12 @@ export default async function setup(project) {
       else process.env[name] = value;
     }
   };
-  for (const name of TURN_ENV_VARS) delete process.env[name];
-  const dir = await mkdtemp(join(tmpdir(), "runtime-test-template-"));
+  let dir;
   let pair;
   try {
+    dir = await mkdtemp(join(tmpdir(), "runtime-test-template-"));
+    // Cleared only after the first directory exists, and before any Git process runs.
+    for (const name of TURN_ENV_VARS) delete process.env[name];
     await execa("git", ["init"], { cwd: dir });
     // A commit must not start automatic maintenance, because its lock file can vanish
     // during the recursive copy of the template (issue #1458).
@@ -57,7 +59,7 @@ export default async function setup(project) {
     project.provide(LINKED_TEMPLATE_KEY, { main, linked });
   } catch (error) {
     restore();
-    await removePath(dir);
+    if (dir !== undefined) await removePath(dir);
     if (pair) await removePath(pair);
     throw error;
   }

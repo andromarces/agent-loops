@@ -7,8 +7,8 @@ import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { createTempRepo } from "./git-helpers.mjs";
 
-// One repository for every case. Each case commits with its own turn environment, so the shared
-// repository only supplies the hook and the commits; no case asserts on its history.
+// One repository for the case that needs a real Git hook. Each case uses its own turn environment and
+// asserts only on its own evidence.
 const REPORT = "Conclusion: done\nWhy: tests pass\nBlockers: none";
 const INVALID = "Conclusion: done\nWhy: tests pass\nChecks: npm test";
 const REPAIRED =
@@ -47,6 +47,32 @@ const commitReply = (result) => async (_state, _prompt, options) => {
   return result;
 };
 
+// Writes the trace2 events of one pre-commit hook run into the turn's target, so a case can supply
+// hook evidence without starting a Git process.
+const trace2HookReply = (result) => async (_state, _prompt, options) => {
+  const start = {
+    event: "child_start",
+    sid: "s",
+    thread: "main",
+    time: "2026-12-08T00:00:00.000000Z",
+    child_id: 0,
+    child_class: "hook",
+    hook_name: "pre-commit",
+  };
+  const exit = {
+    event: "child_exit",
+    sid: "s",
+    thread: "main",
+    time: "2026-12-08T00:00:01.000000Z",
+    child_id: 0,
+  };
+  await writeFile(
+    join(options.env.GIT_TRACE2_EVENT, "pre-commit"),
+    `${JSON.stringify(start)}\n${JSON.stringify(exit)}\n`,
+  );
+  return result;
+};
+
 // Usefulness: ADR 0207 — the runtime forces full records and no file limit in the child
 // environment, so an inherited BRIEF=1 or MAX_FILES=1 cannot hide an unwrapped hooked commit.
 test("inherited brief and max-file settings do not hide a hooked commit", async () => {
@@ -65,13 +91,14 @@ test("inherited brief and max-file settings do not hide a hooked commit", async 
 });
 
 // Usefulness: ADR 0207 — each evidence read gets its own 10 s deadline. A repair turn that starts
-// more than 10 s after the first read must not discard the first read's valid evidence.
+// more than 10 s after the first read must not discard the first read's valid evidence. The evidence
+// is prewritten trace2 data, so this case starts no Git process.
 test("a late second read keeps the first read's evidence", async () => {
   const realNow = Date.now;
   const offset = { ms: 0 };
   vi.spyOn(Date, "now").mockImplementation(() => realNow() + offset.ms);
   const result = await turn([
-    commitReply(INVALID),
+    trace2HookReply(INVALID),
     async () => {
       offset.ms += 11_000;
       return REPAIRED;
