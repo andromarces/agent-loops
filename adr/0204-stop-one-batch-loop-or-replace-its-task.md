@@ -98,8 +98,9 @@ reported; it is never guessed.
 The running supervisor reads the control files before each scheduling pass and on a short wait
 while children run. A supervisor lease records the live owner. A preflight-canceled or all-skipped
 `batch start` creates no batch directory and no supervisor lease. An idle `batch resume` that
-returns `waiting` with no actionable work preserves the existing batch directory and manifest and
-creates no supervisor lease. Both start and resume hold the per-loop ownership lock from before the
+returns `waiting` with no actionable work preserves the existing batch directory, creates no
+supervisor lease, and leaves an already-`waiting` manifest unchanged; a stale `running` manifest
+updates to `waiting` under the existing resume behavior. Both start and resume hold the per-loop ownership lock from before the
 spawn through child settlement, so a concurrent resume leaves a pending control for that loop. When
 the supervisor owns a live child for the item, it signals only that child, waits for it, and applies
 the recorded outcome. A control that arrives after the child spawns but before its handle is registered takes

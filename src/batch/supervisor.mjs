@@ -367,6 +367,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlApplied = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
+  const pendingRequeue = new Set();
+  const controlSettling = new Set();
+  // A replaced loop becomes schedulable only after its ownership lock is gone.
+  const requeueReplacement = (issue) => {
+    if (loopLocks.has(issue)) pendingRequeue.add(issue);
+    else remaining.add(issue);
+  };
 
   const forward = (signal) => {
     for (const child of children.values()) {
@@ -963,7 +970,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (relaunch && !interrupted && !hard) {
       waiting.delete(issue);
       pendingDecisions.delete(issue);
-      remaining.add(issue);
+      requeueReplacement(issue);
     }
     progress(`issue ${issue}: task replaced (${request.source.kind})`);
   };
@@ -997,6 +1004,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     loopLocks.delete(issue);
     ownLoopLockNonces.delete(release.nonce);
     await release();
+    if (pendingRequeue.delete(issue)) remaining.add(issue);
   };
 
   // A throw releases every lock whose child is no longer live, so the next resume can own it.
@@ -1032,7 +1040,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       for (const request of requests) {
         if (interrupted || hard) break;
         const issue = request.item;
-        if (controlIntent.has(issue)) continue;
+        if (controlIntent.has(issue) || controlSettling.has(issue)) continue;
         if (!manifest.issues.includes(issue)) {
           logWarn(`control request for item ${issue}: the item is not in this batch`);
           await removeControlRequest({ paths, batchId: id, item: issue });
@@ -1274,6 +1282,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       if (read !== null && read.ok) intent = read.request;
     }
     if (intent !== null && !interruptedNow()) {
+      controlSettling.add(issue);
       const loop = await readLoop(runsRoot, id, issue);
       const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
       const steps =
@@ -1318,9 +1327,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           relaunch: false,
           patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
         });
-      } else await applyTaskRequest(issue, intent, { relaunch: true, patch });
+      } else {
+        await applyTaskRequest(issue, intent, { relaunch: true, patch });
+        await deps.afterTaskReplacementQueued?.(issue);
+      }
       await removeControlRequest({ paths, batchId: id, item: issue });
       await releaseLoopLock(issue);
+      controlSettling.delete(issue);
       await notifyOwnerMergeOnly();
       return;
     }
@@ -1464,6 +1477,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       } else {
         ownLoopLockNonces.delete(release.nonce);
         await release();
+        if (pendingRequeue.delete(issue)) remaining.add(issue);
       }
     }
   };

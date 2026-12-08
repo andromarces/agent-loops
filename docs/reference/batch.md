@@ -111,7 +111,7 @@ The batch store is `<runs root>/batches/<batch id>/`. In it, `batch.json` holds 
 
 The store also holds `decisions/<decision id>.json`, `answers/<decision id>.json`, one `controls/<segment>.json` per pending stop or set-task request, one `supervisors/<pid>.<id>.json` lease per live supervisor, and `cancels/<segment>.<attempt>.cancel` for a cooperative child shutdown. Each file is created with no overwrite, and a partial or unreadable file fails closed.
 
-Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing, and a resume with no actionable work writes nothing, including no supervisor lease.
+Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint and creates no supervisor lease; an already-`waiting` manifest stays unchanged, while a stale `running` manifest updates to `waiting`.
 
 ## Loop statuses and the summary
 

@@ -1286,3 +1286,55 @@ test("a resume leaves a start-side spawn stop for the starting supervisor", asyn
     await cleanupRepo(repo);
   }
 });
+
+// Usefulness: a replaced loop becomes schedulable only after its lock is released, so a sibling
+// finishing during settlement cannot strand it as queued/paused. Not redundant: this is the
+// settlement ordering the lock must protect.
+test("a replaced loop relaunches after a sibling finishes during settlement", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const hookEntered = deferred();
+  const hookRelease = deferred();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        afterTaskReplacementQueued: async (issue) => {
+          if (issue !== 1) return;
+          hookEntered.resolve();
+          await hookRelease.promise;
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet(["set-task", "--batch", prepared.id, "--item", "1", "--task", "replacement"]),
+    );
+    expect(result.code).toBe(0);
+    await hookEntered.promise;
+    child.pending[1].resolve({ exitCode: 0 });
+    await waitForStatus(runsRoot, prepared.id, 2, "succeeded");
+    expect(byIssue(child, 1)).toHaveLength(1);
+    hookRelease.resolve();
+    const relaunch = await pollUntil(() => byIssue(child, 1)[1], 10_000);
+    expect(taskOf(relaunch)).toBe("replacement");
+    child.pending[2].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.status).toBe("completed");
+    expect(summary.loops.map((loop) => loop.status)).toEqual(["succeeded", "succeeded"]);
+  } finally {
+    hookRelease.resolve();
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
