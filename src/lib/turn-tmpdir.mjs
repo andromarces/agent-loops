@@ -55,8 +55,8 @@ export const isTurnTmpdirName = (name) => createdNames.has(name);
  * `onTurnEvidence({ trace2Dir, slotLogPath })` is awaited after `run` and before the removal, so
  * the caller reads the turn-scoped Git trace2 files and the wrapper intervals while they exist. The
  * trace2 target is set in the child environment only when the caller asks for the evidence and the
- * runtime environment carries no GIT_TRACE2_EVENT, with the brief and max-file settings forced off. A failed call warns and never changes the turn
- * (ADR 0207).
+ * runtime environment carries no GIT_TRACE2_EVENT, with the brief and max-file settings forced off.
+ * A failed call warns and never changes the turn (ADR 0207).
  */
 export async function withTurnTmpdir(
   run,

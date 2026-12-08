@@ -179,7 +179,8 @@ export async function readHookEvidence({ trace2Dir, slotLogPath, deadlineMs, sig
 /**
  * The hooked runs that no recorded slot interval contains, as field entries. Each entry names the
  * hook only, such as `pre-commit`, and repeated runs add a count, such as `pre-push x2`. A run is
- * covered when its start-to-exit span lies inside one interval; no tolerance is added, because the
+ * covered only when its start-to-exit span lies fully inside one interval; no tolerance is added,
+ * because the
  * timestamps are microseconds and both records belong to the same turn. It cannot tell whether the
  * hook ran tests, and a concurrent interval of the turn can cover an unwrapped hook (ADR 0207).
  * @param {{ runs: { hook: string, startUs: number, endUs: number }[],
