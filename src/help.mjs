@@ -228,13 +228,14 @@ Role operations:
                                 exist, and must use the init spelling. A non-terminal
                                 lifecycle keeps it, and so does a missing or unreadable
                                 state file, a held state lock, a link or non-directory
-                                at the path, a recorded live child process, or a live
-                                Claude session holder. The envelope is {status, removed,
-                                lifecycle?, reason?, tombstones?}; a kept directory
-                                exits 1, and a --cwd with no state directory exits 0
-                                and removes nothing. A failed delete names the leftover
-                                and a retry removes it. The delete follows no link or
-                                junction.
+                                at the path, a recorded live child process, a live
+                                Claude session holder, or a failed process-table read.
+                                The envelope is {status, removed, lifecycle?, reason?,
+                                tombstones?}; a kept directory exits 1, and a --cwd with
+                                no state directory exits 0 and removes nothing. The
+                                command never creates the state directory. A failed
+                                delete names the leftover and a retry removes it. The
+                                delete follows no link or junction.
 
 Role flags:
 

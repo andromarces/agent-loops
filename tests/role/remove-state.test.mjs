@@ -6,6 +6,7 @@ import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
 import { restoreRunsRoot } from "../env-helpers.mjs";
+import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { deadPid } from "../process-helpers.mjs";
 
 const roots = [];
@@ -359,6 +360,129 @@ test("a failed tombstone delete names the leftover and a retry removes it", asyn
   expect(second.payload.removed).toBe(true);
   expect(second.payload.tombstones).toEqual(leftovers);
   expect(await exists(join(paths.root, leftovers[0]))).toBe(false);
+});
+
+// Usefulness: a remover that inspected the directory before another removed it must not recreate
+// an empty state directory when it acquires the lock.
+test("a remover that inspected before another removed it leaves no directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  let signalInspected;
+  const inspected = new Promise((resolve) => {
+    signalInspected = resolve;
+  });
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const blockingLstat = async (path, options) => {
+    const entry = await lstat(path, options);
+    signalInspected();
+    await held;
+    return entry;
+  };
+  const second = removeState(cwd, { lstat: blockingLstat });
+  await inspected;
+  const first = await removeState(cwd);
+  expect(first.exitCode).toBe(0);
+  expect(first.payload.removed).toBe(true);
+  release();
+  const result = await second;
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: false });
+  expect(result.payload.reason).toMatch(/nothing to remove/i);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: remove-state must fail closed when the session holder check cannot read the process
+// table, while init keeps its warn-and-proceed behavior.
+test("a process-table read failure with recorded sessions keeps the directory", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished", {
+    roles: { worker: { kind: "claude", sessionId: HELD_ID } },
+  });
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => {
+      throw new ProcessReadError("unreadable");
+    },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload).toMatchObject({ status: "kept", removed: false });
+  expect(result.payload.reason).toMatch(/session holder check/);
+  expect(result.payload.reason).toMatch(/process table could not be read/i);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: with no recorded Claude session, a process-table read failure cannot hide a holder
+// id, so the decision is to remove.
+test("a process-table read failure with no recorded session still removes", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+  const result = await removeState(cwd, {
+    readProcessCommands: async () => {
+      throw new ProcessReadError("unreadable");
+    },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.removed).toBe(true);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: the sweep deletes only a name that matches the exact tombstone format, so another
+// same-key name is never taken for a leftover.
+test("the tombstone sweep matches only the exact tombstone format", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const key = basename(paths.stateDir);
+  const exact = `.removing-${key}-0123456789abcdef`;
+  const decoys = [
+    `.removing-${key}-0123456789abcdef0`,
+    `.removing-${key}-0123456789abcde`,
+    `.removing-${key}-0123456789abcdeG`,
+    `.removing-${key}-not-a-tombstone`,
+  ];
+  await mkdir(join(paths.root, exact));
+  for (const decoy of decoys) {
+    await mkdir(join(paths.root, decoy));
+  }
+  const result = await removeState(cwd);
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.tombstones).toEqual([exact]);
+  expect(await exists(join(paths.root, exact))).toBe(false);
+  for (const decoy of decoys) {
+    expect(await exists(join(paths.root, decoy)), decoy).toBe(true);
+  }
+});
+
+// Usefulness: two overlapping retries must not both report the same tombstone, so the sweep
+// claims each tombstone atomically before the delete.
+test("two overlapping retries claim one tombstone once", async () => {
+  const cwd = await newRunsRoot();
+  const paths = statePaths({ cwd });
+  const name = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  await mkdir(join(paths.root, name));
+  let arrived = 0;
+  let release;
+  const both = new Promise((resolve) => {
+    release = resolve;
+  });
+  const barriered = async () => {
+    arrived += 1;
+    if (arrived === 2) release();
+    await both;
+    return readdir(paths.root);
+  };
+  const [a, b] = await Promise.all([
+    removeState(cwd, { readdir: barriered }),
+    removeState(cwd, { readdir: barriered }),
+  ]);
+  expect([a.exitCode, b.exitCode]).toEqual([0, 0]);
+  expect([...(a.payload.tombstones ?? []), ...(b.payload.tombstones ?? [])]).toEqual([name]);
+  expect([a, b].filter((result) => result.payload.removed === true)).toHaveLength(1);
+  expect(
+    [a, b].filter((result) => /nothing to remove/i.test(result.payload.reason ?? "")),
+  ).toHaveLength(1);
+  expect(await exists(join(paths.root, name))).toBe(false);
 });
 
 // Usefulness: the state directory is keyed by the lexical init spelling, so a removed work tree

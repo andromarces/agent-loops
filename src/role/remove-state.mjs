@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { canonicalPath, fileIdentity, samePath } from "../lib/canonical-path.mjs";
 import { refuseHeldIds } from "../lib/command-line.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
+import { ProcessReadError } from "../lib/process-ancestry.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import {
   TERMINAL_LIFECYCLES,
@@ -24,6 +25,9 @@ const KEPT_EXIT = 1;
 // A temporary sibling of a state directory that is being removed. The leading dot and the name
 // keep every scanner and every `statePaths` derivation from taking it for a run state directory.
 const TOMBSTONE_PREFIX = ".removing-";
+// The exact suffix that the rename generates: 8 random bytes as lowercase hex.
+const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
+const TOMBSTONE_RANDOM_BYTES = 8;
 
 const keep = (reason, lifecycle, extra = {}) => ({
   exitCode: KEPT_EXIT,
@@ -37,6 +41,9 @@ const keep = (reason, lifecycle, extra = {}) => ({
 });
 
 const tombstoneExtras = (removed) => (removed.length === 0 ? {} : { tombstones: removed });
+
+const tombstoneNameFor = (key) =>
+  `${TOMBSTONE_PREFIX}${key}-${randomBytes(TOMBSTONE_RANDOM_BYTES).toString("hex")}`;
 
 /**
  * Removes the state directory of the run at `args.cwd` when its lifecycle is terminal.
@@ -60,14 +67,28 @@ export async function removeState(args, deps = {}) {
   // state directory and would follow a link at that path.
   const inspected = await inspectStateDir(paths, statPath);
   if (inspected.kind === "missing") {
-    return removeAtAbsentKey(paths, { listDir, removePath });
+    return removeAtAbsentKey(paths, { listDir, removePath, statPath });
   }
   if (inspected.kind === "kept") {
     logWarn(`state directory kept: ${inspected.reason}: ${paths.stateDir}`);
     return keep(inspected.reason);
   }
 
-  const release = await tryStateLock(paths.lockFile, { label: "State", noun: "state" });
+  let release;
+  try {
+    // The lock must never create the directory: another remover can have removed it after this
+    // call inspected it, and a recreated empty directory would be left behind.
+    release = await tryStateLock(paths.lockFile, {
+      label: "State",
+      noun: "state",
+      createDirectory: false,
+    });
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return removeAtAbsentKey(paths, { listDir, removePath, statPath });
+    }
+    throw err;
+  }
   if (release === null) {
     logWarn(`state directory kept: the state lock is held by another process: ${paths.stateDir}`);
     return keep("the state lock is held by another process");
@@ -91,6 +112,7 @@ export async function removeState(args, deps = {}) {
     }
     return await removeLocked(paths, {
       listDir,
+      statPath,
       renamePath,
       removePath,
       readProcessCommands,
@@ -111,9 +133,9 @@ export async function removeState(args, deps = {}) {
 // The lifecycle read and the delete run under the state lock that this call holds.
 async function removeLocked(
   paths,
-  { listDir, renamePath, removePath, readProcessCommands, signal, onLockConsumed },
+  { listDir, statPath, renamePath, removePath, readProcessCommands, signal, onLockConsumed },
 ) {
-  const leftovers = await removeLeftovers(paths, { listDir, removePath });
+  const leftovers = await removeLeftovers(paths, { listDir, removePath, statPath });
   if (!leftovers.ok) {
     logWarn(`state directory kept: ${leftovers.reason}: ${paths.stateDir}`);
     return keep(leftovers.reason, undefined, tombstoneExtras(leftovers.removed));
@@ -158,25 +180,30 @@ async function removeLocked(
     );
   }
   // The holder guard is the init guard of ADR 0032: the current and archived state files name the
-  // Claude sessions that an earlier hard kill can leave running.
+  // Claude sessions that an earlier hard kill can leave running. Unlike init, a removal must fail
+  // closed when the process table cannot be read.
   try {
     await refuseHeldIds(await readClaudeSessions(paths.stateDir), {
       readProcessCommands,
       signal,
       label: "remove-state",
+      failOnReadFailure: true,
     });
   } catch (err) {
     if (err?.isCanceled) {
       throw err;
     }
-    const reason = `the session holder check refused: ${err?.message ?? err}`;
+    const reason =
+      err instanceof ProcessReadError
+        ? `the session holder check: the process table could not be read (${err.reason ?? "read failed"})`
+        : `the session holder check refused: ${err?.message ?? err}`;
     logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
     return keep(reason, lifecycle, tombstoneExtras(leftovers.removed));
   }
 
   // Move the directory aside under the lock. A fresh init can then create its own directory and
   // lock at the original path, and this call deletes only its tombstone.
-  const tombstoneName = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-${randomBytes(8).toString("hex")}`;
+  const tombstoneName = tombstoneNameFor(basename(paths.stateDir));
   const tombstone = join(paths.root, tombstoneName);
   try {
     await renamePath(paths.stateDir, tombstone);
@@ -191,6 +218,9 @@ async function removeLocked(
   try {
     await removePath(tombstone, { recursive: true, force: true });
   } catch (err) {
+    // The lock moved into the tombstone with the directory. Drop it so a retry can claim the
+    // tombstone, including a retry in this process.
+    await removePath(join(tombstone, "state.lock"), { force: true }).catch(() => {});
     const reason = `the state directory was moved aside and left at ${tombstoneName} (${err?.code ?? "unknown error"}); a retry removes it`;
     logWarn(`state directory kept: ${reason}: ${paths.stateDir}`);
     return keep(reason, lifecycle, {
@@ -207,8 +237,8 @@ async function removeLocked(
 
 // A --cwd whose state directory is gone can still leave a tombstone when an earlier delete failed.
 // The next call on the same key removes it.
-async function removeAtAbsentKey(paths, { listDir, removePath }) {
-  const leftovers = await removeLeftovers(paths, { listDir, removePath });
+async function removeAtAbsentKey(paths, { listDir, removePath, statPath }) {
+  const leftovers = await removeLeftovers(paths, { listDir, removePath, statPath });
   if (!leftovers.ok) {
     logWarn(`leftover state directories kept: ${leftovers.reason}: ${paths.root}`);
     return keep(leftovers.reason, undefined, tombstoneExtras(leftovers.removed));
@@ -230,9 +260,11 @@ async function removeAtAbsentKey(paths, { listDir, removePath }) {
   };
 }
 
-// Deletes the tombstones of this key directly below the runs root. The name carries the key, so
-// no other run state directory is touched. A failure names the leftover for the retry.
-async function removeLeftovers(paths, { listDir, removePath }) {
+// Deletes the tombstones of this key directly below the runs root. Only a real directory with the
+// exact generated name format is a tombstone. A sibling claim lock named <name>.claim makes one
+// contender delete each leftover, and a tombstone that is already gone is not reported. A failure
+// names the remaining leftover.
+async function removeLeftovers(paths, { listDir, removePath, statPath }) {
   const prefix = `${TOMBSTONE_PREFIX}${basename(paths.stateDir)}-`;
   let names;
   try {
@@ -249,11 +281,68 @@ async function removeLeftovers(paths, { listDir, removePath }) {
   }
   const removed = [];
   for (const name of names) {
-    if (!name.startsWith(prefix)) {
+    const suffix = name.startsWith(prefix) ? name.slice(prefix.length) : null;
+    if (suffix === null || !TOMBSTONE_SUFFIX.test(suffix)) {
+      continue;
+    }
+    const source = join(paths.root, name);
+    let entry;
+    try {
+      entry = await statPath(source, { bigint: true });
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        continue;
+      }
+      return {
+        ok: false,
+        reason: `the leftover ${name} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
+        removed,
+      };
+    }
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      continue;
+    }
+    let claim;
+    try {
+      claim = await tryStateLock(join(paths.root, `${name}.claim`), {
+        label: "State",
+        noun: "state",
+        createDirectory: false,
+      });
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        continue;
+      }
+      return {
+        ok: false,
+        reason: `the leftover ${name} was not claimed (${err?.code ?? "unknown error"}); a retry removes it`,
+        removed,
+      };
+    }
+    // A live claim belongs to another retry that is deleting this tombstone.
+    if (claim === null) {
       continue;
     }
     try {
-      await removePath(join(paths.root, name), { recursive: true, force: true });
+      // The previous claim holder can have deleted the tombstone between the first read and this
+      // claim. Only a tombstone that is still here counts as deleted by this call.
+      let current;
+      try {
+        current = await statPath(source, { bigint: true });
+      } catch (err) {
+        if (err?.code === "ENOENT") {
+          continue;
+        }
+        return {
+          ok: false,
+          reason: `the leftover ${name} could not be read (${err?.code ?? "unknown error"}); a retry removes it`,
+          removed,
+        };
+      }
+      if (current.isSymbolicLink() || !current.isDirectory()) {
+        continue;
+      }
+      await removePath(source, { recursive: true, force: true });
       removed.push(name);
     } catch (err) {
       return {
@@ -261,6 +350,8 @@ async function removeLeftovers(paths, { listDir, removePath }) {
         reason: `the leftover ${name} was not removed (${err?.code ?? "unknown error"}); a retry removes it`,
         removed,
       };
+    } finally {
+      await claim().catch(() => {});
     }
   }
   return { ok: true, removed };

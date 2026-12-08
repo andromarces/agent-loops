@@ -535,9 +535,10 @@ async function overlap(args, { warn, signal } = {}) {
  * It takes only `--cwd`, `--verbose`, and `--help`. The work tree need not exist, and the call
  * passes the `--cwd` spelling that init used. A non-terminal lifecycle, a missing or unreadable
  * state file, a held state lock, a link or non-directory at the path, a recorded live child
- * process, and a live Claude session holder keep the directory and name the reason. A `--cwd`
- * with no state directory exits 0 and removes nothing. The command renames the directory aside
- * before the delete, so a failed delete leaves a tombstone that a retry removes.
+ * process, a live Claude session holder, and a process-table read failure of that holder check
+ * keep the directory and name the reason. A `--cwd` with no state directory exits 0 and removes
+ * nothing, and the lock acquire never creates it. The command renames the directory aside before
+ * the delete, so a failed delete leaves a tombstone that a retry removes.
  */
 async function removeState(args, deps) {
   rejectMisplacedFlags(args, "remove-state");

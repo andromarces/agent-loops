@@ -52,9 +52,16 @@ export async function withStateLock(lockFile, fn, { label = "State", noun = "sta
  * throwing when a live or unidentified owner holds it. Returns the function that
  * removes the lock, with the nonce that this acquisition wrote in the lock as its `nonce`
  * property. Any other failure, for example an unwritable directory, throws.
+ * With `createDirectory: false` it never creates the directory; a missing one throws ENOENT, so the
+ * caller can tell that the locked resource is gone. Every other caller keeps the default.
  */
-export async function tryStateLock(lockFile, { label = "State", noun = "state" } = {}) {
-  await mkdir(dirname(lockFile), { recursive: true });
+export async function tryStateLock(
+  lockFile,
+  { label = "State", noun = "state", createDirectory = true } = {},
+) {
+  if (createDirectory) {
+    await mkdir(dirname(lockFile), { recursive: true });
+  }
   let nonce;
   try {
     nonce = await acquireLock(lockFile, { label, noun });

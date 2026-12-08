@@ -84,8 +84,11 @@ The directory stays when any of these holds:
 - The current or an archived state file records a Claude session that a live process holds.
   The command calls `readClaudeSessions` and `refuseHeldIds`, the init guard of ADR 0032
   decision 1, and turns its refusal into a kept envelope whose reason names the session holder
-  check. A process-table read that fails warns and lets the removal continue, as it does at
-  init.
+  check.
+- The process-table read of the holder check fails. Init warns and continues, but a removal must
+  fail closed, so the directory stays with a reason that names the session holder check and the
+  failed read. A state with no recorded Claude session id reads no process table and is not kept
+  for this reason.
 
 The lifecycle read and the delete both run inside the lock, so a concurrent command that holds
 the lock keeps the directory. A lock left by a dead owner is stale and is taken over as the
@@ -106,6 +109,11 @@ the original lock path. It uses the state lock acquire and release of `tryStateL
 refusal or a failure before the rename releases the lock this call owns, and a rename consumes
 it. No other caller of the shared lock helper changes behavior.
 
+The acquire passes `createDirectory: false`, an option that no other caller passes, so it never
+creates the state directory. When the directory is gone at acquire time, the command runs the
+same-key tombstone sweep and returns the nothing-to-remove envelope. A remover that inspected
+the directory before another remover removed it therefore leaves no empty directory behind.
+
 Every reader of the runs root reads a path it derives or a subdirectory it names: `statePaths`
 derives `<root>/<12 hex digits>`, the session entry files name a state file, and the batch,
 audit, session-record, and turn-directory readers use `batches`, `session-records`, and
@@ -120,8 +128,16 @@ the command exits 1 with a reason that names the leftover and says that a retry 
 
 A later `remove-state` on the same `--cwd` deletes the leftover tombstones of that key,
 link-safe, before anything else. It does so whether the state directory is present or absent,
-and it reports the removed names in `tombstones`. A delete that fails while a tombstone is
+and it reports the names it deleted in `tombstones`. A delete that fails while a tombstone is
 being cleaned exits 1 and names that leftover, and the main directory stays in place.
+
+The sweep matches only a real directory whose name is exactly
+`.removing-<state directory name>-<16 lowercase hex digits>`, the format that the rename
+generates. A same-key name with another suffix is not a tombstone and stays. The sweep claims
+each tombstone through a sibling state lock named `<tombstone>.claim`: only one contender can
+take it, and a loser skips a tombstone that another retry is deleting. The claim is released
+after the delete. A tombstone that is already gone when the sweep reads it is skipped and not
+reported, so two overlapping retries never both report it.
 
 ### 6. The key is the lexical init spelling
 
@@ -181,6 +197,12 @@ and the role reference name the command, its envelope, its keep rule, and the re
    delete names the leftover and a retry removes it.
 9. A missing work tree keeps the key of the init spelling, including a `RUNNER~1` and a
    `/var` path form.
+10. A remover that inspected the directory before another remover removed it leaves no state
+    directory and exits 0 with nothing to remove.
+11. A process-table read failure keeps a directory that records a Claude session, and a state
+    with no recorded session still removes.
+12. The sweep ignores a same-key name outside the exact tombstone format, and two overlapping
+    retries report one tombstone once.
 
 ## Consequences
 
@@ -196,6 +218,10 @@ and the role reference name the command, its envelope, its keep rule, and the re
 - The delete is not atomic. A failed rename keeps the directory whole, and a failed tombstone
   delete leaves one dotted sibling. Both exit 1 with a named reason, and the next call on the
   same `--cwd` finishes the removal.
+- The acquire never creates the state directory, so a remover that loses a race leaves no empty
+  directory behind.
+- A live Claude session holder or an unreadable process table keeps the directory with a named
+  reason, so a removal never deletes state whose session id a process may still hold.
 
 ## Alternatives
 
@@ -215,6 +241,11 @@ and the role reference name the command, its envelope, its keep rule, and the re
    path.
 7. **Add a lock option that every caller sees.** Rejected. Only this command moves its locked
    directory, so the narrow acquire and release stay in the command.
+8. **Let the lock acquire create the state directory.** Rejected. A remover that loses the race
+   would leave an empty directory at the derived path.
+9. **Warn and continue when the process-table read fails.** Rejected for removal. The init guard
+   keeps that behavior, but a removal cannot prove that no live process holds a recorded session
+   id, so it keeps the directory.
 
 ## Authors
 
