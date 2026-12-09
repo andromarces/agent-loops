@@ -62,6 +62,7 @@ so both stay `accepted`.
 ## Links
 
 - [Issue #2227](https://github.com/andromarces/agent-loops/issues/2227)
+- [PR #2231](https://github.com/andromarces/agent-loops/pull/2231)
 - [ADR 0202: Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md)
 - [ADR 0209: Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md)
 - [Shared tracking artifacts](../docs/orchestrator/shared-tracking-artifacts.md)
