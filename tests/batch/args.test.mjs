@@ -234,6 +234,28 @@ test("an unknown fallback reviewer is a usage error", () => {
   );
 });
 
+// Usefulness: a stored Codex containment cannot move to a non-Codex fallback, so the start is
+// refused and names the sandbox flag. Not redundant: no other test covers this pair.
+test("a stored sandbox with a non-Codex fallback is a usage error", () => {
+  const codex = BASE.map((value) => (value === "agy" ? "codex" : value));
+  expect(() =>
+    parseBatchArgs([...codex, "--reviewer-sandbox", "read-only", "--fallback-reviewer", "claude"]),
+  ).toThrow("--reviewer-sandbox");
+  expect(() =>
+    parseBatchArgs([...codex, "--reviewer-workspace-write", "--fallback-reviewer", "claude"]),
+  ).toThrow("--reviewer-sandbox");
+  const options = parseBatchArgs([
+    ...codex,
+    "--reviewer-sandbox",
+    "read-only",
+    "--fallback-reviewer",
+    "codex",
+    "--fallback-reviewer-model",
+    "gpt-5",
+  ]);
+  expect(options.fallbackReviewer).toBe("codex");
+});
+
 // Usefulness: the runtime selects no issue, so an empty set is refused.
 test("an empty selection is a usage error", () => {
   expect(() =>

@@ -98,6 +98,17 @@ test("a refused fallback reviewer exits 2 and writes no state", async () => {
     expect(same.err.flat().join("\n")).toContain(
       "The fallback reviewer CLI and model must differ from the reviewer.",
     );
+    const codexBase = base.map((value) => (value === "agy" ? "codex" : value));
+    const sandbox = await runQuiet([
+      ...codexBase,
+      "--reviewer-sandbox",
+      "read-only",
+      "--fallback-reviewer",
+      "claude",
+    ]);
+    expect(sandbox.code).toBe(2);
+    expect(sandbox.out).toBe("");
+    expect(sandbox.err.flat().join("\n")).toContain("--reviewer-sandbox");
     await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;

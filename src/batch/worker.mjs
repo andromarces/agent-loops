@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
+import { normalizeAgent } from "../lib/agent-kinds.mjs";
 import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
@@ -76,7 +77,12 @@ export function childArguments({
   if (prepared.testCmd) args.push("--test-cmd", prepared.testCmd);
   if (prepared.testCmdTimeout) args.push("--test-cmd-timeout", String(prepared.testCmdTimeout));
   args.push("--timeout", String(prepared.timeout ?? 0));
-  if (prepared.reviewerSandbox) args.push("--reviewer-sandbox", prepared.reviewerSandbox);
+  // A stored Codex sandbox is not passed to a non-Codex fallback, which would refuse the flag.
+  const sandboxForReviewer =
+    resume.reviewer !== undefined && normalizeAgent(reviewer.kind) !== "codex"
+      ? null
+      : prepared.reviewerSandbox;
+  if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   const pr = childPr({ loop, resume });

@@ -355,6 +355,133 @@ test("a non-refusal abort does not relaunch", async () => {
   }
 });
 
+// Usefulness: at --loops 1 the fallback keeps the loop's slot, so the next loop never runs beside
+// it. Not redundant: no other test covers capacity across a fallback relaunch.
+test("a fallback relaunch never runs beside the next loop at --loops 1", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    fallbackReviewer: "claude",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refusal = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "refused" });
+  const fallback = childDouble({ hold: true });
+  const second = childDouble({ exitCode: 0 });
+  const spawn = (options) => {
+    if (refusal.calls.length === 0) return refusal.spawn(options);
+    if (options.cwd === join(prepared.workTreeRoot, "issue-1")) return fallback.spawn(options);
+    return second.spawn(options);
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await waitForLaunch(fallback);
+    expect(second.calls).toHaveLength(0);
+    fallback.pending[0].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(second.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", fallbackUsed: true });
+    expect(summary.loops[1]).toMatchObject({ status: "succeeded" });
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a refusal on the final allowed step does not relaunch and does not report a used
+// fallback, so the step budget still wins. Not redundant: no other test covers exhaustion.
+test("a refusal on the final allowed step does not relaunch or record a used fallback", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    maxSteps: 2,
+    fallbackReviewer: "claude",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({
+    exitCode: 1,
+    steps: 2,
+    reviewerRefusal: true,
+    abort: "refused",
+  });
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(1);
+    expect(child.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({
+      status: "failed",
+      reason: "step-budget-exhausted",
+    });
+    expect(summary.loops[0].fallbackUsed).toBeUndefined();
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an earlier-segment refusal followed by a final abort with no child turn does not
+// relaunch, so a stale refusal never reselects the fallback. Not redundant: no other test covers
+// the segment boundary through the resume path.
+test("an earlier-segment refusal with a final non-child abort does not relaunch", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "refused" });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: first.spawn, installSignal: false },
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    const transcript = JSON.parse(await readFile(loop.transcript, "utf8"));
+    transcript.events.push(
+      { type: "continued", exitCode: 130 },
+      { type: "action", action: { action: "abort", reason: "another reason" } },
+      { type: "gate" },
+    );
+    await writeFile(loop.transcript, JSON.stringify(transcript));
+    await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+      ...current,
+      status: "interrupted",
+      reason: "interrupted",
+      pid: null,
+      startTime: null,
+      decision: null,
+      decisionAnswer: null,
+    }));
+    const resumedChild = childDouble({ exitCode: 0 });
+    const resumed = await runBatch({
+      prepared: {
+        ...prepared,
+        resume: true,
+        fallbackReviewer: { kind: "claude", model: null, effort: null },
+      },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumedChild.calls).toHaveLength(0);
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+    expect(resumed.summary.loops[0].fallbackUsed).toBeUndefined();
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: an exit 0 loop reports the runtime pull request in the summary and in batch status.
 test("an exit 0 loop records the pull request its runtime declared", async () => {
   const prepared = await waitPrepared([1]);

@@ -215,7 +215,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     }
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
     options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
-    restoreSessions(roles, earlier, options.cwd);
+    const changes = restoreSessions(roles, earlier, options.cwd);
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
@@ -235,7 +235,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
     }
-    return { earlierGate, earlierPr, reviewerSandbox };
+    return { earlierGate, earlierPr, reviewerSandbox, changes };
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
@@ -406,6 +406,7 @@ export async function main(
   try {
     let earlierGate = null;
     let earlierPr = null;
+    let continuationChanges = null;
     if (options.continueFrom) {
       const continuation = await loadContinuation({
         options,
@@ -417,6 +418,7 @@ export async function main(
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
+      continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
     // record reads as markdown (ADR 0190, decision 5).
@@ -429,6 +431,9 @@ export async function main(
       signal: controller.signal,
     });
     const transcriptData = transcript.data;
+    // An allowed reviewer change on a continuation is recorded in the same shape as set-model
+    // (ADR 0183, ADR 0219).
+    if (continuationChanges !== null) Object.assign(transcriptData, continuationChanges);
     const { writeTranscript, chooseSaveMode, onSessionAssigned } = transcript;
     writeTranscriptOnForceExit = transcript.writeOnForceExit;
 

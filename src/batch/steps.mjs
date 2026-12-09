@@ -100,22 +100,7 @@ export async function readTranscript(file, readText = (path) => readFile(path, "
   }
 }
 
-/**
- * The provider refusal of the last turn when that turn was a reviewer, or null. A later worker
- * result makes the last turn a worker turn, so it never selects the batch fallback.
- * @param {unknown} data the parsed transcript
- * @returns {string | null} the refusal class, or null
- */
-export function reviewerRefusalFromData(data) {
-  if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
-  for (let index = data.events.length - 1; index >= 0; index -= 1) {
-    const event = data.events[index];
-    if (!isJsonObject(event) || event.type !== "result") continue;
-    if (event.role !== "reviewer") return null;
-    return event.result?.refusal === "provider-safety" ? "provider-safety" : null;
-  }
-  return null;
-}
+export { reviewerRefusalFromData } from "../lib/refusal.mjs";
 
 /**
  * Reads the orchestrator abort that ended a run. An `abort` action stops the loop at exit 1, and the

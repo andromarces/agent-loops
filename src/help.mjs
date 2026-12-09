@@ -106,11 +106,18 @@ Subcommands:
                                 --fallback-reviewer-model and --fallback-reviewer-effort. A
                                 fallback model or effort needs --fallback-reviewer, and a fallback
                                 whose CLI and model equal the reviewer's is refused with exit 2
-                                before any state write. When a loop's last reviewer turn ends with
+                                before any state write. A stored --reviewer-sandbox of read-only or
+                                workspace-write with a non-Codex fallback is also refused, and the
+                                refusal names --reviewer-sandbox. When the last child turn of a
+                                loop's final attempt is a reviewer turn with
                                 "refusal": "provider-safety" and a fallback is set, the batch
                                 relaunches that loop once on its own work tree and branch with the
                                 fallback reviewer, through the normal reconcile and resume path. A
                                 second refusal, another abort, or no fallback keeps the failed loop.
+                                A continued run keeps the reviewer CLI, model, and effort exactly,
+                                except after that stored refusal, when the reviewer may change and
+                                starts a new session; the change is recorded in cliChanges and
+                                modelChanges.
                                 A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner

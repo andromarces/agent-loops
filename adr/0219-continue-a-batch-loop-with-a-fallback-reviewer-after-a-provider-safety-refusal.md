@@ -55,6 +55,19 @@ can therefore continue the same head on another reviewer without a fresh role ru
    reason.
 5. **The headless run keeps its abort.** ADR 0180 and ADR 0183 still own a headless run's abort on a
    provider-safety refusal. Only the batch relaunches, and only once.
+6. **A continuation may change the reviewer after the refusal.** On `--continue-from`, the exact role
+   equality check keeps every case except one: when the earlier transcript's final attempt ended
+   aborted and its last child turn is a provider-safety refusal, the reviewer CLI, model, or effort
+   may change. A changed reviewer clears its `sessionId`, `sessionUnconfirmed`, and
+   `conversationReplaced` marks, starts a new session with the init task, and records the change in
+   the same `cliChanges` and `modelChanges` records that `role set-model` writes. The orchestrator
+   and worker roles and the cwd check keep the exact equality rule.
+   [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) owns
+   this continuation rule.
+7. **Apply the sandbox rule.** A stored `--reviewer-sandbox` of `read-only` or `workspace-write`
+   with a non-Codex fallback is refused at start with exit 2 before any state write, and the
+   refusal names `--reviewer-sandbox`. A `none` sandbox is not passed to a non-Codex fallback
+   launch.
 
 ## Consequences
 
@@ -67,7 +80,11 @@ can therefore continue the same head on another reviewer without a fresh role ru
 - A second refusal after the fallback fails the loop with reason `aborted`, and the owner still
   resolves it.
 - The loop checkpoint gains the optional `fallbackUsed` and `fallbackReviewer` fields. A
-  checkpoint without them stays valid.
+  checkpoint without them stays valid. The fields are written only after the fallback child starts.
+- A continued run may change the reviewer after the refusal, so the batch relaunch reaches the real
+  continuation validation instead of failing on a changed reviewer.
+- A stored Codex containment cannot move silently to a non-Codex fallback. The start refuses the
+  pair, and a `none` mode is not passed.
 - The batch manifest settings gain the optional `fallbackReviewer` field. A batch written without
   it stays valid and relaunches nothing.
 

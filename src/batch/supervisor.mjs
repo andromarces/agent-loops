@@ -369,6 +369,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const remaining = new Set();
   const controlIntent = new Map();
   const launching = new Set();
+  const fallbackLaunched = new Set();
   const controlApplied = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
@@ -1342,9 +1343,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // The fallback reviewer for one aborted loop, or null. Only the stored refusal class of the last
   // reviewer turn selects it, and one loop uses its fallback once.
-  const refusalFallbackFor = (loop, transcript) => {
+  const refusalFallbackFor = (issue, loop, transcript) => {
     if (prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined) return null;
-    if (loop.fallbackUsed === true) return null;
+    if (loop.fallbackUsed === true || fallbackLaunched.has(issue)) return null;
     return reviewerRefusalFromData(transcript.ok ? transcript.data : null) === "provider-safety"
       ? prepared.fallbackReviewer
       : null;
@@ -1411,15 +1412,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const abort = transcriptAbortFromData(transcript.ok ? transcript.data : null, exitCode ?? null);
     if (abort) {
-      const fallback = refusalFallbackFor(loop, transcript);
+      const fallback = refusalFallbackFor(issue, loop, transcript);
       if (fallback !== null) {
-        const relaunched = { ...loop, fallbackUsed: true, fallbackReviewer: fallback };
-        await changeLoop(issue, {
-          fallbackUsed: true,
-          fallbackReviewer: fallback,
-        });
+        fallbackLaunched.add(issue);
         progress(`issue ${issue}: reviewer refusal; continuing with the fallback reviewer`);
-        await continueLoop(issue, relaunched, { fallbackReviewer: fallback });
+        await continueLoop(issue, loop, { fallbackReviewer: fallback });
         return;
       }
       await finishFailure(issue, loop, "aborted", {
@@ -1450,86 +1447,94 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const { exitCode } = await child.done;
     child.close?.();
     children.delete(issue);
-    slots.delete(issue);
-    let intent = controlIntent.get(issue) ?? null;
-    controlIntent.delete(issue);
-    if (intent === null) {
-      const read = await readControlRequest({ paths, batchId: id, item: issue });
-      if (read !== null && read.ok) intent = read.request;
-    }
-    if (intent !== null && !interruptedNow()) {
-      controlSettling.add(issue);
-      try {
-        const loop = await readLoop(runsRoot, id, issue);
-        const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
-        const steps =
-          loop === null
-            ? { ok: false }
-            : stepsFromRead(transcript, {
-                checkpointSteps: loop.stepsUsed,
-                attempts: loop.attempts,
-              });
-        const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
-        const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
-        if (intent.kind === "stop") {
-          let declared = { declaredPr: loop?.pr ?? null, prUndeclared: loop?.prUndeclared ?? null };
-          if (loop !== null && transcript !== null) {
-            try {
-              declared = pullRequestOf(loop, transcript);
-            } catch {
-              // A stored pull request stays when the transcript declaration is unreadable.
-            }
-          }
-          await applyStopRequest(issue, intent, {
-            ...patch,
-            pr: declared.declaredPr,
-            prUndeclared: declared.prUndeclared,
-          });
-        } else if (!steps.ok) {
-          await applyTaskRequest(issue, intent, { relaunch: false });
-          await markNeedsOwner(issue, "unverified-steps", {
-            evidence: steps.reason ?? "the step count is unreadable",
-            extra: {
-              stepsUsed: loop?.stepsUsed ?? 0,
-              remainingSteps: patch.remainingSteps,
-              pid: null,
-              startTime: null,
-              prUndeclared: loop?.prUndeclared ?? null,
-            },
-          });
-        } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
-          // The failed checkpoint never appears beside a claim that the same stop just released.
-          await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
-          await applyTaskRequest(issue, intent, {
-            relaunch: false,
-            patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
-          });
-        } else {
-          await applyTaskRequest(issue, intent, { relaunch: true, patch });
-          await deps.afterTaskReplacementQueued?.(issue);
-        }
-        try {
-          await removeControl({ paths, batchId: id, item: issue });
-        } catch (err) {
-          if (!isTransientRemoveError(err)) throw err;
-          pendingControlCleanup.add(issue);
-        }
-        try {
-          await releaseLoopLock(issue);
-        } catch (err) {
-          if (!isTransientRemoveError(err)) throw err;
-        }
-        await notifyOwnerMergeOnly();
-        return;
-      } finally {
-        controlSettling.delete(issue);
+    try {
+      let intent = controlIntent.get(issue) ?? null;
+      controlIntent.delete(issue);
+      if (intent === null) {
+        const read = await readControlRequest({ paths, batchId: id, item: issue });
+        if (read !== null && read.ok) intent = read.request;
       }
+      if (intent !== null && !interruptedNow()) {
+        controlSettling.add(issue);
+        try {
+          const loop = await readLoop(runsRoot, id, issue);
+          const transcript = loop === null ? null : await readLoopTranscript(loop.transcript);
+          const steps =
+            loop === null
+              ? { ok: false }
+              : stepsFromRead(transcript, {
+                  checkpointSteps: loop.stepsUsed,
+                  attempts: loop.attempts,
+                });
+          const stepsUsed = steps.ok ? steps.steps : (loop?.stepsUsed ?? 0);
+          const patch = { stepsUsed, remainingSteps: Math.max(0, prepared.maxSteps - stepsUsed) };
+          if (intent.kind === "stop") {
+            let declared = {
+              declaredPr: loop?.pr ?? null,
+              prUndeclared: loop?.prUndeclared ?? null,
+            };
+            if (loop !== null && transcript !== null) {
+              try {
+                declared = pullRequestOf(loop, transcript);
+              } catch {
+                // A stored pull request stays when the transcript declaration is unreadable.
+              }
+            }
+            await applyStopRequest(issue, intent, {
+              ...patch,
+              pr: declared.declaredPr,
+              prUndeclared: declared.prUndeclared,
+            });
+          } else if (!steps.ok) {
+            await applyTaskRequest(issue, intent, { relaunch: false });
+            await markNeedsOwner(issue, "unverified-steps", {
+              evidence: steps.reason ?? "the step count is unreadable",
+              extra: {
+                stepsUsed: loop?.stepsUsed ?? 0,
+                remainingSteps: patch.remainingSteps,
+                pid: null,
+                startTime: null,
+                prUndeclared: loop?.prUndeclared ?? null,
+              },
+            });
+          } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
+            // The failed checkpoint never appears beside a claim that the same stop just released.
+            await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId: id });
+            await applyTaskRequest(issue, intent, {
+              relaunch: false,
+              patch: { ...patch, status: "failed", reason: "step-budget-exhausted" },
+            });
+          } else {
+            await applyTaskRequest(issue, intent, { relaunch: true, patch });
+            await deps.afterTaskReplacementQueued?.(issue);
+          }
+          try {
+            await removeControl({ paths, batchId: id, item: issue });
+          } catch (err) {
+            if (!isTransientRemoveError(err)) throw err;
+            pendingControlCleanup.add(issue);
+          }
+          try {
+            await releaseLoopLock(issue);
+          } catch (err) {
+            if (!isTransientRemoveError(err)) throw err;
+          }
+          await notifyOwnerMergeOnly();
+          return;
+        } finally {
+          controlSettling.delete(issue);
+        }
+      }
+      await finishChild(issue, exitCode, { interrupted: interruptedNow() });
+      // A fallback relaunch registers its own child, which keeps the loop lock until that child
+      // settles. The settle promise of this child stays in `active` during its own finish.
+      if (!children.has(issue)) await releaseLoopLock(issue);
+      await notifyOwnerMergeOnly();
+    } finally {
+      // A fallback relaunch keeps the loop's slot, so it never runs beside the next loop. Every
+      // other finish releases the slot after its reconciliation.
+      if (!children.has(issue)) slots.delete(issue);
     }
-    await finishChild(issue, exitCode, { interrupted: interruptedNow() });
-    // A fallback relaunch registers its own child, which keeps the loop lock until that child
-    // settles. The settle promise of this child stays in `active` during its own finish.
-    if (!children.has(issue)) await releaseLoopLock(issue);
-    await notifyOwnerMergeOnly();
   };
 
   const readLoopTranscript = (file) => readTranscript(file, deps.readTranscript);
@@ -1826,13 +1831,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // resume never returns the prompt to the reviewer that refused.
     const attemptReviewer =
       fallbackReviewer ?? (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
-    await launcher.launchIssue(issue, {
+    const started = await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
+    // Record the fallback only after its child started, so a step-exhausted or blocked
+    // reconciliation never reports a used fallback.
+    if (fallbackReviewer !== null && started === true) {
+      await changeLoop(issue, { fallbackUsed: true, fallbackReviewer });
+    }
   };
 
   // Declared as a function so the resume preflight and the launcher both reach it before this

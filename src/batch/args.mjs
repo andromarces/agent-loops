@@ -203,6 +203,14 @@ function refuseUnusableFallbackReviewer(options) {
   ) {
     throw usage("The fallback reviewer CLI and model must differ from the reviewer.");
   }
+  if (
+    (options.reviewerSandbox === "read-only" || options.reviewerSandbox === "workspace-write") &&
+    normalizeAgent(options.fallbackReviewer) !== "codex"
+  ) {
+    throw usage(
+      `--reviewer-sandbox ${options.reviewerSandbox} is a Codex containment and cannot be used with the ${options.fallbackReviewer} fallback reviewer.`,
+    );
+  }
 }
 
 /**
