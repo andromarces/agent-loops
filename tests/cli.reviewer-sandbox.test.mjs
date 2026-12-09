@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
 
 // Answers `git` from memory for every case here: a case asserts the sandbox mode, never a Git result.
@@ -268,3 +268,75 @@ test("--continue-from refuses an invalid recorded mode for a reviewer that is no
   expect(process.exitCode).toBe(1);
   expect(ws.errors.mock.calls.flat().join("\n")).toContain("has an invalid reviewerSandbox option");
 });
+
+// Usefulness: a direct continuation from a Codex contained refusal to a non-Codex reviewer is
+// refused with exit 2 before any turn or transcript write, so the containment is not dropped.
+// In-process only: the assertion needs the process exit code, not a new process.
+test.each(["read-only", "workspace-write"])(
+  "a direct continuation from a Codex %s refusal to a non-Codex reviewer exits 2",
+  async (mode) => {
+    const ws = await workspace();
+    const earlier = {
+      task: "long task",
+      cwd: resolve(ws.repo),
+      options: { reviewerSandbox: mode },
+      roles: {
+        orchestrator: { kind: "claude", model: null, effort: null, sessionId: "o-1" },
+        worker: { kind: "agy", model: null, effort: null, sessionId: "w-1" },
+        reviewer: { kind: "codex", model: null, effort: null, sessionId: "r-1" },
+      },
+      exitCode: 1,
+      events: [
+        { type: "action", action: { action: "run_reviewer" } },
+        {
+          type: "result",
+          role: "reviewer",
+          result: { status: "error", refusal: "provider-safety" },
+        },
+        { type: "action", action: { action: "abort", reason: "provider safety" } },
+        { type: "gate" },
+      ],
+    };
+    await writeFile(ws.transcript, JSON.stringify(earlier));
+    const out = join(resolve(ws.transcript, ".."), "continued.json");
+    const seen = [];
+    const fake = {
+      claude: {
+        async run() {
+          seen.push("claude");
+          return FINISH;
+        },
+      },
+      agy: {
+        async run() {
+          seen.push("agy");
+          return "";
+        },
+      },
+      codex: {
+        async run() {
+          seen.push("codex");
+          return "";
+        },
+      },
+    };
+    await main(
+      [
+        ...ARGS.map((value) => (value === "codex" ? "claude" : value)),
+        "--cwd",
+        ws.repo,
+        "--continue-from",
+        ws.transcript,
+        "--transcript",
+        out,
+        "--max-steps",
+        "3",
+      ],
+      fake,
+    );
+    expect(process.exitCode).toBe(2);
+    expect(seen).toEqual([]);
+    expect(ws.errors.mock.calls.flat().join("\n")).toContain("--reviewer-sandbox");
+    await expect(stat(out)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);

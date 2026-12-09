@@ -183,9 +183,9 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     {
       carryEarlierEvents,
       earlierReportFormat,
-      earlierReviewerSandbox,
       readContinuation,
       resolveReportFormat,
+      resolveReviewerSandbox,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -203,16 +203,14 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     // Before any session check or probe turn, so a refusal runs no child.
     const earlierPr = declaredPrFromTranscript(earlier);
     refuseDeclaredPrConflict(earlierPr, options);
-    // Read for every reviewer kind, so a damaged record is refused, never skipped.
-    const held = earlierReviewerSandbox(earlier, options.continueFrom);
-    if (reviewerSandbox !== null) {
-      if (options.reviewerSandbox !== null && options.reviewerSandbox !== held) {
-        throw new Error(
-          `--reviewer-sandbox cannot be changed by --continue-from (the earlier run held: ${held}).`,
-        );
-      }
-      reviewerSandbox = held;
-    }
+    // Read for every reviewer kind, so a damaged record is refused, never skipped. A changed
+    // reviewer applies ADR 0183's sandbox rule on this path too.
+    reviewerSandbox = resolveReviewerSandbox({
+      earlier,
+      nextKind: roles.reviewer.kind,
+      requested: options.reviewerSandbox,
+      path: options.continueFrom,
+    });
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
     options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
     const changes = restoreSessions(roles, earlier, options.cwd);
@@ -239,7 +237,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
-    process.exitCode = readProp(err, "isCanceled") ? 130 : 1;
+    process.exitCode = readProp(err, "isCanceled") ? 130 : readProp(err, "usage") ? 2 : 1;
     return null;
   }
 }

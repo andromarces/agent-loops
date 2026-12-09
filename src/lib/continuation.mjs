@@ -5,7 +5,12 @@ import { reviewerRefusalFromData } from "./refusal.mjs";
 import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
-import { REPORT_FORMATS, ROLE_KINDS, recordedReviewerSandbox } from "./args.mjs";
+import {
+  REPORT_FORMATS,
+  ROLE_KINDS,
+  recordedReviewerSandbox,
+  reviewerSandboxError,
+} from "./args.mjs";
 import { sha256 } from "./hash.mjs";
 import { readSessionRecord } from "./session-record.mjs";
 
@@ -75,6 +80,38 @@ export function earlierReviewerSandbox(transcript, path) {
 }
 
 /**
+ * The reviewer sandbox mode of a continuation, or a refusal. A Codex target keeps the earlier
+ * mode (ADR 0038 decision 6). A non-Codex target refuses a stored `read-only` or
+ * `workspace-write` mode with a usage error that names `--reviewer-sandbox` (ADR 0183 decision 2,
+ * ADR 0219), and clears a stored `none` mode.
+ * @param {{ earlier: object, nextKind: string, requested: string | null, path: string }} options
+ * @returns {"none" | "read-only" | "workspace-write" | null}
+ */
+export function resolveReviewerSandbox({ earlier, nextKind, requested, path }) {
+  const held = earlierReviewerSandbox(earlier, path);
+  const earlierKind = normalizeAgent(earlier.roles.reviewer.kind);
+  const stored =
+    earlier.options?.reviewerSandbox !== undefined ||
+    earlier.options?.reviewerWorkspaceWrite !== undefined;
+  // A non-Codex earlier run never had a sandbox, so its absent field is not the legacy mode.
+  const heldSandbox = earlierKind === "codex" || stored ? held : null;
+  if (normalizeAgent(nextKind) === "codex") {
+    if (requested !== null && requested !== held) {
+      throw new Error(
+        `--reviewer-sandbox cannot be changed by --continue-from (the earlier run held: ${held}).`,
+      );
+    }
+    return held;
+  }
+  const refusal = reviewerSandboxError(
+    heldSandbox === "none" ? null : heldSandbox,
+    normalizeAgent(nextKind),
+  );
+  if (refusal) throw Object.assign(new Error(refusal), { usage: true });
+  return null;
+}
+
+/**
  * The report format that the earlier run recorded in the transcript `options`. A transcript from
  * before the option existed reads as `markdown` (ADR 0190, decision 5).
  * @param {{ options?: object }} transcript
@@ -139,8 +176,8 @@ async function applySessionRecord(path, bytes, transcript) {
  * A session id is valid only for the CLI that created it, and a provider keeps a session per
  * project directory. Model and effort compare exactly, so an omitted value matches only an omitted
  * value, with one exception: when the earlier transcript's final child turn is a provider-safety
- * refusal, the reviewer may change CLI, model, or effort and starts a new session (ADR 0183,
- * ADR 0219). The resolved model and its source carry over, and `verifyResolvedModels` compares the
+ * refusal, the reviewer may change CLI or model, with its effort, and starts a new session
+ * (ADR 0183, ADR 0219). An effort-only change stays refused. The resolved model and its source carry over, and `verifyResolvedModels` compares the
  * model with the current default. A role that never ran keeps a null id and starts a new session,
  * and a throw changes no role.
  * @param {object} roles new run roles keyed by role name; mutated on success
@@ -163,10 +200,11 @@ export function restoreSessions(roles, earlier, cwd) {
     const before = earlier.roles[role];
     const now = roles[role];
     const kindChanged = normalizeAgent(before.kind) !== normalizeAgent(now.kind);
-    const changed =
-      kindChanged ||
-      ["model", "effort"].some((field) => (before[field] ?? null) !== (now[field] ?? null));
-    const allowed = role === "reviewer" && afterRefusal && changed;
+    const modelChanged = (before.model ?? null) !== (now.model ?? null);
+    // An effort-only change is refused even after the refusal: the same CLI and model would
+    // receive the same prompt. The exception covers a CLI or model change, which may carry a
+    // new effort.
+    const allowed = role === "reviewer" && afterRefusal && (kindChanged || modelChanged);
     if (kindChanged && !allowed) {
       throw new Error(
         `--continue-from: ${role} was ${before.kind} in the earlier run, not ${now.kind}. A session id is valid only for the CLI that created it.`,

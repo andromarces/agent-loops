@@ -27,7 +27,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0023 — [Restore the headless gate state on a continued run](0023-restore-the-headless-gate-state-on-a-continued-run.md) — superseded — Superseded by [ADR 0026](0026-detect-a-changed-resolved-model-on-continue-from.md).
 - 0024 — [Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md) — accepted
 - 0025 — [Lock the install manifest beside the install home](0025-lock-the-install-manifest-beside-the-home.md) — accepted
-- 0026 — [Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md) — accepted
+- 0026 — [Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md) — partially-superseded — Partially superseded by [ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md).
 - 0027 — [Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) — partially-superseded — Partially superseded by [ADR 0030](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md).
 - 0028 — [End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md) — accepted
 - 0029 — [Refuse --continue-from while a live process holds a Claude session](0029-refuse-continue-from-while-a-live-process-holds-a-claude-session.md) — superseded — Superseded by [ADR 0031](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md).

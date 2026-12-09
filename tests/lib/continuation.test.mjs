@@ -7,6 +7,7 @@ import {
   earlierReportFormat,
   readContinuation,
   resolveReportFormat,
+  resolveReviewerSandbox,
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
@@ -232,14 +233,36 @@ test("restoreSessions allows a reviewer model change after a provider-safety ref
   const earlier = refusalTranscript();
   earlier.roles.reviewer = { ...earlier.roles.reviewer, sessionId: "r-1" };
   const next = roles({
-    reviewer: { kind: "agy", model: "gemini-3-flash", effort: null, sessionId: null },
+    reviewer: { kind: "agy", model: "gemini-3-flash", effort: "high", sessionId: null },
   });
   const changes = restoreSessions(next, earlier, CWD);
-  expect(next.reviewer.sessionId).toBeNull();
+  expect(next.reviewer).toMatchObject({
+    model: "gemini-3-flash",
+    effort: "high",
+    sessionId: null,
+  });
   expect(changes.modelChanges).toEqual([
     { role: "reviewer", from: null, to: "gemini-3-flash", at: expect.any(String) },
   ]);
   expect(changes.cliChanges).toBeUndefined();
+});
+
+// Usefulness: an effort-only reviewer change would resend the same prompt to the same CLI and
+// model, so it is refused even after the refusal. Not redundant: no other test covers effort alone.
+test("restoreSessions refuses an effort-only reviewer change after a refusal", () => {
+  const earlier = refusalTranscript();
+  earlier.roles.reviewer = {
+    ...earlier.roles.reviewer,
+    model: "gemini-3-pro",
+    effort: null,
+    sessionId: "r-1",
+  };
+  const next = roles({
+    reviewer: { kind: "agy", model: "gemini-3-pro", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'reviewer effort was (omitted) in the earlier run, not "high"',
+  );
 });
 
 // Usefulness: without the stored refusal, the exact equality rule still refuses the same reviewer
@@ -298,6 +321,85 @@ test("restoreSessions clears a confirmed reviewer id after the refusal", () => {
   });
   restoreSessions(next, earlier, CWD);
   expect(next.reviewer.sessionId).toBeNull();
+});
+
+function sandboxTranscript(mode, kind = "codex") {
+  const earlier = transcript();
+  earlier.options = { reviewerSandbox: mode };
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, kind };
+  return earlier;
+}
+
+// Usefulness: a stored Codex containment refuses a continuation that switches to a non-Codex
+// reviewer, and the usage error names the flag. Not redundant: no other test covers this switch.
+test.each(["read-only", "workspace-write"])(
+  "resolveReviewerSandbox refuses a %s continuation to a non-Codex reviewer",
+  (mode) => {
+    let failure;
+    try {
+      resolveReviewerSandbox({
+        earlier: sandboxTranscript(mode),
+        nextKind: "claude",
+        requested: null,
+        path: "run.json",
+      });
+    } catch (err) {
+      failure = err;
+    }
+    expect(failure?.usage).toBe(true);
+    expect(failure.message).toContain("--reviewer-sandbox");
+  },
+);
+
+// Usefulness: a stored none mode is cleared when the continuation switches to a non-Codex
+// reviewer, so no Codex flag reaches the new CLI. Not redundant: the refusal cases cover only a
+// contained mode.
+test("resolveReviewerSandbox clears a none mode for a non-Codex reviewer", () => {
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("none"),
+      nextKind: "claude",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBeNull();
+});
+
+// Usefulness: a Codex-to-Codex continuation keeps the recorded mode. Not redundant: the non-Codex
+// cases do not cover the Codex target.
+test("resolveReviewerSandbox keeps a Codex mode for a Codex reviewer", () => {
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("read-only"),
+      nextKind: "codex",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBe("read-only");
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("none"),
+      nextKind: "codex",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBe("none");
+});
+
+// Usefulness: a non-Codex earlier run stored no sandbox, so the legacy read-only default does not
+// block a continuation to another non-Codex reviewer. Not redundant: no other test covers an
+// absent field on a non-Codex earlier run.
+test("resolveReviewerSandbox ignores the legacy mode of a non-Codex earlier run", () => {
+  const earlier = transcript();
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, kind: "claude" };
+  expect(
+    resolveReviewerSandbox({
+      earlier,
+      nextKind: "agy",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBeNull();
 });
 
 // Usefulness: a bad transcript fails with a message that names the problem.

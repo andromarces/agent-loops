@@ -7,6 +7,15 @@ accepted
 ## Supersedes
 
 This ADR partially supersedes
+[ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md).
+The replaced part is decision 2's rule that a role kind, model, or effort that differs from the
+earlier run is always refused. For the reviewer only, when the earlier transcript's final attempt
+ended aborted with a provider-safety refusal as its last child turn, a changed reviewer CLI or model,
+with its effort, is allowed and starts a new session. An effort-only change remains refused, and the
+orchestrator, worker, and cwd checks stay exact. Every other decision, consequence, and alternative
+of ADR 0026 stays in force.
+
+This ADR partially supersedes
 [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
 The replaced parts are decision 12's rule that a loop which ends on a nonzero headless exit gets no
 automatic retry, and alternative 6's rejection of automatic retry, for one case only: a loop whose
@@ -57,17 +66,19 @@ can therefore continue the same head on another reviewer without a fresh role ru
    provider-safety refusal. Only the batch relaunches, and only once.
 6. **A continuation may change the reviewer after the refusal.** On `--continue-from`, the exact role
    equality check keeps every case except one: when the earlier transcript's final attempt ended
-   aborted and its last child turn is a provider-safety refusal, the reviewer CLI, model, or effort
-   may change. A changed reviewer clears its `sessionId`, `sessionUnconfirmed`, and
-   `conversationReplaced` marks, starts a new session with the init task, and records the change in
-   the same `cliChanges` and `modelChanges` records that `role set-model` writes. The orchestrator
-   and worker roles and the cwd check keep the exact equality rule.
+   aborted and its last child turn is a provider-safety refusal, the reviewer CLI or model may
+   change, with its effort. An effort-only change stays refused, because the same CLI and model
+   would receive the same prompt. A changed reviewer clears its `sessionId`, `sessionUnconfirmed`,
+   and `conversationReplaced` marks, starts a new session with the init task, and records the change
+   in the same `cliChanges` and `modelChanges` records that `role set-model` writes. The
+   orchestrator and worker roles and the cwd check keep the exact equality rule.
    [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) owns
    this continuation rule.
-7. **Apply the sandbox rule.** A stored `--reviewer-sandbox` of `read-only` or `workspace-write`
-   with a non-Codex fallback is refused at start with exit 2 before any state write, and the
-   refusal names `--reviewer-sandbox`. A `none` sandbox is not passed to a non-Codex fallback
-   launch.
+7. **Apply the sandbox rule on every reviewer switch.** A stored `read-only` or `workspace-write`
+   reviewer sandbox with a non-Codex fallback or a non-Codex continuation reviewer is refused with
+   exit 2 before any turn or state write, and the refusal names `--reviewer-sandbox`. A stored
+   `none` sandbox is cleared when the reviewer switches to a non-Codex CLI. A Codex-to-Codex switch
+   keeps the recorded mode (ADR 0038 decision 6).
 
 ## Consequences
 
@@ -81,8 +92,9 @@ can therefore continue the same head on another reviewer without a fresh role ru
   resolves it.
 - The loop checkpoint gains the optional `fallbackUsed` and `fallbackReviewer` fields. A
   checkpoint without them stays valid. The fields are written only after the fallback child starts.
-- A continued run may change the reviewer after the refusal, so the batch relaunch reaches the real
-  continuation validation instead of failing on a changed reviewer.
+- A continued run may change the reviewer CLI or model after the refusal, with its effort, so the
+  batch relaunch reaches the real continuation validation instead of failing on a changed reviewer.
+  An effort-only change remains refused.
 - A stored Codex containment cannot move silently to a non-Codex fallback. The start refuses the
   pair, and a `none` mode is not passed.
 - The batch manifest settings gain the optional `fallbackReviewer` field. A batch written without
