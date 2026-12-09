@@ -97,8 +97,9 @@ the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with
 --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
 before any state write. A stored --reviewer-sandbox of read-only or workspace-write with a
-non-Codex fallback or a non-Codex continuation reviewer is also refused, and the refusal names
---reviewer-sandbox; a none mode is cleared on that switch. When the last child turn of a loop's final
+non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
+applies to a continuation only after that stored refusal; every other continuation keeps main's role
+check and exit 1. A none mode is cleared on the allowed switch. When the last child turn of a loop's final
 attempt is a reviewer turn with "refusal": "provider-safety", and a fallback is set, the batch
 relaunches that loop once on its own work tree and branch with the fallback reviewer, through the
 normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed

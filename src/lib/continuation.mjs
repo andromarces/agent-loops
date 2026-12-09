@@ -80,6 +80,17 @@ export function earlierReviewerSandbox(transcript, path) {
 }
 
 /**
+ * Whether the earlier transcript's final attempt ended in a provider-safety refusal and the
+ * reviewer CLI changes. This is the only continuation case that may drop a Codex containment.
+ */
+export function reviewerCliChangeAfterRefusal(earlier, nextKind) {
+  return (
+    reviewerRefusalFromData(earlier) === "provider-safety" &&
+    normalizeAgent(earlier.roles.reviewer.kind) !== normalizeAgent(nextKind)
+  );
+}
+
+/**
  * The reviewer sandbox mode of a continuation, or a refusal. A Codex target keeps the earlier
  * mode (ADR 0038 decision 6). A non-Codex target refuses a stored `read-only` or
  * `workspace-write` mode with a usage error that names `--reviewer-sandbox` (ADR 0183 decision 2,
@@ -103,11 +114,15 @@ export function resolveReviewerSandbox({ earlier, nextKind, requested, path }) {
     }
     return held;
   }
-  const refusal = reviewerSandboxError(
-    heldSandbox === "none" ? null : heldSandbox,
-    normalizeAgent(nextKind),
-  );
-  if (refusal) throw Object.assign(new Error(refusal), { usage: true });
+  // Only the provider-safety continuation exception may drop a containment. Every other
+  // continuation keeps main's role check and its exit 1.
+  if (reviewerCliChangeAfterRefusal(earlier, nextKind)) {
+    const refusal = reviewerSandboxError(
+      heldSandbox === "none" ? null : heldSandbox,
+      normalizeAgent(nextKind),
+    );
+    if (refusal) throw Object.assign(new Error(refusal), { usage: true });
+  }
   return null;
 }
 

@@ -327,6 +327,17 @@ function sandboxTranscript(mode, kind = "codex") {
   const earlier = transcript();
   earlier.options = { reviewerSandbox: mode };
   earlier.roles.reviewer = { ...earlier.roles.reviewer, kind };
+  earlier.exitCode = 1;
+  earlier.events = [
+    { type: "action", action: { action: "run_reviewer" } },
+    {
+      type: "result",
+      role: "reviewer",
+      result: { status: "error", refusal: "provider-safety" },
+    },
+    { type: "action", action: { action: "abort", reason: "provider safety" } },
+    { type: "gate" },
+  ];
   return earlier;
 }
 

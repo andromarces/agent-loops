@@ -340,3 +340,68 @@ test.each(["read-only", "workspace-write"])(
     await expect(stat(out)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+// Usefulness: without a stored provider-safety refusal, a Codex contained reviewer that switches
+// to Claude keeps main's role check: exit 1, not the sandbox switch refusal. In-process only: the
+// assertion needs the process exit code, not a new process.
+test("a continuation without a refusal keeps main's exit 1 for a non-Codex switch", async () => {
+  const ws = await workspace();
+  const earlier = {
+    task: "long task",
+    cwd: resolve(ws.repo),
+    options: { reviewerSandbox: "read-only" },
+    roles: {
+      orchestrator: { kind: "claude", model: null, effort: null, sessionId: "o-1" },
+      worker: { kind: "agy", model: null, effort: null, sessionId: "w-1" },
+      reviewer: { kind: "codex", model: null, effort: null, sessionId: "r-1" },
+    },
+    exitCode: 1,
+    events: [
+      { type: "action", action: { action: "abort", reason: "capacity error" } },
+      { type: "gate" },
+    ],
+  };
+  await writeFile(ws.transcript, JSON.stringify(earlier));
+  const out = join(resolve(ws.transcript, ".."), "continued.json");
+  const seen = [];
+  const fake = {
+    claude: {
+      async run() {
+        seen.push("claude");
+        return FINISH;
+      },
+    },
+    agy: {
+      async run() {
+        seen.push("agy");
+        return "";
+      },
+    },
+    codex: {
+      async run() {
+        seen.push("codex");
+        return "";
+      },
+    },
+  };
+  await main(
+    [
+      ...ARGS.map((value) => (value === "codex" ? "claude" : value)),
+      "--cwd",
+      ws.repo,
+      "--continue-from",
+      ws.transcript,
+      "--transcript",
+      out,
+      "--max-steps",
+      "3",
+    ],
+    fake,
+  );
+  expect(process.exitCode).toBe(1);
+  expect(seen).toEqual([]);
+  const errors = ws.errors.mock.calls.flat().join("\n");
+  expect(errors).toContain("--continue-from: reviewer was codex in the earlier run, not claude");
+  expect(errors).not.toContain("--reviewer-sandbox");
+  await expect(stat(out)).rejects.toMatchObject({ code: "ENOENT" });
+});

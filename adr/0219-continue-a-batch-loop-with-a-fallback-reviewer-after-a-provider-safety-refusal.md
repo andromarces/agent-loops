@@ -74,11 +74,13 @@ can therefore continue the same head on another reviewer without a fresh role ru
    orchestrator and worker roles and the cwd check keep the exact equality rule.
    [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) owns
    this continuation rule.
-7. **Apply the sandbox rule on every reviewer switch.** A stored `read-only` or `workspace-write`
-   reviewer sandbox with a non-Codex fallback or a non-Codex continuation reviewer is refused with
-   exit 2 before any turn or state write, and the refusal names `--reviewer-sandbox`. A stored
-   `none` sandbox is cleared when the reviewer switches to a non-Codex CLI. A Codex-to-Codex switch
-   keeps the recorded mode (ADR 0038 decision 6).
+7. **Apply the sandbox rule on every allowed reviewer switch.** A stored `read-only` or
+   `workspace-write` reviewer sandbox with a non-Codex fallback is refused with exit 2 before any
+   state write, and the refusal names `--reviewer-sandbox`. The same refusal applies to a
+   continuation only when decision 6's exception applies, because the reviewer CLI changes after
+   the provider-safety refusal. Every other continuation reaches main's role check and keeps its
+   exit 1. A stored `none` sandbox is cleared when the reviewer switches to a non-Codex CLI. A
+   Codex-to-Codex switch keeps the recorded mode (ADR 0038 decision 6).
 
 ## Consequences
 
@@ -96,7 +98,8 @@ can therefore continue the same head on another reviewer without a fresh role ru
   batch relaunch reaches the real continuation validation instead of failing on a changed reviewer.
   An effort-only change remains refused.
 - A stored Codex containment cannot move silently to a non-Codex fallback. The start refuses the
-  pair, and a `none` mode is not passed.
+  pair, and a `none` mode is not passed. On a continuation, that exit-2 refusal applies only to the
+  provider-safety switch; every other reviewer change keeps main's exit 1.
 - The batch manifest settings gain the optional `fallbackReviewer` field. A batch written without
   it stays valid and relaunches nothing.
 
