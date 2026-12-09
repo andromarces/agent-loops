@@ -4,7 +4,7 @@
 
 accepted
 
-[ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) stays in force in full; this ADR replaces none of it.
+[ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) keeps its existing partial supersession by [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md), and this ADR replaces no further part of it.
 
 ## Supersedes
 
@@ -30,7 +30,7 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 
 ## Decision
 
-1. **Read the inherited directory on a worker turn.** A reviewer turn keeps its read as it was before this ADR: the same roots, the same timing, and no new deadline, so a reviewer read that takes over 5 seconds still reports its entries. A worker turn reads the inherited temporary directory too, with the same prefixes, the same equal-root handling, the same redaction, the same cap of 20 entries, the same exact-name exclusion of the turn directories that this process created, and the same `opencode-pty-<uid>` handling. The worker literal roots are read independently of the inherited directory, so a missing, unreadable, vanishing, or slow inherited read drops only inherited entries and never a literal-root entry. The worker inherited read ends at a 5 second bound, so a canceled turn cannot stall on it; the bound covers that read only. The runtime changes nothing about how it passes `TMPDIR`, `TEMP`, or `TMP` to a child.
+1. **Read the inherited directory on a worker turn.** A reviewer turn keeps its read as it was before this ADR: the same roots, the same timing, and no new deadline, so a reviewer read that takes over 5 seconds still reports its entries. A worker turn reads the inherited temporary directory too, with the same prefixes, the same equal-root handling, the same redaction, the same cap of 20 entries, the same exact-name exclusion of the turn directories that this process created, and the same `opencode-pty-<uid>` handling. The worker literal roots are read independently of the inherited directory, so a missing, unreadable, vanishing, or slow inherited read drops only inherited entries and never a literal-root entry. The worker inherited read ends at a 5 second bound, so a canceled turn cannot stall on it; the bound covers that read only, the readdir and the realpath of `TMPDIR` included. A worker inherited read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. The literal-root entries fill the cap first, exactly as the worker read reported them before the inherited read existed, and inherited entries fill the remaining places. The runtime changes nothing about how it passes `TMPDIR`, `TEMP`, or `TMP` to a child.
 2. **Keep the field and its rules.** The field stays `inheritedTmpdirEntries`. A plain name is an inherited entry, a `literal-tmp/` name is an entry of a literal root, and a `registered/` name is the turn directory of another agent-loop process. The entry is unattributed and creates no automatic `open` item. A turn that reports its own leftover makes it actionable, and the parent deletes nothing.
 3. **Leave the private turn directory out.** The read leaves out a directory that this process created for the turn by its exact name. A worker file inside the private turn directory is therefore not reported, and the runtime removes the directory at the turn end.
 4. **Keep the literal-root report independent.** A worker turn reports a new entry of a literal system temporary directory as `literal-tmp/<name>`, as before, even when the inherited read fails or passes its bound. A literal root that resolves to the inherited directory is reported once as an inherited entry while both inherited reads succeed, and as a literal entry when the inherited read fails.
@@ -43,7 +43,8 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 - An entry inside the private turn directory stays out of the report and is removed with that directory.
 - A literal `/tmp` write stays reported on POSIX with the `literal-tmp/` prefix, and a literal-root entry stays reported when the inherited read fails, vanishes, or passes its bound.
 - A name created and removed around the post-turn read stays unseen. A turn that crashes or is killed carries no field.
-- A worker inherited read that passes its 5 second bound gives no inherited entry, so a stalled directory read does not hold a canceled turn.
+- A worker inherited read that passes its 5 second bound drops only the inherited entries and logs a warning, so a stalled directory read does not hold a canceled turn and an absent inherited entry then proves nothing.
+- A worker turn fills the cap with its literal-root entries first, so hidden inherited entries never displace a literal-root entry.
 - A reviewer read has no new deadline, so a post-turn read that takes over 5 seconds still reports its entries.
 - The field is capped at 20 entries, so a busy inherited directory can hide a later name.
 

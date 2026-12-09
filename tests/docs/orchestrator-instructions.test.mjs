@@ -450,7 +450,15 @@ test("each parent copy states that a worker turn reports the inherited temporary
 test("each parent copy states the worker and reviewer temporary read limits", async () => {
   const rules = [
     [/worker turn/i, /literal roots/i, /independently/i, /drops only inherited/i],
-    [/worker inherited read/i, /bounded/i, /5 seconds/i],
+    [
+      /worker inherited read/i,
+      /bounded/i,
+      /5 seconds/i,
+      /drops only the inherited entries/i,
+      /logs a warning/i,
+      /proves nothing/i,
+    ],
+    [/worker turn/i, /fills the cap/i, /literal-root entries first/i],
     [/reviewer turn/i, /unbounded/i, /over 5 seconds/i, /still reports/i],
   ];
   const copies = [

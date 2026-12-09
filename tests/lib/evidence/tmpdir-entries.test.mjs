@@ -4,15 +4,35 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   appearedInInheritedTmpdir,
+  appearedInWorkerTmpdir,
   literalTmpdirRoots,
   snapshotInheritedTmpdir,
+  snapshotWorkerTmpdir,
 } from "../../../src/lib/evidence/tmpdir-entries.mjs";
 import { withTurnTmpdir } from "../../../src/lib/turn-tmpdir.mjs";
 import { removePath } from "../../fs-helpers.mjs";
 
+// Delays only the realpath named by a test, so the worker inherited step can pass its bound after
+// the readdir has already finished.
+const readDelay = vi.hoisted(() => ({ path: null, ms: 0 }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    realpath: async (path, ...rest) => {
+      if (readDelay.path !== null && path === readDelay.path && readDelay.ms > 0) {
+        await new Promise((resolve) => setTimeout(resolve, readDelay.ms));
+      }
+      return real.realpath(path, ...rest);
+    },
+  };
+});
+
 let root;
 let runsRoot;
 beforeEach(async () => {
+  readDelay.path = null;
+  readDelay.ms = 0;
   root = await mkdtemp(join(tmpdir(), "entries-"));
   // Outside `root`, so the host-wide registry of turn directories is no entry of the listed one.
   runsRoot = await mkdtemp(join(tmpdir(), "entries-runs-"));
@@ -21,6 +41,8 @@ beforeEach(async () => {
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, root);
 });
 afterEach(async () => {
+  readDelay.path = null;
+  readDelay.ms = 0;
   vi.unstubAllEnvs();
   await removePath(root);
   await removePath(runsRoot);
@@ -159,6 +181,41 @@ test("lists at most 20 names", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [] });
   for (let i = 0; i < 25; i += 1) await mkdir(join(root, `p${String(i).padStart(2, "0")}`));
   expect(await appearedInInheritedTmpdir(before)).toHaveLength(20);
+});
+
+// Usefulness: verifies issue #2236 — a worker literal-root entry is never displaced by inherited
+// entries: one literal leftover stays listed although 20 inherited names sort before it.
+test("a worker turn keeps a literal-root entry when 20 inherited entries sort before it", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal] });
+  for (let i = 0; i < 20; i += 1) await mkdir(join(root, `a${String(i).padStart(2, "0")}`));
+  await writeFile(join(literal, "leftover"), "probe");
+  const entries = await appearedInWorkerTmpdir(before);
+  expect(entries).toContain("literal-tmp/leftover");
+  expect(entries).toHaveLength(20);
+});
+
+// Usefulness: verifies issue #2236 — the whole worker inherited step, the realpath of TMPDIR
+// included, sits inside one bound. A 5.3 second realpath ends at 5 seconds, logs the timeout, and
+// keeps the literal-root entry.
+test("a worker inherited realpath past the bound keeps literal-root entries", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  readDelay.path = root;
+  readDelay.ms = 5_300;
+  const started = Date.now();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 5000 ms"))).toBe(true);
+  } finally {
+    readDelay.path = null;
+    readDelay.ms = 0;
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: verifies requirement "a reviewer turn tells the turn directory of a concurrent run
