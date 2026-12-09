@@ -4,7 +4,11 @@ import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { parseArgs } from "../../src/cli.mjs";
 import { ROLE_KINDS, roleState } from "../../src/lib/args.mjs";
-import { readContinuation, restoreSessions } from "../../src/lib/continuation.mjs";
+import {
+  readContinuation,
+  restoreSessions,
+  verifyResolvedModels,
+} from "../../src/lib/continuation.mjs";
 import { childArguments, runSetup, spawnHeadless } from "../../src/batch/worker.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -332,6 +336,13 @@ test("a non-Codex fallback argument list passes real headless validation", async
       model: "sonnet",
       sessionId: null,
     });
+    let probes = 0;
+    await verifyResolvedModels(roles, {
+      probe: async () => {
+        probes += 1;
+      },
+    });
+    expect(probes).toBe(0);
   } finally {
     await removePath(dir);
   }
