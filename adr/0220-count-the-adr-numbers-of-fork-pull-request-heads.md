@@ -42,12 +42,12 @@ migration sequence or changelog version sequence of its own.
 
 1. **Read every fork pull request head.** When the base branch holds at least one ADR file, after
    the existing reservation fetch, the batch reads the complete list of open pull requests of the
-   repository that `origin` names. It resolves the slug and host from the first configured
-   `remote.origin.url` value, the one `git fetch origin` reads when origin holds more than one
-   URL, through the shared repository-identity resolver. It sends every list request to that host
-   with `--hostname`. It does not use an unpinned `gh repo view`, which follows
-   `gh repo set-default` and can name another repository. The read takes two complete passes: the
-   pager pages, a
+   repository that `origin` names. It resolves the slug and host from the URL that
+   `git remote get-url origin` prints, with `url.<base>.insteadOf` rewrites applied, through the
+   shared repository-identity resolver. That is the first URL, the one `git fetch origin` reads
+   when origin holds more than one. It sends every list request to that host with `--hostname`.
+   It does not use an unpinned `gh repo view`, which follows `gh repo set-default` and can name
+   another repository. The read takes two complete passes: the pager pages, a
    following page that proves a short page was last, and a check that every page except the last
    holds exactly the page size. Both passes must give the same set of pull request numbers with the
    same head repository identity and head SHA. The read retries a bounded three attempts and then
@@ -101,9 +101,10 @@ migration sequence or changelog version sequence of its own.
 6. No temporary ref remains after a successful fork read and after a failed fork read, and a
    concurrent reservation reads the same fork head without sharing a ref name.
 7. A base branch with no ADR file makes no GitHub call.
-8. The list read resolves the first origin URL, never uses `gh repo view`, and sends every call to
-   that URL's host. An origin with two URLs never lists the repository that the fetch does not
-   read.
+8. The list read resolves the origin URL that `git remote get-url origin` prints, with
+   `insteadOf` rewrites applied, never uses `gh repo view`, and sends every call to that URL's
+   host. An origin with two URLs never lists the repository that the fetch does not read, and a
+   rewrite to another repository lists the rewritten repository.
 9. Two issue or task items in a work mode receive distinct numbers, as ADR 0217 requires.
 10. A canceled list read and a canceled fork-head read keep the cancel, and `batch start` exits 130
     with no state write. A cancel during the first fork fetch starts no second fork fetch.
