@@ -60,8 +60,9 @@ test("a self-overlapping secret occurrence leaves no fragment", () => {
   expect(out).toBe("x [redacted:SELF_TOKEN] y");
 });
 
-// Usefulness: verifies a value that starts with a quote is redacted in its escaped form, with the
-// earlier output. The raw match leaves the escape backslash, and no value stays (issue #521).
+// Usefulness: verifies a value that starts with a quote is redacted in its escaped form, as the
+// per-value replacement used before issue #521 also did. The raw match leaves the escape backslash,
+// and no value stays (issue #521).
 test("a value that starts with a quote leaves only the escape backslash", () => {
   const value = '"abcdefg';
   const escaped = JSON.stringify(value).slice(1, -1);
@@ -226,10 +227,10 @@ test("a redaction after the log cut keeps the line within the bound", () => {
   expect(out).not.toContain("abcdefgh...");
 });
 
-// Usefulness: verifies a single secret that overlaps nothing gives the output of the earlier
-// algorithm over a systematic set of boundary inputs. The one exception of ADR 0017 stays the only
-// difference (issue #521).
-test("a single secret keeps the earlier output over systematic boundary inputs", () => {
+// Usefulness: verifies a single secret that overlaps nothing gives the output of the per-value
+// replacement used before issue #521 over a systematic set of boundary inputs. The one exception of
+// ADR 0017 stays the only difference (issue #521).
+test("a single secret matches the per-value replacement over systematic boundary inputs", () => {
   const values = [
     "abcdefgh",
     "abcdefgh]",
@@ -296,9 +297,10 @@ function hasOverlappingOccurrences(text, forms) {
   return spans.some((span, i) => i > 0 && span[0] < spans[i - 1][1]);
 }
 
-// Usefulness: verifies the stated exceptions of ADR 0017. Where the earlier output holds a complete
-// value or a piece of a self-overlapping occurrence, the new output holds none (issue #521).
-test("the only differences from the earlier output are where the earlier output leaks", () => {
+// Usefulness: verifies the stated exceptions of ADR 0017. Where the per-value replacement used before
+// issue #521 leaves a complete value across a rebuilt marker or a fragment of a self-overlapping
+// occurrence, the current redaction leaves none (issue #521).
+test("a rebuilt marker and a self-overlapping occurrence leave no value fragment", () => {
   const rebuilt = { A_TOKENx: "x]abcdefg" };
   const boundary = "x]abcdefgabcdefg";
   expect(redactEnvSecretsOnMain(boundary, rebuilt)).toContain("x]abcdefg");
@@ -309,10 +311,10 @@ test("the only differences from the earlier output are where the earlier output 
   expect(redactEnvSecrets("abcabcabcabc", selfOverlap)).toBe("[redacted:SELF_TOKEN]");
 });
 
-// Usefulness: pins the third difference from the earlier output in ADR 0017. Overlapping
-// occurrences that the earlier output masks fully give one marker for the merged run, not one for
-// each match (issue #521).
-test("a tiled self-overlapping value gives one marker where the earlier algorithm gives two", () => {
+// Usefulness: pins the third difference from the per-value replacement used before issue #521 in
+// ADR 0017. Overlapping occurrences that the per-value replacement masks fully give one marker for
+// the merged run, not one for each match (issue #521).
+test("a tiled self-overlapping value gives one marker where the per-value replacement gives two", () => {
   const env = { S_TOKEN: "abcabcabc" };
   const text = "abcabcabcabcabcabc";
   expect(redactEnvSecretsOnMain(text, env)).toBe("[redacted:S_TOKEN][redacted:S_TOKEN]");
@@ -321,9 +323,10 @@ test("a tiled self-overlapping value gives one marker where the earlier algorith
   expect(out).not.toContain("abc");
 });
 
-// Usefulness: verifies two variables with one value give the output of the earlier algorithm. The
-// first variable in the environment owns the marker, and no value stays (issue #521).
-test("two variables with the same value give the earlier output", () => {
+// Usefulness: verifies two variables with one value give the output of the per-value replacement
+// used before issue #521. The first variable in the environment owns the marker, and no value stays
+// (issue #521).
+test("two variables with the same value match the per-value replacement", () => {
   const env = { A_TOKEN: "synthetic-aaa", B_KEY: "synthetic-aaa" };
   const text = "x synthetic-aaa y";
   expect(redactEnvSecretsOnMain(text, env)).toBe("x [redacted:A_TOKEN] y");
@@ -368,10 +371,11 @@ test("the redaction time grows near-linearly with the number of unique values", 
   expect(lowest).toBeLessThan(4);
 });
 
-// Usefulness: pins the fourth difference from the earlier output in ADR 0017: a variable whose name
-// holds the value of another variable. The earlier algorithm nests a marker in the marker, head
-// prints `[*]`, and no value stays in either output (issue #521).
-test("a variable name that holds another value gives [*] where the earlier algorithm nests a marker", () => {
+// Usefulness: pins the fourth difference from the per-value replacement used before issue #521 in
+// ADR 0017: a variable whose name holds the value of another variable. The per-value replacement
+// nests a marker in the marker, the current redaction prints `[*]`, and no value stays in either
+// output (issue #521).
+test("a variable name that holds another value gives [*] where the per-value replacement nests a marker", () => {
   const env = { LONG_SECRETVALUE_TOKEN: "synthetic-aaa-1", SHORT_KEY: "SECRETVALUE" };
   const text = "a synthetic-aaa-1 b";
   const onMain = redactEnvSecretsOnMain(text, env);
@@ -385,9 +389,9 @@ test("a variable name that holds another value gives [*] where the earlier algor
 });
 
 // Usefulness: pins one more example of the difference that ADR 0017 states: the value of one variable
-// occurs in the marker of another. The earlier algorithm nests a marker in the marker, head prints
-// `[*]`, and no value stays in either output (issue #521).
-test("a value that occurs in the marker of another variable gives [*] where the earlier algorithm nests a marker", () => {
+// occurs in the marker of another. The per-value replacement nests a marker in the marker, the
+// current redaction prints `[*]`, and no value stays in either output (issue #521).
+test("a value that occurs in the marker of another variable gives [*] where the per-value replacement nests a marker", () => {
   const env = { A_TOKEN: "synthetic-aaa", B_KEY: "redacted:A" };
   const onMain = redactEnvSecretsOnMain("synthetic-aaa", env);
   expect(onMain).toBe("[[redacted:B_KEY]_TOKEN]");

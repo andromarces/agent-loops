@@ -330,8 +330,10 @@ function closingBlock(
   // A bold label inside a fenced code block stays text.
   const { lines, fenced } = normalizedReportLines(response, boldLabels, legacyBoldHeadings);
   // By default a `Conclusion:` line inside a fence starts no block, and a fenced line supplies no
-  // label when `blankFenced` holds. The guard scan makes fenced lines eligible starts when
-  // `includeFencedStart` holds, and it selects the last eligible `Conclusion:` line.
+  // label when `blankFenced` holds. The guard scan makes fenced lines eligible when
+  // `includeFencedStart` holds, and it selects the last eligible `Conclusion:` line as the anchor.
+  // `leadingRequiredLabelStart` then extends the block upward over a lone required label or
+  // `Verdict:` line.
   const blockFrom = (first) =>
     blankFenced ? withoutFencedLines(lines, first, fenced) : lines.slice(first);
   let start = -1;
@@ -1655,9 +1657,10 @@ export function parseVerdict(response) {
 }
 
 /**
- * The verdict for the OpenCode split-message guard. It makes fenced lines eligible starts and
- * selects the last eligible `Conclusion:` line as the block start, so every stream that a split
- * refused still refuses. It never supplies a report or a gate.
+ * The verdict for the OpenCode split-message guard. It makes fenced lines eligible when choosing
+ * the last `Conclusion:` line, then extends the block upward over a lone required label or
+ * `Verdict:` line, so every stream that a split refused still refuses. It never supplies a report
+ * or a gate.
  * @param {string} response
  * @returns {"accept" | "reject" | "unknown"}
  */
