@@ -134,6 +134,12 @@ export function loopEntry(loop) {
     log: loop.log,
     transcript: loop.transcript,
     cleanup: loop.cleanup,
+    ...(loop.fallbackUsed === true
+      ? {
+          fallbackUsed: true,
+          ...(loop.fallbackReviewer == null ? {} : { fallbackReviewer: loop.fallbackReviewer }),
+        }
+      : {}),
     decision: loop.decision ?? null,
     blockingIssues: loop.blockingIssues ?? [],
     report: loop.report ?? missingLoopReport(),

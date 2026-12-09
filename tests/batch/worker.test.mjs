@@ -1,7 +1,14 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { parseArgs } from "../../src/cli.mjs";
+import { ROLE_KINDS, roleState } from "../../src/lib/args.mjs";
+import {
+  readContinuation,
+  restoreSessions,
+  verifyResolvedModels,
+} from "../../src/lib/continuation.mjs";
 import { childArguments, runSetup, spawnHeadless } from "../../src/batch/worker.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -271,6 +278,75 @@ test("a successful setup records no cause", async () => {
   expect(result).toEqual({ ok: true });
 });
 
+// Usefulness: the fallback argument list passes the real headless parser and continuation
+// validation, and a none sandbox is not passed to a non-Codex fallback. Not redundant: the other
+// tests use a child double and never parse the real flags.
+test("a non-Codex fallback argument list passes real headless validation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "fallback-args-"));
+  try {
+    const cwd = resolve("C:/work");
+    const transcriptPath = join(dir, "run.json");
+    const earlier = {
+      cwd,
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null, sessionId: "o-1" },
+        worker: { kind: "claude", model: null, effort: null, sessionId: "w-1" },
+        reviewer: { kind: "agy", model: null, effort: null, sessionId: "r-1" },
+      },
+      exitCode: 1,
+      events: [
+        { type: "action", action: { action: "run_reviewer" } },
+        {
+          type: "result",
+          role: "reviewer",
+          result: { status: "error", refusal: "provider-safety" },
+        },
+        { type: "action", action: { action: "abort", reason: "provider safety" } },
+        { type: "gate" },
+      ],
+    };
+    await writeFile(transcriptPath, JSON.stringify(earlier));
+    const args = childArguments({
+      prepared: { ...prepared, reviewerSandbox: "none" },
+      loop: {
+        remainingSteps: 5,
+        kind: "issue",
+        issue: "1",
+        number: 1,
+        mode: "work-first",
+        task: "Work",
+      },
+      workTree: cwd,
+      transcript: transcriptPath,
+      maxSteps: 5,
+      resume: {
+        continueFrom: transcriptPath,
+        pr: null,
+        reviewer: { kind: "claude", model: "sonnet", effort: null },
+      },
+    });
+    expect(args).not.toContain("--reviewer-sandbox");
+    const options = parseArgs(args);
+    const roles = {};
+    for (const role of ROLE_KINDS) roles[role] = roleState(options, role);
+    const read = await readContinuation(transcriptPath);
+    expect(() => restoreSessions(roles, read, cwd)).not.toThrow();
+    expect(roles.reviewer).toMatchObject({
+      kind: "claude",
+      model: "sonnet",
+      sessionId: null,
+    });
+    let probes = 0;
+    await verifyResolvedModels(roles, {
+      probe: async () => {
+        probes += 1;
+      },
+    });
+    expect(probes).toBe(0);
+  } finally {
+    await removePath(dir);
+  }
+});
 // Usefulness: verifies a batch child receives the run-level report format, so every loop in the
 // batch reports in the chosen format.
 test("a child receives --report-format", () => {

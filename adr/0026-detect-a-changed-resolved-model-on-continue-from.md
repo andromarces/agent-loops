@@ -2,7 +2,19 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 2's equality rule for a changed reviewer CLI or model, with its
+effort, after a provider-safety refusal
+([ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md)).
+An effort-only change stays refused, and the orchestrator, worker, and cwd checks stay exact. Every
+other part of decision 2, and every other decision, consequence, and alternative, stays in force.
+
+## Superseded by
+
+[adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced part is decision 2's rule that a role kind, model, or effort that differs from the earlier run is always refused. For the reviewer only, after a provider-safety refusal, a changed CLI or model, with its effort, is allowed and starts a new session. An effort-only change remains refused, and the orchestrator, worker, and cwd checks stay exact. Every other decision, consequence, and alternative stays in force.
+
+## Supersedes
 
 Supersedes [ADR 0023: Restore the headless gate state on a continued run](0023-restore-the-headless-gate-state-on-a-continued-run.md). The decisions of ADR 0023 that still hold are restated below. One changes: the accepted gap about a changed CLI default model closes for the CLIs that report their resolved model.
 

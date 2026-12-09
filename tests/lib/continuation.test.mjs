@@ -7,6 +7,7 @@ import {
   earlierReportFormat,
   readContinuation,
   resolveReportFormat,
+  resolveReviewerSandbox,
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
@@ -171,6 +172,245 @@ test("restoreSessions changes no role when it rejects", () => {
   expect(() => restoreSessions(next, transcript(), CWD)).toThrow();
   expect(next.orchestrator.sessionId).toBeNull();
   expect(next.worker.sessionId).toBeNull();
+});
+
+function refusalTranscript() {
+  const earlier = transcript();
+  return {
+    ...earlier,
+    exitCode: 1,
+    events: [
+      { type: "action", action: { action: "run_reviewer" } },
+      {
+        type: "result",
+        role: "reviewer",
+        result: { status: "error", refusal: "provider-safety" },
+      },
+      { type: "action", action: { action: "abort", reason: "provider safety" } },
+      { type: "gate" },
+    ],
+  };
+}
+
+// Usefulness: a reviewer CLI or model change continues a refusal, clears the reviewer session, and
+// records the change like set-model. Not redundant: no other test covers the continuation exception.
+test("restoreSessions allows and records a reviewer change after a provider-safety refusal", () => {
+  const earlier = refusalTranscript();
+  earlier.roles.reviewer = {
+    ...earlier.roles.reviewer,
+    sessionId: "r-1",
+    sessionUnconfirmed: true,
+    conversationReplaced: true,
+    resolvedModel: "gemini-3-pro",
+  };
+  const next = roles({
+    reviewer: { kind: "claude", model: "sonnet", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.reviewer).toMatchObject({
+    kind: "claude",
+    model: "sonnet",
+    effort: "high",
+    sessionId: null,
+  });
+  expect(next.reviewer.sessionUnconfirmed).toBeUndefined();
+  expect(next.reviewer.conversationReplaced).toBeUndefined();
+  expect(next.reviewer.taskSentTo).toBeUndefined();
+  expect(next.reviewer.resolvedModel).toBeUndefined();
+  expect(changes.cliChanges).toEqual([
+    { role: "reviewer", from: "agy", to: "claude", at: expect.any(String) },
+  ]);
+  expect(changes.modelChanges).toEqual([
+    { role: "reviewer", from: null, to: "sonnet", at: expect.any(String) },
+  ]);
+  expect(next.orchestrator.sessionId).toBe("o-1");
+  expect(next.worker.sessionId).toBe("w-1");
+});
+
+// Usefulness: a model change on the same CLI also continues after the refusal and clears the
+// session. Not redundant: the CLI-change case above does not cover the model-only path.
+test("restoreSessions allows a reviewer model change after a provider-safety refusal", () => {
+  const earlier = refusalTranscript();
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, sessionId: "r-1" };
+  const next = roles({
+    reviewer: { kind: "agy", model: "gemini-3-flash", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.reviewer).toMatchObject({
+    model: "gemini-3-flash",
+    effort: "high",
+    sessionId: null,
+  });
+  expect(changes.modelChanges).toEqual([
+    { role: "reviewer", from: null, to: "gemini-3-flash", at: expect.any(String) },
+  ]);
+  expect(changes.cliChanges).toBeUndefined();
+});
+
+// Usefulness: an effort-only reviewer change would resend the same prompt to the same CLI and
+// model, so it is refused even after the refusal. Not redundant: no other test covers effort alone.
+test("restoreSessions refuses an effort-only reviewer change after a refusal", () => {
+  const earlier = refusalTranscript();
+  earlier.roles.reviewer = {
+    ...earlier.roles.reviewer,
+    model: "gemini-3-pro",
+    effort: null,
+    sessionId: "r-1",
+  };
+  const next = roles({
+    reviewer: { kind: "agy", model: "gemini-3-pro", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'reviewer effort was (omitted) in the earlier run, not "high"',
+  );
+});
+
+// Usefulness: without the stored refusal, the exact equality rule still refuses the same reviewer
+// change, so existing callers keep main's behavior. Not redundant: the refusal cases above do not
+// check the unchanged path.
+test("restoreSessions still refuses a reviewer change without the refusal", () => {
+  const next = roles({ reviewer: { kind: "claude", model: "sonnet", sessionId: null } });
+  expect(() => restoreSessions(next, transcript(), CWD)).toThrow(
+    "reviewer was agy in the earlier run, not claude",
+  );
+  const modelNext = roles({ reviewer: { kind: "agy", model: "gemini-3-flash", sessionId: null } });
+  expect(() => restoreSessions(modelNext, transcript(), CWD)).toThrow(
+    "reviewer model was (omitted) in the earlier run, not",
+  );
+});
+
+// Usefulness: the exception is reviewer-only, so a worker or orchestrator change is still refused
+// after a reviewer refusal. Not redundant: no other test covers the role boundary.
+test("restoreSessions still refuses worker and orchestrator changes after a reviewer refusal", () => {
+  const earlier = refusalTranscript();
+  const worker = roles({ worker: { kind: "codex", model: "gpt-5", sessionId: null } });
+  expect(() => restoreSessions(worker, earlier, CWD)).toThrow(
+    "worker was claude in the earlier run, not codex",
+  );
+  const orchestrator = roles({
+    orchestrator: { kind: "opencode", model: "p/m", sessionId: null },
+  });
+  expect(() => restoreSessions(orchestrator, earlier, CWD)).toThrow(
+    "orchestrator was codex in the earlier run, not opencode",
+  );
+});
+
+// Usefulness: the exception reads only the final attempt segment, so an earlier refusal followed by
+// a final abort with no child turn still refuses the change. Not redundant: it covers the stale
+// segment boundary.
+test("restoreSessions refuses a change when a later attempt aborts with no reviewer turn", () => {
+  const earlier = refusalTranscript();
+  earlier.events.push(
+    { type: "continued", exitCode: 130 },
+    { type: "action", action: { action: "abort", reason: "another reason" } },
+    { type: "gate" },
+  );
+  const next = roles({ reviewer: { kind: "claude", model: "sonnet", sessionId: null } });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    "reviewer was agy in the earlier run, not claude",
+  );
+});
+
+// Usefulness: a changed reviewer starts a new session even when the refusal kept a confirmed id.
+// Not redundant: the first case checks this with an unconfirmed id only.
+test("restoreSessions clears a confirmed reviewer id after the refusal", () => {
+  const earlier = refusalTranscript();
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, sessionId: "r-confirmed" };
+  const next = roles({
+    reviewer: { kind: "claude", model: "sonnet", sessionId: null },
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.reviewer.sessionId).toBeNull();
+});
+
+function sandboxTranscript(mode, kind = "codex") {
+  const earlier = transcript();
+  earlier.options = { reviewerSandbox: mode };
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, kind };
+  earlier.exitCode = 1;
+  earlier.events = [
+    { type: "action", action: { action: "run_reviewer" } },
+    {
+      type: "result",
+      role: "reviewer",
+      result: { status: "error", refusal: "provider-safety" },
+    },
+    { type: "action", action: { action: "abort", reason: "provider safety" } },
+    { type: "gate" },
+  ];
+  return earlier;
+}
+
+// Usefulness: a stored Codex containment refuses a continuation that switches to a non-Codex
+// reviewer, and the usage error names the flag. Not redundant: no other test covers this switch.
+test.each(["read-only", "workspace-write"])(
+  "resolveReviewerSandbox refuses a %s continuation to a non-Codex reviewer",
+  (mode) => {
+    let failure;
+    try {
+      resolveReviewerSandbox({
+        earlier: sandboxTranscript(mode),
+        nextKind: "claude",
+        requested: null,
+        path: "run.json",
+      });
+    } catch (err) {
+      failure = err;
+    }
+    expect(failure?.usage).toBe(true);
+    expect(failure.message).toContain("--reviewer-sandbox");
+  },
+);
+
+// Usefulness: a stored none mode is cleared when the continuation switches to a non-Codex
+// reviewer, so no Codex flag reaches the new CLI. Not redundant: the refusal cases cover only a
+// contained mode.
+test("resolveReviewerSandbox clears a none mode for a non-Codex reviewer", () => {
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("none"),
+      nextKind: "claude",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBeNull();
+});
+
+// Usefulness: a Codex-to-Codex continuation keeps the recorded mode. Not redundant: the non-Codex
+// cases do not cover the Codex target.
+test("resolveReviewerSandbox keeps a Codex mode for a Codex reviewer", () => {
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("read-only"),
+      nextKind: "codex",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBe("read-only");
+  expect(
+    resolveReviewerSandbox({
+      earlier: sandboxTranscript("none"),
+      nextKind: "codex",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBe("none");
+});
+
+// Usefulness: a non-Codex earlier run stored no sandbox, so the legacy read-only default does not
+// block a continuation to another non-Codex reviewer. Not redundant: no other test covers an
+// absent field on a non-Codex earlier run.
+test("resolveReviewerSandbox ignores the legacy mode of a non-Codex earlier run", () => {
+  const earlier = transcript();
+  earlier.roles.reviewer = { ...earlier.roles.reviewer, kind: "claude" };
+  expect(
+    resolveReviewerSandbox({
+      earlier,
+      nextKind: "agy",
+      requested: null,
+      path: "run.json",
+    }),
+  ).toBeNull();
 });
 
 // Usefulness: a bad transcript fails with a message that names the problem.

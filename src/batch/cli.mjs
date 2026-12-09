@@ -83,9 +83,16 @@ brace in the template and in a task, so {{mg}} renders {mg}; an unknown single-b
 placeholder is refused, and the message names the escape. An escaped {{issue}} is literal
 text. id is required for a task item only. The default mode is work-first for an issue and
 a task, and review-first for a pull request.
-When the base branch holds an ADR, start fetches origin, reserves one ADR number above
-every remote branch for each issue or task item in a work mode, states it in the loop
-task, and status shows it. A failed fetch or read is a refusal before any state write.
+When the base branch holds an ADR, start fetches origin, resolves the open pull request
+list from the origin URL, and reserves one ADR number above every remote branch and every
+open pull request head, a fork head included, for each issue or task item in a work mode.
+It reads the list twice and accepts only two equal passes, retrying three times, and it
+fetches a fork head into a temporary ref unique to the call. A failed or unstable read, a
+fork head read, or a temporary ref that cannot be removed is a refusal before any state
+write. A canceled read keeps the cancel, so SIGINT exits 130. It stores the number as
+adrNumber in the frozen item and the loop checkpoint, so resume and set-task keep it and
+status shows it. The loop task ends with one rule line that names the reserved number and
+asks for that ADR only.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
@@ -93,7 +100,19 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
-and the --<role>-model and --<role>-effort flags.
+the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with an optional
+--fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
+--fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
+before any state write. A stored --reviewer-sandbox of read-only or workspace-write with a
+non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
+applies to a continuation only after that stored refusal; every other continuation keeps main's role
+check and exit 1. A none mode is cleared on the allowed switch. When the last child turn of a loop's final
+attempt is a reviewer turn with "refusal": "provider-safety", and a fallback is set, the batch
+relaunches that loop once on its own work tree and branch with the fallback reviewer, through the
+normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed
+loop. A continued run keeps the reviewer CLI, model, and effort exactly, except after that stored
+refusal, when the reviewer CLI or model may change with its effort and starts a new session; an
+effort-only change stays refused. The change is recorded in cliChanges and modelChanges.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -114,10 +133,11 @@ is stopped alone, and the loop returns to the queue with the new text and its re
 replacement is stored in the batch state, so \`batch resume\` uses it instead of the start text,
 and \`batch status\` shows its source.
 
-\`batch remove\` deletes the store of a \`completed\` batch only after every loop is terminal,
-no decision is pending, no loop of this batch holds a live claim, no live supervisor or lock
-holds the batch, and the batch work-tree root is gone. Any other state keeps the store and names
-the reason. It deletes no claim and follows no link or junction.
+\`batch remove\` deletes the store of a \`completed\` or \`failed\` batch only after every loop is terminal,
+no decision is pending, no live claim of this batch holds an item, no reclaimable stale claim of
+this batch remains, no live supervisor or lock holds the batch, and the batch work-tree root is
+gone. Any other state keeps the store and names the reason. It deletes no claim and follows no link
+or junction.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -493,6 +513,9 @@ async function preparedForResume(manifest) {
       orchestratorEffort: roles.orchestrator?.effort ?? null,
       workerEffort: roles.worker?.effort ?? null,
       reviewerEffort: roles.reviewer?.effort ?? null,
+      fallbackReviewer: settings.fallbackReviewer?.kind ?? null,
+      fallbackReviewerModel: settings.fallbackReviewer?.model ?? null,
+      fallbackReviewerEffort: settings.fallbackReviewer?.effort ?? null,
     },
     { gh: runGh },
   );

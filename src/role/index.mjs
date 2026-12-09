@@ -7,6 +7,7 @@
 // `--help`, which prints plain usage. All logs go to stderr.
 import { defaultAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import { CHILD_ROLE_KINDS, openCodeOptionsError, reviewerSandboxError } from "../lib/args.mjs";
+import { recordCliChange, recordModelChange } from "../lib/change-records.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "../lib/gate-refusal.mjs";
 import { DEFAULT_WAIT_SECONDS, waitChecks } from "../lib/checks/check-wait.mjs";
 import { isSpawnedByRun } from "../lib/exec.mjs";
@@ -433,18 +434,8 @@ async function setModel(args, { agents = {} } = {}) {
         };
       }
       const at = new Date().toISOString();
-      if (modelChanged) {
-        if (!Array.isArray(state.modelChanges)) {
-          state.modelChanges = [];
-        }
-        state.modelChanges.push({ role: roleName, from: previousModel, to: model, at });
-      }
-      if (cliChanged) {
-        if (!Array.isArray(state.cliChanges)) {
-          state.cliChanges = [];
-        }
-        state.cliChanges.push({ role: roleName, from: previousKind, to: nextKind, at });
-      }
+      if (modelChanged) recordModelChange(state, roleName, previousModel, model, at);
+      if (cliChanged) recordCliChange(state, roleName, previousKind, nextKind, at);
       // The new reviewer kind does not take the Codex sandbox option. A contained mode was refused
       // above, so only a `none` mode or an absent field remains.
       if (cliChanged && nextKind !== "codex") {

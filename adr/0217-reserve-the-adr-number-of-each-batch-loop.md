@@ -2,7 +2,19 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Decision 2's read of the highest ADR number on the base branch and on every remote-tracking
+branch of `origin`, and acceptance check 1, are superseded by
+[ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md). Consequence 3's sentence
+"A pull request head in a fork is not counted." is replaced. Decision 1's ADR-only scope stays in
+force, and ADR 0220 records why the orchestrator rule covers the other sequential identifiers.
+Decision 2's fetch, storage, ordering, and failure rules, decisions 3 to 7, and acceptance checks
+2 to 10 stay in force.
+
+## Superseded by
+
+[adr/0220-count-the-adr-numbers-of-fork-pull-request-heads.md](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) partially supersedes this ADR. The replaced parts are decision 2's read scope and acceptance check 1. A fork pull request head is now fetched through `refs/pull/<n>/head` and counted, and the complete open pull request list is a new read. A same-repository pull request keeps the origin-branch reading. Decision 1, decision 2's fetch, storage, ordering, and failure rules, decisions 3 to 7, and acceptance checks 2 to 10 stay in force.
 
 ## Date
 
@@ -40,7 +52,10 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    before the frozen item list is written, a batch with at least one issue or task item in
    `work-first` or `review-first` fetches every origin branch into the remote-tracking refs.
    It then reads the highest ADR number on the base branch and on every remote-tracking branch
-   of `origin`. It assigns `max + 1`, `max + 2`, ... in launch order, one number for each
+   of `origin`. Superseded by
+   [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md): an open pull request head
+   from a fork is fetched through `refs/pull/<n>/head` and counted too. It assigns `max + 1`,
+   `max + 2`, ... in launch order, one number for each
    such item. A pull request item and a `review-only` item get none, and a batch with no such
    item reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
    configured refspec mappings, does not recurse into submodules, and leaves `FETCH_HEAD`
@@ -70,7 +85,10 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
 ## Acceptance checks
 
 1. Two issue or task items in a work mode of one batch receive distinct numbers above every
-   number on the base and on every remote-tracking branch of `origin`.
+   number on the base, on every remote-tracking branch of `origin`, and on every open fork pull
+   request head. Superseded by
+   [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md): the fork-head part is
+   new.
 2. A pull request item and a `review-only` item receive no number.
 3. A branch that only origin holds is counted after the batch fetches origin.
 4. A configured `remote.origin.fetch` mapping never force-updates a local branch during the
@@ -91,7 +109,9 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
 - A reserved number can stay unused when its loop needs no ADR. Unused numbers are allowed, so a
   gap is acceptable.
 - A batch start contacts `origin` before it reserves a number. A pull request head in a fork is
-  not counted.
+  not counted. Superseded by
+  [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md): a fork pull request head is
+  fetched and counted.
 - A base branch with no ADR file keeps the earlier behavior, so a repository that does not use
   ADR files pays one fetch and one tree read and gains no new task text.
 - A worker still resolves the `adr/README.md` row conflict at merge, but the loop task tells it

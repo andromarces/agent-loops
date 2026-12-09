@@ -37,13 +37,44 @@ const STALE_LOCK_GRACE_MS = 60_000;
  * is locked instead of the generic default; `noun` is the same resource as a
  * lowercase phrase for the stale-removal warning.
  */
-export async function withStateLock(lockFile, fn, { label = "State", noun = "state" } = {}) {
-  await mkdir(dirname(lockFile), { recursive: true });
+export async function withStateLock(
+  lockFile,
+  fn,
+  { label = "State", noun = "state", createParent = true } = {},
+) {
+  if (createParent) {
+    await mkdir(dirname(lockFile), { recursive: true });
+  } else {
+    await requireLockParent(lockFile);
+  }
   await acquireLock(lockFile, { label, noun });
   try {
     return await fn();
   } finally {
     await rm(lockFile, { force: true });
+  }
+}
+
+// An opt-in caller needs a missing parent to fail the acquisition without creating it, so a racing
+// removal cannot be undone by the lock helper.
+async function requireLockParent(lockFile) {
+  let parent;
+  try {
+    parent = await stat(dirname(lockFile));
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw Object.assign(new Error("The lock parent directory is missing."), {
+        code: "ENOENT",
+        lockParentMissing: true,
+      });
+    }
+    throw err;
+  }
+  if (!parent.isDirectory()) {
+    throw Object.assign(new Error("The lock parent is not a directory."), {
+      code: "ENOTDIR",
+      lockParentMissing: true,
+    });
   }
 }
 
@@ -63,26 +94,7 @@ export async function tryStateLock(
   if (createParent) {
     await mkdir(dirname(lockFile), { recursive: true });
   } else {
-    // An opt-in caller needs a missing parent to fail the acquisition without creating it, so a
-    // racing removal cannot be undone by the lock helper.
-    let parent;
-    try {
-      parent = await stat(dirname(lockFile));
-    } catch (err) {
-      if (err?.code === "ENOENT") {
-        throw Object.assign(new Error("The lock parent directory is missing."), {
-          code: "ENOENT",
-          lockParentMissing: true,
-        });
-      }
-      throw err;
-    }
-    if (!parent.isDirectory()) {
-      throw Object.assign(new Error("The lock parent is not a directory."), {
-        code: "ENOTDIR",
-        lockParentMissing: true,
-      });
-    }
+    await requireLockParent(lockFile);
   }
   let nonce;
   try {

@@ -183,9 +183,9 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     {
       carryEarlierEvents,
       earlierReportFormat,
-      earlierReviewerSandbox,
       readContinuation,
       resolveReportFormat,
+      resolveReviewerSandbox,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -203,19 +203,17 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     // Before any session check or probe turn, so a refusal runs no child.
     const earlierPr = declaredPrFromTranscript(earlier);
     refuseDeclaredPrConflict(earlierPr, options);
-    // Read for every reviewer kind, so a damaged record is refused, never skipped.
-    const held = earlierReviewerSandbox(earlier, options.continueFrom);
-    if (reviewerSandbox !== null) {
-      if (options.reviewerSandbox !== null && options.reviewerSandbox !== held) {
-        throw new Error(
-          `--reviewer-sandbox cannot be changed by --continue-from (the earlier run held: ${held}).`,
-        );
-      }
-      reviewerSandbox = held;
-    }
+    // Read for every reviewer kind, so a damaged record is refused, never skipped. A changed
+    // reviewer applies ADR 0183's sandbox rule on this path too.
+    reviewerSandbox = resolveReviewerSandbox({
+      earlier,
+      nextKind: roles.reviewer.kind,
+      requested: options.reviewerSandbox,
+      path: options.continueFrom,
+    });
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
     options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
-    restoreSessions(roles, earlier, options.cwd);
+    const changes = restoreSessions(roles, earlier, options.cwd);
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
@@ -235,11 +233,11 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
     }
-    return { earlierGate, earlierPr, reviewerSandbox };
+    return { earlierGate, earlierPr, reviewerSandbox, changes };
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
-    process.exitCode = readProp(err, "isCanceled") ? 130 : 1;
+    process.exitCode = readProp(err, "isCanceled") ? 130 : readProp(err, "usage") ? 2 : 1;
     return null;
   }
 }
@@ -406,6 +404,7 @@ export async function main(
   try {
     let earlierGate = null;
     let earlierPr = null;
+    let continuationChanges = null;
     if (options.continueFrom) {
       const continuation = await loadContinuation({
         options,
@@ -417,6 +416,7 @@ export async function main(
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
+      continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
     // record reads as markdown (ADR 0190, decision 5).
@@ -429,6 +429,9 @@ export async function main(
       signal: controller.signal,
     });
     const transcriptData = transcript.data;
+    // An allowed reviewer change on a continuation is recorded in the same shape as set-model
+    // (ADR 0183, ADR 0219).
+    if (continuationChanges !== null) Object.assign(transcriptData, continuationChanges);
     const { writeTranscript, chooseSaveMode, onSessionAssigned } = transcript;
     writeTranscriptOnForceExit = transcript.writeOnForceExit;
 

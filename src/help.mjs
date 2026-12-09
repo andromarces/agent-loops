@@ -101,7 +101,28 @@ Subcommands:
                                 --setup-cmd, --setup-timeout, --test-cmd,
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, --report-format markdown|json,
-                                and the --<role>-model and --<role>-effort flags. A linked --repo, two
+                                the --<role>-model and --<role>-effort flags, and
+                                --fallback-reviewer <cli> with an optional
+                                --fallback-reviewer-model and --fallback-reviewer-effort. A
+                                fallback model or effort needs --fallback-reviewer, and a fallback
+                                whose CLI and model equal the reviewer's is refused with exit 2
+                                before any state write. A stored --reviewer-sandbox of read-only or
+                                workspace-write with a non-Codex fallback is also refused, and the
+                                refusal names --reviewer-sandbox. The same refusal applies to a
+                                continuation only after that stored refusal; every other
+                                continuation keeps main's role check and exit 1. A none mode is
+                                cleared on the allowed switch. When the
+                                last child turn of a loop's final attempt is a reviewer turn with
+                                "refusal": "provider-safety" and a fallback is set, the batch
+                                relaunches that loop once on its own work tree and branch with the
+                                fallback reviewer, through the normal reconcile and resume path. A
+                                second refusal, another abort, or no fallback keeps the failed loop.
+                                A continued run keeps the reviewer CLI, model, and effort exactly,
+                                except after that stored refusal, when the reviewer CLI or model
+                                may change with its effort and starts a new session; an effort-only
+                                change stays refused. The change is recorded in cliChanges and
+                                modelChanges.
+                                A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
                                 audit, an unreconciled audit write, an unknown task placeholder,
@@ -134,10 +155,12 @@ Subcommands:
                                 running loop's child is stopped alone and the loop returns
                                 to the queue with its remaining steps. The replacement is
                                 stored in the batch state and batch status shows its source.
-  agent-loop batch remove       Remove the store of a completed batch. Requires --batch <id>.
+  agent-loop batch remove       Remove the store of a completed or failed batch. Requires
+                                --batch <id>.
                                 It deletes only the batch store, after every loop is terminal
-                                and no pending decision, live claim, live supervisor or lock,
-                                or work-tree root keeps it. A running, interrupted, needs-owner,
+                                and no pending decision, live claim or reclaimable stale claim
+                                of this batch, live supervisor or lock, or work-tree root keeps
+                                it. A running, interrupted, needs-owner,
                                 paused, or otherwise unfinished batch keeps the store and
                                 exits 1 with the reason. A linked batches or store directory is
                                 refused with exit 1. A failed rename keeps the store; run the

@@ -1,9 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
+import { recordCliChange, recordModelChange } from "./change-records.mjs";
+import { reviewerRefusalFromData } from "./refusal.mjs";
 import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
-import { REPORT_FORMATS, ROLE_KINDS, recordedReviewerSandbox } from "./args.mjs";
+import {
+  REPORT_FORMATS,
+  ROLE_KINDS,
+  recordedReviewerSandbox,
+  reviewerSandboxError,
+} from "./args.mjs";
 import { sha256 } from "./hash.mjs";
 import { readSessionRecord } from "./session-record.mjs";
 
@@ -73,6 +80,53 @@ export function earlierReviewerSandbox(transcript, path) {
 }
 
 /**
+ * Whether the earlier transcript's final attempt ended in a provider-safety refusal and the
+ * reviewer CLI changes. This is the only continuation case that may drop a Codex containment.
+ */
+export function reviewerCliChangeAfterRefusal(earlier, nextKind) {
+  return (
+    reviewerRefusalFromData(earlier) === "provider-safety" &&
+    normalizeAgent(earlier.roles.reviewer.kind) !== normalizeAgent(nextKind)
+  );
+}
+
+/**
+ * The reviewer sandbox mode of a continuation, or a refusal. A Codex target keeps the earlier
+ * mode (ADR 0038 decision 6). A non-Codex target refuses a stored `read-only` or
+ * `workspace-write` mode with a usage error that names `--reviewer-sandbox` (ADR 0183 decision 2,
+ * ADR 0219), and clears a stored `none` mode.
+ * @param {{ earlier: object, nextKind: string, requested: string | null, path: string }} options
+ * @returns {"none" | "read-only" | "workspace-write" | null}
+ */
+export function resolveReviewerSandbox({ earlier, nextKind, requested, path }) {
+  const held = earlierReviewerSandbox(earlier, path);
+  const earlierKind = normalizeAgent(earlier.roles.reviewer.kind);
+  const stored =
+    earlier.options?.reviewerSandbox !== undefined ||
+    earlier.options?.reviewerWorkspaceWrite !== undefined;
+  // A non-Codex earlier run never had a sandbox, so its absent field is not the legacy mode.
+  const heldSandbox = earlierKind === "codex" || stored ? held : null;
+  if (normalizeAgent(nextKind) === "codex") {
+    if (requested !== null && requested !== held) {
+      throw new Error(
+        `--reviewer-sandbox cannot be changed by --continue-from (the earlier run held: ${held}).`,
+      );
+    }
+    return held;
+  }
+  // Only the provider-safety continuation exception may drop a containment. Every other
+  // continuation keeps main's role check and its exit 1.
+  if (reviewerCliChangeAfterRefusal(earlier, nextKind)) {
+    const refusal = reviewerSandboxError(
+      heldSandbox === "none" ? null : heldSandbox,
+      normalizeAgent(nextKind),
+    );
+    if (refusal) throw Object.assign(new Error(refusal), { usage: true });
+  }
+  return null;
+}
+
+/**
  * The report format that the earlier run recorded in the transcript `options`. A transcript from
  * before the option existed reads as `markdown` (ADR 0190, decision 5).
  * @param {{ options?: object }} transcript
@@ -136,12 +190,16 @@ async function applySessionRecord(path, bytes, transcript) {
  * The role kind, recorded model, recorded effort, and work tree must equal the earlier run's.
  * A session id is valid only for the CLI that created it, and a provider keeps a session per
  * project directory. Model and effort compare exactly, so an omitted value matches only an omitted
- * value. The resolved model and its source carry over, and `verifyResolvedModels` compares the
+ * value, with one exception: when the earlier transcript's final child turn is a provider-safety
+ * refusal, the reviewer may change CLI or model, with its effort, and starts a new session
+ * (ADR 0183, ADR 0219). An effort-only change stays refused. The resolved model and its source carry over, and `verifyResolvedModels` compares the
  * model with the current default. A role that never ran keeps a null id and starts a new session,
  * and a throw changes no role.
  * @param {object} roles new run roles keyed by role name; mutated on success
- * @param {{ cwd: string, roles: object }} earlier
+ * @param {{ cwd: string, roles: object, events?: object[] }} earlier
  * @param {string} cwd
+ * @returns {{ modelChanges?: object[], cliChanges?: object[] } | null} the records of an allowed
+ *   reviewer change, or null
  */
 export function restoreSessions(roles, earlier, cwd) {
   if (earlier.cwd !== cwd) {
@@ -149,23 +207,49 @@ export function restoreSessions(roles, earlier, cwd) {
       `--continue-from: the earlier run used --cwd ${earlier.cwd}, not ${cwd}. A session resumes only in the work tree that created it.`,
     );
   }
+  const afterRefusal = reviewerRefusalFromData(earlier) === "provider-safety";
+  const changes = {};
+  const at = new Date().toISOString();
+  const reviewerChanged = new Set();
   for (const role of ROLE_KINDS) {
     const before = earlier.roles[role];
     const now = roles[role];
-    if (normalizeAgent(before.kind) !== normalizeAgent(now.kind)) {
+    const kindChanged = normalizeAgent(before.kind) !== normalizeAgent(now.kind);
+    const modelChanged = (before.model ?? null) !== (now.model ?? null);
+    // An effort-only change is refused even after the refusal: the same CLI and model would
+    // receive the same prompt. The exception covers a CLI or model change, which may carry a
+    // new effort.
+    const allowed = role === "reviewer" && afterRefusal && (kindChanged || modelChanged);
+    if (kindChanged && !allowed) {
       throw new Error(
         `--continue-from: ${role} was ${before.kind} in the earlier run, not ${now.kind}. A session id is valid only for the CLI that created it.`,
       );
     }
     for (const field of ["model", "effort"]) {
-      if ((before[field] ?? null) !== (now[field] ?? null)) {
+      if ((before[field] ?? null) !== (now[field] ?? null) && !allowed) {
         throw new Error(
           `--continue-from: ${role} ${field} was ${describe(before[field])} in the earlier run, not ${describe(now[field])}.`,
         );
       }
     }
+    if (allowed) {
+      recordCliChange(changes, role, before.kind, now.kind, at);
+      recordModelChange(changes, role, before.model ?? null, now.model ?? null, at);
+      reviewerChanged.add(role);
+    }
   }
   for (const role of ROLE_KINDS) {
+    // A changed reviewer starts a new session, so no id, mark, task record, or resolved model of
+    // the refused CLI reaches it.
+    if (reviewerChanged.has(role)) {
+      roles[role].sessionId = null;
+      delete roles[role].sessionUnconfirmed;
+      delete roles[role].conversationReplaced;
+      delete roles[role].taskSentTo;
+      delete roles[role].resolvedModel;
+      delete roles[role].resolvedModelSource;
+      continue;
+    }
     roles[role].sessionId = earlier.roles[role].sessionId;
     // An id that no CLI output confirmed keeps its mark, so the adapter verifies its owner.
     if (earlier.roles[role].sessionUnconfirmed === true && roles[role].sessionId !== null) {
@@ -194,6 +278,7 @@ export function restoreSessions(roles, earlier, cwd) {
       }
     }
   }
+  return changes.modelChanges === undefined && changes.cliChanges === undefined ? null : changes;
 }
 
 /**

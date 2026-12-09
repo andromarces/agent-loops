@@ -35,7 +35,7 @@ export async function repoLocationOf(gh, repo) {
 }
 
 /** A `gh` runner that appends the repository host to every `api` call and leaves others alone. */
-function apiRunner(gh, host) {
+export function apiRunner(gh, host) {
   return (args, cwd, options) =>
     args[0] === "api" ? gh([...args, "--hostname", host], cwd, options) : gh(args, cwd, options);
 }

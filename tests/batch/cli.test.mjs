@@ -15,6 +15,7 @@ import { execa } from "execa";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { runBatchMain } from "../../src/batch/cli.mjs";
 import { removeBatch } from "../../src/batch/remove.mjs";
+import { runBatch } from "../../src/batch/supervisor.mjs";
 import { refuseRootInGitWorkTree } from "../../src/batch/args.mjs";
 import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
@@ -23,6 +24,7 @@ import { git } from "../../src/batch/git.mjs";
 import { batchPaths } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { deadPid } from "../process-helpers.mjs";
 
 const slugRead = vi.hoisted(() => ({ fail: false }));
 vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
@@ -60,6 +62,61 @@ test("a refused start exits 2", async () => {
   const { code, out } = await runQuiet(["start", "--issue", "1"]);
   expect(code).toBe(2);
   expect(out).toBe("");
+});
+
+// Usefulness: both fallback reviewer refusals exit 2 before any state write, so no batch store is
+// created. Not redundant: no other test drives the fallback refusal through the command.
+test("a refused fallback reviewer exits 2 and writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-fallback-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  const base = [
+    "start",
+    "--repo",
+    "REPO",
+    "--issue",
+    "1",
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "1",
+  ];
+  try {
+    const orphan = await runQuiet([...base, "--fallback-reviewer-model", "claude-sonnet-5-5"]);
+    expect(orphan.code).toBe(2);
+    expect(orphan.out).toBe("");
+    expect(orphan.err.flat().join("\n")).toContain(
+      "--fallback-reviewer-model requires --fallback-reviewer.",
+    );
+    const same = await runQuiet([...base, "--fallback-reviewer", "agy"]);
+    expect(same.code).toBe(2);
+    expect(same.out).toBe("");
+    expect(same.err.flat().join("\n")).toContain(
+      "The fallback reviewer CLI and model must differ from the reviewer.",
+    );
+    const codexBase = base.map((value) => (value === "agy" ? "codex" : value));
+    const sandbox = await runQuiet([
+      ...codexBase,
+      "--reviewer-sandbox",
+      "read-only",
+      "--fallback-reviewer",
+      "claude",
+    ]);
+    expect(sandbox.code).toBe(2);
+    expect(sandbox.out).toBe("");
+    expect(sandbox.err.flat().join("\n")).toContain("--reviewer-sandbox");
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
 });
 
 // Usefulness: a missing flag value keeps usage and exit 2 for batch and audit starts.
@@ -664,18 +721,18 @@ function pendingDecision(batchId, overrides = {}) {
   };
 }
 
-async function writeClaim(runsRoot, manifest, batchId) {
-  const file = batchPaths(runsRoot).claim(manifest.repoKey, 11);
+async function writeClaim(runsRoot, manifest, batchId, issue = 11, pid = process.pid) {
+  const file = batchPaths(runsRoot).claim(manifest.repoKey, issue);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(
     file,
     `${JSON.stringify(
       {
         batchId,
-        issue: 11,
+        issue,
         repo: manifest.repo,
         workTree: null,
-        pid: process.pid,
+        pid,
         startTime: null,
         createdAt: new Date().toISOString(),
       },
@@ -715,17 +772,237 @@ async function treeSnapshot(root) {
 // Behavior exception: this is the one end-to-end removal run. The first sharedGuard call runs the
 // real runs-root guard once for every remove fixture.
 test("batch remove deletes the store of a completed batch", async () => {
-  const { runsRoot, dir, id } = await makeBatchStore({
+  const { runsRoot, dir, id, manifest } = await makeBatchStore({
     files: {
       "transcripts/issue-11.json": "{}\n",
       "logs/issue-11.1.log": "log\n",
     },
   });
+  const claim = batchPaths(runsRoot).claim(manifest.repoKey, 11);
   const { code, summary } = await removeDirect(id);
   expect(code).toBe(0);
   expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(join(runsRoot, "batches"))).resolves.toBeDefined();
+  // No claim of this batch existed, so the removal writes none: the no-op case of the stale claim
+  // keep reason (ADR 0218).
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(batchPaths(runsRoot).claimDir(manifest.repoKey))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+// Usefulness: a failed batch with every loop terminal is as finished as a completed one, so
+// remove deletes its store instead of leaving it for a hand delete (issue #2222, ADR 0218).
+test("batch remove deletes the store of a failed batch with terminal loops", async () => {
+  const id = nextRemoveId();
+  const { dir } = await makeBatchStore({
+    id,
+    manifest: {
+      status: "failed",
+      issues: [11, 12],
+      items: [
+        { key: 11, kind: "issue", number: 11 },
+        { key: 12, kind: "issue", number: 12 },
+      ],
+    },
+    loops: [
+      succeededLoop({ status: "failed", reason: "worker-failed" }),
+      succeededLoop({ issue: 12, key: 12 }),
+    ],
+  });
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a failed batch with a non-terminal loop is still resumable work, so its store stays
+// with the loop reason and no write (ADR 0218, ADR 0205).
+test("batch remove keeps a failed batch store while a loop is non-terminal", async () => {
+  const { dir, id } = await makeBatchStore({
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "running" })],
+  });
+  const before = await treeSnapshot(dir);
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.removed).toBe(false);
+  expect(summary.reason).toContain("running");
+  await expect(treeSnapshot(dir)).resolves.toEqual(before);
+});
+
+// Usefulness: a stale claim of this batch keeps its checkpoint, because the next batch reclaims
+// the claim through that checkpoint; deleting the checkpoint first blocks the item forever
+// (issue #2222, ADR 0218).
+test("batch remove keeps a failed batch store while a stale claim of this batch exists", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "failed" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  await mkdir(dirname(claim), { recursive: true });
+  await writeFile(
+    claim,
+    `${JSON.stringify(
+      {
+        batchId: id,
+        issue: 11,
+        repo: manifest.repo,
+        workTree: null,
+        pid: await deadPid(),
+        startTime: null,
+        createdAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.removed).toBe(false);
+  expect(summary.reason).toContain("stale claim");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+});
+
+// Usefulness: a completed batch that main removed is still removed when a dead claim remains for
+// a succeeded loop, because that checkpoint cannot authorize a reclaim (ADR 0218).
+test("batch remove deletes a completed store beside a dead claim that cannot authorize a reclaim", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({ id, loops: [succeededLoop()] });
+  await writeClaim(removeRunsRoot, manifest, id, 11, await deadPid());
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a live claim keeps main's reason even when a dead claim of an earlier item cannot
+// authorize a reclaim, so the owner sees the real keep reason (ADR 0218).
+test("batch remove reports a live claim after an earlier stale claim", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: {
+      issues: [11, 12],
+      items: [
+        { key: 11, kind: "issue", number: 11 },
+        { key: 12, kind: "issue", number: 12 },
+      ],
+    },
+    loops: [succeededLoop({ status: "failed" }), succeededLoop({ issue: 12, key: 12 })],
+  });
+  await writeClaim(removeRunsRoot, manifest, id, 11, await deadPid());
+  await writeClaim(removeRunsRoot, manifest, id, 12);
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toBe("item 12 holds a live claim");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+});
+
+// Usefulness: a removal that wins the race before the resume lease must not let the resume
+// recreate the store, take a claim, or write a checkpoint (issue #2222, ADR 0218).
+test("a resume that loses the store before its lease makes no store, checkpoint, or claim", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "queued" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  const error = await runBatch({
+    prepared: { id, resume: true },
+    runsRoot: removeRunsRoot,
+    gh: async () => {
+      throw new Error("a resume of a removed store must read no GitHub");
+    },
+    deps: {
+      notifier: async () => ({ spawned: false, ok: true }),
+      installSignal: false,
+      beforeResumeLease: async () => {
+        await removePath(dir);
+      },
+    },
+  }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(error).toMatchObject({ usage: true });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(dir, "loops", "issue-11.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: an already-ended failed batch whose store a removal deleted before the resume lease
+// must not recreate the store through finalization; it exits with the unknown-batch usage error
+// (issue #2222, ADR 0218).
+test("a resume of an ended batch that loses its store before the lease recreates nothing", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "failed" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  const error = await runBatch({
+    prepared: { id, resume: true },
+    runsRoot: removeRunsRoot,
+    gh: async () => {
+      throw new Error("a resume of a removed store must read no GitHub");
+    },
+    deps: {
+      notifier: async () => ({ spawned: false, ok: true }),
+      installSignal: false,
+      beforeResumeLease: async () => {
+        await removePath(dir);
+      },
+    },
+  }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(error).toMatchObject({ usage: true });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(dir, "batch.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a removal that wins while an ended resume awaits its completion notification must
+// not recreate the store or mark the notification on a new store; it exits with the unknown-batch
+// usage error (issue #2222, ADR 0218).
+test("a resume that loses its store while awaiting the completion notification recreates nothing", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed", completionNotified: false },
+    loops: [succeededLoop({ status: "failed" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  const notifications = [];
+  const error = await runBatch({
+    prepared: { id, resume: true },
+    runsRoot: removeRunsRoot,
+    gh: async () => {
+      throw new Error("a resume of a removed store must read no GitHub");
+    },
+    deps: {
+      notifier: async (event) => {
+        notifications.push(event.kind);
+        await removePath(dir);
+        return { spawned: false, ok: true };
+      },
+      installSignal: false,
+    },
+  }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(error).toMatchObject({ usage: true });
+  expect(notifications).toEqual(["batch-completed"]);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 // Usefulness: a running batch can still write checkpoints, so its store is kept (ADR 0205).
