@@ -675,7 +675,7 @@ function chosenReport(response, { boldLabels = true } = {}) {
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {ReturnType<typeof parseReportBlock>}
  */
-export function parseReportBlockWithMain(response, { boldLabels = true } = {}) {
+export function parseReportBlockFirstParse(response, { boldLabels = true } = {}) {
   return reportDetail(response, { boldLabels })?.report ?? null;
 }
 
