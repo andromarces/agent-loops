@@ -56,6 +56,7 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 ## Links
 
 - [Issue #2236](https://github.com/andromarces/agent-loops/issues/2236)
+- [PR #2241](https://github.com/andromarces/agent-loops/pull/2241)
 - [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md)
 - [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md)
 - [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
