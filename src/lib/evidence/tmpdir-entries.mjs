@@ -81,27 +81,41 @@ async function readLiteralRoots(literalRoots, skipDir = undefined) {
 }
 
 /**
- * Reads the inherited directory and its resolved path under one bound. The readdir, the realpath
- * of `tmpdir()`, and every other await of the step sit inside the same bound, so nothing of the
- * step is awaited after the deadline. A bound that passes warns and returns null, so the caller
- * drops only inherited entries. Without a bound the step reads once and returns null on a failed
- * read.
+ * Reads the inherited directory, its resolved path, and the registered-turn identity lookup of
+ * the entries that appeared, under one bound. Every filesystem call checks `isStopped` first, so
+ * a branch that loses the bound starts no further inherited call. A bound that passes warns and
+ * returns null, so the caller drops only inherited entries. Without a bound the step reads once
+ * and returns null on a failed read.
+ * @param {TmpdirSnapshot | null} before
  * @param {number | undefined} boundMs
- * @returns {Promise<{ names: Set<string>, dir: string } | null>}
+ * @returns {Promise<{ names: Set<string>, dir: string, inheritedAppeared: string[] } | null>}
  */
-async function readInheritedStepWithin(boundMs) {
-  const step = (async () => {
+async function readInheritedStepWithin(before, boundMs) {
+  const run = async (isStopped) => {
+    if (isStopped()) return null;
     const names = await readInheritedNames();
     if (names === null) return null;
-    return { names, dir: (await resolvedPath(tmpdir())) ?? tmpdir() };
-  })();
-  if (boundMs === undefined) return step;
-  step.catch(() => {});
+    if (isStopped()) return null;
+    const dir = (await resolvedPath(tmpdir())) ?? tmpdir();
+    if (isStopped()) return null;
+    if (before === null || before.inherited === null) {
+      return { names, dir, inheritedAppeared: [] };
+    }
+    const appeared = appearedNames(before.inherited, names);
+    const inheritedAppeared = await registeredInheritedNames(appeared, isStopped);
+    if (isStopped()) return null;
+    return { names, dir, inheritedAppeared };
+  };
+  if (boundMs === undefined) return run(() => false);
   try {
     return await withTimeBound(
       boundMs,
       `the inherited temporary directory read took over ${boundMs} ms`,
-      ({ stopped }) => Promise.race([step, stopped]),
+      ({ signal, stopped }) => {
+        const step = run(() => signal.aborted);
+        step.catch(() => {});
+        return Promise.race([step, stopped]);
+      },
     );
   } catch (err) {
     logWarn(`inherited temporary directory not read: ${errorLine(err)}`);
@@ -142,7 +156,7 @@ export async function snapshotWorkerTmpdir({
   inheritedBoundMs,
 } = {}) {
   const literal = await readLiteralRoots(literalRoots);
-  const step = await readInheritedStepWithin(inheritedBoundMs);
+  const step = await readInheritedStepWithin(null, inheritedBoundMs);
   return { inherited: step?.names ?? null, literal };
 }
 
@@ -161,11 +175,12 @@ export async function snapshotWorkerTmpdir({
  * @param {{ inheritedAppeared: string[], literalAppeared: string[] }} parts
  * @returns {Promise<string[]>}
  */
-async function registeredInheritedNames(inheritedAppeared) {
+async function registeredInheritedNames(inheritedAppeared, isStopped = () => false) {
   const parent = tmpdir();
-  const registered = await mapInBatches(inheritedAppeared, DEFAULT_BATCH_SIZE, (name) =>
-    isRegisteredTurnTmpdir(parent, name),
-  );
+  const registered = await mapInBatches(inheritedAppeared, DEFAULT_BATCH_SIZE, (name) => {
+    if (isStopped()) return false;
+    return isRegisteredTurnTmpdir(parent, name, { isStopped });
+  });
   return inheritedAppeared.map((name, i) => (registered[i] ? `${REGISTERED_PREFIX}${name}` : name));
 }
 
@@ -183,10 +198,10 @@ async function reportedTmpdirEntries({ inheritedAppeared, literalAppeared }) {
  * cap exactly as the worker read reported them before the inherited read existed, and inherited
  * entries fill only the remaining places.
  */
-async function reportedWorkerTmpdirEntries({ inheritedAppeared, literalAppeared }) {
+function reportedWorkerTmpdirEntries({ inheritedAppeared, literalAppeared }) {
   const literal = reportedEntryNames(literalAppeared);
   if (literal.length >= MAX_ENTRIES || inheritedAppeared.length === 0) return literal;
-  const inherited = reportedEntryNames(await registeredInheritedNames(inheritedAppeared));
+  const inherited = reportedEntryNames(inheritedAppeared);
   return [...literal, ...inherited.slice(0, MAX_ENTRIES - literal.length)];
 }
 
@@ -232,16 +247,12 @@ export async function appearedInInheritedTmpdir(before) {
 export async function appearedInWorkerTmpdir(before, { inheritedBoundMs } = {}) {
   if (before === null) return [];
   const literalAfter = await readLiteralRoots([...before.literal.keys()]);
-  const inheritedStep = await readInheritedStepWithin(inheritedBoundMs);
-  const inheritedAfter = inheritedStep?.names ?? null;
-  const inheritedAppeared =
-    inheritedAfter !== null && before.inherited !== null
-      ? appearedNames(before.inherited, inheritedAfter)
-      : [];
+  const inheritedStep = await readInheritedStepWithin(before, inheritedBoundMs);
+  const inheritedAppeared = inheritedStep?.inheritedAppeared ?? [];
   // The equal-root suppression needs both inherited reads, so a failed inherited read keeps every
   // literal entry that the worker turn would have reported before the inherited read existed.
   const inheritedDir =
-    inheritedAfter !== null && before.inherited !== null ? inheritedStep.dir : null;
+    inheritedStep !== null && before.inherited !== null ? inheritedStep.dir : null;
   const literalAppeared = [];
   for (const [root, afterNames] of literalAfter) {
     if (root === inheritedDir) continue;

@@ -252,15 +252,16 @@ async function readLocalSourceChangedInTurn(state) {
   return state.localSourcePaths;
 }
 
-// The worker inherited-directory read ends at this bound. A stalled directory read cannot be
-// canceled, so the wait ends at the bound. A reviewer read has no bound, and the bound covers the
-// inherited read only, never a literal root.
+// The worker inherited step ends at this bound. A stalled filesystem call cannot be canceled, so
+// the wait ends at the bound; every inherited call checks the deadline, and no inherited call
+// starts after it. A reviewer read has no bound, and the bound covers the inherited step only,
+// never a literal root.
 const TMPDIR_READ_BOUND_MS = 5_000;
 
 /**
  * Names that a turn left in the inherited temporary directory, or in a literal system temporary
- * directory that differs from it, or [] when none or unread. A worker inherited read that passes
- * its bound drops only inherited entries.
+ * directory that differs from it, or [] when none or unread. A worker inherited step that passes
+ * its bound drops only inherited entries and logs a warning.
  * @param {ChildEvidenceState} state
  */
 async function readInheritedTmpdirEntries(state) {

@@ -21,9 +21,10 @@ import { readProp } from "../error-message.mjs";
 //   read lists them, with no settle re-read, and a failed read gives none. A reviewer read has no
 //   bound; a worker inherited read is bounded and independent of the literal roots, so a slow,
 //   failed, or over-bound inherited read drops only inherited entries, and a passing bound logs a
-//   warning. A worker fills the cap with literal-root entries first. Diagnostic: the runtime
-//   cannot attribute them to the turn, and they create no automatic open item (ADR 0095, ADR
-//   0108, ADR 0225).
+//   warning. The bound covers every inherited filesystem call, the registered/ lookup included,
+//   and no inherited call starts after it. A worker fills the cap with literal-root entries first.
+//   Diagnostic: the runtime cannot attribute them to the turn, and they create no automatic open
+//   item (ADR 0095, ADR 0108, ADR 0225).
 // - packageStoreEntries: names that changed in the pnpm package store during a reviewer turn.
 //   Advisory, like the temporary directory entries.
 // - hookOutsideSlot: a hooked commit or push that a worker turn ran outside every test-slot

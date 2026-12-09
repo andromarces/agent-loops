@@ -12,27 +12,50 @@ import {
 import { withTurnTmpdir } from "../../../src/lib/turn-tmpdir.mjs";
 import { removePath } from "../../fs-helpers.mjs";
 
-// Delays only the realpath named by a test, so the worker inherited step can pass its bound after
-// the readdir has already finished.
-const readDelay = vi.hoisted(() => ({ path: null, ms: 0 }));
+// Delays only the filesystem call that a test names, so a worker inherited step can pass its bound
+// in the readdir, the realpath, or the registered-turn identity lookup.
+const fsDelays = vi.hoisted(() => ({
+  readdir: { path: null, ms: 0 },
+  realpath: { path: null, ms: 0 },
+  lstat: { path: null, ms: 0 },
+  realpathCalls: [],
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
+  const delay = async (entry, path) => {
+    if (entry.path !== null && path === entry.path && entry.ms > 0) {
+      await new Promise((resolve) => setTimeout(resolve, entry.ms));
+    }
+  };
   return {
     ...real,
+    readdir: async (path, ...rest) => {
+      await delay(fsDelays.readdir, path);
+      return real.readdir(path, ...rest);
+    },
     realpath: async (path, ...rest) => {
-      if (readDelay.path !== null && path === readDelay.path && readDelay.ms > 0) {
-        await new Promise((resolve) => setTimeout(resolve, readDelay.ms));
-      }
+      fsDelays.realpathCalls.push({ path, at: Date.now() });
+      await delay(fsDelays.realpath, path);
       return real.realpath(path, ...rest);
+    },
+    lstat: async (path, ...rest) => {
+      await delay(fsDelays.lstat, path);
+      return real.lstat(path, ...rest);
     },
   };
 });
 
+const resetDelays = () => {
+  fsDelays.readdir = { path: null, ms: 0 };
+  fsDelays.realpath = { path: null, ms: 0 };
+  fsDelays.lstat = { path: null, ms: 0 };
+  fsDelays.realpathCalls = [];
+};
+
 let root;
 let runsRoot;
 beforeEach(async () => {
-  readDelay.path = null;
-  readDelay.ms = 0;
+  resetDelays();
   root = await mkdtemp(join(tmpdir(), "entries-"));
   // Outside `root`, so the host-wide registry of turn directories is no entry of the listed one.
   runsRoot = await mkdtemp(join(tmpdir(), "entries-runs-"));
@@ -41,8 +64,7 @@ beforeEach(async () => {
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, root);
 });
 afterEach(async () => {
-  readDelay.path = null;
-  readDelay.ms = 0;
+  resetDelays();
   vi.unstubAllEnvs();
   await removePath(root);
   await removePath(runsRoot);
@@ -202,8 +224,7 @@ test("a worker inherited realpath past the bound keeps literal-root entries", as
   const literal = await mkdtemp(join(root, "literal-"));
   const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
   await writeFile(join(literal, "leftover"), "probe");
-  readDelay.path = root;
-  readDelay.ms = 5_300;
+  fsDelays.realpath = { path: root, ms: 5_300 };
   const started = Date.now();
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -212,8 +233,62 @@ test("a worker inherited realpath past the bound keeps literal-root entries", as
     expect(entries).toEqual(["literal-tmp/leftover"]);
     expect(warn.mock.calls.some(([line]) => String(line).includes("took over 5000 ms"))).toBe(true);
   } finally {
-    readDelay.path = null;
-    readDelay.ms = 0;
+    resetDelays();
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies issue #2236 — a worker readdir that passes the bound starts no realpath or
+// other inherited call afterwards, so the losing branch stops at its next call.
+test("a worker readdir past the bound starts no realpath", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  const started = Date.now();
+  const deadline = started + 500;
+  fsDelays.readdir = { path: root, ms: 5_300 };
+  fsDelays.realpathCalls = [];
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 500 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 500 ms"))).toBe(true);
+    // Let the delayed readdir resolve, then check that no realpath started after the deadline.
+    const remaining = 5_400 - (Date.now() - started);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    expect(fsDelays.realpathCalls.some((call) => call.path === root && call.at >= deadline)).toBe(
+      false,
+    );
+  } finally {
+    resetDelays();
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies issue #2236 — the registered-turn identity lookup is inside the worker
+// bound. A 5.3 second lstat of another run's registration ends at the bound with the warning and
+// keeps the literal-root entry.
+test("a worker registered lookup past the bound ends at the bound and keeps literal entries", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  const dir = join(root, "al-Ab1234");
+  await mkdir(dir);
+  const { dev, ino } = await stat(dir, { bigint: true });
+  await mkdir(join(runsRoot, "turn-tmpdirs"), { recursive: true });
+  const registryFile = join(runsRoot, "turn-tmpdirs", "al-Ab1234");
+  await writeFile(registryFile, `${dev}:${ino}`);
+  fsDelays.lstat = { path: registryFile, ms: 5_300 };
+  const started = Date.now();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 500 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 500 ms"))).toBe(true);
+  } finally {
+    resetDelays();
     warn.mockRestore();
   }
 });
