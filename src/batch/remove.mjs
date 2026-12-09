@@ -171,9 +171,11 @@ async function releaseOwnedLocks(releases) {
 }
 
 // The control gate is taken first, because a supervisor registers its lease under it, then the
-// batch lock that guards every checkpoint write. The owner-checked release owns only the locks
-// this command took. The root must already exist: this function never creates the store or
-// tombstone directory.
+// batch lock that guards each manifest and checkpoint update after the store exists, through
+// updateManifest and updateLoop. New-store creation writes the initial manifest and the queued
+// checkpoints in createBatchStore without it. The owner-checked release owns only the locks this
+// command took. The root must already exist: this function never creates the store or tombstone
+// directory.
 async function acquireRemovalLocks(root, deps = {}) {
   const rootState = await directoryState(root);
   if (!rootState.exists) return { missing: true };
