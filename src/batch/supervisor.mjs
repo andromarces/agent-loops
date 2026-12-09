@@ -272,11 +272,29 @@ export async function runBatch(options) {
     hasLiveChildren: () => false,
     stopAfterThrow: async () => {},
     lease: null,
+    storeGone: false,
     createLease: async () => {
       if (run.lease !== null) return;
-      run.lease = await withControlGate({ paths, batchId: options.prepared.id }, () =>
-        createSupervisorLease({ paths, batchId: options.prepared.id }),
-      );
+      try {
+        run.lease = await withControlGate(
+          { paths, batchId: options.prepared.id },
+          async () => {
+            // The gate runs with no parent creation, so a removal that already deleted the store
+            // leaves it deleted. The manifest read under the gate proves the store still exists,
+            // and removal takes the same gate before it renames the store.
+            if ((await readManifest(options.runsRoot, options.prepared.id)) === null) return null;
+            return createSupervisorLease({ paths, batchId: options.prepared.id });
+          },
+          { createParent: false },
+        );
+      } catch (err) {
+        if (err?.code === "ENOENT" && err?.lockParentMissing) {
+          run.storeGone = true;
+          return;
+        }
+        throw err;
+      }
+      if (run.lease === null) run.storeGone = true;
     },
   };
   let keepListeners = false;
@@ -789,7 +807,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         return finalizeBatch();
       }
     }
+    await deps.beforeResumeLease?.(runsRoot, id);
     await run.createLease();
+    // A removal that won the race before the lease deleted the store. Re-check before any
+    // checkout, claim, or checkpoint write, so a stale read never acts on a removed store.
+    if (run.storeGone || (await readManifest(runsRoot, id)) === null) {
+      throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
+    }
     // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
     // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
     // batch running before it runs setup

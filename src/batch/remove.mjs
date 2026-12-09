@@ -131,6 +131,10 @@ async function claimBlocker(runsRoot, manifest) {
     if (!claim.parsed) return `the claim of item ${key} is unreadable`;
     if (claim.record.batchId !== manifest.id) continue;
     if (claim.live) return `item ${key} holds a live claim`;
+    // A dead claim of this batch authorizes the next batch to reclaim the item through this
+    // batch's failed checkpoint. Deleting the checkpoint first would leave a claim that the next
+    // batch cannot prove stale, so the store stays until that reclaim or a release.
+    return `the stale claim of item ${key} names this batch`;
   }
   return null;
 }
