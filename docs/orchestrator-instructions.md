@@ -653,6 +653,8 @@ A finish that holds any other key in either object is refused. The refusal names
 
 A refused cleanup of a cache entry that existed before the turn is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into `open`. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output.
 
+Before the parent reports the runs complete, it cancels every wake-up and timer that it scheduled to drive them. It then checks that none is still pending.
+
 ## Blockers and terminal states
 
 Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or

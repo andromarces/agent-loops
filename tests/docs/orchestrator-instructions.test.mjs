@@ -429,8 +429,10 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
 
 // Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own
 // dependency install in another work tree as the source of a `projects/` entry and sends that
-// entry to `notes`, while every other entry stays under `open`. A removed rule fails here in either
-// copy, and the headless parent stays out of this case.
+// entry to `notes`, while every other entry stays under `open`. The copy also pins the overlap
+// condition of that rule: the install ran while a reviewer turn ran, so an entry that the reviewer
+// turn wrote stays under `open` (issue #2244). A removed term fails here in either copy, and the
+// headless parent stays out of this case.
 test("each interactive parent copy sends a parent-install projects/ entry to notes", async () => {
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
@@ -448,7 +450,12 @@ test("each interactive parent copy sends a parent-install projects/ entry to not
       /concurrent run/i,
       /where it can/i,
     ],
-    [/projects\//i, /its own dependency install/i, /another work tree/i],
+    [
+      /projects\//i,
+      /its own dependency install/i,
+      /another work tree/i,
+      /while a reviewer turn ran/i,
+    ],
     [/under `notes`/i, /name the install/i, /not under `open`/i],
     [/every other/i, /`packageStoreEntries`/i, /under `open`/i, /not .*reject/i],
   ];
@@ -2300,4 +2307,24 @@ test("the headless prompt sends a flaky required-check failure to one worker tur
     expectRule(prompt, /no section/i, /flaky-test record/i, /reruns nothing/i);
     expectRule(prompt, /no flaky-test record/i, /reruns nothing/i);
   }
+});
+
+// Usefulness: verifies the Completion section tells the parent to cancel its own wake-ups and
+// timers that drive the runs and to check that none is still pending before it reports the runs
+// complete (issue #2242). A removed rule lets a scheduled wake-up reopen the report after the runs
+// end.
+test("the Completion section cancels the parent's own wake-ups before it reports the runs complete", async () => {
+  const text = await readFile(instructionsPath, "utf8");
+  const start = text.indexOf("## Completion");
+  expect(start, "no Completion section").toBeGreaterThanOrEqual(0);
+  const stop = text.indexOf("\n## ", start + "## Completion".length);
+  const completion = text.slice(start, stop === -1 ? undefined : stop);
+  expectRule(
+    completion,
+    /before (?:the parent )?reports the runs complete/i,
+    /cancels? every wake-up/i,
+    /timer/i,
+    /scheduled to drive them/i,
+  );
+  expectRule(completion, /checks? that none is still pending/i);
 });
