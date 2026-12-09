@@ -2308,3 +2308,23 @@ test("the headless prompt sends a flaky required-check failure to one worker tur
     expectRule(prompt, /no flaky-test record/i, /reruns nothing/i);
   }
 });
+
+// Usefulness: verifies the Completion section tells the parent to cancel its own wake-ups and
+// timers that drive the runs and to check that none is still pending before it reports the runs
+// complete (issue #2242). A removed rule lets a scheduled wake-up reopen the report after the runs
+// end.
+test("the Completion section cancels the parent's own wake-ups before it reports the runs complete", async () => {
+  const text = await readFile(instructionsPath, "utf8");
+  const start = text.indexOf("## Completion");
+  expect(start, "no Completion section").toBeGreaterThanOrEqual(0);
+  const stop = text.indexOf("\n## ", start + "## Completion".length);
+  const completion = text.slice(start, stop === -1 ? undefined : stop);
+  expectRule(
+    completion,
+    /before (?:the parent )?reports the runs complete/i,
+    /cancels? every wake-up/i,
+    /timer/i,
+    /scheduled to drive them/i,
+  );
+  expectRule(completion, /checks? that none is still pending/i);
+});
