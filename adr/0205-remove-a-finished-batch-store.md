@@ -215,8 +215,9 @@ batch commands do.
 ## Consequences
 
 - A finished batch costs no store after the owner runs one command. Superseded in part by
-  [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch whose loops
-  are terminal, with no live claim and no reclaimable stale claim, also costs no store.
+  [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): the status may also be
+  `failed`, and a reclaimable stale claim of this batch keeps the store; every other removal
+  condition still applies.
 - A kept store stays resumable, inspectable, and answerable, so `batch resume`, `batch answer`,
   and a pending decision path still find their evidence.
 - A removal that fails after the rename leaves one tombstone that the same command finishes. The

@@ -72,11 +72,11 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    batch keeps it with the reason `the stale claim of item <key> names this batch` only when that
    item's loop checkpoint is `failed`, the checkpoint that authorizes a reclaim. A dead claim
    whose checkpoint is not `failed`, such as one left after a successful cleanup, is not a keep
-   reason, so a completed batch that main removed is removed again and that claim stays in place.
-   Live claims are checked before dead ones, so a live claim reports main's reason even after an
-   earlier dead claim. The removal never releases, edits, or deletes a claim, and it writes
-   nothing when no reclaimable stale claim exists, so ADR 0205 decision 5 and its no-write rule
-   stay in force.
+   reason, so a completed batch that main removed is removed again when the other removal
+   conditions hold, and that claim stays in place. Live claims are checked before dead ones, so a
+   live claim reports main's reason even after an earlier dead claim. The removal never releases,
+   edits, or deletes a claim, and it writes nothing when no reclaimable stale claim exists, so
+   ADR 0205 decision 5 and its no-write rule stay in force.
 
 ## Acceptance checks
 
@@ -93,13 +93,14 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    from the gate's lock write in that window. The known limit below still applies to the default
    work-tree root.
 7. A dead claim of this batch for a failed loop keeps the store; a dead claim for a succeeded loop
-   is not a keep reason, so a completed batch that main removed is removed again and the claim
-   stays in place; a live claim reports main's reason after an earlier dead claim; and a removal
-   with no such claim writes no claim.
+   is not a keep reason, so a completed batch that main removed is removed again when the other
+   removal conditions hold and the claim stays in place; a live claim reports main's reason after
+   an earlier dead claim; and a removal with no such claim writes no claim.
 
 ## Consequences
 
-- An owner removes a failed batch store with the same one command that removes a completed store.
+- An owner removes an eligible failed batch store with the same one command that removes a
+  completed store.
 - A failed batch with a non-terminal loop, a pending decision, a live claim, a live lock or
   supervisor lease, or a remaining work-tree root still keeps its store. The owner resumes or
   inspects that batch first.
@@ -108,8 +109,8 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
   and logs do not accumulate beside the stores of completed batches.
 - A dead claim whose loop checkpoint is `failed` cannot block the item. The store stays until the
   next batch reclaims that claim through the checkpoint, or an owner releases it.
-- A completed batch with a dead claim whose checkpoint is not `failed` is removed again, as on
-  main, and the claim stays in place.
+- A completed batch with a dead claim whose checkpoint is not `failed` is removed again when the
+  other removal conditions hold, as on main, and the claim stays in place.
 - A resume that races a removal recreates no batch store, checkpoint, claim, or lease and exits
   with the unknown-batch usage error when the removal wins before a guarded store write or the
   lease. A removal that runs after the lease sees it and keeps the store.
