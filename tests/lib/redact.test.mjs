@@ -298,9 +298,9 @@ function hasOverlappingOccurrences(text, forms) {
 }
 
 // Usefulness: verifies the stated exceptions of ADR 0017. Where the per-value replacement used before
-// issue #521 leaves a complete value across a rebuilt marker or a fragment of a self-overlapping
+// issue #521 leaves a complete value rebuilt across a marker boundary or a fragment of a self-overlapping
 // occurrence, the current redaction leaves none (issue #521).
-test("a rebuilt marker and a self-overlapping occurrence leave no value fragment", () => {
+test("a value rebuilt across a marker boundary and a self-overlapping occurrence leave no value fragment", () => {
   const rebuilt = { A_TOKENx: "x]abcdefg" };
   const boundary = "x]abcdefgabcdefg";
   expect(redactEnvSecretsOnMain(boundary, rebuilt)).toContain("x]abcdefg");
