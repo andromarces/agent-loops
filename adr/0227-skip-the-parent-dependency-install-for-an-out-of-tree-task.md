@@ -45,6 +45,7 @@ Andro Marces
 ## Links
 
 - [Issue #2248: Skip the parent dependency install for a task that changes only out-of-tree state](https://github.com/andromarces/agent-loops/issues/2248)
+- [PR #2250: Skip the parent dependency install for an out-of-tree task](https://github.com/andromarces/agent-loops/pull/2250)
 - [Implementation: orchestrator instructions](../docs/orchestrator-instructions.md)
 - [Implementation: out-of-tree change](../docs/orchestrator/out-of-tree-change.md)
 - [Implementation: docs test](../tests/docs/orchestrator-instructions.test.mjs)
