@@ -83,10 +83,13 @@ brace in the template and in a task, so {{mg}} renders {mg}; an unknown single-b
 placeholder is refused, and the message names the escape. An escaped {{issue}} is literal
 text. id is required for a task item only. The default mode is work-first for an issue and
 a task, and review-first for a pull request.
-When the base branch holds an ADR, start fetches origin, reserves one ADR number above
-every remote branch and every open pull request head, a fork head included, for each issue
-or task item in a work mode, states it in the loop task, and status shows it. A failed or
-incomplete read, a fork head read included, is a refusal before any state write.
+When the base branch holds an ADR, start fetches origin, resolves the open pull request
+list from the origin URL, and reserves one ADR number above every remote branch and every
+open pull request head, a fork head included, for each issue or task item in a work mode.
+It reads the list twice and accepts only two equal passes, retrying three times, and it
+fetches a fork head into a temporary ref unique to the call. A failed or unstable read, a
+fork head read, or a temporary ref that cannot be removed is a refusal before any state
+write. A canceled read keeps the cancel, so SIGINT exits 130.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or

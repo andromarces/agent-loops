@@ -3,14 +3,18 @@
 // tree, every remote-tracking branch of origin, and every open pull request head from a fork, and
 // assigns the next number to each item that can create an ADR. The batch stores each number, so a
 // resume keeps it.
+import { randomUUID } from "node:crypto";
 import { ghApi, pagedRead } from "../lib/checks/gh-api.mjs";
 import { isJsonObject } from "../lib/json.mjs";
+import { repoIdentity } from "../lib/worker-pr.mjs";
 import { usage } from "./args.mjs";
 import { git } from "./git.mjs";
-import { apiRunner, repoLocationOf } from "./overlap.mjs";
+import { apiRunner } from "./overlap.mjs";
 
 const ADR_FILE = /^adr\/(\d{4})-[^/]+\.md$/;
 const ORIGIN_BRANCHES = "+refs/heads/*:refs/remotes/origin/*";
+const PER_PAGE = 100;
+const LIST_ATTEMPTS = 3;
 
 function readFailure(label, result) {
   const code =
@@ -30,45 +34,92 @@ function ghReadFailure(label) {
   return usage(`The ADR ${label} read failed`);
 }
 
+// A canceled or aborted read is not a refusal, so it keeps its cancel class and exits 130.
+function isCancelError(err) {
+  return err?.name === "AbortError" || err?.isCanceled === true;
+}
+
+function canceledResult(result) {
+  return Object.assign(new Error("the call was canceled"), {
+    name: "AbortError",
+    isCanceled: true,
+    cause: result,
+  });
+}
+
+function rethrowCancel(err) {
+  if (isCancelError(err)) throw err;
+}
+
+// The `on` and `name` of the origin remote, resolved through the shared repository-identity
+// resolver. A local path, a missing remote, or any other value that names no GitHub slug is a
+// failed read; the URL itself never reaches the message.
+async function originLocation(repo, gitRun) {
+  const remote = await gitRun(["config", "--get", "remote.origin.url"], repo);
+  if (remote?.isCanceled === true) throw canceledResult(remote);
+  if (remote?.exitCode !== 0 || typeof remote?.stdout !== "string") {
+    throw ghReadFailure("repository location");
+  }
+  let identity;
+  try {
+    identity = await repoIdentity(remote.stdout, { cwd: repo });
+  } catch (err) {
+    rethrowCancel(err);
+    throw ghReadFailure("repository location");
+  }
+  if (typeof identity !== "string") throw ghReadFailure("repository location");
+  const [host, owner, name, ...rest] = identity.split("/");
+  if (rest.length > 0 || !host || !owner || !name) {
+    throw ghReadFailure("repository location");
+  }
+  return { host, slug: `${owner}/${name}` };
+}
+
 // Reads the raw tree names so Git's quoted display form never hides a non-ASCII file name.
 async function adrFiles(ref, repo, gitRun, label = `tree read of ${ref}`) {
   const result = await gitRun(["ls-tree", "-r", "-z", "--name-only", ref, "--", "adr"], repo);
+  if (result?.isCanceled === true) throw canceledResult(result);
   if (result.exitCode !== 0) throw readFailure(label, result);
   return result.stdout.split("\0").filter((line) => ADR_FILE.test(line));
 }
 
-// The number of one open pull request entry and whether its head is a fork, or null for an entry
-// that names no readable number or repository identity. A null head repository, such as a deleted
-// fork, counts as a fork.
+// The number, base repository, head repository, and head SHA of one open pull request entry, or
+// null for an entry without a readable value. A null head repository, such as a deleted fork,
+// counts as a fork.
 function pullEntryOf(entry) {
   if (!isJsonObject(entry) || !Number.isSafeInteger(entry.number) || entry.number <= 0) return null;
   if (!isJsonObject(entry.base) || !isJsonObject(entry.base.repo)) return null;
   if (typeof entry.base.repo.full_name !== "string" || entry.base.repo.full_name === "")
     return null;
-  if (!isJsonObject(entry.head)) return null;
-  if (entry.head.repo === null) return { number: entry.number, fork: true };
-  if (!isJsonObject(entry.head.repo)) return null;
-  if (typeof entry.head.repo.full_name !== "string" || entry.head.repo.full_name === "") {
+  if (!isJsonObject(entry.head) || typeof entry.head.sha !== "string" || entry.head.sha === "") {
+    return null;
+  }
+  const headRepo = entry.head.repo;
+  if (headRepo !== null && !isJsonObject(headRepo)) return null;
+  if (headRepo !== null && (typeof headRepo.full_name !== "string" || headRepo.full_name === "")) {
     return null;
   }
   return {
     number: entry.number,
-    fork: entry.head.repo.full_name !== entry.base.repo.full_name,
+    sha: entry.head.sha,
+    baseRepo: entry.base.repo.full_name,
+    headRepo: headRepo === null ? null : headRepo.full_name,
+    fork: headRepo === null || headRepo.full_name !== entry.base.repo.full_name,
   };
 }
 
-// The numbers of the open pull requests whose head is not the base repository, read from the
-// complete paginated list on the batch repository host. A list the pager cannot prove complete, a
-// failed read, an unreadable repository location, or an entry without a readable identity throws a
-// usage error that names the read.
-async function forkPullRequests(gh, repo) {
-  let location;
-  try {
-    location = await repoLocationOf(gh, repo);
-  } catch {
-    throw ghReadFailure("repository location");
-  }
-  if (location === null) throw ghReadFailure("repository location");
+/** The stable identity of a list: each entry's number, base, head repository, and head SHA. */
+function listSignature(entries) {
+  return entries
+    .map((entry) => `${entry.number}\0${entry.baseRepo}\0${entry.headRepo ?? ""}\0${entry.sha}`)
+    .sort()
+    .join("\n");
+}
+
+// One complete open pull request list. The pager reads until a short page; a following page that
+// holds an entry proves that short page was not the last, so the list is incomplete. Every page
+// before the last must hold exactly `per_page` entries.
+async function readPullListOnce(gh, repo, location) {
   let pages;
   try {
     pages = await ghApi(
@@ -76,28 +127,67 @@ async function forkPullRequests(gh, repo) {
       [`repos/${location.slug}/pulls`],
       repo,
     );
-  } catch {
+  } catch (err) {
+    rethrowCancel(err);
     throw ghReadFailure("open pull request list");
   }
-  if (!Array.isArray(pages) || !pages.every(Array.isArray)) {
+  if (!Array.isArray(pages) || !pages.every(Array.isArray) || pages.length === 0) {
     throw ghReadFailure("open pull request list");
   }
-  const numbers = [];
-  for (const entry of pages.flat()) {
+  for (let index = 0; index < pages.length - 1; index += 1) {
+    if (pages[index].length !== PER_PAGE) throw ghReadFailure("open pull request list");
+  }
+  let probe;
+  try {
+    probe = await ghApi(
+      apiRunner(gh, location.host),
+      [`repos/${location.slug}/pulls?state=open&per_page=${PER_PAGE}&page=${pages.length + 1}`],
+      repo,
+    );
+  } catch (err) {
+    rethrowCancel(err);
+    throw ghReadFailure("open pull request list");
+  }
+  if (!Array.isArray(probe)) throw ghReadFailure("open pull request list");
+  if (probe.length > 0) throw ghReadFailure("open pull request list");
+  return pages.flat().map((entry) => {
     const read = pullEntryOf(entry);
     if (read === null) throw ghReadFailure("open pull request list");
-    if (read.fork) numbers.push(read.number);
-  }
-  return [...new Set(numbers)].sort((left, right) => left - right);
+    return read;
+  });
 }
 
-// The ADR files of one fork pull request head, fetched into a temporary ref and removed on every
-// exit path, a failed fetch included. No origin branch holds that head.
+// The numbers of the open pull requests whose head is not the base repository. Two complete reads
+// must name the same set of numbers with the same head repository and head SHA, so a pull request
+// that closes between pages cannot hide a still-open fork. A bounded retry covers that shift.
+async function forkPullRequests(gh, repo, gitRun) {
+  const location = await originLocation(repo, gitRun);
+  let entries = null;
+  for (let attempt = 0; attempt < LIST_ATTEMPTS; attempt += 1) {
+    const first = await readPullListOnce(gh, repo, location);
+    const second = await readPullListOnce(gh, repo, location);
+    if (listSignature(first) === listSignature(second)) {
+      entries = second;
+      break;
+    }
+  }
+  if (entries === null) throw ghReadFailure("open pull request list");
+  return [...new Set(entries.filter((entry) => entry.fork).map((entry) => entry.number))].sort(
+    (left, right) => left - right,
+  );
+}
+
+// The ADR files of the fork pull request heads. Each head is fetched into a temporary ref whose
+// name is unique to this reservation call, and the ref is removed on every exit path. A failed
+// removal refuses the start and names the leftover ref, so the owner can remove it.
 async function forkAdrFiles(gh, repo, gitRun) {
-  const numbers = await forkPullRequests(gh, repo);
+  const numbers = await forkPullRequests(gh, repo, gitRun);
+  const nonce = `${process.pid}-${randomUUID()}`;
   const files = [];
   for (const pr of numbers) {
-    const ref = `refs/batch-adr-fork/${pr}`;
+    const ref = `refs/batch-adr-fork/${nonce}/${pr}`;
+    let failure = null;
+    let removed;
     try {
       const fetched = await gitRun(
         [
@@ -111,13 +201,27 @@ async function forkAdrFiles(gh, repo, gitRun) {
         ],
         repo,
       );
+      if (fetched?.isCanceled === true) throw canceledResult(fetched);
       if (fetched.exitCode !== 0) {
         throw readFailure(`fork head fetch of pull request ${pr}`, fetched);
       }
       files.push(...(await adrFiles(ref, repo, gitRun, `fork tree read of pull request ${pr}`)));
+    } catch (err) {
+      failure = err;
     } finally {
-      await gitRun(["update-ref", "-d", ref], repo);
+      removed = await gitRun(["update-ref", "-d", ref], repo);
     }
+    if (removed?.isCanceled === true) throw canceledResult(removed);
+    if (removed?.exitCode !== 0) {
+      throw usage(
+        `The ADR temporary ref ${ref} could not be removed: ${
+          removed?.exitCode === null || removed?.exitCode === undefined
+            ? "no exit code"
+            : `exit ${removed.exitCode}`
+        }`,
+      );
+    }
+    if (failure !== null) throw failure;
   }
   return files;
 }
@@ -132,7 +236,8 @@ async function forkAdrFiles(gh, repo, gitRun) {
  * refspec mappings, submodule recursion, and the FETCH_HEAD write, so it writes only
  * remote-tracking refs. A fork head is fetched into a temporary ref that is removed on every exit
  * path. A same-repository pull request is read through its origin branch and gets no extra read. A
- * failed fetch, ref list, tree read, repository location, or open pull request list read throws a
+ * canceled list or fork-head read keeps its cancel class, so a SIGINT still exits 130. A failed
+ * fetch, ref list, tree read, repository location, list read, or temporary-ref removal throws a
  * usage error that names the read, before any state write, and holds no raw stderr or absolute
  * path. A `gh` runner is required for the fork read; a direct caller that passes none keeps the
  * remote-branch reading only.
@@ -154,6 +259,7 @@ export async function reserveAdrNumbers({ repo, base, items, gitRun = git, gh = 
     ],
     repo,
   );
+  if (fetched?.isCanceled === true) throw canceledResult(fetched);
   if (fetched.exitCode !== 0) throw readFailure("reservation fetch of origin", fetched);
   const baseRef = `refs/remotes/origin/${base}`;
 
@@ -162,6 +268,7 @@ export async function reserveAdrNumbers({ repo, base, items, gitRun = git, gh = 
 
   let highest = 0;
   const listed = await gitRun(["for-each-ref", "--format=%(refname)", "refs/remotes/origin"], repo);
+  if (listed?.isCanceled === true) throw canceledResult(listed);
   if (listed.exitCode !== 0) throw readFailure("ref list of origin", listed);
   const refs = [
     baseRef,

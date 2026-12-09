@@ -126,22 +126,24 @@ export function fakeGh({
         stderr: "Could not resolve to a PullRequest with the number.",
       };
     }
-    const pullsPage = /\/pulls\?per_page=100&page=(\d+)$/.exec(args[1] ?? "");
-    if (args[0] === "api" && pullsPage !== null && args[2] === "--include") {
+    const pullsPage = /\/pulls\?(?:.*&)?per_page=100&page=(\d+)$/.exec(args[1] ?? "");
+    if (args[0] === "api" && pullsPage !== null) {
       if (unreadablePulls) {
         return { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
       }
       const page = Number(pullsPage[1]);
-      const headers = foreignPullsLink
-        ? 'Link: <https://elsewhere.example/repos/o/r/pulls?page=2>; rel="next"\r\n'
-        : "";
-      return {
-        status: 0,
-        stdout: `HTTP/2.0 200 OK\r\n${headers}\r\n${JSON.stringify(
-          openPulls.slice((page - 1) * 100, page * 100),
-        )}`,
-        stderr: "",
-      };
+      const body = openPulls.slice((page - 1) * 100, page * 100);
+      if (args.includes("--include")) {
+        const headers = foreignPullsLink
+          ? 'Link: <https://elsewhere.example/repos/o/r/pulls?page=2>; rel="next"\r\n'
+          : "";
+        return {
+          status: 0,
+          stdout: `HTTP/2.0 200 OK\r\n${headers}\r\n${JSON.stringify(body)}`,
+          stderr: "",
+        };
+      }
+      return { status: 0, stdout: JSON.stringify(body), stderr: "" };
     }
     if (args[0] === "issue" && args[1] === "view") {
       if (args.includes("state,blockedBy,body,title")) {

@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { execa } from "execa";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { reserveAdrNumbers } from "../../src/batch/adr-numbers.mjs";
+import { git } from "../../src/batch/git.mjs";
 import { batchPaths, createBatchStore, readLoop, readManifest } from "../../src/batch/store.mjs";
 import { loopEntry, queuedLoop } from "../../src/batch/loop-records.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { taskTextFor } from "../../src/batch/worker.mjs";
+import { pageStdout } from "../gh-doubles.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import {
@@ -39,6 +41,17 @@ async function newRepo() {
   return repo;
 }
 
+// The origin URL resolves to a GitHub slug, while the local bare repository receives every fetch
+// through Git's insteadOf rewrite, so no test contacts a host.
+const ORIGIN_URL = "https://github.com/o/r.git";
+
+async function addResolvableOrigin(repo, bare) {
+  await execa("git", ["remote", "add", "origin", ORIGIN_URL], { cwd: repo });
+  await execa("git", ["config", `url.${bare.replaceAll("\\", "/")}.insteadOf`, ORIGIN_URL], {
+    cwd: repo,
+  });
+}
+
 async function addAdr(repo, file) {
   await mkdir(join(repo, "adr"), { recursive: true });
   await writeFile(join(repo, "adr", file), "# ADR\n");
@@ -55,12 +68,12 @@ async function originRepo() {
   const bare = await mkdtemp(join(tmpdir(), "adr-fork-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  await addResolvableOrigin(main, bare);
   const mainBase = await currentBranch(main);
   await addAdr(main, "0001-first.md");
   await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
   await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
-  return { main, base: mainBase };
+  return { main, base: mainBase, bare };
 }
 
 // Commits an ADR on a local branch, pushes that commit only to the synthetic pull request ref, and
@@ -74,24 +87,69 @@ async function pushForkHead(main, base, pr, file) {
   await execa("git", ["branch", "-D", branch], { cwd: main });
 }
 
+const headSha = (number) => String(number).padStart(40, "a");
+
 const forkPull = (number) => ({
   number,
-  head: { repo: { full_name: `fork-${number}/r` } },
+  head: { repo: { full_name: `fork-${number}/r` }, sha: headSha(number) },
   base: { repo: { full_name: "o/r" } },
 });
 
 const sameRepoPull = (number) => ({
   number,
-  head: { repo: { full_name: "o/r" } },
+  head: { repo: { full_name: "o/r" }, sha: headSha(number) },
   base: { repo: { full_name: "o/r" } },
 });
 
-async function temporaryRefs(repo) {
-  return (
-    await execa("git", ["for-each-ref", "--format=%(refname)", "refs/batch-adr-fork"], {
-      cwd: repo,
-    })
-  ).stdout.trim();
+const cancelError = () =>
+  Object.assign(new Error("the call was canceled"), {
+    name: "AbortError",
+    isCanceled: true,
+  });
+
+// A fake `gh` that serves the pull list from one page list per read. A page that is absent is
+// empty. The paged read asks with `--include`, and the next-page probe asks without it.
+function pullsGh(reads) {
+  const calls = [];
+  let read = -1;
+  const gh = async (args) => {
+    calls.push(args);
+    if (!(
+      args[0] === "api" &&
+      typeof args[1] === "string" &&
+      args[1].startsWith("repos/o/r/pulls?")
+    )) {
+      throw new Error(`unexpected gh ${args.join(" ")}`);
+    }
+    const page = Number(/[?&]page=(\d+)/.exec(args[1])[1]);
+    if (page === 1) read += 1;
+    const body = (reads[read] ?? [])[page - 1] ?? [];
+    return args.includes("--include")
+      ? { status: 0, stdout: pageStdout(body), stderr: "" }
+      : { status: 0, stdout: JSON.stringify(body), stderr: "" };
+  };
+  gh.calls = calls;
+  gh.readCount = () => read + 1;
+  return gh;
+}
+
+// Serializes the shared origin-branch fetch only, so the fork-head fetches of two reservations
+// overlap while Git's remote-tracking refs keep one writer at a time.
+function serializeOriginFetch(runner) {
+  let chain = Promise.resolve();
+  return async (args, cwd, options) => {
+    if (args[0] === "fetch" && args.includes("+refs/heads/*:refs/remotes/origin/*")) {
+      const run = chain.then(() => runner(args, cwd, options));
+      chain = run.catch(() => {});
+      return run;
+    }
+    return runner(args, cwd, options);
+  };
+}
+
+async function allRefs(repo) {
+  return (await execa("git", ["for-each-ref", "--format=%(refname) %(objectname)"], { cwd: repo }))
+    .stdout;
 }
 
 // One synthetic repository with ADR files on the base and on two remote branches serves every
@@ -107,7 +165,7 @@ beforeAll(async () => {
   await addAdr(repo, "0002-second.md");
   remote = await mkdtemp(join(tmpdir(), "adr-remote-"));
   await execa("git", ["init", "--bare", remote]);
-  await execa("git", ["remote", "add", "origin", remote], { cwd: repo });
+  await addResolvableOrigin(repo, remote);
   await execa("git", ["push", "-u", "origin", base], { cwd: repo });
   await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
   await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`], {
@@ -220,7 +278,7 @@ test("a start counts a branch that only origin holds", async () => {
   const bare = await mkdtemp(join(tmpdir(), "adr-unfetched-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  await addResolvableOrigin(main, bare);
   const mainBase = await currentBranch(main);
   await addAdr(main, "0001-first.md");
   await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
@@ -264,7 +322,7 @@ test("a start keeps a local branch that a configured refspec maps", async () => 
   const bare = await mkdtemp(join(tmpdir(), "adr-refmap-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  await addResolvableOrigin(main, bare);
   const mainBase = await currentBranch(main);
   await addAdr(main, "0001-first.md");
   await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
@@ -313,7 +371,7 @@ test("a non-ASCII ADR file name counts", async () => {
   const bare = await mkdtemp(join(tmpdir(), "adr-unicode-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  await addResolvableOrigin(main, bare);
   const mainBase = await currentBranch(main);
   await addAdr(main, "0001-first.md");
   await addAdr(main, "0020-café.md");
@@ -372,7 +430,7 @@ test("a base with no ADR file reserves nothing and adds no task line", async () 
   const bare = await mkdtemp(join(tmpdir(), "adr-empty-base-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: plain });
+  await addResolvableOrigin(plain, bare);
   const plainBase = await currentBranch(plain);
   await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: plain });
   await addAdr(plain, "0009-nine.md");
@@ -482,7 +540,7 @@ test("a resumed loop launches the stored number", async () => {
 
 // One start whose reservation fails before any state write. The child records a launch but the
 // reservation runs before a child can start.
-async function failedStart({ main, base }, gh) {
+async function failedStart({ main, base }, gh, overrides = {}) {
   const preparedRun = await preparedFor({ main, base }, [1]);
   const runsRoot = join(preparedRun.workTreeRoot, "runs");
   const child = childDouble({ summary: SUMMARY, steps: 1 });
@@ -496,6 +554,7 @@ async function failedStart({ main, base }, gh) {
       notifier: noNotify,
       spawn: child.spawn,
       installSignal: false,
+      ...overrides,
     },
   }).then(
     () => null,
@@ -555,6 +614,7 @@ test("a same-repository pull request keeps the origin branch result", async () =
   await execa("git", ["push", "origin", "feature"], { cwd: main });
   await execa("git", ["checkout", "-q", base], { cwd: main });
   await execa("git", ["branch", "-D", "feature"], { cwd: main });
+  const before = await allRefs(main);
   const numbers = await reserveAdrNumbers({
     repo: main,
     base,
@@ -562,7 +622,7 @@ test("a same-repository pull request keeps the origin branch result", async () =
     gh: fakeGh({ openPulls: [sameRepoPull(7)] }),
   });
   expect(numbers.get(1)).toBe(10);
-  expect(await temporaryRefs(main)).toBe("");
+  expect(await allRefs(main)).toBe(before);
 });
 
 // Usefulness: no temporary ref remains after a successful fork read and after a failed fork read,
@@ -570,13 +630,14 @@ test("a same-repository pull request keeps the origin branch result", async () =
 test("no temporary ref remains after a successful or failed fork read", async () => {
   const { main, base } = await originRepo();
   await pushForkHead(main, base, 42, "0030-fork.md");
+  const before = await allRefs(main);
   await reserveAdrNumbers({
     repo: main,
     base,
     items: [issueItem],
     gh: fakeGh({ openPulls: [forkPull(42)] }),
   });
-  expect(await temporaryRefs(main)).toBe("");
+  expect(await allRefs(main)).toBe(before);
   const error = await reserveAdrNumbers({
     repo: main,
     base,
@@ -584,7 +645,7 @@ test("no temporary ref remains after a successful or failed fork read", async ()
     gh: fakeGh({ openPulls: [forkPull(99)] }),
   }).catch((caught) => caught);
   expect(error?.usage).toBe(true);
-  expect(await temporaryRefs(main)).toBe("");
+  expect(await allRefs(main)).toBe(before);
 });
 
 // Usefulness: a base branch with no ADR file makes no open pull request read, so the existing
@@ -595,7 +656,7 @@ test("a base branch with no ADR file makes no gh call", async () => {
   const bare = await mkdtemp(join(tmpdir(), "adr-plain-fork-"));
   bases.push(bare);
   await execa("git", ["init", "--bare", bare]);
-  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  await addResolvableOrigin(main, bare);
   const mainBase = await currentBranch(main);
   await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: main });
   await addAdr(main, "0009-nine.md");
@@ -611,4 +672,209 @@ test("a base branch with no ADR file makes no gh call", async () => {
   const numbers = await reserveAdrNumbers({ repo: main, base: mainBase, items: [issueItem], gh });
   expect(numbers.size).toBe(0);
   expect(calls).toEqual([]);
+});
+
+// Usefulness: the list read resolves the repository and host from origin and never calls an
+// unpinned `gh repo view`, which can name another repository than the one the fork heads use.
+test("the list read pins the origin repository and host", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const calls = [];
+  const gh = async (args) => {
+    calls.push(args);
+    if (args[0] === "repo" && args[1] === "view") {
+      throw new Error("the list read must not use gh repo view");
+    }
+    return pullsGh([[[forkPull(42)]], [[forkPull(42)]]])(args);
+  };
+  const numbers = await reserveAdrNumbers({ repo: main, base, items: [issueItem], gh });
+  expect(numbers.get(1)).toBe(31);
+  expect(calls.some((args) => args[0] === "repo" && args[1] === "view")).toBe(false);
+  const apiCalls = calls.filter((args) => args[0] === "api");
+  expect(apiCalls.length).toBeGreaterThan(0);
+  for (const args of apiCalls) {
+    expect(args[1]).toMatch(/^repos\/o\/r\/pulls\?/);
+    expect(args[args.indexOf("--hostname") + 1]).toBe("github.com");
+  }
+});
+
+// Usefulness: an origin URL that names no GitHub slug is a failed read, and its message names
+// neither the local path nor a URL credential. Not redundant: the pinned case has a GitHub URL.
+test("an origin URL with no GitHub slug refuses without the path", async () => {
+  const { main, base, bare } = await originRepo();
+  await execa("git", ["remote", "set-url", "origin", bare], { cwd: main });
+  const { error, runsRoot } = await failedStart(
+    { main, base },
+    pullsGh([[[forkPull(42)]], [[forkPull(42)]]]),
+  );
+  expect(error?.usage).toBe(true);
+  expect(error.message).toContain("repository location");
+  expect(error.message).not.toContain(bare);
+  expect(error.message).not.toContain("https://");
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a list that shifts between its two reads is retried and then counts the fork ADR.
+// Not redundant: the stable cases match on the first attempt.
+test("a list that shifts between reads is retried and counts the fork ADR", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const gh = pullsGh([[[sameRepoPull(1)]], [[forkPull(42)]], [[forkPull(42)]], [[forkPull(42)]]]);
+  const numbers = await reserveAdrNumbers({ repo: main, base, items: [issueItem], gh });
+  expect(numbers.get(1)).toBe(31);
+});
+
+// Usefulness: a list that never gives the same two reads refuses start before any state write.
+// Not redundant: the shifting case stabilizes on its second attempt.
+test("a list that never stabilizes refuses start with no state write", async () => {
+  const { main, base } = await originRepo();
+  const gh = pullsGh([
+    [[sameRepoPull(1)]],
+    [[forkPull(42)]],
+    [[sameRepoPull(1)]],
+    [[forkPull(42)]],
+    [[sameRepoPull(1)]],
+    [[forkPull(42)]],
+  ]);
+  const { error, runsRoot } = await failedStart({ main, base }, gh);
+  expect(error?.usage).toBe(true);
+  expect(error.message).toContain("open pull request list");
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a short page followed by another page proves that the short page was not the last,
+// so the read refuses instead of accepting an incomplete list. Not redundant: a short final page
+// is the normal completion.
+test("a short page before the last page refuses", async () => {
+  const { main, base } = await originRepo();
+  const gh = pullsGh([[[sameRepoPull(1)], [forkPull(42)]]]);
+  const error = await reserveAdrNumbers({ repo: main, base, items: [issueItem], gh }).catch(
+    (caught) => caught,
+  );
+  expect(error?.usage).toBe(true);
+  expect(error.message).toContain("open pull request list");
+});
+
+// Usefulness: two reservations in one repository use distinct temporary refs, count the fork ADR,
+// and leave every ref as it was. Not redundant: a single reservation cannot collide with itself.
+test("two concurrent reservations count the fork ADR and leave no ref", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const before = await allRefs(main);
+  const runner = serializeOriginFetch(git);
+  const fork = forkPull(42);
+  const [left, right] = await Promise.all([
+    reserveAdrNumbers({
+      repo: main,
+      base,
+      items: [issueItem],
+      gh: pullsGh([[[fork]], [[fork]]]),
+      gitRun: runner,
+    }),
+    reserveAdrNumbers({
+      repo: main,
+      base,
+      items: [issueItem],
+      gh: pullsGh([[[fork]], [[fork]]]),
+      gitRun: runner,
+    }),
+  ]);
+  expect(left.get(1)).toBe(31);
+  expect(right.get(1)).toBe(31);
+  expect(await allRefs(main)).toBe(before);
+});
+
+// Usefulness: a failed temporary-ref delete refuses start and names the leftover ref, so the
+// owner can remove it. Not redundant: the successful path deletes the ref.
+test("a failed temporary ref delete refuses and names the ref", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  let leftover = null;
+  const gitRun = async (args, cwd, options) => {
+    if (args[0] === "update-ref" && args[1] === "-d") {
+      leftover = args[2];
+      return { exitCode: 1, stdout: "", stderr: `fatal: cannot lock ${main}` };
+    }
+    return git(args, cwd, options);
+  };
+  const { error, runsRoot } = await failedStart(
+    { main, base },
+    pullsGh([[[forkPull(42)]], [[forkPull(42)]]]),
+    { gitRun },
+  );
+  expect(error?.usage).toBe(true);
+  expect(leftover).toMatch(/^refs\/batch-adr-fork\//);
+  expect(error.message).toContain(leftover);
+  expect(error.message).not.toContain(main);
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a canceled list read propagates the cancel instead of becoming a usage error, so a
+// SIGINT is not reported as a refused setting. Not redundant: every other list case is not
+// canceled.
+test("a canceled list read propagates the cancel", async () => {
+  const { main, base } = await originRepo();
+  const cancel = cancelError();
+  const gh = async () => {
+    throw cancel;
+  };
+  const error = await reserveAdrNumbers({ repo: main, base, items: [issueItem], gh }).catch(
+    (caught) => caught,
+  );
+  expect(error).toBe(cancel);
+  expect(error.usage).toBeUndefined();
+});
+
+// Usefulness: a canceled fork-head read propagates the cancel instead of becoming a usage error.
+// Not redundant: the list cancel fails before any fork fetch.
+test("a canceled fork head read propagates the cancel", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const cancel = cancelError();
+  const gitRun = async (args, cwd, options) => {
+    if (args[0] === "fetch" && args.some((arg) => arg.startsWith("refs/pull/42/head:"))) {
+      throw cancel;
+    }
+    return git(args, cwd, options);
+  };
+  const error = await reserveAdrNumbers({
+    repo: main,
+    base,
+    items: [issueItem],
+    gh: pullsGh([[[forkPull(42)]], [[forkPull(42)]]]),
+    gitRun,
+  }).catch((caught) => caught);
+  expect(error).toBe(cancel);
+  expect(error.usage).toBeUndefined();
+});
+
+// Usefulness: a SIGINT during the reservation ends start with exit 130 and no state write, not a
+// usage refusal. Not redundant: no other start case aborts during the reservation.
+test("a canceled list read during start exits 130 with no state write", async () => {
+  const { main, base } = await originRepo();
+  const abort = new AbortController();
+  abort.abort(new Error("stopped in reservation"));
+  const preparedRun = await preparedFor({ main, base }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const gh = async () => {
+    throw cancelError();
+  };
+  const { exitCode, summary } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh,
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: abort.signal,
+    },
+  });
+  expect(exitCode).toBe(130);
+  expect(summary.status).toBe("interrupted");
+  expect(child.calls).toHaveLength(0);
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
 });
