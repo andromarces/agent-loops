@@ -43,7 +43,8 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    of `origin`. It assigns `max + 1`, `max + 2`, ... in launch order, one number for each
    such item. A pull request item and a `review-only` item get none, and a batch with no such
    item reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
-   configured refspec mappings and does not recurse into submodules. The existing batch base
+   configured refspec mappings, does not recurse into submodules, and leaves `FETCH_HEAD`
+   unchanged. The existing batch base
    guard still refuses a repository with no `refs/remotes/origin/<base>`, so the reservation
    fetch always has an origin remote.
 3. **A base branch with no ADR file reserves nothing.** The batch then adds no task text and
@@ -73,7 +74,8 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
 2. A pull request item and a `review-only` item receive no number.
 3. A branch that only origin holds is counted after the batch fetches origin.
 4. A configured `remote.origin.fetch` mapping never force-updates a local branch during the
-   reservation fetch, and the fetch does not recurse into submodules.
+   reservation fetch, the fetch does not recurse into submodules, and it leaves `FETCH_HEAD`
+   unchanged.
 5. A non-ASCII ADR file name counts toward the highest number.
 6. A base branch with no `adr/NNNN-*.md` file reserves nothing and adds no task line.
 7. A resume and a `set-task` replacement keep the stored number, and `batch status` shows it.

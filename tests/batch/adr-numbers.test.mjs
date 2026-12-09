@@ -129,6 +129,28 @@ test("a start gives two loops distinct task lines", async () => {
   expect(new Set(labels).size).toBe(2);
 });
 
+// Usefulness: the reservation fetch leaves the FETCH_HEAD of an earlier selected-branch fetch
+// unchanged. Not redundant: no other test reads FETCH_HEAD after a start.
+test("a start leaves FETCH_HEAD unchanged", async () => {
+  await execa("git", ["fetch", "origin", base], { cwd: repo });
+  const before = (await execa("git", ["rev-parse", "--verify", "FETCH_HEAD"], { cwd: repo }))
+    .stdout;
+  expect(before).not.toBe("");
+
+  const preparedRun = await preparedFor({ main: repo, base }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const { exitCode } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+  expect(exitCode).toBe(0);
+  const after = (await execa("git", ["rev-parse", "--verify", "FETCH_HEAD"], { cwd: repo })).stdout;
+  expect(after).toBe(before);
+});
+
 // Usefulness: an origin branch that the local clone has not fetched yet is counted, because the
 // reservation fetches origin first. Not redundant: every other repository case already holds its
 // remote-tracking refs.

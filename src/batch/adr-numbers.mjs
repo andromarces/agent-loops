@@ -33,9 +33,10 @@ async function adrFiles(ref, repo, gitRun) {
  * remote-tracking refs, then reads the base tree and every remote-tracking branch of `origin`. A
  * base branch with no `adr/NNNN-*.md` file reserves nothing. Each issue or task item in a work
  * mode takes the next number in launch order; a pull request item and a review-only item take
- * none. The fetch disables configured refspec mappings and submodule recursion, so it writes only
- * remote-tracking refs. A failed fetch, ref list, or tree read throws a usage error that names the
- * read, before any state write, and holds no raw stderr or absolute path.
+ * none. The fetch disables configured refspec mappings, submodule recursion, and the FETCH_HEAD
+ * write, so it writes only remote-tracking refs. A failed fetch, ref list, or tree read throws a
+ * usage error that names the read, before any state write, and holds no raw stderr or absolute
+ * path.
  * @returns {Promise<Map<number|string, number>>}
  */
 export async function reserveAdrNumbers({ repo, base, items, gitRun = git }) {
@@ -43,7 +44,15 @@ export async function reserveAdrNumbers({ repo, base, items, gitRun = git }) {
   if (reservable.length === 0) return new Map();
 
   const fetched = await gitRun(
-    ["fetch", "--no-tags", "--refmap=", "--no-recurse-submodules", "origin", ORIGIN_BRANCHES],
+    [
+      "fetch",
+      "--no-tags",
+      "--refmap=",
+      "--no-recurse-submodules",
+      "--no-write-fetch-head",
+      "origin",
+      ORIGIN_BRANCHES,
+    ],
     repo,
   );
   if (fetched.exitCode !== 0) throw readFailure("reservation fetch of origin", fetched);
