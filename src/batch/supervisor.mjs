@@ -15,6 +15,7 @@ import {
   startTimeCache,
 } from "../lib/process-identity.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
+import { reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
 import { readGhJson } from "./gh-read.mjs";
@@ -798,7 +799,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!onlySetupRetries) await setBatchRunning();
   } else {
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
-    const frozenItems = await freezeItems(preparedItems(prepared), {
+    const startItems = preparedItems(prepared);
+    const reserveAdr = deps.reserveAdrNumbers ?? reserveAdrNumbers;
+    const reserved = await reserveAdr({
+      repo: prepared.repo,
+      base: prepared.base,
+      items: startItems,
+      ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),
+    });
+    const numberedItems = startItems.map((item) =>
+      reserved.has(item.key) ? { ...item, adrNumber: reserved.get(item.key) } : item,
+    );
+    const frozenItems = await freezeItems(numberedItems, {
       gh,
       repo: prepared.repo,
     });

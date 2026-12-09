@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
+import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
@@ -271,35 +272,36 @@ export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, dep
  * renders the same placeholders.
  */
 export function taskTextFor({ item, loop, prepared, title, branch }) {
+  let text;
   if (typeof loop?.taskText === "string" && loop.taskText.trim() !== "") {
-    return loop.taskText;
-  }
-  if (typeof item.task === "string" && item.task.trim() !== "") {
-    return renderTask(item.task, {
+    text = loop.taskText;
+  } else if (typeof item.task === "string" && item.task.trim() !== "") {
+    text = renderTask(item.task, {
       issue: item.number ?? item.key,
       title: item.kind === "task" ? item.text : title,
       branch,
       repo: prepared.repo,
       repoSlug: prepared.repoSlug,
     });
-  }
-  if (item.kind === "task") {
+  } else if (item.kind === "task") {
     const base = item.text ?? loop.text ?? "";
     const delivery =
       item.mode === "review-only"
         ? "Review the work in this work tree and finish after the reviewer turn."
         : `Commit the change on branch ${branch}, push it with \`git push -u origin ${branch}\`, and open one pull request against the base branch whose body states the task and holds no closing keyword.`;
-    return `${base}\n\n${delivery}`;
+    text = `${base}\n\n${delivery}`;
+  } else {
+    const template =
+      item.kind === "pr" && prepared.taskTemplate === DEFAULT_TASK_TEMPLATE
+        ? DEFAULT_PR_TASK_TEMPLATE
+        : prepared.taskTemplate;
+    text = renderTask(template, {
+      issue: item.number ?? item.key,
+      title,
+      branch,
+      repo: prepared.repo,
+      repoSlug: prepared.repoSlug,
+    });
   }
-  const template =
-    item.kind === "pr" && prepared.taskTemplate === DEFAULT_TASK_TEMPLATE
-      ? DEFAULT_PR_TASK_TEMPLATE
-      : prepared.taskTemplate;
-  return renderTask(template, {
-    issue: item.number ?? item.key,
-    title,
-    branch,
-    repo: prepared.repo,
-    repoSlug: prepared.repoSlug,
-  });
+  return appendAdrRule(text, loop?.adrNumber ?? item.adrNumber ?? null);
 }

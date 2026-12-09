@@ -119,6 +119,112 @@ test("a failed {repoSlug} read on start exits 2", async () => {
   }
 });
 
+// Usefulness: a failed ADR tree read is a refusal before any state write, so start exits 2 and
+// names the read. Not redundant: no other case reads a reservation from a remote branch.
+test("a failed ADR tree read on start exits 2 before any state write", async () => {
+  const repo = await createTempRepo();
+  const remote = `${repo}-remote`;
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-adr-read-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], repo)).stdout;
+  try {
+    await mkdir(join(repo, "adr"), { recursive: true });
+    await writeFile(join(repo, "adr", "0001-first.md"), "# 0001\n");
+    await execa("git", ["add", "adr"], { cwd: repo });
+    await execa("git", ["commit", "-m", "add an ADR"], { cwd: repo });
+    await execa("git", ["init", "--bare", remote]);
+    await execa("git", ["remote", "add", "origin", remote], { cwd: repo });
+    await execa("git", ["push", "-u", "origin", base], { cwd: repo });
+    await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
+    await execa(
+      "git",
+      ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
+      { cwd: repo },
+    );
+    // A valid object that is not a tree makes the tree read fail while the fetch succeeds.
+    const blob = (await execa("git", ["rev-parse", "HEAD:adr/0001-first.md"], { cwd: repo }))
+      .stdout;
+    await execa("git", ["update-ref", "refs/remotes/origin/broken", blob], { cwd: repo });
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const { code, out, err } = await runQuiet([
+      "start",
+      "--repo",
+      repo,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+    ]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    const message = err.flat().join("\n");
+    expect(message).toContain("The ADR tree read of refs/remotes/origin/broken failed");
+    expect(message).not.toContain(repo);
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(remote);
+    await removePath(repo);
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: a failed ADR fetch is a refusal before any state write, so start exits 2 and names
+// the fetch. Not redundant: the tree-read case fetches successfully first.
+test("a failed ADR fetch on start exits 2 before any state write", async () => {
+  const repo = await createTempRepo();
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-adr-fetch-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  const base = (await git(["rev-parse", "--abbrev-ref", "HEAD"], repo)).stdout;
+  try {
+    await execa("git", ["remote", "add", "origin", join(repo, "missing-remote")], { cwd: repo });
+    await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: repo });
+    await execa(
+      "git",
+      ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`],
+      { cwd: repo },
+    );
+    process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+    const { code, out, err } = await runQuiet([
+      "start",
+      "--repo",
+      repo,
+      "--issue",
+      "1",
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "claude",
+      "--reviewer",
+      "agy",
+      "--loops",
+      "1",
+      "--max-steps",
+      "1",
+    ]);
+    expect(code).toBe(2);
+    expect(out).toBe("");
+    const message = err.flat().join("\n");
+    expect(message).toContain("The ADR reservation fetch of origin failed");
+    expect(message).not.toContain(repo);
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(repo);
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: resume requires the batch id.
 test("resume without --batch exits 2", async () => {
   const { code } = await runQuiet(["resume"]);

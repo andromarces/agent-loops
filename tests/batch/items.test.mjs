@@ -474,7 +474,9 @@ function preparedWith(items, id = "20261109-000000-test0001") {
   };
 }
 
+// The prepared repository is a fake path, so the ADR read is answered in process.
 const workTreeDeps = {
+  reserveAdrNumbers: async () => new Map(),
   createWorkTree: async ({ workTree, branch }) => ({
     path: workTree,
     canonicalPath: workTree,

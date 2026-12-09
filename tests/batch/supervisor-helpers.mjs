@@ -256,6 +256,8 @@ export const noNotify = async () => ({ spawned: false, ok: true });
 // The new wait and decision cases model the work tree and the gates in process.
 // No case starts a Git process after the one shared preparation.
 export const fakeGitDeps = {
+  // A fixture that models the work tree starts no real Git read, so it reserves nothing.
+  reserveAdrNumbers: async () => new Map(),
   createWorkTree: async ({ workTree, branch }) => ({
     path: workTree,
     canonicalPath: workTree,
