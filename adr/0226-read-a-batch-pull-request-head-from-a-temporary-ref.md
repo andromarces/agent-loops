@@ -74,6 +74,7 @@ Andro Marces
 ## Links
 
 - [Issue #2249: Read a batch pull request item's fetched head from a ref no concurrent fetch can overwrite](https://github.com/andromarces/agent-loops/issues/2249)
+- [PR #2251: Read a batch pull request head from a temporary ref](https://github.com/andromarces/agent-loops/pull/2251)
 - [ADR 0217: Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md)
 - [ADR 0220: Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
