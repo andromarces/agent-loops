@@ -914,6 +914,42 @@ test("a resume of an ended batch that loses its store before the lease recreates
   await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+// Usefulness: a removal that wins while an ended resume awaits its completion notification must
+// not recreate the store or mark the notification on a new store; it exits with the unknown-batch
+// usage error (issue #2222, ADR 0218).
+test("a resume that loses its store while awaiting the completion notification recreates nothing", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed", completionNotified: false },
+    loops: [succeededLoop({ status: "failed" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  const notifications = [];
+  const error = await runBatch({
+    prepared: { id, resume: true },
+    runsRoot: removeRunsRoot,
+    gh: async () => {
+      throw new Error("a resume of a removed store must read no GitHub");
+    },
+    deps: {
+      notifier: async (event) => {
+        notifications.push(event.kind);
+        await removePath(dir);
+        return { spawned: false, ok: true };
+      },
+      installSignal: false,
+    },
+  }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(error).toMatchObject({ usage: true });
+  expect(notifications).toEqual(["batch-completed"]);
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 // Usefulness: a running batch can still write checkpoints, so its store is kept (ADR 0205).
 test("batch remove keeps a running batch store and names the reason", async () => {
   const { dir, id } = await makeBatchStore({ manifest: { status: "running" } });

@@ -99,7 +99,7 @@ Both commands write one exclusive control file per item under `controls/` in the
 - `batch.json` status is `completed` or `failed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`, `waiting`, `running`, or `queued` loop keeps the store.
 - No loop record names a decision without an answer. A historical decision file left by a stop that cleared the loop no longer keeps it.
-- No reclaimable stale claim of this batch remains. A live claim of this batch keeps the store. A dead claim of this batch keeps it only when that item's loop checkpoint is `failed`, the checkpoint that authorizes the next batch to reclaim the claim. A dead claim whose checkpoint is not `failed` keeps main's behavior and does not keep the store. A claim of another batch is neither a keep reason nor removed.
+- No reclaimable stale claim of this batch remains. A live claim of this batch keeps the store. A dead claim of this batch keeps it only when that item's loop checkpoint is `failed`, the checkpoint that authorizes the next batch to reclaim the claim. A dead claim whose checkpoint is not `failed` is not a keep reason, so the removal deletes the eligible store and leaves that claim in place, as on main. A claim of another batch is neither a keep reason nor removed.
 - No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 

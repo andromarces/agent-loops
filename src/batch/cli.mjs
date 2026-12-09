@@ -115,9 +115,10 @@ replacement is stored in the batch state, so \`batch resume\` uses it instead of
 and \`batch status\` shows its source.
 
 \`batch remove\` deletes the store of a \`completed\` or \`failed\` batch only after every loop is terminal,
-no decision is pending, no reclaimable stale claim of this batch remains, no live supervisor or
-lock holds the batch, and the batch work-tree root is gone. Any other state keeps the store and names
-the reason. It deletes no claim and follows no link or junction.
+no decision is pending, no live claim of this batch holds an item, no reclaimable stale claim of
+this batch remains, no live supervisor or lock holds the batch, and the batch work-tree root is
+gone. Any other state keeps the store and names the reason. It deletes no claim and follows no link
+or junction.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.

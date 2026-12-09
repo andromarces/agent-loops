@@ -322,6 +322,17 @@ export async function runBatch(options) {
 async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run) {
   const paths = batchPaths(runsRoot);
   const id = prepared.id;
+  const unknownBatch = () => Object.assign(new Error(`No batch ${id}.`), { usage: true });
+  // A store write must refuse to recreate a store that a removal deleted. Only the missing-store
+  // ENOENT maps to the unknown-batch usage error; every other error is unchanged.
+  const guardResumeWrite = async (write) => {
+    try {
+      return await write();
+    } catch (err) {
+      if (err?.code === "ENOENT") throw unknownBatch();
+      throw err;
+    }
+  };
   const removeControl = deps.removeControlRequest ?? removeControlRequest;
   let manifest;
   const loops = new Map();
@@ -677,14 +688,21 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         let markRefused = false;
         manifest = (
-          await updateManifestReturning(runsRoot, id, (value) => {
-            if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
-              markRefused = true;
-              return undefined;
-            }
-            if (value.completionNotified === true) return undefined;
-            return { ...value, completionNotified: true };
-          })
+          await guardResumeWrite(() =>
+            updateManifestReturning(
+              runsRoot,
+              id,
+              (value) => {
+                if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
+                  markRefused = true;
+                  return undefined;
+                }
+                if (value.completionNotified === true) return undefined;
+                return { ...value, completionNotified: true };
+              },
+              { createParent: false },
+            ),
+          )
         ).manifest;
         if (markRefused) staleCompletion = true;
       }
@@ -761,17 +779,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       loops.set(issue, loop);
     }
     await deps.beforeResumeLease?.(runsRoot, id);
-    const unknownBatch = () => Object.assign(new Error(`No batch ${id}.`), { usage: true });
-    // A write on a store that a removal deleted must refuse instead of recreating it. Only the
-    // missing-store ENOENT maps to the unknown-batch usage error; every other error is unchanged.
-    const guardResumeWrite = async (write) => {
-      try {
-        return await write();
-      } catch (err) {
-        if (err?.code === "ENOENT") throw unknownBatch();
-        throw err;
-      }
-    };
     const pending = manifest.issues.some((issue) => {
       const loop = loops.get(issue);
       return (
@@ -1111,13 +1118,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await deps.beforeResidualLockReap?.(file, issue);
       const acquireResidualLock =
         deps.acquireResidualLock ??
-        ((lockFile) => tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" }));
+        ((lockFile) =>
+          tryStateLock(lockFile, {
+            label: "Batch loop",
+            noun: "batch loop",
+            createParent: false,
+          }));
       let release;
       try {
         // Retry only transient unlink failures of the guarded stale-lock removal. A live owner
         // makes tryStateLock return null, which is never retried or removed.
         release = await removeWithRetry(() => acquireResidualLock(file));
       } catch (err) {
+        if (err?.code === "ENOENT") throw err;
         return `the ownership lock of item ${issue} cannot be acquired: ${err?.message ?? err}`;
       }
       if (release === null) {
