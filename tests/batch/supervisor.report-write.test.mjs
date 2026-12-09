@@ -118,6 +118,8 @@ async function preparedLoop() {
 }
 
 const gitDeps = {
+  // The prepared repository is a fake path, so the ADR read is answered in process.
+  reserveAdrNumbers: async () => new Map(),
   createWorkTree: async ({ workTree, branch }) => ({
     path: workTree,
     canonicalPath: workTree,
