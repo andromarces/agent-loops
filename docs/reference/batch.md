@@ -135,7 +135,7 @@ The batch store is `<runs root>/batches/<batch id>/`. In it, `batch.json` holds 
 
 The store also holds `decisions/<decision id>.json`, `answers/<decision id>.json`, one `controls/<segment>.json` per pending stop or set-task request, one `supervisors/<pid>.<id>.json` lease per live supervisor, and `cancels/<segment>.<attempt>.cancel` for a cooperative child shutdown. Each file is created with no overwrite, and a partial or unreadable file fails closed.
 
-Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint and creates no supervisor lease; an already-`waiting` manifest stays unchanged, while a stale `running` manifest updates to `waiting`.
+Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint; an already-`waiting` manifest stays unchanged, while a stale `running` manifest updates to `waiting`.
 
 ## Loop statuses and the summary
 
@@ -178,7 +178,7 @@ Exit codes:
 
 ## Interruption and resume
 
-A resume that finds the batch store removed recreates no store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work takes the supervisor lease after its reads and before it marks the batch running or launches a loop. The already-ended finalization and the idle or waiting path take no lease. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window exists on main for `completed` batches.
+A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work, and an idle resume whose loop lock another process holds, take the supervisor lease; the already-ended finalization takes none. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window exists on main for `completed` batches.
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes every checkpoint, marks unfinished loops `interrupted`, keeps every work tree and claim, and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
 

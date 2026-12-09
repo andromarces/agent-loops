@@ -59,14 +59,14 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    condition's reason, as on main.
 4. The reference page, the `batch` help text, and the comments and JSDoc of
    `src/batch/remove.mjs` state that the accepted batch statuses are `completed` and `failed`.
-5. A resume that finds the batch store removed recreates no store, checkpoint, claim, or lease,
-   and exits with the unknown-batch usage error (`No batch <id>.`, exit 2). Every store write on
-   that path takes a lock with no parent creation: the batch control gate for the lease, the batch
-   lock for the ended finalization and the idle/waiting update, and the loop lock for the residual
-   reap. Each maps a missing-store ENOENT to that error, and every other error keeps its handling.
-   A resume with actionable work takes the supervisor lease after its reads and before it marks the
-   batch running or launches a loop. The already-ended finalization and the idle/waiting path take
-   no lease. A removal that runs after the lease sees it and keeps the store.
+5. A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or
+   lease, and exits with the unknown-batch usage error (`No batch <id>.`, exit 2). Every store
+   write on that path takes a lock with no parent creation: the batch control gate for the lease,
+   the batch lock for the ended finalization and the idle/waiting update, and the loop lock for the
+   residual reap. Each maps a missing-store ENOENT to that error, and every other error keeps its
+   handling. A resume with actionable work, and an idle resume whose loop lock another process
+   holds, take the supervisor lease. The already-ended finalization takes no lease. A removal that
+   runs after the lease sees it and keeps the store.
 6. A claim record of this batch keeps the store only where the next batch can reclaim it. A live
    claim keeps it for the existing reason `item <key> holds a live claim`. A dead claim of this
    batch keeps it with the reason `the stale claim of item <key> names this batch` only when that
@@ -88,9 +88,10 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    status as the reason.
 4. Every existing removal test passes unchanged.
 5. `docs/reference/batch.md` and the `batch` help text state the accepted batch statuses.
-6. A resume that loses the store to a removal before a guarded store write, or at the lease gate,
-   exits with the unknown-batch usage error, recreates no store, checkpoint, claim, or lease, and
-   writes nothing. The same error covers an ENOENT from the gate's lock write in that window.
+6. A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or
+   lease, and exits with the unknown-batch usage error (exit 2). The same error covers an ENOENT
+   from the gate's lock write in that window. The known limit below still applies to the default
+   work-tree root.
 7. A dead claim of this batch for a failed loop keeps the store; a dead claim for a succeeded loop
    is not a keep reason, so a completed batch that main removed is removed again and the claim
    stays in place; a live claim reports main's reason after an earlier dead claim; and a removal
@@ -109,9 +110,9 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
   next batch reclaims that claim through the checkpoint, or an owner releases it.
 - A completed batch with a dead claim whose checkpoint is not `failed` is removed again, as on
   main, and the claim stays in place.
-- A resume that races a removal recreates no store, checkpoint, claim, or lease and exits with the
-  unknown-batch usage error when the removal wins before a guarded store write or the lease. A
-  removal that runs after the lease sees it and keeps the store.
+- A resume that races a removal recreates no batch store, checkpoint, claim, or lease and exits
+  with the unknown-batch usage error when the removal wins before a guarded store write or the
+  lease. A removal that runs after the lease sees it and keeps the store.
 - Known limit: two concurrent lease-less finalizations of one batch can both run the trial merge.
   The later one recreates the default work-tree root at `src/batch/trial-merge.mjs` after the
   earlier finalization or a removal deleted it. Main behaves the same for `completed` batches, and

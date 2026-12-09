@@ -177,8 +177,10 @@ batch commands do.
 
 1. A `completed` batch store is removed when every loop is terminal, no decision is pending, no
    live claim or supervisor or lock holds it, and the work-tree root is gone. Superseded in part by
-   [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch store is
-   removed on the same conditions.
+   [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): the status may be `failed`,
+   and a dead claim of this batch keeps the store when that item's loop checkpoint is `failed`
+   (the reclaimable stale-claim keep reason), so a `failed` batch with that claim is not removed
+   on these conditions.
 2. A `running` batch keeps its store and the summary names the reason.
 3. An `interrupted` batch keeps its store and the summary names the reason.
 4. A `needs-owner` loop keeps the store and the summary names the reason.
@@ -213,8 +215,8 @@ batch commands do.
 ## Consequences
 
 - A finished batch costs no store after the owner runs one command. Superseded in part by
-  [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch whose loops are
-  terminal and whose other removal conditions hold also costs no store.
+  [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch whose loops
+  are terminal, with no live claim and no reclaimable stale claim, also costs no store.
 - A kept store stays resumable, inspectable, and answerable, so `batch resume`, `batch answer`,
   and a pending decision path still find their evidence.
 - A removal that fails after the rename leaves one tombstone that the same command finishes. The
