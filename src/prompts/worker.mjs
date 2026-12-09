@@ -13,6 +13,7 @@ import {
   reportBlock,
   reportLabelOrder,
   secretFileRule,
+  targetedRunRule,
   tempPathRule,
   tempRemovalRule,
   testSlotRule,
@@ -221,6 +222,8 @@ ${reportBlock}`;
 
 ${fullSuiteRule(slotOptions)}
 
+${targetedRunRule(slotOptions)}
+
 ${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
@@ -275,7 +278,9 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${fullSuiteRule(slotOptions)}
+${initTaskBlock(task)}${targetedRunRule(slotOptions)}
+
+${fullSuiteRule(slotOptions)}
 
 Instructions:
 ${prompt}
