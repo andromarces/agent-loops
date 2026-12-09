@@ -267,12 +267,11 @@ test("a free-text task checks only its claim", async () => {
 
 const noNotify = async () => ({ spawned: false, ok: true });
 
-function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
+function childDouble({ exitCode = 0, events = [], hold = false, initialWriteDelay = 0 } = {}) {
   const calls = [];
   const spawn = async ({ args, cwd, logPath }) => {
     const transcript = args[args.indexOf("--transcript") + 1];
     const call = { args, cwd, logPath, transcript };
-    calls.push(call);
     let gate = null;
     if (hold) {
       let release;
@@ -285,6 +284,12 @@ function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
         release({ exitCode: 130 });
       };
     }
+    if (initialWriteDelay > 0) {
+      // A delayed, partly written transcript keeps the release-immediately case a regression test
+      // for the order of the call push and the initial write.
+      await writeFile(transcript, "");
+      await new Promise((resolve) => setTimeout(resolve, initialWriteDelay));
+    }
     await writeFile(
       transcript,
       JSON.stringify({
@@ -292,6 +297,9 @@ function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
         exitCode,
       }),
     );
+    // The call is exposed only after the initial write, so a test that releases it on sight reads
+    // a complete transcript.
+    calls.push(call);
     return {
       pid: process.pid,
       startTime: null,
@@ -303,6 +311,37 @@ function childDouble({ exitCode = 0, events = [], hold = false } = {}) {
   };
   return { spawn, calls };
 }
+
+// Usefulness: a call released as soon as it is observable reads a complete transcript, so an
+// immediate release cannot throw the SyntaxError of a partly written transcript. Not redundant:
+// no other case releases a call this early.
+test("a call released as soon as it is observable reads a complete transcript", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-items-"));
+  const transcript = join(dir, "child.json");
+  const child = childDouble({ hold: true, initialWriteDelay: 100 });
+  const unhandled = [];
+  const onUnhandled = (error) => unhandled.push(error);
+  process.on("unhandledRejection", onUnhandled);
+  const spawned = child.spawn({
+    args: ["--transcript", transcript],
+    cwd: dir,
+    logPath: join(dir, "child.log"),
+  });
+  try {
+    const call = await pollUntil(() => child.calls[0], 5_000);
+    await expect(call.release()).resolves.toBeUndefined();
+    expect(await (await spawned).done).toEqual({ exitCode: 130 });
+    expect(unhandled).toEqual([]);
+    expect(JSON.parse(await readFile(transcript, "utf8"))).toEqual({
+      events: [{ type: "gate" }],
+      exitCode: 130,
+    });
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    await spawned.catch(() => {});
+    await removePath(dir);
+  }
+});
 
 // The exact reply a private Free-plan repository writes on its required-check endpoints.
 const FREE_PLAN_403 =
