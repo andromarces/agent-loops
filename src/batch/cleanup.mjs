@@ -26,21 +26,92 @@ const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const QUOTED_SCHEME_URL = /'[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const SCHEME_URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"]+/g;
 const SCP_URL = /[^\s'"]+@[^\s'"]+:[^\s'"]+/g;
+const QUOTE_END = ":;,.)";
+const GAP_TEXT = /^[A-Za-z0-9\s,.;:()-]*$/;
+
+/** The index just after the unquoted scheme token that starts at `from`. */
+function tokenEnd(line, from) {
+  let index = from;
+  while (index < line.length && !/[\s'"]/.test(line[index])) index++;
+  return index;
+}
 
 /**
- * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. A quoted
- * scheme URL runs through its closing apostrophe, because a URL path can hold an apostrophe.
+ * The first early closing apostrophe of the quoted URL that starts at `from`, before `limit`, or
+ * -1. The span from `from` to the apostrophe must hold no query, fragment, or whitespace
+ * character, the apostrophe must end the text, or be followed by whitespace, or by one of :;,.)
+ * followed by whitespace, and the text from the gap start to `limit` must be plain gap text.
+ */
+function earlyClose(line, from, limit) {
+  for (let index = from; index < limit; index++) {
+    if (line[index] !== "'") continue;
+    if (/[?#&=%\s]/.test(line.slice(from, index))) continue;
+    const next = line[index + 1];
+    let gapStart;
+    if (next === undefined || /\s/.test(next)) {
+      gapStart = index + 1;
+    } else if (QUOTE_END.includes(next) && /\s/.test(line[index + 2] ?? "")) {
+      gapStart = index + 2;
+    } else {
+      continue;
+    }
+    if (GAP_TEXT.test(line.slice(gapStart, limit))) return index;
+  }
+  return -1;
+}
+
+/**
+ * The [start, end) spans that the quoted-URL pass replaces. The last opener keeps the earlier
+ * masking through the last apostrophe. An opener before a later opener closes early only when its
+ * span is query-free and fragment-free and the gap to that opener is plain text; otherwise it
+ * merges into the next URL's span.
+ */
+function quotedSpans(line) {
+  const openers = [...line.matchAll(new RegExp(QUOTED_SCHEME_URL.source, "g"))].map((match) => ({
+    quote: match.index,
+    start: match.index + 1,
+  }));
+  const ends = openers.map(() => null);
+  const tailEnd = openers.length === 0 ? 0 : tokenEnd(line, openers.at(-1).start);
+  for (let index = openers.length - 1; index >= 0; index--) {
+    const { start } = openers[index];
+    if (index === openers.length - 1) {
+      const last = line.lastIndexOf("'");
+      ends[index] = last > start ? last : null;
+      continue;
+    }
+    const close = earlyClose(line, start, openers[index + 1].quote);
+    ends[index] = close !== -1 ? close : (ends[index + 1] ?? tailEnd);
+  }
+  const spans = [];
+  let position = 0;
+  for (let index = 0; index < openers.length; index++) {
+    const end = ends[index];
+    if (end === null || openers[index].start < position) continue;
+    spans.push([openers[index].start, end]);
+    position = end;
+  }
+  return spans;
+}
+
+/**
+ * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. The last
+ * quoted URL on a line keeps the earlier masking through the last apostrophe, so a line with one
+ * quoted URL matches the previous output. A quoted URL before a later quoted URL closes early only
+ * when its span holds no query, fragment, or whitespace and the gap before that opener is plain
+ * text; otherwise it merges into the next URL's span. A split is not a claim that every line holds
+ * two URLs: it applies only to a query-free, fragment-free first URL followed by plain text and
+ * another quoted URL. Each span becomes `<remote>`, then the unquoted scheme and scp passes run as
+ * before.
  */
 function maskRemoteUrls(line) {
-  let text = line;
-  const quoted = QUOTED_SCHEME_URL.exec(text);
-  if (quoted !== null) {
-    const schemeStart = quoted.index + 1;
-    const lastQuote = text.lastIndexOf("'");
-    if (lastQuote > schemeStart) {
-      text = `${text.slice(0, schemeStart)}<remote>${text.slice(lastQuote)}`;
-    }
+  let text = "";
+  let position = 0;
+  for (const [start, end] of quotedSpans(line)) {
+    text += `${line.slice(position, start)}<remote>`;
+    position = end;
   }
+  text += line.slice(position);
   return text.replace(SCHEME_URL, "<remote>").replace(SCP_URL, "<remote>");
 }
 
