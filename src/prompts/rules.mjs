@@ -304,6 +304,21 @@ export function bodyLockRule(options) {
   return `${lead} The command names the Node binary and the CLI script of this run: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
 }
 
+// The targeted-run restatement sits beside the task text, where a task names its own test command
+// (ADR 0223).
+/**
+ * The targeted-run restatement of the worker prompt (ADR 0223). It names the `--if-held` wrapper
+ * form for a targeted test file, a single test, and a test command that the task names. A path that
+ * cannot be quoted renders no wrapper, so the line keeps the direct targeted run and its 10-file
+ * bound.
+ */
+export function targetedRunRule(options) {
+  if (slotCommandForms(options) === null) {
+    return "Run a targeted test file directly, also when the task, a repository doc, or a script names the test command. A targeted run covers at most 10 test files, never a whole directory.";
+  }
+  return "Run a targeted test file, and a single test, through the test slot wrapper as `test-slot --if-held -- <command>`, also when the task, a repository doc, or a script names the test command.";
+}
+
 // The line sits beside the task text, where a task, a repository doc, or a script names its own test
 // command (ADR 0166).
 /**
