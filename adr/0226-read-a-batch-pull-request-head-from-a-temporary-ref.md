@@ -34,9 +34,13 @@ ref unique to the call ([ADR 0217](0217-reserve-the-adr-number-of-each-batch-loo
    share it, and no other process writes it. The source ref, every skip reason, every message text,
    and every exit code stay unchanged. The fetch leaves `FETCH_HEAD` of the main work tree as the
    last other fetch left it.
-2. **Remove the ref on every exit path.** The ref is deleted after a success, after a
-   `pr-head-moved` skip, after a failed fetch, and after a failed read. A removal that fails refuses
-   the plan with an error that names the leftover ref, so the owner can remove it.
+2. **Remove the ref on every exit path, within a bounded wait.** The ref is deleted after a
+   success, after a `pr-head-moved` skip, after a failed fetch, and after a failed read. The delete
+   passes `-c core.packedRefsTimeout=5000`, so Git waits at most 5000 ms for the packed-refs lock
+   instead of failing at its 1000 ms default. A delete that still fails logs one warning at warn
+   level that names the leftover ref and its exit code, and changes nothing else: a valid plan
+   returns its plan, a `pr-head-moved` skip stays that skip, and an original fetch or read error
+   stays the error that is thrown. A cleanup error never replaces an original error.
 3. **The trial merge keeps its read.** `src/batch/trial-merge.mjs` fetches and reads `FETCH_HEAD`
    inside its own detached work tree ([ADR 0191](0191-trial-merge-and-test-each-batch-overlap-group.md)).
    No other batch process fetches in that work tree, so it needs no change.
@@ -46,10 +50,13 @@ ref unique to the call ([ADR 0217](0217-reserve-the-adr-number-of-each-batch-loo
 1. A fetch that moves `FETCH_HEAD` between the pull request fetch and the head read does not change
    the head that the launch compares.
 2. No temporary ref remains after a success, after a `pr-head-moved` skip, and after a failed
-   fetch.
-3. The `refs/pull/<n>/head` source, the `pr-head-moved` message, the other skip reasons, and the
+   fetch, when the delete succeeds.
+3. A failed delete after a valid plan keeps the plan, after a `pr-head-moved` skip keeps the skip,
+   and after a read error keeps the original error, and each logs one warning that names the ref
+   and the exit code.
+4. The `refs/pull/<n>/head` source, the `pr-head-moved` message, the other skip reasons, and the
    exit codes stay unchanged.
-4. The trial merge keeps its `FETCH_HEAD` read in its own work tree.
+5. The trial merge keeps its `FETCH_HEAD` read in its own work tree.
 
 ## Consequences
 
@@ -57,6 +64,9 @@ ref unique to the call ([ADR 0217](0217-reserve-the-adr-number-of-each-batch-loo
   cannot change the commit a launch compares.
 - The `FETCH_HEAD` of the main work tree is no longer overwritten by a `pr` plan.
 - Each plan adds one temporary ref write and one ref delete.
+- Known limit: when another Git process holds the packed-refs lock past the 5000 ms bound, the
+  temporary ref remains. The plan logs one warning that names the ref and the exit code, and the
+  plan outcome stays unchanged.
 
 ## Alternatives
 

@@ -1,12 +1,12 @@
 import { cp, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { execa } from "execa";
 import {
   branchCheckedOutElsewhere,
   createPrWorkTree,
-  gitOrThrow,
+  git,
   identityEqual,
   pathIdentity,
   planPrWorkTree,
@@ -84,6 +84,11 @@ test("device and inode compare without losing precision", () => {
 
 const scenarioDirs = [];
 const scenarios = {};
+// The shared seed and its commits, so a test that captures a warning can copy the seed itself.
+let seedRepo;
+let mainHead;
+let headA;
+let headB;
 
 async function copySeed(seed) {
   const repo = await mkdtemp(join(tmpdir(), "batch-pr-repo-"));
@@ -119,33 +124,66 @@ async function refSnapshot(repo) {
 /** A Git runner that runs a competing fetch after a fetch and before the next Git read. */
 function interleavedFetch(repo, observed) {
   return async (args, cwd) => {
-    const stdout = await gitOrThrow(args, cwd);
-    if (args[0] === "fetch") {
+    const result = await git(args, cwd);
+    if (result.exitCode === 0 && args[0] === "fetch") {
       await execa("git", ["fetch", "origin", "refs/heads/main"], { cwd: repo });
       observed.movedTo = (
         await execa("git", ["rev-parse", "FETCH_HEAD"], { cwd: repo })
       ).stdout.trim();
     }
-    return stdout;
+    return result;
   };
+}
+
+/** A Git runner that fails the temporary-ref delete, and optionally the head read. */
+function failingDelete(observed, { failRead = false } = {}) {
+  return async (args, cwd) => {
+    if (args.includes("update-ref")) {
+      observed.ref = args[args.length - 1];
+      return { exitCode: 1, stdout: "", stderr: "fatal: cannot lock packed-refs" };
+    }
+    if (failRead && args[0] === "rev-parse") {
+      return { exitCode: 1, stdout: "", stderr: "fatal: injected read failure" };
+    }
+    return git(args, cwd);
+  };
+}
+
+/** Runs one call while capturing console error lines, which carry the warnings. */
+async function withWarnings(fn) {
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(args.map(String).join(" "));
+  });
+  try {
+    return { result: await fn(), lines };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** The one warning that names `ref` and its exit code, or undefined. */
+function warningFor(lines, ref) {
+  return lines.find((line) => line.includes("warn") && line.includes(ref));
 }
 
 // One shared setup builds the seed repository and runs every Git scenario once. Each scenario has
 // its own copy and branch, and the tests below only assert on the recorded result.
 beforeAll(async () => {
-  const seed = await createTempRepo();
+  seedRepo = await createTempRepo();
+  const seed = seedRepo;
   const remote = await mkdtemp(join(tmpdir(), "batch-pr-remote-"));
   scenarioDirs.push(seed, remote);
   await execa("git", ["init", "--bare"], { cwd: remote });
   await execa("git", ["remote", "add", "origin", remote], { cwd: seed });
-  const mainHead = (await execa("git", ["rev-parse", "HEAD"], { cwd: seed })).stdout.trim();
+  mainHead = (await execa("git", ["rev-parse", "HEAD"], { cwd: seed })).stdout.trim();
   await execa("git", ["push", "-u", "origin", "HEAD:refs/heads/main"], { cwd: seed });
   await execa("git", ["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: remote });
   await execa("git", ["checkout", "-b", "feature-a"], { cwd: seed });
   await writeFile(join(seed, "feature.txt"), "one\n");
   await execa("git", ["add", "feature.txt"], { cwd: seed });
   await execa("git", ["commit", "-m", "feature one"], { cwd: seed });
-  const headA = (await execa("git", ["rev-parse", "HEAD"], { cwd: seed })).stdout.trim();
+  headA = (await execa("git", ["rev-parse", "HEAD"], { cwd: seed })).stdout.trim();
   await execa("git", ["push", "-u", "origin", "feature-a"], { cwd: seed });
   await execa("git", ["branch", "feature-ff", mainHead], { cwd: seed });
   const other = await mkdtemp(join(tmpdir(), "batch-pr-other-"));
@@ -157,7 +195,7 @@ beforeAll(async () => {
   await writeFile(join(other, "remote-only.txt"), "remote\n");
   await execa("git", ["add", "remote-only.txt"], { cwd: other });
   await execa("git", ["commit", "-m", "remote only"], { cwd: other });
-  const headB = (await execa("git", ["rev-parse", "HEAD"], { cwd: other })).stdout.trim();
+  headB = (await execa("git", ["rev-parse", "HEAD"], { cwd: other })).stdout.trim();
   await execa("git", ["push", "origin", "feature-b"], { cwd: other });
   for (const [number, sha] of [
     [1, headA],
@@ -354,6 +392,82 @@ test("a pull request plan leaves no temporary ref", () => {
   expect(scenarios.tempRefSuccess.code).toBe(null);
   expect(scenarios.tempRefSkip.code).toBe("pr-head-moved");
   expect(scenarios.tempRefFailedFetch.code).not.toBe(null);
+});
+
+// Usefulness: a delete that fails after a valid plan keeps the plan and warns the leftover ref.
+// Not redundant: no other test fails the delete while the plan succeeds.
+test("a failed temporary-ref delete keeps a valid plan and warns", async () => {
+  const observed = {};
+  const { result, lines } = await withWarnings(() =>
+    scenarioRepo(seedRepo, (repo) =>
+      planPrWorkTree({
+        repo,
+        branch: "feature-b",
+        head: headB,
+        number: 2,
+        run: failingDelete(observed),
+      }),
+    ),
+  );
+  expect(result.fetched).toBe(headB);
+  expect(observed.ref).toContain("refs/batch-pr-head/");
+  const warning = warningFor(lines, observed.ref);
+  expect(warning, lines.join("\n")).toBeTruthy();
+  expect(warning).toContain("exit 1");
+  expect(warning).not.toContain("packed-refs");
+  expect(lines.filter((line) => line.includes("warn"))).toHaveLength(1);
+});
+
+// Usefulness: a delete that fails after a read error keeps the original read error. Not redundant:
+// no other test combines a failed delete with a failed read.
+test("a failed temporary-ref delete keeps an original read error", async () => {
+  const observed = {};
+  let thrown = null;
+  const { lines } = await withWarnings(async () => {
+    try {
+      await scenarioRepo(seedRepo, (repo) =>
+        planPrWorkTree({
+          repo,
+          branch: "feature-b",
+          head: headB,
+          number: 2,
+          run: failingDelete(observed, { failRead: true }),
+        }),
+      );
+    } catch (err) {
+      thrown = err;
+    }
+  });
+  expect(thrown?.message).toBe("git rev-parse failed: fatal: injected read failure");
+  const warning = warningFor(lines, observed.ref);
+  expect(warning, lines.join("\n")).toBeTruthy();
+  expect(warning).toContain("exit 1");
+  expect(lines.filter((line) => line.includes("warn"))).toHaveLength(1);
+});
+
+// Usefulness: a delete that fails after a pr-head-moved skip keeps the skip. Not redundant: no
+// other test combines a failed delete with a skip.
+test("a failed temporary-ref delete keeps a pr-head-moved skip", async () => {
+  const observed = {};
+  let code = null;
+  const { lines } = await withWarnings(async () => {
+    code = await codeOf(() =>
+      scenarioRepo(seedRepo, (repo) =>
+        planPrWorkTree({
+          repo,
+          branch: "feature-a",
+          head: mainHead,
+          number: 3,
+          run: failingDelete(observed),
+        }),
+      ),
+    );
+  });
+  expect(code).toBe("pr-head-moved");
+  const warning = warningFor(lines, observed.ref);
+  expect(warning, lines.join("\n")).toBeTruthy();
+  expect(warning).toContain("exit 1");
+  expect(lines.filter((line) => line.includes("warn"))).toHaveLength(1);
 });
 
 // Usefulness: the named PR branch fast-forwards to the frozen head without a reset.
