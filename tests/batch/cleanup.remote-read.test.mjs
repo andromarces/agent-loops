@@ -291,10 +291,40 @@ test("a remote read error masks a first quoted URL that holds a space and a quer
   remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/repo' ?token=SECRETTOKEN' then 'https://v:secret2@host/b': URL rejected: Bad path`;
   const result = await runCleanup();
   expect(result.reason).toBe(
-    "the remote read failed: fatal: unable to access '<remote>' then '<remote>': URL rejected: Bad path",
+    "the remote read failed: fatal: unable to access '<remote>': URL rejected: Bad path",
   );
   expect(result.reason).not.toContain("secret");
   expect(result.reason).not.toContain("secret2");
   expect(result.reason).not.toContain("SECRETTOKEN");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a nested quoted scheme inside a query is not a second URL, so the query stays masked
+// exactly as the previous function masked it.
+test("a remote read error masks a nested scheme inside a query", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/r?next=' then 'https://inner/x&token=SECRETTOKEN': The requested URL returned error: 403`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>': The requested URL returned error: 403",
+  );
+  expect(result.reason).not.toContain("then");
+  expect(result.reason).not.toContain("next=");
+  expect(result.reason).not.toContain("SECRETTOKEN");
+  expect(result.reason).not.toContain("secret");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a nested quoted scheme after a fragment is not a second URL, so the fragment stays
+// masked exactly as the previous function masked it.
+test("a remote read error masks a nested scheme inside a fragment", async () => {
+  remoteRead.stderr = `fatal: unable to access 'https://user:secret@host/o/r#frag' word 'https://inner/x&token=SECRETTOKEN': The requested URL returned error: 403`;
+  const result = await runCleanup();
+  expect(result.reason).toBe(
+    "the remote read failed: fatal: unable to access '<remote>': The requested URL returned error: 403",
+  );
+  expect(result.reason).not.toContain("word");
+  expect(result.reason).not.toContain("#frag");
+  expect(result.reason).not.toContain("SECRETTOKEN");
+  expect(result.reason).not.toContain("secret");
   expect((await stat(workTree)).isDirectory()).toBe(true);
 });

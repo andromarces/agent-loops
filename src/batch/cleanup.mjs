@@ -38,12 +38,14 @@ function tokenEnd(line, from) {
 
 /**
  * The first early closing apostrophe of the quoted URL that starts at `from`, before `limit`, or
- * -1. The apostrophe must end the text, or be followed by whitespace, or by one of :;,.) followed by
- * whitespace, and the text from the gap start to `limit` must be plain gap text.
+ * -1. The span from `from` to the apostrophe must hold no query, fragment, or whitespace
+ * character, the apostrophe must end the text, or be followed by whitespace, or by one of :;,.)
+ * followed by whitespace, and the text from the gap start to `limit` must be plain gap text.
  */
 function earlyClose(line, from, limit) {
   for (let index = from; index < limit; index++) {
     if (line[index] !== "'") continue;
+    if (/[?#&=%\s]/.test(line.slice(from, index))) continue;
     const next = line[index + 1];
     let gapStart;
     if (next === undefined || /\s/.test(next)) {
@@ -60,8 +62,9 @@ function earlyClose(line, from, limit) {
 
 /**
  * The [start, end) spans that the quoted-URL pass replaces. The last opener keeps the earlier
- * masking through the last apostrophe. An opener before a later opener closes early only when the
- * gap to that opener is plain text; otherwise it merges into the next URL's span.
+ * masking through the last apostrophe. An opener before a later opener closes early only when its
+ * span is query-free and fragment-free and the gap to that opener is plain text; otherwise it
+ * merges into the next URL's span.
  */
 function quotedSpans(line) {
   const openers = [...line.matchAll(new RegExp(QUOTED_SCHEME_URL.source, "g"))].map((match) => ({
@@ -95,8 +98,11 @@ function quotedSpans(line) {
  * Replaces every URL-like token, so a credential in a remote URL never reaches a reason. The last
  * quoted URL on a line keeps the earlier masking through the last apostrophe, so a line with one
  * quoted URL matches the previous output. A quoted URL before a later quoted URL closes early only
- * when the gap before that opener is plain text; otherwise it merges into the next URL's span. Each
- * span becomes `<remote>`, then the unquoted scheme and scp passes run as before.
+ * when its span holds no query, fragment, or whitespace and the gap before that opener is plain
+ * text; otherwise it merges into the next URL's span. A split is not a claim that every line holds
+ * two URLs: it applies only to a query-free, fragment-free first URL followed by plain text and
+ * another quoted URL. Each span becomes `<remote>`, then the unquoted scheme and scp passes run as
+ * before.
  */
 function maskRemoteUrls(line) {
   let text = "";
