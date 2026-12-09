@@ -331,11 +331,10 @@ Apply these parent rules:
     Ignored paths are never read.
   - The field redacts each path like the other path fields, names at most 20 paths, and keeps a
     fixed root lockfile name byte-identical.
-- A reviewer envelope carries `inheritedTmpdirEntries` only when entries appeared directly in the
-  inherited temporary directory or a literal system temporary directory during the turn. A
-  worker envelope carries it only for a literal system temporary directory. A worker turn can
-  write in the inherited directory. One example is a probe directory that a turn created
-  there.
+- A reviewer or worker envelope carries `inheritedTmpdirEntries` only when entries appeared
+  directly in the inherited temporary directory or a literal system temporary directory during
+  the turn: a worker turn can write in the inherited directory, and such an entry is reported
+  too.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. It is a diagnostic. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
@@ -350,10 +349,9 @@ Apply these parent rules:
   `notes` item. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
     Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
-    literal root that resolves to the inherited directory while it reads that directory too. A root
-    that holds the inherited directory is read, and a write directly in it is still seen. When the
-    inherited directory is itself a literal root, a worker turn reports a new entry there too.
-    The two writes cannot be told apart.
+    literal root that resolves to the inherited directory while it reads that directory too, and a
+    new entry there is reported once as an inherited entry. A root that holds the inherited
+    directory is read, and a write directly in it is still seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
     as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
     entry is unattributed like every other entry, and a turn that reports its own leftover makes it

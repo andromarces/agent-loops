@@ -2,10 +2,9 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`.
 
-- A reviewer envelope has `inheritedTmpdirEntries` only for entries appearing directly in the
-  inherited temporary directory or a literal system temporary directory during the turn. A worker
-  envelope carries it only for a literal system temporary directory. A worker turn can write in the inherited directory. When
-  that directory is itself a literal root, a new entry there is reported too.
+- A reviewer or worker envelope has `inheritedTmpdirEntries` only for entries appearing directly
+  in the inherited temporary directory or a literal system temporary directory during the turn: a
+  worker turn can write in the inherited directory, and such an entry is reported too.
 - The field names the entries, redacted like the test command output, and never their content, at most 20.
   It is a diagnostic. The directories are shared with other processes. The runtime cannot
   attribute an entry to the turn, and it does not delete one.
@@ -24,10 +23,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     `/tmp` and `/private/tmp` on POSIX, and there are none on Windows, where a Git Bash `/tmp`
     resolves to the inherited directory.
   - A literal root that resolves to the inherited directory while that directory is read too is
-    left out of the extra read. One write gives one name. A root that holds
-    the inherited directory, as with `TMPDIR=/tmp/<sub>`, is read. When the
-    inherited directory is itself a literal root, a worker turn reads it as a literal root and
-    reports a new entry there.
+    left out of the extra read, and a new entry there is reported once as an inherited entry. One
+    write gives one name. A root that holds the inherited directory, as with
+    `TMPDIR=/tmp/<sub>`, is read.
   - An entry of a literal system temporary directory carries the prefix `literal-tmp/`, for example
     `literal-tmp/x` for a write to `/tmp/x` on macOS. The prompt forbids that write,
     and the field names it after the turn. The entry is unattributed like every other entry: the
@@ -49,10 +47,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   - The runtime cannot attribute an entry to a turn, so the parent cannot prove ownership. The
     parent deletes no entry that `inheritedTmpdirEntries` names, and removal stays with the user. A
     `Notes` line from a reviewer never makes an entry safe to delete.
-  - Every reviewer turn that read the directory before it started carries the field. The turns
-    are an ok turn, a handled error, a turn that a mutation or a snapshot error halted, and a
-    canceled turn. A worker turn carries the field when a literal system temporary directory entry
-    appeared. It reads only those roots before the turn.
+  - Every reviewer or worker turn that read the directories before it started carries the field.
+    The turns are an ok turn, a handled error, a turn that a mutation or a snapshot error halted,
+    and a canceled turn.
   - The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch.
   - A turn that cannot carry it is one whose process ended

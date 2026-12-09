@@ -243,9 +243,8 @@ const SHARED_PARENT_RULES = [
     expectRule(text, /inheritedTmpdirEntries/, /reviewer/i, /inherited temporary directory/i),
   (text) => expectRule(text, /cannot attribute/i, /not delete/i),
   // Issue #1713: a literal system temporary directory that differs from the inherited one is
-  // reported, and a worker turn reports only that read.
+  // reported.
   (text) => expectRule(text, /literal-tmp\//i, /literal system temporary directory/i),
-  (text) => expectRule(text, /worker envelope/i, /literal system temporary directory/i),
   // Issue #1616: the field is a diagnostic, so an unattributed difference creates no open item.
   (text) => expectRule(text, /creates no/i, /item by itself/i),
   // Issue #1978: an unattributed literal-tmp/ entry goes under `notes`, never under `open`, so the
@@ -374,14 +373,13 @@ test("the runtime advisory docs name the literal roots of the report", async () 
   expectRule(text, /report follows `os\.tmpdir\(\)`/i, /inherited directory/i);
   expectRule(text, /`\/tmp` and `\/private\/tmp`/i, /POSIX/i, /Windows/i);
   expectRule(text, /literal-tmp\//i, /`\/tmp\/x`/i, /macOS/i);
-  expectRule(text, /resolves to the inherited directory/i, /left out/i);
-  expectRule(text, /holds the inherited directory/i, /`TMPDIR=\/tmp\/<sub>`/i, /is read/i);
   expectRule(
     text,
-    /inherited directory is itself a literal root/i,
-    /worker/i,
-    /reported?|reports/i,
+    /resolves to the inherited directory/i,
+    /left out/i,
+    /reported once as an inherited entry/i,
   );
+  expectRule(text, /holds the inherited directory/i, /`TMPDIR=\/tmp\/<sub>`/i, /is read/i);
 });
 
 // Asserts one parent copy states a rule on its own, so reverting that file fails here even when
@@ -417,6 +415,23 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
     /no `notes` item/i,
     /no `open` item/i,
   ];
+  const copies = [
+    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
+    [
+      "docs/orchestrator/runtime-advisory-fields.md",
+      await readSectionText("runtime-advisory-fields.md"),
+    ],
+    ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
+    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+  ];
+  for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
+});
+
+// Usefulness: verifies issue #2236: every parent copy alone states that a worker turn reports an
+// entry left directly in the inherited temporary directory, as a reviewer turn does, so reverting
+// one copy fails here.
+test("each parent copy states that a worker turn reports the inherited temporary directory", async () => {
+  const rules = [/worker/i, /envelope/i, /inherited temporary directory/i, /reported too/i];
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     [

@@ -82,13 +82,32 @@ test("a reviewer turn that left nothing carries no field", async () => {
   expect(result).not.toHaveProperty("inheritedTmpdirEntries");
 });
 
-// Usefulness: verifies a worker turn's inherited-directory write stays out of the report, because a
-// worker legitimately writes there (a PR body file), while a literal root entry is reported.
-test("a worker turn carries no inherited-directory entry", async () => {
+// Usefulness: verifies issue #2236 — a worker turn that leaves a directory directly in the
+// inherited temporary directory is reported, as a reviewer turn is, because the private turn
+// directory did not hold the write.
+test("an ok worker turn reports a directory left in the inherited temporary directory", async () => {
   const result = await turn("worker", async () => {
-    await mkdir(join(temp, "pr-body"));
+    await mkdir(join(temp, "m54-3db54ca8"));
     return "done";
   });
+  expect(result.status).toBe("ok");
+  expect(result.inheritedTmpdirEntries).toEqual(["m54-3db54ca8"]);
+});
+
+// Usefulness: verifies issue #2236 — an entry inside the worker's private turn directory is not
+// reported, because the runtime removes that directory and leaves its exact name out of the read.
+test("an entry inside the worker's private turn directory is not reported", async () => {
+  const act = async (state, prompt, options) => {
+    await writeFile(join(options.env.TMPDIR, "scratch"), "probe");
+    return "done";
+  };
+  // The machine-wide roots exist under the inherited directory before the turn, so the turn
+  // directory registration adds no top-level entry of its own.
+  await mkdir(join(temp, "agent-loops"));
+  const result = await turn("worker", act, {
+    agents: { fake: { privateTmpdir: true, ...scripted([act]) } },
+  });
+  expect(result.status).toBe("ok");
   expect(result).not.toHaveProperty("inheritedTmpdirEntries");
 });
 

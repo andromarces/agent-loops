@@ -56,25 +56,16 @@ test("lists the post-turn entries with no confirming read or wait", async () => 
 });
 
 // Usefulness: verifies requirement "only the runtime's own turn directories are left out" (issue
-// #1024): the directory that `withTurnTmpdir` created is not reported while it exists, in the
-// inherited read and in a literal root that is the same directory, and an unmanaged `al-`
-// directory that a reviewer created is, so the prefix alone hides nothing.
+// #1024): the directory that `withTurnTmpdir` created is not reported while it exists, and an
+// unmanaged `al-` directory that a reviewer created is, so the prefix alone hides nothing.
 test("leaves out the directory the runtime created and reports an unmanaged al- directory", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [] });
-  const beforeLiteral = await snapshotInheritedTmpdir({
-    literalRoots: [root],
-    includeInherited: false,
-  });
   await mkdir(join(root, "al-probe"));
   const seen = await withTurnTmpdir(async (env) => {
     expect(env).toBeDefined();
-    return {
-      inherited: await appearedInInheritedTmpdir(before),
-      literal: await appearedInInheritedTmpdir(beforeLiteral, { includeInherited: false }),
-    };
+    return appearedInInheritedTmpdir(before);
   });
-  expect(seen.inherited).toEqual(["al-probe"]);
-  expect(seen.literal).toEqual(["literal-tmp/al-probe"]);
+  expect(seen).toEqual(["al-probe"]);
 });
 
 // Usefulness: verifies requirement "a directory the runtime did not remove is reportable" (issue
@@ -133,18 +124,6 @@ test("reports an entry of a literal root that is the inherited directory once", 
   expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
 
-// Usefulness: verifies a caller can keep the inherited-directory entries out, which a worker turn
-// does, while a literal root entry stays reported.
-test("leaves the inherited entries out when the caller reports literal roots only", async () => {
-  const literal = await mkdtemp(join(root, "literal-"));
-  const before = await snapshotInheritedTmpdir({ literalRoots: [literal] });
-  await writeFile(join(root, "pr-body"), "");
-  await writeFile(join(literal, "x"), "probe");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([
-    "literal-tmp/x",
-  ]);
-});
-
 // Usefulness: verifies the confirmed gap for the `TMPDIR=/tmp/<sub>` case: the literal root still
 // holds the inherited directory, and a write directly in it stays unreported when the ancestor is
 // skipped. The before/after read keeps a pre-existing entry and the inherited entry out.
@@ -159,21 +138,12 @@ test("reports a new entry of a literal root that holds the inherited directory",
   expect(await appearedInInheritedTmpdir(before)).toEqual(["literal-tmp/x", "y"]);
 });
 
-// Usefulness: verifies a worker turn reports a new entry when the literal root is the inherited
-// directory, as a reviewer turn does, because the runtime cannot tell the two writes apart.
-test("reports an entry when the literal root is the inherited directory and the inherited report is off", async () => {
-  const before = await snapshotInheritedTmpdir({ literalRoots: [root], includeInherited: false });
-  await writeFile(join(root, "x"), "");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([
-    "literal-tmp/x",
-  ]);
-});
-
-// Usefulness: verifies a literal root that cannot be read gives no entry instead of a false change.
+// Usefulness: verifies a literal root that cannot be read gives no literal entry instead of a
+// false change, while the inherited directory is still reported.
 test("reads a literal root that does not exist as no entry", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [join(root, "missing")] });
   await writeFile(join(root, "x"), "");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([]);
+  expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
 
 // Usefulness: pins the platform roots of the confirmed gap (issue #1713): POSIX has the literal

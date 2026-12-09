@@ -1,0 +1,67 @@
+# 0225. Report a worker-turn entry of the inherited temporary directory
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md). The replaced parts are:
+
+- Decision 3's rule that a worker turn reads the literal roots only, and its reason that a worker may legitimately write a PR body file in the inherited directory.
+- Decision 3's equal-root rule for a worker turn, and the consequence that describes it. A literal root that resolves to the inherited directory is left out of the literal read for every turn, and the inherited read names a new entry there once.
+- Every other sentence that restates the worker-only read scope, including the sentence in `Supersedes` that a worker turn carries the field for the literal roots, and the sentence in Alternative 3 that names the worker as the role with no inherited-directory report.
+
+Decision 1's literal-root scope, decision 2's prefix, decision 4's detect-not-prevent rule, decision 5's diagnostic contract as [ADR 0175](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md) adjusts it, decision 3's reviewer read, and the private turn directory work stay in force.
+
+## Date
+
+2026-12-09
+
+## Context
+
+A Claude Code worker turn on macOS left `mktemp` folders in the inherited temporary directory and not in the private turn directory that the runtime creates (issue #2236). `inheritedTmpdirEntries` did not name them, because a worker turn read only the literal system temporary directories (ADR 0108, decision 3). The parent and the user then had no field that named the leftover.
+
+ADR 0108 kept the worker read narrow because a worker can legitimately write a PR body file in the inherited directory, and that write is not a finding. The observed folder shows the cost: a write that outlives the turn stays invisible. The field is already a diagnostic with no automatic `open` item (ADR 0095), so a legitimate write costs one advisory name, and a leftover becomes visible.
+
+ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Claude Code worker turn, and the runtime removes that directory. The read leaves out a turn directory that this process created, so a file inside the private directory stays out of the report.
+
+## Decision
+
+1. **Read the inherited directory on a worker turn.** The one post-turn read reads the inherited temporary directory and each literal system temporary directory on a worker turn as it does on a reviewer turn, with the same prefixes, the same equal-root handling, the same redaction, the same cap of 20 entries, the same exact-name exclusion of the turn directories that this process created, and the same `opencode-pty-<uid>` handling. The runtime changes nothing about how it passes `TMPDIR`, `TEMP`, or `TMP` to a child.
+2. **Keep the field and its rules.** The field stays `inheritedTmpdirEntries`. A plain name is an inherited entry, a `literal-tmp/` name is an entry of a literal root, and a `registered/` name is the turn directory of another agent-loop process. The entry is unattributed and creates no automatic `open` item. A turn that reports its own leftover makes it actionable, and the parent deletes nothing.
+3. **Leave the private turn directory out.** The read leaves out a directory that this process created for the turn by its exact name. A worker file inside the private turn directory is therefore not reported, and the runtime removes the directory at the turn end.
+4. **Keep the literal-root report.** A worker turn reports a new entry of a literal system temporary directory that differs from the inherited one as `literal-tmp/<name>`, as before.
+5. **State the same rule on every parent surface.** The interactive instructions, the runtime advisory fields, the reference docs, and the headless orchestrator prompt state that a worker turn reports an entry of the inherited directory too, and each parent copy is tested on its own.
+
+## Consequences
+
+- A macOS Claude Code worker turn that leaves a `mktemp` folder directly in the inherited temporary directory carries its name in the worker envelope, so the parent and the user can act on it.
+- A worker turn that writes a PR body file in the inherited directory also carries its name. The entry is a diagnostic with no automatic action, so the cost is one advisory name.
+- An entry inside the private turn directory stays out of the report and is removed with that directory.
+- A literal `/tmp` write stays reported on POSIX with the `literal-tmp/` prefix.
+- A name created and removed around the post-turn read stays unseen. A turn that crashes or is killed carries no field.
+- The field is capped at 20 entries, so a busy inherited directory can hide a later name.
+
+## Alternatives
+
+1. **Keep the worker read narrow and rely on the worker prompt.** Not taken. The prompt already tells the worker to remove its scratch files, and issue #2236 observed a file that stayed. The runtime checked nothing.
+2. **Change how the runtime passes `TMPDIR`, `TEMP`, and `TMP` to a child.** Not taken. The runtime cannot make an arbitrary shell use the private directory, and the issue is the missing report, not the passing rule.
+3. **Add a new envelope field for worker inherited entries.** Not taken. The existing field is the same diagnostic read at the same point, and a second field would double the dispatch, state, and prompt surface.
+
+## Authors
+
+- Andro Marces
+
+## Links
+
+- [Issue #2236](https://github.com/andromarces/agent-loops/issues/2236)
+- [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md)
+- [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md)
+- [ADR 0068: Give the turn of every adapter a private temporary directory](0068-give-the-turn-of-every-adapter-a-private-temporary-directory.md)
+- [ADR 0175: Treat the OpenCode pty daemon folder as an expected literal temporary directory entry](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md)
+- Implementation:
+  - Source: `snapshotInheritedTmpdir` and `appearedInInheritedTmpdir` in `src/lib/evidence/tmpdir-entries.mjs`, `src/lib/evidence/turn-evidence-window.mjs`, `src/lib/evidence/turn-evidence.mjs`
+  - Tests: `tests/lib/evidence/tmpdir-entries.test.mjs`, `tests/child-turn.inherited-tmpdir.test.mjs`, `tests/docs/orchestrator-instructions.test.mjs`
+  - Docs: `docs/orchestrator-instructions.md`, `docs/orchestrator/runtime-advisory-fields.md`, `docs/reference/role.md`, `src/prompts/orchestrator.mjs`, `src/prompts/worker.mjs`
+- [ADR Index](README.md)

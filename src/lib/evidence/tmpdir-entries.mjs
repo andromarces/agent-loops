@@ -25,7 +25,7 @@ export function literalTmpdirRoots() {
 /**
  * The entry names of one temporary-directory read.
  * @typedef {object} TmpdirSnapshot
- * @property {Set<string> | null} inherited the names directly in the inherited temporary directory, or null when the caller reads only the literal roots
+ * @property {Set<string>} inherited the names directly in the inherited temporary directory
  * @property {Map<string, Set<string>>} literal each resolved literal root and its names
  */
 
@@ -53,37 +53,28 @@ async function readRootNames(dir) {
 /**
  * Reads the entry names directly in the inherited temporary directory and in each literal root of
  * `literalRoots`. It returns null, after a warning, when the inherited directory cannot be read.
- * A literal root that does not resolve or that repeats a root already read is left out. A root that
- * resolves to the inherited directory while that directory is read too is left out as well. A failed
- * literal read adds no entry for that root.
- * @param {{ literalRoots?: string[], includeInherited?: boolean }} [options]
+ * A literal root that does not resolve, that resolves to the inherited directory, or that repeats
+ * a root already read is left out, so one write gives one name. A failed literal read adds no entry
+ * for that root.
+ * @param {{ literalRoots?: string[] }} [options]
  * @returns {Promise<TmpdirSnapshot | null>}
  */
-export async function snapshotInheritedTmpdir({
-  literalRoots = literalTmpdirRoots(),
-  includeInherited = true,
-} = {}) {
-  // `includeInherited` is false for a worker turn, which reports only the literal roots.
-  // The snapshot then holds no inherited names.
-  let inherited = null;
-  if (includeInherited) {
-    try {
-      inherited = new Set(await readdir(tmpdir()));
-    } catch (err) {
-      logWarn(`inherited temporary directory not read: ${errorLine(err)}`);
-      return null;
-    }
+export async function snapshotInheritedTmpdir({ literalRoots = literalTmpdirRoots() } = {}) {
+  let inherited;
+  try {
+    inherited = new Set(await readdir(tmpdir()));
+  } catch (err) {
+    logWarn(`inherited temporary directory not read: ${errorLine(err)}`);
+    return null;
   }
   // The inherited temporary directory is `os.tmpdir()` of this process.
   // `inherited-tmpdir.mjs` reads the `AGENT_LOOP_INHERITED_TMPDIR` list.
   const inheritedDir = (await resolvedPath(tmpdir())) ?? tmpdir();
   const literal = new Map();
   // A root that holds the inherited directory is read, so a write directly in it is still seen.
-  // When `includeInherited` is false, a root equal to the inherited directory is read
-  // as a literal root because the two writes cannot be told apart.
   for (const root of literalRoots) {
     const resolved = await resolvedPath(root);
-    if (resolved === null || (includeInherited && resolved === inheritedDir)) continue;
+    if (resolved === null || resolved === inheritedDir) continue;
     if (literal.has(resolved)) continue;
     const rootNames = await readRootNames(resolved);
     if (rootNames !== null) literal.set(resolved, rootNames);
@@ -105,24 +96,18 @@ export async function snapshotInheritedTmpdir({
  * confirming read and no wait (ADR 0095). The names are diagnostics only: the
  * directories are shared with every other process on the host, so the runtime cannot attribute an
  * entry to the turn and never deletes one. An unattributed difference creates no
- * automatic `open` item. `includeInherited` is false for a worker turn, which may legitimately
- * write directly in the inherited directory; a literal root that is that directory is still read,
- * because the two writes cannot be told apart. Returns [] when either read failed.
+ * automatic `open` item. Every child turn reads both the inherited directory and the literal
+ * roots. Returns [] when either read failed.
  * @param {TmpdirSnapshot | null} before
- * @param {{ includeInherited?: boolean }} [options]
  * @returns {Promise<string[]>}
  */
-export async function appearedInInheritedTmpdir(before, { includeInherited = true } = {}) {
+export async function appearedInInheritedTmpdir(before) {
   if (before === null) return [];
-  const diffInherited = includeInherited && before.inherited !== null;
-  const after = await snapshotInheritedTmpdir({
-    literalRoots: [...before.literal.keys()],
-    includeInherited: diffInherited,
-  });
+  const after = await snapshotInheritedTmpdir({ literalRoots: [...before.literal.keys()] });
   if (after === null) return [];
-  const inheritedAppeared = diffInherited
-    ? [...after.inherited].filter((name) => !before.inherited.has(name) && !isTurnTmpdirName(name))
-    : [];
+  const inheritedAppeared = [...after.inherited].filter(
+    (name) => !before.inherited.has(name) && !isTurnTmpdirName(name),
+  );
   const literalAppeared = [];
   for (const [root, afterNames] of after.literal) {
     const beforeNames = before.literal.get(root);

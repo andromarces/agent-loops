@@ -49,9 +49,9 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * tree shares config, hooks, and remotes with the main work tree. The work tree snapshot never
  * covers them, so a worker turn is compared on them too. The parent installs once
  * before the first dispatch, so a worker turn that changes a lockfile leaves the next reviewer on
- * stale dependencies. A reviewer turn reads the inherited temporary directory and
- * the package store. The independent reads run together, and a failed read rejects before the CLI
- * starts.
+ * stale dependencies. A reviewer turn reads the inherited temporary directory and the package
+ * store. A worker turn reads the inherited temporary directory too. The independent reads run
+ * together, and a failed read rejects before the CLI starts.
  * @param {ChildEvidenceState} state
  */
 async function readBeforeTurn(state) {
@@ -62,12 +62,9 @@ async function readBeforeTurn(state) {
       readShared(state),
       readLockfiles(state.cwd),
       mainRead,
-      // A worker turn reports a literal system temporary directory that differs from the inherited
-      // one, but not the inherited directory itself, which it may legitimately write in.
-      snapshotInheritedTmpdir({
-        literalRoots: state.tmpdirLiteralRoots,
-        includeInherited: false,
-      }),
+      // A worker turn reads the inherited directory and each literal system temporary directory,
+      // as a reviewer turn does.
+      snapshotInheritedTmpdir({ literalRoots: state.tmpdirLiteralRoots }),
     ]);
     state.localSourcesBefore = copiedSources;
     state.sharedBefore = shared;
@@ -249,19 +246,14 @@ async function readLocalSourceChangedInTurn(state) {
 
 /**
  * Names that a turn left in the inherited temporary directory, or in a literal system temporary
- * directory that differs from it, or [] when none or unread. A worker turn reports only the literal
- * roots, because it may legitimately write in the inherited directory.
+ * directory that differs from it, or [] when none or unread.
  * @param {ChildEvidenceState} state
  */
 async function readInheritedTmpdirEntries(state) {
-  const entries = await appearedInInheritedTmpdir(state.tmpdirBefore, {
-    includeInherited: !state.isWorker,
-  });
+  const entries = await appearedInInheritedTmpdir(state.tmpdirBefore);
   if (entries.length > 0) {
     logDebug(
-      state.isWorker
-        ? `worker: entries appeared in a literal system temporary directory: ${entries.length}`
-        : `reviewer: entries appeared in the inherited temporary directory or a literal one: ${entries.length}`,
+      `${state.isWorker ? "worker" : "reviewer"}: entries appeared in the inherited temporary directory or a literal one: ${entries.length}`,
     );
   }
   return entries;
