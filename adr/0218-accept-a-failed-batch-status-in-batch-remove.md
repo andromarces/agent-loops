@@ -105,8 +105,8 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
   supervisor lease, or a remaining work-tree root still keeps its store. The owner resumes or
   inspects that batch first.
 - No new flag, deletion path, or lock changes. The status rule stays one check in one function.
-- A batch that fails after some loops succeeded no longer needs a hand delete, so its transcripts
-  and logs do not accumulate beside the stores of completed batches.
+- An eligible batch that fails after some loops succeeded no longer needs a hand delete, so its
+  transcripts and logs do not accumulate beside the stores of completed batches.
 - A dead claim whose loop checkpoint is `failed` cannot block the item. The store stays until the
   next batch reclaims that claim through the checkpoint, or an owner releases it.
 - A completed batch with a dead claim whose checkpoint is not `failed` is removed again when the
@@ -121,9 +121,11 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
 
 ## Alternatives
 
-1. **Keep the store of every failed batch.** Rejected by the issue scope. A failed batch whose loops
-   are all terminal holds no resumable work, and the other conditions already prove that no live
-   writer or claim remains.
+1. **Keep the store of every failed batch.** Rejected by the issue scope. A failed batch can still
+   hold resumable setup-failed work: a failed `--setup-cmd` before the first attempt leaves a
+   terminal `failed` checkpoint, and `batch resume` retries setup in the kept work tree.
+   `batch remove` keeps that store while the retained work tree, and so the work-tree root, still
+   exists; removing it is the owner's choice once the other conditions hold.
 2. **Accept `failed` only when every loop failed.** Rejected. The supervisor records `failed`
    when any loop failed, so the store would still be unremovable for the reported batch with four
    succeeded loops.
