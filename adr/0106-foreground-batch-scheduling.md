@@ -6,7 +6,11 @@ partially-superseded
 
 The superseded parts are decision 4's setup-once rule for a loop that fails setup before any
 attempt, and decision 12's no-retry and claim-release-because-no-work-remains sentences for that
-loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). They also include decision 1's exit-code sentence for a
+loop ([ADR 0200](0200-resume-a-setup-failed-loop-with-no-attempt.md)). Decision 12's no-retry rule
+and alternative 6 are also partially superseded by
+[ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md),
+for one loop whose last reviewer turn ends with a provider-safety refusal and a fallback reviewer is
+set. They also include decision 1's exit-code sentence for a
 stopped loop and decision 7's terminal-claim rule for a stopped loop with `--keep-claim`
 ([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Decision 13's pushed-proof bullet
 is also partially superseded by
@@ -47,6 +51,8 @@ decision, consequence, and acceptance check stays in force.
 [adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a terminal loop releases its claim. A batch whose other loops succeed also exits 0 after an owner stops one loop, and a stopped loop keeps its claim by default with `--keep-claim` or releases it with `--release-claim`. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
+
+[adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced parts are decision 12's rule that a loop which ends on a nonzero headless exit gets no automatic retry, and alternative 6's rejection of automatic retry, for one loop whose last reviewer turn ends with a provider-safety refusal, a fallback reviewer is set, and that loop has not used it yet. Every other failed loop keeps decision 12, and every other decision, consequence, and alternative stays in force.
 
 Every other decision, consequence, and acceptance check stays in force. The batch still never
 merges, approves, comments on, labels, force-pushes, resets, or deletes a branch.

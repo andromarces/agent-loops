@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   readTranscript,
+  reviewerRefusalFromData,
   stepsFromRead,
   stepsUsedFromData,
   transcriptExitFromData,
@@ -15,6 +16,43 @@ const parsed = (events) => JSON.parse(transcript(events));
 
 const result = (stepsUsed) => ({ type: "result", role: "worker", stepsUsed });
 const action = (name) => ({ type: "action", action: { action: name }, stepsUsed: 0 });
+
+const refusalResult = {
+  type: "result",
+  role: "reviewer",
+  result: { status: "error", refusal: "provider-safety" },
+};
+const abortAction = { type: "action", action: { action: "abort", reason: "refused" } };
+
+// Usefulness: only the runtime-owned refusal class of the last reviewer turn in the final attempt
+// selects the batch fallback, and the final run must have aborted. Not redundant: no other test
+// covers the segment and abort guards.
+test("the reviewer refusal reads only the final aborted attempt", () => {
+  expect(
+    reviewerRefusalFromData(parsed([action("run_reviewer"), refusalResult, abortAction])),
+  ).toBe("provider-safety");
+  expect(
+    reviewerRefusalFromData(parsed([refusalResult, action("run_worker"), result(2), abortAction])),
+  ).toBeNull();
+  expect(
+    reviewerRefusalFromData(
+      parsed([
+        refusalResult,
+        abortAction,
+        { type: "continued", exitCode: 130 },
+        action("run_worker"),
+        result(2),
+        abortAction,
+      ]),
+    ),
+  ).toBeNull();
+  expect(reviewerRefusalFromData(parsed([refusalResult]))).toBeNull();
+  expect(
+    reviewerRefusalFromData(
+      parsed([{ type: "result", role: "reviewer", result: { status: "error" } }, abortAction]),
+    ),
+  ).toBeNull();
+});
 
 // Usefulness: one attempt spends its highest charged step count.
 test("one segment counts its highest result", () => {

@@ -64,6 +64,61 @@ test("a refused start exits 2", async () => {
   expect(out).toBe("");
 });
 
+// Usefulness: both fallback reviewer refusals exit 2 before any state write, so no batch store is
+// created. Not redundant: no other test drives the fallback refusal through the command.
+test("a refused fallback reviewer exits 2 and writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-fallback-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  const base = [
+    "start",
+    "--repo",
+    "REPO",
+    "--issue",
+    "1",
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "1",
+  ];
+  try {
+    const orphan = await runQuiet([...base, "--fallback-reviewer-model", "claude-sonnet-5-5"]);
+    expect(orphan.code).toBe(2);
+    expect(orphan.out).toBe("");
+    expect(orphan.err.flat().join("\n")).toContain(
+      "--fallback-reviewer-model requires --fallback-reviewer.",
+    );
+    const same = await runQuiet([...base, "--fallback-reviewer", "agy"]);
+    expect(same.code).toBe(2);
+    expect(same.out).toBe("");
+    expect(same.err.flat().join("\n")).toContain(
+      "The fallback reviewer CLI and model must differ from the reviewer.",
+    );
+    const codexBase = base.map((value) => (value === "agy" ? "codex" : value));
+    const sandbox = await runQuiet([
+      ...codexBase,
+      "--reviewer-sandbox",
+      "read-only",
+      "--fallback-reviewer",
+      "claude",
+    ]);
+    expect(sandbox.code).toBe(2);
+    expect(sandbox.out).toBe("");
+    expect(sandbox.err.flat().join("\n")).toContain("--reviewer-sandbox");
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: a missing flag value keeps usage and exit 2 for batch and audit starts.
 test("a missing flag value exits 2 for batch and audit starts", async () => {
   const batch = await runQuiet(["start", "--repo"]);

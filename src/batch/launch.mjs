@@ -499,16 +499,16 @@ export function createLoopLauncher({
     // A cancel here records no attempt, so a resume starts the loop again.
     if (isStopped()) {
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return;
+      return false;
     }
-    if (await flushControl(issue)) return;
+    if (await flushControl(issue)) return false;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
     // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
     if (isStopped()) {
       await changeLoop(issue, { attempts: attempt - 1 });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return;
+      return false;
     }
     loop = loops.get(issue);
     const logPath = paths.log(batchId, issue, attempt);
@@ -545,12 +545,12 @@ export function createLoopLauncher({
         attempts: attempt - 1,
       });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return;
+      return false;
     }
     // A control that arrived during the status writes ends this launch before the child starts.
     if (await flushControl(issue)) {
       await changeLoop(issue, { attempts: attempt - 1 });
-      return;
+      return false;
     }
     let child;
     try {
@@ -569,7 +569,7 @@ export function createLoopLauncher({
       });
       await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       logError(`issue ${issue}: failed (child-error: ${text})`);
-      return;
+      return false;
     }
     // Register a spawned child before any control is applied. A control that arrived during the
     // spawn window therefore takes the normal intent -> cancel -> settle path, so the attempt is
@@ -584,14 +584,17 @@ export function createLoopLauncher({
       await settleChild(issue, child, () => isStopped());
     })();
     active.set(issue, promise);
-    // Both handlers keep the settle chain handled, and a failed checkpoint write is logged.
-    promise.then(
-      () => active.delete(issue),
-      (err) => {
-        active.delete(issue);
-        logError(`the child settle failed: ${err?.message ?? err}`);
-      },
-    );
+    // Both handlers keep the settle chain handled, and a failed checkpoint write is logged. A
+    // fallback relaunch starts a new settle chain for the same issue, so this one clears only its
+    // own entry.
+    const clear = () => {
+      if (active.get(issue) === promise) active.delete(issue);
+    };
+    promise.then(clear, (err) => {
+      clear();
+      logError(`the child settle failed: ${err?.message ?? err}`);
+    });
+    return true;
   };
 
   return { launchIssue };

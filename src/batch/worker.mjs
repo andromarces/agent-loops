@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
+import { normalizeAgent } from "../lib/agent-kinds.mjs";
 import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
@@ -46,13 +47,15 @@ export function childArguments({
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
+  // A fallback relaunch replaces only the reviewer; the other roles stay as configured.
+  const reviewer = resume.reviewer ?? prepared.roles.reviewer;
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,
     "--worker",
     prepared.roles.worker.kind,
     "--reviewer",
-    prepared.roles.reviewer.kind,
+    reviewer.kind,
     "--cwd",
     workTree,
     "--task",
@@ -64,15 +67,22 @@ export function childArguments({
   ];
   if (kind === "pr" || mode !== "work-first") args.push("--mode", mode);
   if (mode !== "review-only") args.push("--require-accept");
-  for (const role of ["orchestrator", "worker", "reviewer"]) {
+  for (const role of ["orchestrator", "worker"]) {
     const { model, effort } = prepared.roles[role];
     if (model) args.push(`--${role}-model`, model);
     if (effort) args.push(`--${role}-effort`, effort);
   }
+  if (reviewer.model) args.push("--reviewer-model", reviewer.model);
+  if (reviewer.effort) args.push("--reviewer-effort", reviewer.effort);
   if (prepared.testCmd) args.push("--test-cmd", prepared.testCmd);
   if (prepared.testCmdTimeout) args.push("--test-cmd-timeout", String(prepared.testCmdTimeout));
   args.push("--timeout", String(prepared.timeout ?? 0));
-  if (prepared.reviewerSandbox) args.push("--reviewer-sandbox", prepared.reviewerSandbox);
+  // A stored Codex sandbox is not passed to a non-Codex fallback, which would refuse the flag.
+  const sandboxForReviewer =
+    resume.reviewer !== undefined && normalizeAgent(reviewer.kind) !== "codex"
+      ? null
+      : prepared.reviewerSandbox;
+  if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   const pr = childPr({ loop, resume });
