@@ -115,6 +115,7 @@ Andro Marces
 ## Links
 
 - [Issue #2221: Extend batch identifier reservation to fork pull request heads and non-ADR identifiers](https://github.com/andromarces/agent-loops/issues/2221)
+- [PR #2225: Count ADR numbers on fork pull request heads](https://github.com/andromarces/agent-loops/pull/2225)
 - [ADR 0217: Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0121: Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md)
