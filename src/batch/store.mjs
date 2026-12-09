@@ -142,15 +142,26 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * Reads one record, hands it to `updater`, and writes the result only when it differs. Returns true
  * when a write happened. The read-modify-write runs chained and under `lockFile`.
  */
-async function updateRecord(file, lockFile, { initial = null, missing }, updater) {
-  return withLock(lockFile, "Batch", "batch", async () => {
-    const current = parseObject(await readStoreText(file), file) ?? initial;
-    if (current === null) throw new Error(missing);
-    const next = await updater(current);
-    if (next === undefined || next === null || same(next, current)) return false;
-    await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
-    return true;
-  });
+async function updateRecord(
+  file,
+  lockFile,
+  { initial = null, missing, createParent = true },
+  updater,
+) {
+  return withLock(
+    lockFile,
+    "Batch",
+    "batch",
+    async () => {
+      const current = parseObject(await readStoreText(file), file) ?? initial;
+      if (current === null) throw new Error(missing);
+      const next = await updater(current);
+      if (next === undefined || next === null || same(next, current)) return false;
+      await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      return true;
+    },
+    createParent,
+  );
 }
 
 /**
@@ -158,23 +169,29 @@ async function updateRecord(file, lockFile, { initial = null, missing }, updater
  * Returns true when a write happened. The read-modify-write runs under the one batch lock, so two
  * batch commands cannot interleave a checkpoint change.
  */
-export async function updateLoop(runsRoot, id, issue, updater, { initial = null } = {}) {
+export async function updateLoop(
+  runsRoot,
+  id,
+  issue,
+  updater,
+  { initial = null, createParent = true } = {},
+) {
   const paths = batchPaths(runsRoot);
   return updateRecord(
     paths.loop(id, issue),
     paths.lock(id),
-    { initial, missing: `No loop checkpoint for issue ${issue}.` },
+    { initial, missing: `No loop checkpoint for issue ${issue}.`, createParent },
     updater,
   );
 }
 
 /** As `updateLoop`, for the batch manifest. Returns true when a write happened. */
-export async function updateManifest(runsRoot, id, updater) {
+export async function updateManifest(runsRoot, id, updater, { createParent = true } = {}) {
   const paths = batchPaths(runsRoot);
   return updateRecord(
     paths.manifest(id),
     paths.lock(id),
-    { missing: `No batch manifest for ${id}.` },
+    { missing: `No batch manifest for ${id}.`, createParent },
     updater,
   );
 }
@@ -232,8 +249,8 @@ async function removeClaimText(file, text) {
 }
 
 /** Runs `fn` chained and under the cross-process lock at `lockFile`. */
-function withLock(lockFile, label, noun, fn) {
-  return serialized(lockFile, () => withStateLock(lockFile, fn, { label, noun }));
+function withLock(lockFile, label, noun, fn, createParent = true) {
+  return serialized(lockFile, () => withStateLock(lockFile, fn, { label, noun, createParent }));
 }
 
 /**

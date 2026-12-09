@@ -96,14 +96,14 @@ Both commands write one exclusive control file per item under `controls/` in the
 
 `agent-loop batch remove --batch <id>` removes one batch store, `<runs root>/batches/<batch id>/`, when the batch is finished. It removes the store only when all of these hold:
 
-- `batch.json` status is `completed`.
+- `batch.json` status is `completed` or `failed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`, `waiting`, `running`, or `queued` loop keeps the store.
 - No loop record names a decision without an answer. A historical decision file left by a stop that cleared the loop no longer keeps it.
-- No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor removed.
+- No reclaimable stale claim of this batch remains. A live claim of this batch keeps the store. A dead claim of this batch keeps it only when that item's loop checkpoint is `failed`, the checkpoint that authorizes the next batch to reclaim the claim. A dead claim whose checkpoint is not `failed` is not a keep reason, so the removal deletes the eligible store and leaves that claim in place, as on main. A claim of another batch is neither a keep reason nor removed.
 - No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
-Any other state keeps the store and exits 1 with the first failing reason. A `running`, `interrupted`, or any other non-`completed` status keeps it with the status as the reason. A kept store gets no write: no `batch.json` update and no marker file. A refusal because another owner holds a lock writes nothing and leaves that lock in place.
+Any other state keeps the store and exits 1 with the first failing reason. A `running`, `interrupted`, `paused`, or any other status that is neither `completed` nor `failed` keeps it with the status as the reason. A kept store gets no write: no `batch.json` update and no marker file. A refusal because another owner holds a lock writes nothing and leaves that lock in place.
 
 Before it reads the store, the command checks that `batches` and the store root are real directories, not a link or junction, and that the real path of the store sits directly inside the real path of `batches`. It repeats those checks and the store identity under the batch lock before the rename, and checks the tombstone identity after the rename. A linked or replaced store is refused with exit 1 and its target is untouched. The command also refuses a runs root inside any Git work tree, as `batch start` and `batch resume` do. Lock acquisition never creates the store directory.
 
@@ -111,7 +111,7 @@ The command deletes only the batch store directory. It never deletes, releases, 
 
 A removal first renames the store to the tombstone `<runs root>/batches/.remove-<batch id>`, then deletes the tombstone. A rename that fails keeps the original store intact, prints the summary with the reason, and exits 1; run the command again later. A delete that fails after the rename leaves the tombstone, prints the summary with the failure, and exits 1; a later `batch remove --batch <id>` finishes the deletion and exits 0, even when the store is already gone. A retry also finishes a stranded empty store path beside the tombstone, left by another batch command's default lock call or a concurrent remover from before the `createParent: false` opt-in. The retry removes that path only when it holds nothing, or only stale `batch.lock` or `controls.lock` files, and releases those stale locks. Any other entry, such as a store with real content or a leftover temporary lock file such as `batch.lock.*.tmp`, keeps both the store and the tombstone and names the reason.
 
-An unknown batch id or a missing store exits 2 and removes nothing. An invalid batch id, such as one with a path separator or `..`, is refused with exit 2 before any filesystem access. A removed store exits 0 with `status: "removed"`. [ADR 0205](https://github.com/andromarces/agent-loops/blob/main/adr/0205-remove-a-finished-batch-store.md) is the design.
+An unknown batch id or a missing store exits 2 and removes nothing. An invalid batch id, such as one with a path separator or `..`, is refused with exit 2 before any filesystem access. A removed store exits 0 with `status: "removed"`. [ADR 0205](https://github.com/andromarces/agent-loops/blob/main/adr/0205-remove-a-finished-batch-store.md) is the design, and [ADR 0218](https://github.com/andromarces/agent-loops/blob/main/adr/0218-accept-a-failed-batch-status-in-batch-remove.md) partially supersedes its completed-only status rule.
 
 ## Waiting for a blocker merge
 
@@ -135,7 +135,7 @@ The batch store is `<runs root>/batches/<batch id>/`. In it, `batch.json` holds 
 
 The store also holds `decisions/<decision id>.json`, `answers/<decision id>.json`, one `controls/<segment>.json` per pending stop or set-task request, one `supervisors/<pid>.<id>.json` lease per live supervisor, and `cancels/<segment>.<attempt>.cancel` for a cooperative child shutdown. Each file is created with no overwrite, and a partial or unreadable file fails closed.
 
-Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint and creates no supervisor lease; an already-`waiting` manifest stays unchanged, while a stale `running` manifest updates to `waiting`.
+Checkpoints are written on an event only. The events are `start`, a launch, a skip, a child exit, a reconciliation change, a decision or wait change, and the final status. There is no heartbeat and no periodic write. `batch status` writes nothing. A resume with no actionable work writes no checkpoint; an already-`waiting` manifest stays unchanged, while a stale `running` manifest updates to `waiting`.
 
 ## Loop statuses and the summary
 
@@ -177,6 +177,8 @@ Exit codes:
 - `130`: SIGINT ended the batch.
 
 ## Interruption and resume
+
+A resume that finds the batch store removed recreates no batch store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work, and an idle resume whose loop lock another process holds, take the supervisor lease; the already-ended finalization takes none. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window exists on main for `completed` batches.
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes every checkpoint, marks unfinished loops `interrupted`, keeps every work tree and claim, and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
 

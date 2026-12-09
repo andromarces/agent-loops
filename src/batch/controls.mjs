@@ -43,13 +43,17 @@ export function isItemId(value) {
 const CONTROL_GATE_WAIT_MS = 20;
 const CONTROL_GATE_ATTEMPTS = 50;
 
-/** Runs `fn` under the short batch control gate shared by a supervisor start and an offline edit. */
-export async function withControlGate({ paths, batchId }, fn) {
+/**
+ * Runs `fn` under the short batch control gate shared by a supervisor start and an offline edit.
+ * A caller that must not recreate a removed store passes `createParent: false`.
+ */
+export async function withControlGate({ paths, batchId }, fn, { createParent = true } = {}) {
   const lockFile = paths.controlsGate(batchId);
   for (let attempt = 0; attempt < CONTROL_GATE_ATTEMPTS; attempt += 1) {
     const release = await tryStateLock(lockFile, {
       label: "Batch control",
       noun: "batch control",
+      createParent,
     });
     if (release !== null) {
       try {
