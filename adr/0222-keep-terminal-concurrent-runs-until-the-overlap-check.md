@@ -23,17 +23,13 @@ reports no group even when the pull requests share files
 
 ## Decision
 
-1. While concurrent runs in one repository are not all terminal, the parent keeps the work tree and
-   the run state of each terminal run.
-2. Before the last `finish`, the parent runs `agent-loop role overlap` with every run's `--cwd`,
-   then removes each kept work tree and its run state as the removal rule states.
-3. When the last run ends `aborted` or `halted` instead of `finished`, the parent still runs the
-   check over the kept work trees before it removes them, and names each group and each unknown work
-   tree in its report to the user.
-4. The condition reads the run lifecycles and the repository of each `--cwd`, never the worker CLI.
-5. The rule is instruction text in the orchestrator instructions, the shared tracking artifacts
-   reference, and the work tree removal reference. `role overlap`, `remove-state`, and the headless
-   orchestrator prompt are unchanged: a headless parent drives one run.
+1. The rule covers only concurrent runs in one repository. A single run, and runs in different repositories, remove their work tree and run state at run end.
+2. While those runs are not all terminal, the parent keeps the work tree and the run state of each terminal run.
+3. Before the last `finish`, the parent runs `agent-loop role overlap` with every run's `--cwd`, the kept runs and the last run together.
+4. The parent removes each kept work tree and its run state only after the last run is observed terminal (`finished`, `aborted`, or `halted`) and the overlap check has run, as the removal rule states. A refused `finish` leaves the last run non-terminal, so nothing is removed, and the check runs again before the next `finish` attempt.
+5. When the last run ends `aborted` or `halted` instead of `finished`, the parent runs the check with every run's `--cwd`, the kept runs and the last run, before it removes any of them, and names each group and each unknown work tree in its report to the user.
+6. The condition reads the run lifecycles and the repository of each `--cwd`, never the worker CLI.
+7. The rule is instruction text in the orchestrator instructions, the shared tracking artifacts reference, and the work tree removal reference. `role overlap`, `remove-state`, and the headless orchestrator prompt are unchanged: a headless parent drives one run.
 
 ADR 0202 decision 8 keeps its check-before-last-finish rule, and ADR 0209 keeps its removal
 command, envelope, and keep conditions. Neither ADR states a removal order that this rule replaces,

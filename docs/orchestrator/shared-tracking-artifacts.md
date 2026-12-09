@@ -45,7 +45,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 Every command passes that run's `--cwd`. Each run ends with its own `finish` or `abort`, and the guard releases only after every run is terminal. Before the last `finish` of concurrent runs in one repository, run `agent-loop role overlap` with each run's `--cwd`, and name each group under `open` in the finish summary as needing combined validation, and each unknown work tree too.
 
-While concurrent runs in one repository are not all terminal, keep the work tree and the run state of each terminal run. Before the last `finish`, run `agent-loop role overlap` with every run's `--cwd`, then remove each kept work tree and its run state as [Removing a work tree](work-tree-removal.md) states. When the last run ends `aborted` or `halted` instead of `finished`, run the check over the kept work trees before you remove them, and name each group and each unknown work tree in the report to the user.
+The rule below covers only concurrent runs in one repository. A single run, and runs in different repositories, remove their work tree and run state at run end under the removal rule.
+
+While those runs are not all terminal, keep the work tree and the run state of each terminal run. Before the last `finish`, run `agent-loop role overlap` with every run's `--cwd`, the kept runs and the last run together. Remove each kept work tree and its run state only after the last run is terminal (`finished`, `aborted`, or `halted`, as the terminal-state rule reads it) and the overlap check has run, as [Removing a work tree](work-tree-removal.md) states. A refused `finish` leaves the last run non-terminal, so remove nothing, and run the overlap check again before the next `finish` attempt. When the last run ends `aborted` or `halted` instead of `finished`, run the overlap check with every run's `--cwd`, the kept runs and the last run, before you remove any of them, and name each group and each unknown work tree in the report to the user.
 
 A turn runs one test command at a time, with no concurrent or background run.
 

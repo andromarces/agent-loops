@@ -1,6 +1,6 @@
 # Removing a work tree
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you remove the work tree of a terminal run, after the core rule on the terminal state is met. Read it only when the core rule does not keep the work tree. The concurrent-run rule of [Several runs at once](shared-tracking-artifacts.md#several-runs-at-once) keeps the work tree and the run state of a terminal run until its overlap check has run. Remove the work tree and run `remove-state` only after that check.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you remove the work tree of a terminal run, after the core rule on the terminal state is met. Read it only when the core rule does not keep the work tree. For concurrent runs in one repository, the rule of [Several runs at once](shared-tracking-artifacts.md#several-runs-at-once) keeps the work tree and the run state of a terminal run until the last run is terminal and the overlap check has run. Remove the work tree and run `remove-state` only after that. A single run, and runs in different repositories, remove both at run end.
 
 The run holds a Git work tree lock while it is active. `role dispatch` locks a linked `--cwd` at init, with the reason `agent-loop run <id> active`. A terminal lifecycle unlocks it: `finished`, `aborted`, and `halted`. The documented removal command then succeeds. Init in the main work tree holds no lock. Do not pass `-f -f` to a locked work tree, and do not unlock it by hand.
 
