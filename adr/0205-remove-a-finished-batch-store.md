@@ -124,13 +124,15 @@ the id exists, after releasing any lock it already holds.
 ### 7. The lock spans the final checks and the rename
 
 The command takes `controls.lock` first, because a supervisor registers its lease under that
-gate, then `batch.lock`, which guards every manifest and checkpoint write. It re-runs every keep
-check under both locks, then renames the store to the tombstone. Every acquired lock is released
-on every path through `try/finally`, in reverse order, and only when its owner token still
-matches. A throw during the second acquisition releases the first lock. The lock files move with
-the store into the tombstone, so the release retargets to the tombstone path and never looks for
-them at the original path. A failed tombstone delete leaves no live lock of this command. A
-tombstone retry takes the same two locks inside the tombstone.
+gate, then `batch.lock`, which guards each manifest and checkpoint update after the store exists,
+through `updateManifest` and `updateLoop`. New-store creation writes the initial manifest and the
+queued checkpoints in `createBatchStore` without `batch.lock`, before the batch takes its lease.
+It re-runs every keep check under both locks, then renames the store to the tombstone. Every
+acquired lock is released on every path through `try/finally`, in reverse order, and only when
+its owner token still matches. A throw during the second acquisition releases the first lock. The
+lock files move with the store into the tombstone, so the release retargets to the tombstone path
+and never looks for them at the original path. A failed tombstone delete leaves no live lock of
+this command. A tombstone retry takes the same two locks inside the tombstone.
 
 ### 8. The delete follows no link or junction
 
@@ -223,6 +225,7 @@ batch commands do.
 
 - [Issue #2180: Remove the store of a finished batch](https://github.com/andromarces/agent-loops/issues/2180)
 - [PR #2190: Add batch remove for a finished batch store](https://github.com/andromarces/agent-loops/pull/2190)
+- [PR #2213: Narrow batch.lock scope wording in Decision 7](https://github.com/andromarces/agent-loops/pull/2213)
 - [Implementation: batch removal](../src/batch/remove.mjs)
 - [Implementation: batch command](../src/batch/cli.mjs)
 - [Implementation: link-safe delete](../src/batch/git.mjs)
