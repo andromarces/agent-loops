@@ -19,10 +19,10 @@ The runtime has no signal for a test run outside the slot. A run outside the slo
 ## Decision
 
 1. **One short line sits beside the task text.** `targetedRunRule` in `src/prompts/rules.mjs` renders the line. The first worker turn puts it immediately after the init task text and before `fullSuiteRule`. A later turn puts it immediately after `fullSuiteRule`, beside the task text.
-2. **The line names the wrapper form.** It states that a targeted test file, a single test, and a test command that the task, a repository doc, or a script names run through the test slot wrapper as `test-slot --if-held -- <command>`.
-3. **The line covers a task that names its own test command.** It holds for a task with no test command and for a task that names one, so a command in the task text does not replace the wrapper form.
+2. **The line names the wrapper form.** It states that a targeted run of a test command that the task, a repository doc, or a script names, whether it names a test file or a single test, runs through the test slot wrapper as `test-slot --if-held -- <command>`. A full-suite run of any command, the named command included, goes only through the plain wrapper.
+3. **The line covers a task that names its own test command.** It holds for a task with no test command and for a task that names one, so a targeted run of the named command keeps the wrapper form.
 4. **An unquotable path keeps the direct fallback.** When `slotCommandForms` returns null, the line states that a targeted test file runs directly and keeps the 10-file bound of ADR 0044.
-5. **The existing rules stay.** The `testSlotRule` text, the `fullSuiteRule` text and placement of ADR 0166, and the reviewer prompt stay unchanged.
+5. **The existing rules stay.** The `testSlotRule` text ([ADR 0044](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md), [ADR 0138](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md)), the `fullSuiteRule` text and placement of ADR 0166, and the reviewer prompt stay unchanged.
 
 ## Acceptance checks
 
