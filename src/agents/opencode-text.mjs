@@ -8,7 +8,7 @@ import {
   guardVerdict,
   hasClosingBlockAttempt,
   leadingRequiredLabelStart,
-  parseReportBlockWithMain,
+  parseReportBlockFirstParse,
   reportHeadingName,
 } from "../lib/report.mjs";
 import { isNonEmptyString } from "./shared.mjs";
@@ -71,7 +71,7 @@ export function joinTextParts(events, reportFormat = "markdown") {
   const governing = attempts.at(-1);
   if (
     governing?.unidentified &&
-    guardVerdict(joinMessages([governing], mainJoinPart)) === "accept" &&
+    guardVerdict(joinMessages([governing], plainJoinPart)) === "accept" &&
     labelLinePartCount(projectBoldHeadings(governing.parts)) > 1
   ) {
     throw boundedError(UNIDENTIFIED_MESSAGE, messages);
@@ -80,8 +80,8 @@ export function joinTextParts(events, reportFormat = "markdown") {
   const dropped = new Set(attempts);
   dropped.delete(governing);
   const kept = messages.filter((group) => !dropped.has(group));
-  const mainText = joinMessages(kept, mainJoinPart);
-  return parseReportBlockWithMain(mainText.trim()) === null ? joinMessages(kept) : mainText;
+  const plainText = joinMessages(kept, plainJoinPart);
+  return parseReportBlockFirstParse(plainText.trim()) === null ? joinMessages(kept) : plainText;
 }
 
 /** The text parts grouped by message id; parts without a valid id form one unidentified message. */
@@ -135,7 +135,7 @@ function joinJsonReportParts(messages) {
  * states the cut.
  */
 function boundedError(cause, messages) {
-  const text = redactEnvSecrets(joinMessages(messages, mainJoinPart));
+  const text = redactEnvSecrets(joinMessages(messages, plainJoinPart));
   if (text.length <= ERROR_TEXT_LIMIT) return new Error(`${cause}\n${text}`);
   let tail = text.slice(-ERROR_TEXT_LIMIT);
   if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
@@ -162,7 +162,7 @@ function joinMessages(messages, join = joinPart) {
 function projectBoldHeadings(parts) {
   const spans = [];
   const text = parts.reduce((joined, part) => {
-    const next = mainJoinPart(joined, part);
+    const next = plainJoinPart(joined, part);
     spans.push([next.length - part.length, next.length]);
     return next;
   }, "");
@@ -200,7 +200,7 @@ function projectBoldHeadings(parts) {
 function labelLinePartCount(parts) {
   const spans = [];
   const text = parts.reduce((joined, part) => {
-    const next = mainJoinPart(joined, part);
+    const next = plainJoinPart(joined, part);
     spans.push([next.length - part.length, next.length]);
     return next;
   }, "");
@@ -230,7 +230,7 @@ function labelLinePartCount(parts) {
 }
 
 // The plain join, which the split guard reads, so its result never changes.
-function mainJoinPart(text, part) {
+function plainJoinPart(text, part) {
   return LABEL_LINE.test(part) && !text.endsWith("\n") ? `${text}\n${part}` : `${text}${part}`;
 }
 

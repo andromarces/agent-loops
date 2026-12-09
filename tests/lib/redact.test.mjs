@@ -103,7 +103,7 @@ const MAIN_SECRET_NAME = /token|secret|passw|key|credential|auth/i;
  * @param {string} text
  * @param {NodeJS.ProcessEnv} env
  */
-function redactEnvSecretsOnMain(text, env = process.env) {
+function redactEnvSecretsPerValue(text, env = process.env) {
   let out = text;
   for (const [name, value] of Object.entries(env)) {
     if (
@@ -159,7 +159,7 @@ test.each([
   ["no match", "nothing here"],
 ])("a single non-overlapping secret keeps the pass-based output: %s", (_label, text) => {
   const env = { A_TOKEN: "synthetic-aaa", B_TOKEN: "other-unused-1" };
-  expect(redactEnvSecrets(text, env)).toBe(redactEnvSecretsOnMain(text, env));
+  expect(redactEnvSecrets(text, env)).toBe(redactEnvSecretsPerValue(text, env));
 });
 
 // Usefulness: same parity for a value with brackets and for a value with a quote and a backslash (issue #521).
@@ -168,7 +168,7 @@ test.each([
   ["quote and backslash", 'q"b\\vvvvv', 'x q"b\\vvvvv y and q\\"b\\\\vvvvv z'],
 ])("a single secret with %s keeps the pass-based output", (_label, value, text) => {
   const env = { A_TOKEN: value };
-  expect(redactEnvSecrets(text, env)).toBe(redactEnvSecretsOnMain(text, env));
+  expect(redactEnvSecrets(text, env)).toBe(redactEnvSecretsPerValue(text, env));
 });
 
 // Usefulness: verifies a second redaction of an output is a no-op. A later redaction, such as a log
@@ -269,7 +269,7 @@ test("a single secret matches the per-value replacement over systematic boundary
         for (const right of pieces) {
           for (const form of [value, escaped]) {
             const text = `${left}${form}${right}`;
-            const expected = redactEnvSecretsOnMain(text, env);
+            const expected = redactEnvSecretsPerValue(text, env);
             if ([value, escaped].some((f) => expected.includes(f))) continue;
             // An escaped form that holds the raw form always holds a raw hit, so it adds no span.
             const spanForms = escaped.includes(value) ? [value] : [value, escaped];
@@ -303,11 +303,11 @@ function hasOverlappingOccurrences(text, forms) {
 test("a value rebuilt across a marker boundary and a self-overlapping occurrence leave no value fragment", () => {
   const rebuilt = { A_TOKENx: "x]abcdefg" };
   const boundary = "x]abcdefgabcdefg";
-  expect(redactEnvSecretsOnMain(boundary, rebuilt)).toContain("x]abcdefg");
+  expect(redactEnvSecretsPerValue(boundary, rebuilt)).toContain("x]abcdefg");
   expect(redactEnvSecrets(boundary, rebuilt)).not.toContain("x]abcdefg");
 
   const selfOverlap = { SELF_TOKEN: "abcabcabc" };
-  expect(redactEnvSecretsOnMain("abcabcabcabc", selfOverlap)).toContain("abc");
+  expect(redactEnvSecretsPerValue("abcabcabcabc", selfOverlap)).toContain("abc");
   expect(redactEnvSecrets("abcabcabcabc", selfOverlap)).toBe("[redacted:SELF_TOKEN]");
 });
 
@@ -317,7 +317,7 @@ test("a value rebuilt across a marker boundary and a self-overlapping occurrence
 test("a tiled self-overlapping value gives one marker where the per-value replacement gives two", () => {
   const env = { S_TOKEN: "abcabcabc" };
   const text = "abcabcabcabcabcabc";
-  expect(redactEnvSecretsOnMain(text, env)).toBe("[redacted:S_TOKEN][redacted:S_TOKEN]");
+  expect(redactEnvSecretsPerValue(text, env)).toBe("[redacted:S_TOKEN][redacted:S_TOKEN]");
   const out = redactEnvSecrets(text, env);
   expect(out).toBe("[redacted:S_TOKEN]");
   expect(out).not.toContain("abc");
@@ -329,7 +329,7 @@ test("a tiled self-overlapping value gives one marker where the per-value replac
 test("two variables with the same value match the per-value replacement", () => {
   const env = { A_TOKEN: "synthetic-aaa", B_KEY: "synthetic-aaa" };
   const text = "x synthetic-aaa y";
-  expect(redactEnvSecretsOnMain(text, env)).toBe("x [redacted:A_TOKEN] y");
+  expect(redactEnvSecretsPerValue(text, env)).toBe("x [redacted:A_TOKEN] y");
   expect(redactEnvSecrets(text, env)).toBe("x [redacted:A_TOKEN] y");
 });
 
@@ -378,12 +378,12 @@ test("the redaction time grows near-linearly with the number of unique values", 
 test("a variable name that holds another value gives [*] where the per-value replacement nests a marker", () => {
   const env = { LONG_SECRETVALUE_TOKEN: "synthetic-aaa-1", SHORT_KEY: "SECRETVALUE" };
   const text = "a synthetic-aaa-1 b";
-  const onMain = redactEnvSecretsOnMain(text, env);
-  expect(onMain).toBe("a [redacted:LONG_[redacted:SHORT_KEY]_TOKEN] b");
+  const perValue = redactEnvSecretsPerValue(text, env);
+  expect(perValue).toBe("a [redacted:LONG_[redacted:SHORT_KEY]_TOKEN] b");
   const out = redactEnvSecrets(text, env);
   expect(out).toBe("a [*] b");
   for (const form of formsOf(env)) {
-    expect(onMain).not.toContain(form);
+    expect(perValue).not.toContain(form);
     expect(out).not.toContain(form);
   }
 });
@@ -393,12 +393,12 @@ test("a variable name that holds another value gives [*] where the per-value rep
 // current redaction prints `[*]`, and no value stays in either output (issue #521).
 test("a value that occurs in the marker of another variable gives [*] where the per-value replacement nests a marker", () => {
   const env = { A_TOKEN: "synthetic-aaa", B_KEY: "redacted:A" };
-  const onMain = redactEnvSecretsOnMain("synthetic-aaa", env);
-  expect(onMain).toBe("[[redacted:B_KEY]_TOKEN]");
+  const perValue = redactEnvSecretsPerValue("synthetic-aaa", env);
+  expect(perValue).toBe("[[redacted:B_KEY]_TOKEN]");
   const out = redactEnvSecrets("synthetic-aaa", env);
   expect(out).toBe("[*]");
   for (const form of formsOf(env)) {
-    expect(onMain).not.toContain(form);
+    expect(perValue).not.toContain(form);
     expect(out).not.toContain(form);
   }
 });
