@@ -1822,11 +1822,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       pid: null,
       startTime: null,
     });
+    // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
+    // resume never returns the prompt to the reviewer that refused.
+    const attemptReviewer =
+      fallbackReviewer ?? (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
     await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
-        ...(fallbackReviewer === null ? {} : { reviewer: fallbackReviewer }),
+        ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
   };
