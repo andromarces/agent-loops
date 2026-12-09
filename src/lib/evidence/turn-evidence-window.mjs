@@ -2,6 +2,7 @@ import { settleInOrder } from "../map-in-batches.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
 import { errorLine, readProp } from "../error-message.mjs";
 import { logDebug, logInfo, logWarn } from "../log.mjs";
+import { withTimeBound } from "../time-bound.mjs";
 import {
   appearedInInheritedTmpdir,
   literalTmpdirRoots,
@@ -39,6 +40,7 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @property {object | null} mainEvidence
  * @property {object | null} tmpdirBefore
  * @property {string[]} tmpdirLiteralRoots
+ * @property {number} tmpdirReadBoundMs
  * @property {object | null} storeBefore
  * @property {object | null} advisory
  * @property {string[] | null} sharedGitItems
@@ -244,13 +246,31 @@ async function readLocalSourceChangedInTurn(state) {
   return state.localSourcePaths;
 }
 
+// The inherited temporary directory read ends at this bound. A stalled directory read cannot be
+// canceled, so the wait ends at the bound and the turn carries no entry.
+const TMPDIR_READ_BOUND_MS = 5_000;
+
 /**
  * Names that a turn left in the inherited temporary directory, or in a literal system temporary
- * directory that differs from it, or [] when none or unread.
+ * directory that differs from it, or [] when none, unread, or past the read bound.
  * @param {ChildEvidenceState} state
  */
 async function readInheritedTmpdirEntries(state) {
-  const entries = await appearedInInheritedTmpdir(state.tmpdirBefore);
+  let entries;
+  try {
+    entries = await withTimeBound(
+      state.tmpdirReadBoundMs,
+      `the inherited temporary directory read took over ${state.tmpdirReadBoundMs} ms`,
+      ({ stopped }) => {
+        const read = appearedInInheritedTmpdir(state.tmpdirBefore);
+        read.catch(() => {});
+        return Promise.race([read, stopped]);
+      },
+    );
+  } catch (err) {
+    logWarn(`inherited temporary directory not read: ${errorLine(err)}`);
+    return [];
+  }
   if (entries.length > 0) {
     logDebug(
       `${state.isWorker ? "worker" : "reviewer"}: entries appeared in the inherited temporary directory or a literal one: ${entries.length}`,
@@ -316,7 +336,7 @@ async function readFailedTurnEvidence(state) {
  * before the CLI call and `workTree` reads the work tree once after it. `beforeTurn` also starts the
  * main work tree watch, which `mainWatch` exposes and `stop` closes; call `stop` on every outcome.
  * @param {{ cwd: string, signal?: AbortSignal, isWorker: boolean, localFilesCopied: string[],
- *   sharedGitReadBoundMs: number, mainWatchDeadlineMs?: number | null,
+ *   sharedGitReadBoundMs: number, tmpdirReadBoundMs?: number, mainWatchDeadlineMs?: number | null,
  *   mainReadDeadlineMs?: number | null, tmpdirLiteralRoots?: string[] }} options
  */
 export function createTurnEvidence({
@@ -325,6 +345,7 @@ export function createTurnEvidence({
   isWorker,
   localFilesCopied,
   sharedGitReadBoundMs,
+  tmpdirReadBoundMs = TMPDIR_READ_BOUND_MS,
   mainWatchDeadlineMs,
   mainReadDeadlineMs,
   // The literal system temporary directories to read beside the inherited one. A test names them
@@ -354,6 +375,7 @@ export function createTurnEvidence({
     mainEvidence: null,
     tmpdirBefore: null,
     tmpdirLiteralRoots,
+    tmpdirReadBoundMs,
     storeBefore: null,
     // The post-turn advisory lists, kept once read so a cancel after the reads reuses them.
     advisory: null,

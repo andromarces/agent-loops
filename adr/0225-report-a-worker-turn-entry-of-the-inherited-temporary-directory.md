@@ -28,7 +28,7 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 
 ## Decision
 
-1. **Read the inherited directory on a worker turn.** The one post-turn read reads the inherited temporary directory and each literal system temporary directory on a worker turn as it does on a reviewer turn, with the same prefixes, the same equal-root handling, the same redaction, the same cap of 20 entries, the same exact-name exclusion of the turn directories that this process created, and the same `opencode-pty-<uid>` handling. The runtime changes nothing about how it passes `TMPDIR`, `TEMP`, or `TMP` to a child.
+1. **Read the inherited directory on a worker turn.** The one post-turn read reads the inherited temporary directory and each literal system temporary directory on a worker turn as it does on a reviewer turn, with the same prefixes, the same equal-root handling, the same redaction, the same cap of 20 entries, the same exact-name exclusion of the turn directories that this process created, and the same `opencode-pty-<uid>` handling. The runtime changes nothing about how it passes `TMPDIR`, `TEMP`, or `TMP` to a child. The post-turn read ends at a 5 second bound, so a stalled file system cannot hold a canceled turn, and a read that passes the bound gives no entry.
 2. **Keep the field and its rules.** The field stays `inheritedTmpdirEntries`. A plain name is an inherited entry, a `literal-tmp/` name is an entry of a literal root, and a `registered/` name is the turn directory of another agent-loop process. The entry is unattributed and creates no automatic `open` item. A turn that reports its own leftover makes it actionable, and the parent deletes nothing.
 3. **Leave the private turn directory out.** The read leaves out a directory that this process created for the turn by its exact name. A worker file inside the private turn directory is therefore not reported, and the runtime removes the directory at the turn end.
 4. **Keep the literal-root report.** A worker turn reports a new entry of a literal system temporary directory that differs from the inherited one as `literal-tmp/<name>`, as before.
@@ -41,6 +41,7 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 - An entry inside the private turn directory stays out of the report and is removed with that directory.
 - A literal `/tmp` write stays reported on POSIX with the `literal-tmp/` prefix.
 - A name created and removed around the post-turn read stays unseen. A turn that crashes or is killed carries no field.
+- A post-turn inherited read that passes its 5 second bound gives no field, so a stalled directory read does not hold a canceled turn.
 - The field is capped at 20 entries, so a busy inherited directory can hide a later name.
 
 ## Alternatives
@@ -63,6 +64,6 @@ ADR 0068 sets `TMPDIR`, `TEMP`, and `TMP` to the private turn directory for a Cl
 - [ADR 0175: Treat the OpenCode pty daemon folder as an expected literal temporary directory entry](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md)
 - Implementation:
   - Source: `snapshotInheritedTmpdir` and `appearedInInheritedTmpdir` in `src/lib/evidence/tmpdir-entries.mjs`, `src/lib/evidence/turn-evidence-window.mjs`, `src/lib/evidence/turn-evidence.mjs`
-  - Tests: `tests/lib/evidence/tmpdir-entries.test.mjs`, `tests/child-turn.inherited-tmpdir.test.mjs`, `tests/docs/orchestrator-instructions.test.mjs`
+  - Tests: `tests/lib/evidence/tmpdir-entries.test.mjs`, `tests/child-turn.inherited-tmpdir.test.mjs`, `tests/child-turn.shared-git.test.mjs`, `tests/docs/orchestrator-instructions.test.mjs`
   - Docs: `docs/orchestrator-instructions.md`, `docs/orchestrator/runtime-advisory-fields.md`, `docs/reference/role.md`, `src/prompts/orchestrator.mjs`, `src/prompts/worker.mjs`
 - [ADR Index](README.md)

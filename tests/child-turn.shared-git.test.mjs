@@ -168,10 +168,11 @@ test("a canceled worker turn that changed no shared Git state carries no field",
   expect(failedTurnEvidence(error).sharedGitChanged).toBeUndefined();
 });
 
-// Usefulness: verifies requirement "a canceled worker turn ends within the bound when the shared Git
-// read stalls" (issue #1224): the hooks directory read has no time bound of its own, so the turn
-// would hold the cancel for as long as the file system stalls.
-test("a canceled worker turn ends at the bound when the shared Git read stalls", async () => {
+// Usefulness: verifies requirement "a canceled worker turn ends within the bound when a post-turn
+// evidence read stalls" (issue #1224): the hooks directory read and the inherited temporary
+// directory read have no cancellation of their own, so the turn would hold the cancel for as long
+// as the file system stalls.
+test("a canceled worker turn ends at the bound when the post-turn reads stall", async () => {
   const started = Date.now();
   const error = await turn(
     async () => {
@@ -180,9 +181,10 @@ test("a canceled worker turn ends at the bound when the shared Git read stalls",
       throw new ExecError("canceled", { isCanceled: true });
     },
     undefined,
-    { sharedGitReadBoundMs: 500 },
+    { sharedGitReadBoundMs: 500, tmpdirReadBoundMs: 500 },
   ).catch((err) => err);
   expect(error).toMatchObject({ isCanceled: true });
   expect(Date.now() - started).toBeLessThan(5_000);
   expect(failedTurnEvidence(error).sharedGitChanged).toBeUndefined();
+  expect(failedTurnEvidence(error).inheritedTmpdirEntries).toBeUndefined();
 });
