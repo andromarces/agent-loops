@@ -75,9 +75,9 @@ test("claude sends correct argv for initial turn with readOnly", async () => {
   );
 });
 
-// Usefulness: issue #1376. A read-only worker probe keeps the origin/main plan-mode arguments,
+// Usefulness: issue #1376. A read-only worker probe keeps the plan-mode arguments,
 // so the probe write guard is unchanged. A reviewer probe keeps plan mode too.
-test("claude runs a worker probe with the origin/main plan-mode arguments", async () => {
+test("claude runs a worker probe with the plan-mode arguments", async () => {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
     stderr: "",

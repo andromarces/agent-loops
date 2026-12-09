@@ -192,7 +192,7 @@ test("--require-ci names a worker turn after a rejected review", async () => {
   }
 });
 
-// 45b. Usefulness: verifies a failed reviewer turn keeps the origin/main refusal with no later worker turn (#1509).
+// 45b. Usefulness: verifies a failed reviewer turn keeps the no-reviewed-state refusal with no later worker turn (#1509).
 // The turn-order wording then does not cover a missing review.
 test("--require-ci keeps the no-reviewed-state refusal after a failed reviewer turn", async () => {
   gitDouble.answer = cleanRepoGit;

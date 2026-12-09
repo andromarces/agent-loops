@@ -266,7 +266,7 @@ test("restoreSessions refuses an effort-only reviewer change after a refusal", (
 });
 
 // Usefulness: without the stored refusal, the exact equality rule still refuses the same reviewer
-// change, so existing callers keep main's behavior. Not redundant: the refusal cases above do not
+// change, so existing callers keep the same behavior. Not redundant: the refusal cases above do not
 // check the unchanged path.
 test("restoreSessions still refuses a reviewer change without the refusal", () => {
   const next = roles({ reviewer: { kind: "claude", model: "sonnet", sessionId: null } });

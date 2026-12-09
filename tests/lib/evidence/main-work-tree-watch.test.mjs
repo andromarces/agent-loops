@@ -451,7 +451,7 @@ test("a restore at the saved minimum is reported", async () => {
 });
 
 // Usefulness: verifies requirement "the fallback start reports a restore at the saved minimum"
-// (issue #1887). The fallback must not drop a restore that the origin/main cutoff reports.
+// (issue #1887). The fallback must not drop a restore that the saved minimum reports.
 test("a restore at the saved minimum is reported on the fallback start", async () => {
   dir = await createTempRepo();
   const file = join(dir, "init.txt");

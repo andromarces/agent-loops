@@ -539,12 +539,12 @@ test("parseReportBlock folds or refuses the ordered sub-list edge shapes", () =>
   });
 });
 
-// Usefulness: verifies an ordered item that opens with a bold report label stays unparseable, as origin/main did.
+// Usefulness: verifies an ordered item that opens with a bold report label stays unparseable.
 test("parseReportBlock refuses an ordered item that opens with a bold report label", () => {
   expect(parseReportBlock(`${REPORT}\nNotes:\n1. **Notes:** x`)).toBeNull();
 });
 
-// Usefulness: verifies a dash sub-item that holds Verdict folds as origin/main did, so no report is lost.
+// Usefulness: verifies a dash sub-item that holds Verdict folds, so no report is lost.
 test("parseReportBlock folds a dash sub-item that holds Verdict", () => {
   expect(parseReportBlock(`${REPORT}\nNotes:\n- a\n  - **Verdict:** reject`)).toMatchObject({
     notes: "a, **Verdict:** reject",
@@ -1301,7 +1301,7 @@ const MALFORMED_SHAPES = [
   `${REPORT}\nVerdict: accept`,
 ];
 
-// The origin/main result for each malformed shape: report, verdict, and acceptance.
+// The expected result for each malformed shape: report, verdict, and acceptance.
 const MALFORMED_RESULTS = [
   [null, "unknown", false],
   [null, "unknown", false],
@@ -1453,7 +1453,7 @@ test("acceptanceFailure accepts a plain heading report with a pipeline Checks li
 });
 
 // Usefulness: verifies a table directly under a plain heading label keeps the block unparseable,
-// as origin/main rejects a table anywhere in the block (issue #1989).
+// because the parser rejects a table anywhere in the block (issue #1989).
 test("parseReportBlock keeps a table under a plain heading label unparseable", () => {
   const underOptional = [
     "Conclusion: done",
@@ -1477,9 +1477,9 @@ test("parseReportBlock keeps a table under a plain heading label unparseable", (
   expect(parseReportBlock(underRequired)).toBeNull();
 });
 
-// Usefulness: verifies every malformed parser fixture keeps its origin/main report, verdict, and
+// Usefulness: verifies every malformed parser fixture keeps its recorded report, verdict, and
 // acceptance result, so bold handling changes no fail-closed shape (issue #1483).
-test("parseReportBlock keeps the origin/main result for every malformed fixture", () => {
+test("parseReportBlock keeps the recorded result for every malformed fixture", () => {
   MALFORMED_SHAPES.forEach((shape, index) => {
     const [report, verdict, accepted] = MALFORMED_RESULTS[index];
     expect(parseReportBlock(shape), shape).toEqual(report);
@@ -1699,10 +1699,10 @@ test("parseReportBlock folds a two-line prose paragraph and a later prose lead",
   });
 });
 
-// Usefulness: verifies the issue #2069 fold keeps main's value for wrapped, nested, inline, and
-// cross-label inputs, so the new section rule changes no shape that main already parses. The
-// expected values were read from main at b8b2f17d.
-test("parseReportBlock keeps main's values for wrapped, nested, inline, and cross-label inputs", () => {
+// Usefulness: verifies the issue #2069 fold keeps the recorded value for wrapped, nested, inline,
+// and cross-label inputs, so the new section rule changes no shape that already parses. The
+// expected values were read at b8b2f17d.
+test("parseReportBlock keeps the recorded values for wrapped, nested, inline, and cross-label inputs", () => {
   expect(
     parseReportBlock("Conclusion: done\nWhy: first line\n  second line\nBlockers: none"),
   ).toEqual({
@@ -1759,7 +1759,7 @@ test("parseReportBlock returns null for a prose section outside the one-blank-li
   }
 });
 
-// Usefulness: verifies the issue #2069 shape 3 keeps main's null, because the parser reads from the
+// Usefulness: verifies the issue #2069 shape 3 keeps the recorded null, because the parser reads from the
 // last Conclusion line and the labels above it never join the block.
 test("parseReportBlock returns null for the issue #2069 reordered block", () => {
   const response = [
@@ -1777,24 +1777,23 @@ test("parseReportBlock returns null for the issue #2069 reordered block", () => 
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: verifies two leading plain labels above a final Conclusion keep main's null, as in
-// main.
+// Usefulness: verifies two leading plain labels above a final Conclusion keep the recorded null.
 test("parseReportBlock returns null for two leading labels above the final Conclusion", () => {
   expect(
     parseReportBlock("Blockers: none\nChecks: npm test\n\nConclusion: done\nWhy: ok"),
   ).toBeNull();
 });
 
-// Usefulness: verifies a stale Blockers and Checks above an explicit Conclusion keep main's null
-// for this two-label draft.
+// Usefulness: verifies a stale Blockers and Checks above an explicit Conclusion keep the recorded
+// null for this two-label draft.
 test("parseReportBlock returns null for a stale draft above an explicit Conclusion", () => {
   expect(
     parseReportBlock("Blockers: stale\nChecks: stale checks\n\nConclusion: done\nWhy: ok"),
   ).toBeNull();
 });
 
-// Usefulness: verifies a stale Blockers and Checks above an inferred prose conclusion keep main's
-// null.
+// Usefulness: verifies a stale Blockers and Checks above an inferred prose conclusion keep the
+// recorded null.
 test("parseReportBlock returns null for a stale draft above an inferred conclusion", () => {
   expect(
     parseReportBlock(
@@ -1804,7 +1803,7 @@ test("parseReportBlock returns null for a stale draft above an inferred conclusi
 });
 
 // Usefulness: verifies the issue #2069 fold stays on the shapes it names, so trailing prose after
-// two bare dash lists with no prose lead stays unparseable as it does in main.
+// two bare dash lists with no prose lead stays unparseable.
 test("parseReportBlock returns null for trailing prose after bare dash sections", () => {
   expect(parseReportBlock(`${REPORT}\nNotes: x\n- a\n\n- b\n\nTrailing prose.`)).toBeNull();
 });
@@ -1838,7 +1837,7 @@ test("parseReportBlock folds a two-line trailing paragraph in the issue #2069 ru
 });
 
 // Usefulness: verifies a Markdown horizontal rule never starts the issue #2069 run, so the head
-// keeps main's null when a later evidence list follows it. A thematic break is no prose paragraph.
+// keeps the null when a later evidence list follows it. A thematic break is no prose paragraph.
 test("parseReportBlock returns null for a horizontal rule before a prose lead and list", () => {
   for (const rule of ["---", "- - -", "***", "___"]) {
     expect(
@@ -1850,7 +1849,7 @@ test("parseReportBlock returns null for a horizontal rule before a prose lead an
 
 // Usefulness: verifies the issue #2069 run starts only on real plain prose lines, so a Setext
 // heading, a pipe row, a table, a heading, a block quote, a numbers-only line, and a trailing pipe
-// keep main's null when an evidence list follows.
+// keep the null when an evidence list follows.
 test("parseReportBlock returns null for Markdown structure before an evidence list", () => {
   for (const [name, block] of [
     ["setext equals", "Test results\n==="],
@@ -1872,9 +1871,9 @@ test("parseReportBlock returns null for Markdown structure before an evidence li
   }
 });
 
-// Usefulness: verifies a fenced block before an evidence list keeps main's fold, because the block
+// Usefulness: verifies a fenced block before an evidence list keeps the fold, because the block
 // blanking removes the fenced lines and the ordinary section rule reads the list.
-test("parseReportBlock keeps main's fold for a fenced block before an evidence list", () => {
+test("parseReportBlock keeps the fold for a fenced block before an evidence list", () => {
   const response =
     "Conclusion: done\nWhy: ok\nNotes: keep\n\n```\nTest results\n```\n\nEvidence:\n- a\nBlockers: none";
   expect(parseReportBlock(response)).toMatchObject({ notes: "keep; Evidence: a" });
@@ -1898,7 +1897,7 @@ test("parseReportBlock folds plain prose with inline markup and a first-word col
   }
 });
 
-// Usefulness: verifies a later two-line paragraph followed by a separate bare dash list keeps main's null, so no later-paragraph rule is general.
+// Usefulness: verifies a later two-line paragraph followed by a separate bare dash list keeps the null, so no later-paragraph rule is general.
 test("parseReportBlock returns null for a later paragraph followed by a bare dash list", () => {
   const response = [
     "Conclusion: done",
@@ -1920,22 +1919,22 @@ test("parseReportBlock returns null for a later paragraph followed by a bare das
 });
 
 // Usefulness: verifies a two-line paragraph followed by a bare dash list and no prose lead keeps
-// main's null, because the issue #2069 run needs a plain prose lead with its dash list.
+// the null, because the issue #2069 run needs a plain prose lead with its dash list.
 test("parseReportBlock returns null for a paragraph followed by a bare dash list", () => {
   const response =
     "Conclusion: done\nWhy: ok\nNotes: keep\n\nA paragraph line.\nA second line.\n\n- a\nBlockers: none";
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: verifies a bold lead after a plain paragraph does not start the issue #2069 run, as
-// in main, so the dash list under it stays unparseable.
+// Usefulness: verifies a bold lead after a plain paragraph does not start the issue #2069 run, so
+// the dash list under it stays unparseable.
 test("parseReportBlock returns null for a bold lead after a plain paragraph", () => {
   expect(
     parseReportBlock(`${REPORT}\nNotes: keep\n\nA paragraph.\n\n**Evidence**\n- a`),
   ).toBeNull();
 });
 
-// Usefulness: records main's behavior for an earlier draft's lone Blockers line: it joins the block
+// Usefulness: records the behavior for an earlier draft's lone Blockers line: it joins the block
 // when only blank lines separate it from the final Conclusion, so this change makes no guarantee
 // about an earlier draft.
 test("parseReportBlock reads a lone Blockers line above the final Conclusion", () => {
@@ -1945,7 +1944,7 @@ test("parseReportBlock reads a lone Blockers line above the final Conclusion", (
   });
 });
 
-// Usefulness: verifies a repair cannot restore a Checks value from an earlier block, as main refuses
+// Usefulness: verifies a repair cannot restore a Checks value from an earlier block, because the parser refuses
 // it (issue #2069 review). The final block holds only Conclusion and Why.
 test("a repair cannot restore Checks from an earlier block", () => {
   const original = [
@@ -2015,9 +2014,9 @@ test("a repair of the issue #2069 shape 3 matches when it supplies none for the 
   expect(repairedReportMatches(REORDERED_BLOCK, repairedResponse, report)).toBe(true);
 });
 
-// Usefulness: verifies a repair may drop a wordless Notes dash as main allows, so the repair match
-// keeps main's inherited comparison for a value that holds no word.
-test("a repair drops a wordless Notes dash as main does", () => {
+// Usefulness: verifies a repair may drop a wordless Notes dash, so the repair match keeps the
+// inherited comparison for a value that holds no word.
+test("a repair drops a wordless Notes dash", () => {
   const original = [
     "Conclusion: done",
     "Why: ok",
@@ -2038,9 +2037,9 @@ test("a repair drops a wordless Notes dash as main does", () => {
   expect(repairedReportMatches(original, repairedResponse, report)).toBe(true);
 });
 
-// Usefulness: verifies a repair may change a wordless Notes dash to none as main allows, so the
-// inherited comparison still accepts the sole word none.
-test("a repair changes a wordless Notes dash to none as main does", () => {
+// Usefulness: verifies a repair may change a wordless Notes dash to none, so the inherited
+// comparison still accepts the sole word none.
+test("a repair changes a wordless Notes dash to none", () => {
   const original = [
     "Conclusion: done",
     "Why: ok",
@@ -2062,9 +2061,9 @@ test("a repair changes a wordless Notes dash to none as main does", () => {
   expect(repairedReportMatches(original, repairedResponse, report)).toBe(true);
 });
 
-// Usefulness: verifies a star-list repair that drops a dash placeholder matches as main allows, so
-// the repair match keeps main's content comparison when the parser drops the star list.
-test("a star-list repair that drops a dash placeholder matches as main does", () => {
+// Usefulness: verifies a star-list repair that drops a dash placeholder matches, so the repair
+// match keeps the content comparison when the parser drops the star list.
+test("a star-list repair that drops a dash placeholder matches", () => {
   const original = [
     "Conclusion: done",
     "Why: ok",
@@ -2142,7 +2141,7 @@ test("parseReportBlock folds three dash lists under one label", () => {
   expect(parseReportBlock(response)).toMatchObject({ why: "a; b; c" });
 });
 
-// Usefulness: verifies two blank lines before a prose lead refuse its blank-separated list, as origin/main did.
+// Usefulness: verifies two blank lines before a prose lead refuse its blank-separated list.
 test("parseReportBlock returns null for two blanks before a prose lead", () => {
   const response = [
     "Conclusion: done",
@@ -2157,7 +2156,7 @@ test("parseReportBlock returns null for two blanks before a prose lead", () => {
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: verifies a prose lead directly after a folded list needs its own blank line, as origin/main did.
+// Usefulness: verifies a prose lead directly after a folded list needs its own blank line.
 test("parseReportBlock returns null for a prose lead with no blank line above it", () => {
   const response = [
     "Conclusion: done",
@@ -2192,7 +2191,7 @@ test("parseReportBlock folds a third dash run after a prose lead", () => {
   expect(parseReportBlock(response)).toMatchObject({ why: "a; b; Evidence: c" });
 });
 
-// Usefulness: verifies a prose-lead chain keeps every dash run, because origin/main kept them.
+// Usefulness: verifies a prose-lead chain keeps every dash run, because each lead keeps its run.
 test("parseReportBlock folds a third dash run in a prose chain", () => {
   const response = [
     "Conclusion: done",
@@ -2208,7 +2207,7 @@ test("parseReportBlock folds a third dash run in a prose chain", () => {
   expect(parseReportBlock(response)).toMatchObject({ why: "a; Evidence: b; Next lead: c" });
 });
 
-// Usefulness: verifies two blank-separated prose subsections keep all three runs, as origin/main did.
+// Usefulness: verifies two blank-separated prose subsections keep all three runs.
 test("parseReportBlock folds two prose subsections after an initial dash run", () => {
   const response = [
     "Conclusion: done",
@@ -2225,7 +2224,7 @@ test("parseReportBlock folds two prose subsections after an initial dash run", (
   expect(parseReportBlock(response)).toMatchObject({ why: "a; Evidence: b; Next: c" });
 });
 
-// Usefulness: verifies an ordered initial run leaves the prose subsections room to fold, as origin/main did.
+// Usefulness: verifies an ordered initial run leaves the prose subsections room to fold.
 test("parseReportBlock folds two prose subsections after an ordered run", () => {
   const response = [
     "Conclusion: done",
@@ -2242,7 +2241,7 @@ test("parseReportBlock folds two prose subsections after an ordered run", () => 
   expect(parseReportBlock(response)).toMatchObject({ why: "a; Evidence: b; Next: c" });
 });
 
-// Usefulness: verifies a whole-line bold lead starts a section, as origin/main accepts it as a lead.
+// Usefulness: verifies a whole-line bold lead starts a section, because the parser accepts it as a lead.
 test("parseReportBlock folds a whole-line bold lead as a section", () => {
   const response = [
     "Conclusion: done",
@@ -2518,9 +2517,9 @@ test("parseReportBlock folds an indented continuation after one empty line", () 
   });
 });
 
-// Usefulness: verifies the documented empty line example reads as main reads it, so the docs state
-// the actual output (`a`, not `a more`) when main's parse wins (issue #2078 review).
-test("parseReportBlock keeps main's value for the documented empty line example", () => {
+// Usefulness: verifies the documented empty line example reads as the first parse reads it, so the
+// docs state the actual output (`a`, not `a more`) when the first parse wins (issue #2078 review).
+test("parseReportBlock keeps the first-parse value for the documented empty line example", () => {
   expect(parseReportBlock("Conclusion: done\nWhy:\n- a\n  \n  more\nBlockers: none")).toMatchObject(
     {
       why: "a",
@@ -2529,7 +2528,7 @@ test("parseReportBlock keeps main's value for the documented empty line example"
 });
 
 // Usefulness: verifies a CRLF issue shape parses with the retry, so the fold works on the same
-// line endings main sees (issue #2078 review).
+// line endings the parser sees (issue #2078 review).
 test("parseReportBlock folds a CRLF issue shape", () => {
   const response =
     [
@@ -2549,8 +2548,8 @@ test("parseReportBlock folds a CRLF issue shape", () => {
 });
 
 // Usefulness: verifies a blank line under a bare Notes heading stays, so the retry does not turn
-// main's null into a report (issue #2078 review).
-test("parseReportBlock keeps main's null for a bare Notes heading list", () => {
+// the null into a report (issue #2078 review).
+test("parseReportBlock returns null for a bare Notes heading list", () => {
   const response = [
     "Conclusion: done",
     "Why: ok",
@@ -2561,7 +2560,7 @@ test("parseReportBlock keeps main's null for a bare Notes heading list", () => {
     "  more",
     "- second",
   ].join("\n");
-  // Read from main at 2f0212fb.
+  // Read at 2f0212fb.
   expect(parseReportBlock(response)).toBeNull();
 });
 
@@ -2611,12 +2610,12 @@ test("parseReportBlock folds gaps under two labels", () => {
   });
 });
 
-// Usefulness: verifies the issue #2078 fold keeps main's parser output on the shapes around it: a
-// wrapped continuation with no blank, nested sub-items, inline values, a cross-label sequence, a
-// blank before unindented prose, a blank before a dash item, two blanks before an indented line,
-// and a blank before an indented list, label, or Verdict line. The expected values were read from
-// main at 2f0212fb.
-test("parseReportBlock keeps main's behavior around a blank line in a list", () => {
+// Usefulness: verifies the issue #2078 fold keeps the recorded parser output on the shapes around
+// it: a wrapped continuation with no blank, nested sub-items, inline values, a cross-label
+// sequence, a blank before unindented prose, a blank before a dash item, two blanks before an
+// indented line, and a blank before an indented list, label, or Verdict line. The expected values
+// were read at 2f0212fb.
+test("parseReportBlock keeps the recorded behavior around a blank line in a list", () => {
   const cases = [
     [
       "wrapped continuation",
@@ -2762,9 +2761,10 @@ test("outsideBlockReportLabels keeps the exception for a retried block", () => {
   expect(outsideBlockReportLabels(response, report)).toEqual([]);
 });
 
-// Usefulness: verifies every Verdict-line placement around a blank-line continuation keeps main's
-// outcome, so the fold cannot hide a rejection in any section, item, sub-item, or before Checks.
-test("parseReportBlock keeps main's outcome for every Verdict placement", () => {
+// Usefulness: verifies every Verdict-line placement around a blank-line continuation keeps the
+// recorded outcome, so the fold cannot hide a rejection in any section, item, sub-item, or before
+// Checks.
+test("parseReportBlock keeps the recorded outcome for every Verdict placement", () => {
   const header = ["Conclusion: done", "Why:", "- Verified the parser.", "", "  The checks passed."];
   const tail = ["Blockers: none", "Checks: npm test", "Verdict: accept"];
   const before = ["Conclusion: done", "Why:"];
@@ -2866,8 +2866,8 @@ test("parseReportBlock keeps main's outcome for every Verdict placement", () => 
 });
 
 // Usefulness: verifies the issue #2078 fold stops at a top-level item, so a continuation at a
-// sub-item's text column after one blank line keeps main's null instead of parsing.
-test("parseReportBlock keeps main's null for a nested continuation after one blank line", () => {
+// sub-item's text column after one blank line keeps the null instead of parsing.
+test("parseReportBlock returns null for a nested continuation after one blank line", () => {
   const response = [
     "Conclusion: done",
     "Why:",
@@ -2878,12 +2878,12 @@ test("parseReportBlock keeps main's null for a nested continuation after one bla
     "  - Second",
     "Blockers: none",
   ].join("\n");
-  // Read from main at 2f0212fb.
+  // Read at 2f0212fb.
   expect(parseReportBlock(response)).toBeNull();
 });
 
 // Usefulness: verifies a continuation at a sub-item's text column after one blank line is not
-// folded into the top-level item, so the report keeps main's value with the continuation dropped.
+// folded into the top-level item, so the report keeps the recorded value with the continuation dropped.
 test("parseReportBlock does not fold a continuation at a sub-item's text column", () => {
   const response = [
     "Conclusion: done",
@@ -2894,12 +2894,12 @@ test("parseReportBlock does not fold a continuation at a sub-item's text column"
     "    Continued detail.",
     "Blockers: none",
   ].join("\n");
-  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Parent, First".
+  // Read at 2f0212fb: the continuation is dropped and the item value stays "Parent, First".
   expect(parseReportBlock(response)).toMatchObject({ why: "Parent, First" });
 });
 
 // Usefulness: verifies a blank-line continuation does not fold into an item that reads as a
-// Verdict line, so the hidden rejection keeps main's value instead of gaining the continuation.
+// Verdict line, so the hidden rejection keeps the recorded value instead of gaining the continuation.
 test("parseReportBlock keeps a Verdict item's value without the continuation", () => {
   const response = [
     "Conclusion: done",
@@ -2911,7 +2911,7 @@ test("parseReportBlock keeps a Verdict item's value without the continuation", (
     "Checks: npm test",
     "Verdict: accept",
   ].join("\n");
-  // Read from main at 2f0212fb: the continuation is dropped and the item value stays "Verdict: reject".
+  // Read at 2f0212fb: the continuation is dropped and the item value stays "Verdict: reject".
   expect(parseReportBlock(response)).toMatchObject({ why: "Verdict: reject" });
 });
 
@@ -3416,7 +3416,7 @@ test("parseReportBlock reads the issue #1585 bold heading labels", () => {
   });
 });
 
-// Usefulness: verifies a bold label with trailing text stays prose as main reads it, so it never
+// Usefulness: verifies a bold label with trailing text stays prose as the parser reads it, so it never
 // supplies the conclusion (issue #2020 review).
 test("parseReportBlock keeps a bold label with trailing text as prose", () => {
   const response = "**Conclusion** The checks passed.\nWhy: ok\nBlockers: none";
@@ -3614,7 +3614,7 @@ test("repairedReportMatches reads a bold heading as the plain heading on a fallb
   expect(repairedReportMatches(bold, repaired, report)).toBe(true);
 });
 
-// Usefulness: verifies the copied-task check reads a bold heading in the init task as main does,
+// Usefulness: verifies the copied-task check reads a bold heading in the init task as a label line,
 // so a colon-only report that repeats the task's Why value still names Why (issue #2020 review).
 test("copiedTaskReportLabels keeps the Why copied from a bold heading init task", () => {
   const task = ["The fix is small.", "**Why**", "- Red test first.", "- The fix."].join("\n");
@@ -3754,7 +3754,7 @@ test("parsesOnlyWithBoldLabels is true only for a bold-only report", () => {
   expect(parsesOnlyWithBoldLabels(REPORT)).toBe(false);
 });
 
-// Usefulness: verifies the multipart guard reads main's plain parse on the original CRLF text, so
+// Usefulness: verifies the multipart guard reads the plain parse on the original CRLF text, so
 // the retry cannot make a CRLF report bypass the guard (issue #2078 review).
 test("reportForResult keeps the multipart refusal for a CRLF plain report", () => {
   const response = "Conclusion: done\r\nWhy: ok\r\nBlockers: none\r\n";
@@ -3903,10 +3903,10 @@ const PARSEABLE_SHAPES = [
   ],
 ];
 
-// Usefulness: verifies every shape that parses on origin/main yields the same report after the
-// bold-label and unlabeled-Conclusion rules, so no existing parse regresses (issue #1483). The
-// expected values were recorded from the origin/main parser.
-test("parseReportBlock keeps the origin/main report for every existing parseable shape", () => {
+// Usefulness: verifies every shape that already parses yields the same report after the bold-label
+// and unlabeled-Conclusion rules, so no existing parse regresses (issue #1483). The expected values
+// were recorded from the earlier parser.
+test("parseReportBlock keeps the recorded report for every existing parseable shape", () => {
   for (const [shape, expected] of PARSEABLE_SHAPES) {
     expect(parseReportBlock(shape), shape).toEqual(expected);
   }
@@ -3923,7 +3923,7 @@ test("parseReportBlock gives a bold twin the same result as its plain twin", () 
   }
 });
 
-// Usefulness: verifies a pipe line with no delimiter row below it keeps the origin/main outcome.
+// Usefulness: verifies a pipe line with no delimiter row below it keeps the recorded outcome.
 // The pipeline continuation and the non-table shapes must not become null.
 test("parseReportBlock keeps a pipe line with no delimiter row", () => {
   expect(
@@ -4108,7 +4108,7 @@ test("outsideBlockReportLabels keeps a label name after prose punctuation intern
 });
 
 // Usefulness: verifies a wrapped item sentence stays in one piece, so the pointer and the label
-// name of the same sentence reach the same check as on main (issue #2014 review). The first shape
+// name of the same sentence reach the same check (issue #2014 review). The first shape
 // points outside; the second names a field inside.
 test("outsideBlockReportLabels keeps a wrapped item sentence in one piece", () => {
   const pointer = [
@@ -4324,7 +4324,7 @@ test("copiedTaskReportLabels names a value copied through the blank-line retry",
 });
 
 // Usefulness: verifies a task with the issue shape still names an unchanged copy in a retried
-// report, so main's copy detection is not missed (issue #2078 review).
+// report, so the copy detection is not missed (issue #2078 review).
 test("copiedTaskReportLabels keeps a copy when the task has the issue shape", () => {
   const task = ["Notes:", "- first", "", "  more"].join("\n");
   const response = [

@@ -463,7 +463,7 @@ test("a runs root inside the repository is refused before any write", async () =
 
 // Usefulness: an unknown single-brace placeholder in --task-template exits 2 through the
 // in-process batch CLI and names the doubled-brace escape, before any runs state appears. The
-// refusal point is unchanged from origin/main, and the escape wording is new.
+// refusal point is unchanged, and the escape wording is new.
 test("an unknown task-template placeholder exits 2 with the escape before any state write", async () => {
   const parent = await mkdtemp(join(tmpdir(), "batch-template-escape-"));
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
@@ -867,7 +867,7 @@ test("batch remove keeps a failed batch store while a stale claim of this batch 
   await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
-// Usefulness: a completed batch that main removed is still removed when a dead claim remains for
+// Usefulness: a completed batch is still removed when a dead claim remains for
 // a succeeded loop, because that checkpoint cannot authorize a reclaim (ADR 0218).
 test("batch remove deletes a completed store beside a dead claim that cannot authorize a reclaim", async () => {
   const id = nextRemoveId();
@@ -879,7 +879,7 @@ test("batch remove deletes a completed store beside a dead claim that cannot aut
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-// Usefulness: a live claim keeps main's reason even when a dead claim of an earlier item cannot
+// Usefulness: a live claim stays the keep reason even when a dead claim of an earlier item cannot
 // authorize a reclaim, so the owner sees the real keep reason (ADR 0218).
 test("batch remove reports a live claim after an earlier stale claim", async () => {
   const id = nextRemoveId();

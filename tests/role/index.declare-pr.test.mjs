@@ -382,7 +382,7 @@ describe("finish on a run that declares a PR", () => {
     expect((await readRepoState(repo)).lifecycle).toBe("active");
   });
 
-  // Usefulness: verifies a failed reviewer turn keeps the origin/main refusal when no worker turn
+  // Usefulness: verifies a failed reviewer turn keeps the no-reviewed-state refusal when no worker turn
   // follows it, so only the turn order changes the wording (#1509).
   test("a failed reviewer turn keeps the no-reviewed-state refusal", async () => {
     await setup();

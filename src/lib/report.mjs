@@ -330,7 +330,7 @@ function closingBlock(
   // A bold label inside a fenced code block stays text.
   const { lines, fenced } = normalizedReportLines(response, boldLabels, legacyBoldHeadings);
   // A `Conclusion:` line inside a fence never starts the block, and a fenced line supplies no label
-  // when `blankFenced` holds. The guard scan keeps the origin/main start when
+  // when `blankFenced` holds. The guard scan keeps a fenced `Conclusion:` line as the start when
   // `includeFencedStart` holds.
   const blockFrom = (first) =>
     blankFenced ? withoutFencedLines(lines, first, fenced) : lines.slice(first);
@@ -537,7 +537,7 @@ const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
 
 /**
  * The response lines with their own terminators. A removed line removes its terminator too, and
- * every other byte stays, so a CRLF or mixed-ending report keeps every terminator main sees.
+ * every other byte stays, so a CRLF or mixed-ending report keeps every terminator the parser sees.
  * @param {string} text
  * @returns {{ content: string, terminator: string }[]}
  */
@@ -642,10 +642,11 @@ function hasHiddenVerdictLine(response) {
 }
 
 /**
- * The report of `response` and whether the blank-line retry produced it. Main's rules run first
- * unchanged, so every input main parses keeps its report. Only a null main parse retries on the
- * same lines with each named blank line left out, and only when no hidden Verdict line exists. A
- * null result keeps the main setting, so every diagnostic reads main's line array.
+ * The report of `response` and whether the blank-line retry produced it. The first parse runs
+ * first unchanged, so every input the first parse accepts keeps its report. Only a null first
+ * parse retries on the same lines with each named blank line left out, and only when no hidden
+ * Verdict line exists. A null result keeps the first-parse setting, so every diagnostic reads the
+ * first parse's line array.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {{ report: object | null, retried: boolean }}
@@ -664,9 +665,9 @@ function chosenReport(response, { boldLabels = true } = {}) {
 }
 
 /**
- * The report of `response` under main's rules alone, without the null-only blank-line retry. A
- * caller that chooses between candidate texts calls this for every candidate first, so main's
- * choice is kept whenever main made one.
+ * The report of `response` under the first parse alone, without the null-only blank-line retry. A
+ * caller that chooses between candidate texts calls this for every candidate first, so the first
+ * parse's choice is kept whenever it made one.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {ReturnType<typeof parseReportBlock>}
@@ -684,11 +685,11 @@ export function parseReportBlockWithMain(response, { boldLabels = true } = {}) {
  * folds a `- ` or `N. ` sub-item at its parent text column with ", ". Any other list line, table
  * pair, or hidden or decorated label is unparseable, except a dash list under plain prose or a
  * whole-line bold heading.
- * Main's rules run first, and a non-null report returns unchanged. Only a null main parse retries
- * on the same lines with each named blank line left out: one blank or whitespace-only line directly
- * between a list item or sub-item line, or its existing continuation line, and an indented
- * continuation line. The retry runs only when no line other than the block's own final column-0
- * `Verdict:` label line reads as a Verdict line. Otherwise the main null returns.
+ * The first parse runs first, and a non-null report returns unchanged. Only a null first parse
+ * retries on the same lines with each named blank line left out: one blank or whitespace-only line
+ * directly between a list item or sub-item line, or its existing continuation line, and an
+ * indented continuation line. The retry runs only when no line other than the block's own final
+ * column-0 `Verdict:` label line reads as a Verdict line. Otherwise the first-parse null returns.
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {{ conclusion: string, why: string, blockers: string, checks: string | null, notes: string | null, deferred: string | null } | null}
@@ -750,7 +751,7 @@ function textBeforeBlock(response, block = closingBlock(response, { unlabeled: t
  * out, built as diagnostic text for this check. Its separators and lead markup can differ from the
  * folded value, so it is no copy of the value. A label name that starts a dash item is item text
  * rather than a reference, at any nesting depth, while a name inside prose or another item's text
- * stays a reference and keeps the whole value internal, as main does.
+ * stays a reference and keeps the whole value internal.
  * The exception returns no label when `exception` is true and exactly one label points outside the
  * block, with quoted text or two paragraphs before it. Quoted text is a blockquote line or a fenced
  * code block. A reviewer turn passes `exception: false`, because its prompt bars every reference to
@@ -796,9 +797,10 @@ const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
  * task keeps its values whatever heading form a response uses. A fenced task line supplies no
  * value. A task value of `none` or `n/a` names no label, because a correct report can hold it.
  * The detection is a heuristic: an exact match names the label, and a value under another label
- * stays out. When the report comes from the retry, each task label value is read both with main's
- * parse and with the retry parse, and a copy names the label when the report value equals either.
- * A report from main uses main's task value only, so the check keeps main's behavior there.
+ * stays out. When the report comes from the retry, each task label value is read both with the
+ * first parse and with the retry parse, and a copy names the label when the report value equals
+ * either. A report from the first parse uses the first-parse task value only, so the check keeps
+ * that behavior there.
  * @param {ReturnType<typeof parseReportBlock>} report
  * @param {string | null | undefined} task
  * @param {string} [response] the response whose parse produced `report`; the task uses the same
@@ -1291,7 +1293,7 @@ function isPlainProseLine(line) {
  * True when the line can start or continue the issue #2069 run: its first character is a Unicode
  * letter or digit, it holds at least one letter, it is a plain prose line, it is no list item, and
  * it ends with no pipe. The start rule excludes `<`, `[`, `|`, `>`, `#`, `=`, `-`, `*`, `_`, a
- * backtick, and a fence by construction. `isPlainProseLine` keeps main's leading-backtick rule and
+ * backtick, and a fence by construction. `isPlainProseLine` keeps the leading-backtick rule and
  * rejects a leading space, `*`, `_`, a backtick, `>`, `#`, a list marker, and a label mention.
  * @param {string} line
  * @returns {boolean}
@@ -1652,9 +1654,9 @@ export function parseVerdict(response) {
 }
 
 /**
- * The verdict for the OpenCode split-message guard. It keeps the origin/main block start, fenced
- * lines included, so every stream that a split refused still refuses. It never
- * supplies a report or a gate.
+ * The verdict for the OpenCode split-message guard. It keeps a `Conclusion:` line inside a fence
+ * as the block start, so every stream that a split refused still refuses. It never supplies a
+ * report or a gate.
  * @param {string} response
  * @returns {"accept" | "reject" | "unknown"}
  */

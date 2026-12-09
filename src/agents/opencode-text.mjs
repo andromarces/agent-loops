@@ -37,9 +37,9 @@ const ERROR_TEXT_LIMIT = 4000;
  * own line. That join is returned unchanged when its trimmed form gives a report. Otherwise a
  * part whose first line is a lone report heading starts its own line when the text so far ends in
  * a non-whitespace character and a later unfenced line of that part opens a report label, plain
- * or bold. Every candidate is tested with main's rules first, in main's order, so main's choice is
- * kept whenever main made one; the null-only blank-line retry runs only when every candidate is
- * null under main's rules.
+ * or bold. Every candidate is tested with the plain-join rules first, in their order, so the
+ * plain join's choice is kept whenever it made one; the null-only blank-line retry runs only when
+ * every candidate is null under those rules.
  * The last message that holds a closing block attempt governs alone: earlier
  * attempt-holding messages drop, messages without an attempt stay. The split guard reads the
  * plain join, so its result never changes.
@@ -47,7 +47,7 @@ const ERROR_TEXT_LIMIT = 4000;
  * redaction pass with a different environment can grow it past that bound.
  * In a json run, a message holds an attempt when it holds an unfenced tagged record line, the
  * governing message's parts are joined and validated, and the Markdown guard, bold-heading
- * projection, and main-join fallback do not run (ADR 0190, decision 7).
+ * projection, and plain-join fallback do not run (ADR 0190, decision 7).
  * @throws {Error} when two attempt-holding messages interleave in the stream, or when the
  * governing message is the unidentified one, joins to an accept verdict, and its closing block
  * label lines come from more than one part.
@@ -155,7 +155,7 @@ function joinMessages(messages, join = joinPart) {
  * Builds the plain projection of `parts` for the split guard. Each line that holds only
  * `**Label**` outside a fence loses its four marker characters, at the part that carries each one,
  * wherever the split falls. Every other character stays, so a message with no such line projects
- * to itself and the guard reads it as main reads it.
+ * to itself and the guard reads it as the plain join does.
  * @param {string[]} parts
  * @returns {string[]}
  */

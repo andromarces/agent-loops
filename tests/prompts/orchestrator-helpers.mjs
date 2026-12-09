@@ -62,7 +62,7 @@ export function expectNoOptionalByteCountCompare(text) {
   }
 }
 
-// The origin/main negation set. A negation in a compare sentence fails, as on origin/main.
+// The negation set for a compare sentence. A negation in a compare sentence fails.
 const COMPARE_NEGATION = /\b(never|not|skips?|without)\b/i;
 
 /** Asserts no compare sentence holds a negation, with code spans and abbreviations kept whole. */

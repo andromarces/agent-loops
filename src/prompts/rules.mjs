@@ -351,7 +351,7 @@ const HOOK_TEST_COMMAND = () => 'test-slot -- "<git command>"';
 export function hookTestSlotRule(options) {
   const forms = cliCommandForms(HOOK_TEST_COMMAND, options);
   if (forms === null) {
-    // known-limit: a path that cannot be quoted leaves a direct push, which keeps the origin/main behavior.
+    // known-limit: a path that cannot be quoted leaves a direct push.
     return `A \`pre-push\` or \`pre-commit\` hook under \`core.hooksPath\` or \`.git/hooks\` that starts a test command runs outside the test slot. Run that \`git push\` or \`git commit\` directly. This run cannot render a test slot command for its paths.`;
   }
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");

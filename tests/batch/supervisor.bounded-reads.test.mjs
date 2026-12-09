@@ -216,7 +216,7 @@ describe("bounded batch reads", () => {
     expect(summary.loops.map((loop) => loop.number)).toEqual([1, 2, 3]);
   });
 
-  // Usefulness: a cancel during freeze returns the origin/main interrupted result.
+  // Usefulness: a cancel during freeze returns the interrupted result.
   test("a cancel during freeze returns the interrupted result", async () => {
     const prItems = [1, 2, 3].map((number) => ({
       kind: "pr",

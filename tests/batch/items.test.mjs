@@ -1151,9 +1151,9 @@ test("a rendered value that holds a brace word is not read again as a placeholde
   }
 });
 
-// Usefulness: a single { with no closing brace and a single } with no opening brace keep the
-// literal text they render on origin/main, through the parse and render path of a real batch start.
-// Origin/main's regex and replacement leave a lone brace untouched, so this passes before the code.
+// Usefulness: a single { with no closing brace and a single } with no opening brace stay literal
+// through the parse and render path of a real batch start. The regex and replacement leave a lone
+// brace untouched, so this case keeps the literal text.
 test("a lone brace with no pair stays literal through validation and rendering", async () => {
   const dir = await mkdtemp(join(tmpdir(), "batch-lone-brace-"));
   const file = join(dir, "items.json");

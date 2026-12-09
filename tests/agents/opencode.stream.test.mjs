@@ -194,7 +194,7 @@ test("opencode keeps a closing-block label at the start of its own line", async 
 });
 
 // Usefulness: verifies an inline bold label name with text on either side stays inline, so the
-// whole sentence remains the Why value as main joins it (issue #2020 review).
+// whole sentence remains the Why value as the plain join does (issue #2020 review).
 test("opencode keeps an inline bold label name in the Why value", async () => {
   const parts = [
     "Conclusion: done\n",
@@ -218,9 +218,9 @@ test("opencode keeps an inline bold label name in the Why value", async () => {
   });
 });
 
-// Usefulness: verifies the restored main join keeps the break it inserts before the fraction of a
-// bold heading that arrives as its own part, so the joined text equals main's (issue #2020 review).
-test("opencode joins a split inline bold heading as main joins it", async () => {
+// Usefulness: verifies the restored plain join keeps the break it inserts before the fraction of a
+// bold heading that arrives as its own part, so the joined text equals the plain join's (issue #2020 review).
+test("opencode joins a split inline bold heading as the plain join does", async () => {
   const response = await runWithEvents(
     textEvent("Conclusion: done\nWhy: ok\n", "msg-1"),
     textEvent("See **", "msg-1"),
@@ -282,9 +282,9 @@ test("opencode starts a bold lone heading part on its own line", async () => {
   });
 });
 
-// Usefulness: verifies a `**Checks**` part glued to a continuation keeps main's heading split and
+// Usefulness: verifies a `**Checks**` part glued to a continuation keeps the heading split and
 // acceptance, so the retry cannot absorb the Checks line into the Why value (issue #2078 review).
-test("opencode keeps main's heading split for a **Checks** part after a continuation", async () => {
+test("opencode keeps the heading split for a **Checks** part after a continuation", async () => {
   const parts = [
     "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.",
     "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
@@ -297,9 +297,9 @@ test("opencode keeps main's heading split for a **Checks** part after a continua
   expect(acceptanceFailure(glued)).toBeNull();
 });
 
-// Usefulness: verifies the OpenCode fallback keeps main's split text when both candidates are null
-// under main's rules, so the retry does not glue `**Checks**` and lose the Checks value.
-test("opencode keeps main's split text when both candidates are null", async () => {
+// Usefulness: verifies the OpenCode fallback keeps the split text when both candidates are null
+// under the plain-join rules, so the retry does not glue `**Checks**` and lose the Checks value.
+test("opencode keeps the split text when both candidates are null", async () => {
   const parts = [
     "Conclusion: done\nWhy:\n- Verified the parser.\n\n  The checks passed.\n- second",
     "**Checks**\n- npm test passed\nBlockers: none\nVerdict: accept",
@@ -313,7 +313,7 @@ test("opencode keeps main's split text when both candidates are null", async () 
 });
 
 // Usefulness: verifies the retry sits under the bold-label and multipart guards, so a gapped bold
-// report split across unidentified parts keeps main's refusal (issue #2078 review).
+// report split across unidentified parts keeps the refusal (issue #2078 review).
 test("opencode keeps the bold-label guard for a gapped unidentified report", async () => {
   const { response, state } = await runWithState(
     textEvent(
@@ -328,8 +328,8 @@ test("opencode keeps the bold-label guard for a gapped unidentified report", asy
 });
 
 // Usefulness: verifies the lone heading rule waits for the joined text to end in a non-word
-// character, so a heading after whitespace keeps main's glue (issue #2023 decision).
-test("opencode keeps main's glue for a lone heading part after whitespace", async () => {
+// character, so a heading after whitespace keeps the glue (issue #2023 decision).
+test("opencode keeps the glue for a lone heading part after whitespace", async () => {
   const parts = ["Conclusion\nThe change is small. ", "Why\nreason here"];
 
   const response = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
@@ -339,8 +339,8 @@ test("opencode keeps main's glue for a lone heading part after whitespace", asyn
 });
 
 // Usefulness: verifies a report heading word inside prose gains no line break, so the sentence stays
-// glued as main joins it (issue #2023 decision).
-test("opencode keeps a heading word inside prose as main joins it", async () => {
+// glued as the plain join does (issue #2023 decision).
+test("opencode keeps a heading word inside prose as the plain join does", async () => {
   const parts = ["Conclusion\ndone.", "The Why is explained in the notes."];
 
   const response = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
@@ -349,8 +349,8 @@ test("opencode keeps a heading word inside prose as main joins it", async () => 
 });
 
 // Usefulness: verifies the `Verdict:` exclusion still keeps a reviewer verdict glued to the prose
-// before it, so a verdict the model never wrote at column 0 stays unknown as on main (issue #2023).
-test("opencode keeps a Verdict line glued as main joins it", async () => {
+// before it, so a verdict the model never wrote at column 0 stays unknown (issue #2023).
+test("opencode keeps a Verdict line glued as the plain join does", async () => {
   const parts = ["Conclusion: done\nWhy: ok\nBlockers: none", "Verdict: accept"];
 
   const response = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
@@ -378,10 +378,10 @@ test("opencode starts a part that opens a label line on its own line", async () 
   });
 });
 
-// Usefulness: verifies a heading part that follows a word keeps main's split-guard refusal, so an
+// Usefulness: verifies a heading part that follows a word keeps the split-guard refusal, so an
 // unidentified accept from two parts still refuses instead of returning a report (issue #2023
 // review, blocker 1).
-test("opencode keeps main's guard result for a heading part after a word", async () => {
+test("opencode keeps the guard result for a heading part after a word", async () => {
   const parts = [
     "Conclusion: Preliminary review.\nWhy: Initial checks passed.\nBlockers: none\nChecks: ok",
     "Conclusion\nFinal review passed.\nWhy: The fix works.\nBlockers: none\nChecks: ok\nVerdict: accept",
@@ -395,9 +395,9 @@ test("opencode keeps main's guard result for a heading part after a word", async
 });
 
 // Usefulness: verifies a part that opens with a heading word inside a word stays glued, so an
-// arbitrary delta that starts mid-word keeps main's accepted report instead of throwing (issue
+// arbitrary delta that starts mid-word keeps the accepted report instead of throwing (issue
 // #2023 review, blocker 2).
-test("opencode keeps main's mid-word join for a heading word in a later part", async () => {
+test("opencode keeps the mid-word join for a heading word in a later part", async () => {
   const parts = [
     "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: passed\nVerdict: accept\n\nSee foot",
     "notes\nfor details.",
@@ -418,8 +418,8 @@ test("opencode keeps main's mid-word join for a heading word in a later part", a
 });
 
 // Usefulness: verifies a part that is only the plain heading starts its own line after whitespace,
-// as main joins it, so the docs do not describe that case as glued (issue #2023 review, blocker 3).
-test("opencode starts a plain lone heading whole part as main does after whitespace", async () => {
+// as the plain join does, so the docs do not describe that case as glued (issue #2023 review, blocker 3).
+test("opencode starts a plain lone heading whole part as the plain join does after whitespace", async () => {
   const parts = ["Working on it. ", "Why"];
 
   const response = await runWithEvents(...parts.map((part) => textEvent(part, "msg-1")));
@@ -427,8 +427,8 @@ test("opencode starts a plain lone heading whole part as main does after whitesp
   expect(response).toBe("Working on it. \nWhy");
 });
 
-// Usefulness: verifies a bold heading part with more text stays glued after whitespace, as main
-// joins it, so the docs state the whitespace condition (issue #2023 review, blocker 3).
+// Usefulness: verifies a bold heading part with more text stays glued after whitespace, as the plain
+// join does, so the docs state the whitespace condition (issue #2023 review, blocker 3).
 test("opencode keeps a bold heading part with more text glued after whitespace", async () => {
   const parts = ["Working on it. ", "**Why**\nreason here"];
 
@@ -437,9 +437,9 @@ test("opencode keeps a bold heading part with more text glued after whitespace",
   expect(response).toBe("Working on it. **Why**\nreason here");
 });
 
-// Usefulness: verifies a heading part after a period keeps main's split-guard refusal, so the guard
-// result stays as on origin/main whatever the report join does (issue #2023 review).
-test("opencode keeps main's guard result for a heading part after a period", async () => {
+// Usefulness: verifies a heading part after a period keeps the split-guard refusal, so the guard
+// result stays the same whatever the report join does (issue #2023 review).
+test("opencode keeps the guard result for a heading part after a period", async () => {
   const parts = [
     "Conclusion: Preliminary review.\nWhy: Initial checks passed.\nBlockers: none\nChecks: ok.",
     "Conclusion\nFinal review passed.\nWhy: The fix works.\nBlockers: none\nChecks: ok\nVerdict: accept",
@@ -453,9 +453,9 @@ test("opencode keeps main's guard result for a heading part after a period", asy
 });
 
 // Usefulness: verifies a part that opens with `notes` inside `release-notes` stays glued, because
-// the part holds no later report label line, so main's accepted report survives (issue #2023
+// the part holds no later report label line, so the accepted report survives (issue #2023
 // review).
-test("opencode keeps main's join for a part that starts at a hyphenated word", async () => {
+test("opencode keeps the join for a part that starts at a hyphenated word", async () => {
   const parts = [
     "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: passed\nVerdict: accept\n\nSee release-",
     "notes\nfor details.",
@@ -497,9 +497,9 @@ test("opencode starts a heading part after a non-ASCII number", async () => {
   });
 });
 
-// Usefulness: verifies a rewritten join never runs when main's join already gives a report, so a
+// Usefulness: verifies a rewritten join never runs when the plain join already gives a report, so a
 // glued unknown verdict stays unknown and acceptance still refuses (issue #2023 review, blocker 1).
-test("opencode keeps main's unknown verdict when a report already parses", async () => {
+test("opencode keeps the unknown verdict when a report already parses", async () => {
   const parts = [
     "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: passed\nVerdict: accept",
     "Notes\nMore detail.\nDeferred: none",
@@ -513,7 +513,7 @@ test("opencode keeps main's unknown verdict when a report already parses", async
 });
 
 // Usefulness: verifies a label line inside a fence never triggers the heading split, so a part that
-// starts mid-word keeps main's join (issue #2023 review, blocker 2).
+// starts mid-word keeps the plain join (issue #2023 review, blocker 2).
 test("opencode keeps a fenced label line from triggering a split", async () => {
   const parts = [
     "See the release-",
@@ -526,9 +526,9 @@ test("opencode keeps a fenced label line from triggering a split", async () => {
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: verifies a Verdict line is not the trigger when main's join already gives a report, so
-// the response stays main's join (issue #2023 review, blocker 3).
-test("opencode keeps main's join when a Verdict line is the only later label", async () => {
+// Usefulness: verifies a Verdict line is not the trigger when the plain join already gives a report, so
+// the response stays the plain join's (issue #2023 review, blocker 3).
+test("opencode keeps the plain join when a Verdict line is the only later label", async () => {
   const parts = [
     "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: passed",
     "Notes\nMore detail.\nVerdict: accept",
@@ -547,7 +547,7 @@ test("opencode keeps main's join when a Verdict line is the only later label", a
   });
 });
 
-// Usefulness: verifies a Verdict line never triggers the heading split when main's join is null, so
+// Usefulness: verifies a Verdict line never triggers the heading split when the plain join is null, so
 // the trigger names a report label line only (issue #2023 review, blocker 3).
 test("opencode does not count a Verdict line as the heading trigger", async () => {
   const parts = ["Conclusion\nThe change is small.", "Why\nreason here\nVerdict: accept"];
@@ -558,9 +558,9 @@ test("opencode does not count a Verdict line as the heading trigger", async () =
   expect(parseReportBlock(response)).toBeNull();
 });
 
-// Usefulness: verifies the main-report decision reads the trimmed text the adapter parses, so a
-// stream that already parses on main keeps its conclusion (issue #2023 review, blocker A).
-test("opencode decides the main report on the trimmed main join", async () => {
+// Usefulness: verifies the report decision reads the trimmed text the adapter parses, so a
+// stream that already parses keeps its conclusion (issue #2023 review, blocker A).
+test("opencode decides the report on the trimmed plain join", async () => {
   const parts = [
     "  Conclusion: done.",
     "Notes\nWhy: ok\nBlockers: none\nChecks: passed\nVerdict: accept",
@@ -1275,7 +1275,7 @@ test("opencode refuses a bold heading report split across unidentified parts", a
 });
 
 // Usefulness: verifies a bold Conclusion whose opening marks end the first part is no label line
-// for the guard, so the stream accepts as main's plain equivalent does (issue #2020 review).
+// for the guard, so the stream accepts as the plain equivalent does (issue #2020 review).
 test("opencode accepts a bold conclusion whose opening marks end the first part", async () => {
   const split = await runWithEvents(
     textEvent("Narration.\n**"),
@@ -1290,7 +1290,7 @@ test("opencode accepts a bold conclusion whose opening marks end the first part"
 });
 
 // Usefulness: verifies a fenced bold Conclusion is no label line for the guard, so the real report
-// still spans the parts and refuses as main does (issue #2020 review).
+// still spans the parts and refuses (issue #2020 review).
 test("opencode refuses an accept with a fenced bold conclusion before the verdict", async () => {
   const error = await runWithEvents(
     textEvent("Conclusion: done\nWhy: ok\nBlockers: none\n"),
@@ -1302,7 +1302,7 @@ test("opencode refuses an accept with a fenced bold conclusion before the verdic
 });
 
 // Usefulness: verifies the guard projects a bold Conclusion split inside its name to the plain
-// label, so the plain label spanning the parts refuses as main does (issue #2020 review).
+// label, so the plain label spanning the parts refuses (issue #2020 review).
 test("opencode refuses a bold conclusion split inside its name", async () => {
   const plain = await runWithEvents(
     textEvent("Conclu"),
@@ -1321,7 +1321,7 @@ test("opencode refuses a bold conclusion split inside its name", async () => {
 
 // Usefulness: verifies the guard projects every whole-line bold heading in the parts, so the plain
 // projection decides the result when the headings arrive in later parts (issue #2020 review).
-test("opencode gives main's guard result for split bold headings in later parts", async () => {
+test("opencode gives the guard result for split bold headings in later parts", async () => {
   const plain = await runWithEvents(
     textEvent("Narration.\n"),
     textEvent("Conclusion\ndone\nWhy\n"),
@@ -1339,9 +1339,9 @@ test("opencode gives main's guard result for split bold headings in later parts"
   expect(bold.message.split("\n")[0]).toBe(UNIDENTIFIED_REFUSAL);
 });
 
-// Usefulness: verifies an opening `**` that ends one part adds no bold label line, while main still
-// refuses because the Verdict label line spans the parts (issue #2020 review).
-test("opencode keeps main's guard result for partial bold marks", async () => {
+// Usefulness: verifies an opening `**` that ends one part adds no bold label line, while the stream
+// still refuses because the Verdict label line spans the parts (issue #2020 review).
+test("opencode keeps the guard result for partial bold marks", async () => {
   const split = await runWithEvents(
     textEvent("Conclusion: done\nVerdict: accept - see **Checks"),
     textEvent("**"),
@@ -1368,7 +1368,7 @@ test("opencode refuses a label above Conclusion that spans unidentified parts", 
 });
 
 // Usefulness: verifies a bold label in a later unidentified part marks the turn for the fail-closed
-// rule. Origin/main returns raw text for the same stream (issue #1483).
+// rule. The same stream returns raw text before the fail-closed rule (issue #1483).
 test("opencode marks a bold label that spans unidentified parts", async () => {
   const { response, state } = await runWithState(
     textEvent("Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: accept\n"),
@@ -1402,7 +1402,7 @@ test("opencode refuses a fenced verdict that spans unidentified parts", async ()
   expect(error.message.split("\n")[0]).toBe(UNIDENTIFIED_REFUSAL);
 });
 
-// Usefulness: #1909: a split fenced task quotation still reaches the origin/main split-block refusal.
+// Usefulness: #1909: a split fenced task quotation still reaches the split-block refusal.
 test("opencode refuses a split fenced task quotation with a following verdict", async () => {
   const error = await runWithEvents(
     textEvent("The init task said:\n```\nConclusion: TASK-LABEL-CONCLUSION-710\n"),
@@ -1477,7 +1477,7 @@ test("opencode keeps inline bold field text in the field above", async () => {
   expect(acceptanceFailure(response)).not.toBeNull();
 });
 
-// The origin/main result for each OpenCode guard fixture: an error line, or a report and verdict.
+// The expected result for each OpenCode guard fixture: an error line, or a report and verdict.
 const GUARD_PARITY = [
   {
     name: "plain split Checks",
@@ -1542,9 +1542,9 @@ const GUARD_PARITY = [
   },
 ];
 
-// Usefulness: verifies every existing OpenCode guard fixture keeps the origin/main outcome, so
+// Usefulness: verifies every existing OpenCode guard fixture keeps the recorded outcome, so
 // bold handling changes no guard decision (issue #1483).
-test.each(GUARD_PARITY)("opencode keeps the origin/main guard result: $name", async (fixture) => {
+test.each(GUARD_PARITY)("opencode keeps the guard result: $name", async (fixture) => {
   const outcome = await runWithEvents(...fixture.events).catch((err) => err);
   if (fixture.error) {
     expect(outcome).toBeInstanceOf(Error);
@@ -1590,7 +1590,7 @@ test.each([
 });
 
 // Usefulness: verifies a complete block inside one unidentified part parses as accept when an earlier
-// part only mentions a label in prose, so the fail-closed rule does not reject what main accepts
+// part only mentions a label in prose, so the fail-closed rule does not reject a valid accept
 // (issue #509, reviewer probe 2).
 test.each([["Remember that the Verdict: line is required."], ["Checks: will follow below."]])(
   "opencode accepts a whole unidentified block after prose that mentions a label: %s",
@@ -1604,7 +1604,7 @@ test.each([["Remember that the Verdict: line is required."], ["Checks: will foll
 
 // Usefulness: verifies a line terminator alone never makes a later unidentified part count as block
 // content: a whole accept block in one part still parses as accept when the next part starts with
-// CRLF, LF, or CR, as it does on main (issue #509, reviewer probe 3).
+// CRLF, LF, or CR (issue #509, reviewer probe 3).
 test.each([["\r\nThe watcher finished.\r\n"], ["\nThe watcher finished."], ["\r\n"]])(
   "opencode accepts a whole unidentified block before a part that starts with a line terminator %j",
   async (late) => {
@@ -1616,7 +1616,7 @@ test.each([["\r\nThe watcher finished.\r\n"], ["\nThe watcher finished."], ["\r\
 );
 
 // Usefulness: verifies a bare CR part is no new error: it glues to the Verdict line and the verdict
-// reads `unknown` as on main, never accept (issue #509, reviewer probe 3).
+// reads `unknown`, never accept (issue #509, reviewer probe 3).
 test("opencode reads a whole unidentified block before a bare CR part as unknown", async () => {
   const response = await runWithEvents(textEvent(ACCEPTED_BLOCK), textEvent("\rThe watcher."));
 

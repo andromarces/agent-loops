@@ -504,7 +504,7 @@ test("a pull request head moved outside the loop is refused", async () => {
   expect(result.reason).toContain("head moved");
 });
 
-// Usefulness: a setup retry keeps main's read-error handling when the fetch fails and a remote
+// Usefulness: a setup retry keeps the read-error handling when the fetch fails and a remote
 // read cannot confirm that the branch is absent. Not redundant: the other retry test covers a
 // confirmed absence.
 test("a setup retry stops when the fetch fails and the remote read also fails", async () => {

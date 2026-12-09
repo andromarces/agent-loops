@@ -19,7 +19,7 @@ test("checkCi names the worker turn after the last review", async () => {
   });
 });
 
-// Usefulness: verifies the origin/main refusal stays when no worker turn followed the review (#1509).
+// Usefulness: verifies the no-reviewed-state refusal stays when no worker turn followed the review (#1509).
 test("checkCi keeps the no-reviewed-state refusal without a worker turn after the review", async () => {
   const gh = vi.fn();
   const result = await checkCi({ pr: 42, reviewed: null, cwd: ".", gh });
@@ -47,8 +47,8 @@ test("checkPrHead names the worker turn after the last review", async () => {
   });
 });
 
-// Usefulness: verifies the head compare keeps the origin/main refusal when no worker turn followed
-// the review (#1509).
+// Usefulness: verifies the head compare keeps the no-reviewed-state refusal when no worker turn
+// followed the review (#1509).
 test("checkPrHead keeps the no-reviewed-state refusal without a worker turn after the review", async () => {
   const gh = vi.fn();
   const result = await checkPrHead({ pr: 42, reviewed: null, cwd: ".", gh });
