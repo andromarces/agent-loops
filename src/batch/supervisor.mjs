@@ -860,12 +860,41 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
     const startItems = preparedItems(prepared);
     const reserveAdr = deps.reserveAdrNumbers ?? reserveAdrNumbers;
-    const reserved = await reserveAdr({
-      repo: prepared.repo,
-      base: prepared.base,
-      items: startItems,
-      ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),
-    });
+    // A cancel keeps main's interrupt result instead of a usage refusal, so SIGINT during the
+    // reservation still exits 130 before any state write.
+    const interruptBeforeWrite = (skippedLoops) => {
+      progress(`batch ${id}: interrupted before any state write`);
+      const trialMergeNotRun = trialMergeNotRunOf({
+        settings: {
+          trialMerge: prepared.trialMerge === true,
+          trialMergeAll: prepared.trialMergeAll === true,
+        },
+        status: "interrupted",
+      });
+      return {
+        exitCode: 130,
+        summary: {
+          batchId: id,
+          status: "interrupted",
+          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+          loops: skippedLoops.map((loop) => loopEntry(loop)),
+        },
+      };
+    };
+    let reserved;
+    try {
+      reserved = await reserveAdr({
+        repo: prepared.repo,
+        base: prepared.base,
+        items: startItems,
+        gh,
+        signal: controller.signal,
+        ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),
+      });
+    } catch (err) {
+      if (!interrupted && err?.name !== "AbortError" && err?.isCanceled !== true) throw err;
+      return interruptBeforeWrite([]);
+    }
     const numberedItems = startItems.map((item) =>
       reserved.has(item.key) ? { ...item, adrNumber: reserved.get(item.key) } : item,
     );
@@ -916,20 +945,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       trialMergeAll: prepared.trialMergeAll === true,
     };
     if (interrupted) {
-      progress(`batch ${id}: interrupted before any state write`);
-      const trialMergeNotRun = trialMergeNotRunOf({
-        settings: preflightSettings,
-        status: "interrupted",
-      });
-      return {
-        exitCode: 130,
-        summary: {
-          batchId: id,
-          status: "interrupted",
-          ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
-          loops: skipped.map((loop) => loopEntry(loop)),
-        },
-      };
+      return interruptBeforeWrite(skipped);
     }
     if (items.length === 0) {
       progress(`batch ${id}: every item was refused before any state write`);

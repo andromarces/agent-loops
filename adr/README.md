@@ -167,6 +167,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0210 — [Prove a push from an open pull request and name a failed remote read](0210-prove-a-push-from-an-open-pull-request.md) — accepted
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — accepted
-- 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — accepted
+- 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md).
 - 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — accepted
 - 0219 — [Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) — accepted
+- 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
