@@ -89,6 +89,7 @@ Andro Marces
 ## Links
 
 - [Issue #2220: Let a batch loop continue with another reviewer after a provider safety refusal](https://github.com/andromarces/agent-loops/issues/2220)
+- [PR #2226: Continue a batch loop with a fallback reviewer after a provider-safety refusal](https://github.com/andromarces/agent-loops/pull/2226)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md)
 - [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
