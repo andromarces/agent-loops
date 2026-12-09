@@ -174,3 +174,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted
 - 0223 — [Restate the targeted-run rule beside the worker task text](0223-restate-the-targeted-run-rule-beside-the-worker-task-text.md) — accepted
 - 0225 — [Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) — accepted
+- 0227 — [Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md) — accepted

@@ -445,6 +445,11 @@ documented setup, for example a virtual environment built from a hashed
 requirements file. Never link or junction the `node_modules` of another checkout
 into the work tree. Never run an install in another checkout.
 
+The parent skips the dependency setup before the first dispatch when the task changes
+no tracked file and no turn runs a test. A later worker envelope that shows a
+tracked-file change restores the rule before the next reviewer dispatch: its
+`workTree.head` differs from the base commit, or its `workTree.clean` is false.
+
 `dispatch` checks the work tree before it reads the run state, charges a step, or
 spawns a child, so a refused `--cwd` leaves the run as it was: the init call
 writes no state file, and a later dispatch charges no step, changes no lifecycle,
