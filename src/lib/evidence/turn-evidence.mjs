@@ -18,9 +18,10 @@ import { readProp } from "../error-message.mjs";
 //   action.
 // - inheritedTmpdirEntries: names that appeared in the inherited temporary directory during a
 //   child turn, or in a literal system temporary directory that differs from it. One post-turn
-//   read lists them, with no settle re-read, and a failed read gives none. Diagnostic: the runtime
-//   cannot attribute them to the turn, and they create no automatic open item (ADR 0095,
-//   ADR 0108, ADR 0225).
+//   read lists them, with no settle re-read, and a failed read gives none. A reviewer read has no
+//   bound; a worker inherited read is bounded and independent of the literal roots, so a slow or
+//   failed inherited read drops only inherited entries. Diagnostic: the runtime cannot attribute
+//   them to the turn, and they create no automatic open item (ADR 0095, ADR 0108, ADR 0225).
 // - packageStoreEntries: names that changed in the pnpm package store during a reviewer turn.
 //   Advisory, like the temporary directory entries.
 // - hookOutsideSlot: a hooked commit or push that a worker turn ran outside every test-slot

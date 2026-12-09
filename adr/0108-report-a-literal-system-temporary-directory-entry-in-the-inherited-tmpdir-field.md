@@ -6,7 +6,7 @@ partially-superseded
 
 The superseded part is decision 5's rule that the parent names every literal entry to the user, which [ADR 0175](0175-treat-the-opencode-pty-daemon-folder-as-an-expected-literal-temporary-directory-entry.md) replaces for a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id, on any turn. Every other part stays in force.
 
-[ADR 0225](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) partially supersedes this ADR too. It replaces decision 3's rule that a worker turn reads the literal roots only, and every sentence that restates it, including the Consequences. A worker turn now reads the inherited temporary directory as a reviewer turn does. Decisions 1, 2, 4, and 5, decision 3's reviewer read, and the rest of the ADR stay in force.
+[ADR 0225](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) partially supersedes this ADR too. It replaces decision 3's rule that a worker turn reads the literal roots only, and every sentence that restates it, including the Consequences. A worker turn now also reads the inherited temporary directory, with its literal roots read independently and its inherited read bounded. Decisions 1, 2, 4, and 5, decision 3's reviewer read, and the rest of the ADR stay in force.
 
 ## Superseded by
 
@@ -15,7 +15,7 @@ The superseded part is decision 5's rule that the parent names every literal ent
 [ADR 0225: Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) partially supersedes this ADR. The replaced parts are:
 
 - Decision 3's rule that a worker turn reads the literal roots only, and its reason that a worker may legitimately write a PR body file in the inherited directory.
-- Decision 3's equal-root rule for a worker turn, and the consequence that describes it. A literal root that resolves to the inherited directory is left out of the literal read for every turn, and the inherited read names a new entry there once.
+- Decision 3's equal-root rule for a worker turn, and the consequence that describes it. A literal root that resolves to the inherited directory is reported once as an inherited entry while both inherited reads succeed, and as a literal entry when the inherited read fails.
 - Every other sentence that restates the worker-only read scope, including the sentence in `Supersedes` that a worker turn carries the field for the literal roots, and the sentence in Alternative 3 that names the worker as the role with no inherited-directory report.
 
 Decisions 1, 2, 4, and 5, decision 3's reviewer read, the diagnostic contract, and the private turn directory work stay in force.

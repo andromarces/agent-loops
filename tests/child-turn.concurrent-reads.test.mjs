@@ -98,6 +98,13 @@ vi.mock("../src/lib/evidence/tmpdir-entries.mjs", async (importOriginal) => {
       }
       return real.appearedInInheritedTmpdir(...args);
     },
+    appearedInWorkerTmpdir: async (...args) => {
+      if (holds.enabled) {
+        holds.start("advisory");
+        await holds.gate;
+      }
+      return real.appearedInWorkerTmpdir(...args);
+    },
   };
 });
 

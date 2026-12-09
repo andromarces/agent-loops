@@ -444,6 +444,29 @@ test("each parent copy states that a worker turn reports the inherited temporary
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
+// Usefulness: verifies issue #2236: every parent copy alone states that the worker inherited read
+// is independent of the literal roots and bounded, while the reviewer read keeps no new deadline.
+// Reverting one copy fails here even when another copy still states the rules.
+test("each parent copy states the worker and reviewer temporary read limits", async () => {
+  const rules = [
+    [/worker turn/i, /literal roots/i, /independently/i, /drops only inherited/i],
+    [/worker inherited read/i, /bounded/i, /5 seconds/i],
+    [/reviewer turn/i, /unbounded/i, /over 5 seconds/i, /still reports/i],
+  ];
+  const copies = [
+    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
+    [
+      "docs/orchestrator/runtime-advisory-fields.md",
+      await readSectionText("runtime-advisory-fields.md"),
+    ],
+    ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
+    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+  ];
+  for (const [name, text] of copies) {
+    for (const terms of rules) expectRuleInCopy(name, text, ...terms);
+  }
+});
+
 // Usefulness: verifies the finish-output reference places the delivered-state rule in a PR-declared section and keeps it out of the review-only section (issue #2080).
 test("finish-output places the merge-pending rule in a PR-declared section", async () => {
   const text = await readFile(join(referenceSectionsDir, "finish-output.md"), "utf8");

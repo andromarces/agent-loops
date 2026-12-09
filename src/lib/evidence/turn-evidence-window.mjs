@@ -2,11 +2,12 @@ import { settleInOrder } from "../map-in-batches.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
 import { errorLine, readProp } from "../error-message.mjs";
 import { logDebug, logInfo, logWarn } from "../log.mjs";
-import { withTimeBound } from "../time-bound.mjs";
 import {
   appearedInInheritedTmpdir,
+  appearedInWorkerTmpdir,
   literalTmpdirRoots,
   snapshotInheritedTmpdir,
+  snapshotWorkerTmpdir,
 } from "./tmpdir-entries.mjs";
 import { changedInPackageStore, snapshotPackageStore } from "./package-store-entries.mjs";
 import { diffLockfiles, readLockfiles, reportedLockfilePaths } from "./lockfile-change.mjs";
@@ -40,7 +41,7 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @property {object | null} mainEvidence
  * @property {object | null} tmpdirBefore
  * @property {string[]} tmpdirLiteralRoots
- * @property {number} tmpdirReadBoundMs
+ * @property {number} tmpdirReadBoundMs the worker inherited read bound; a reviewer read has none
  * @property {object | null} storeBefore
  * @property {object | null} advisory
  * @property {string[] | null} sharedGitItems
@@ -52,8 +53,9 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * covers them, so a worker turn is compared on them too. The parent installs once
  * before the first dispatch, so a worker turn that changes a lockfile leaves the next reviewer on
  * stale dependencies. A reviewer turn reads the inherited temporary directory and the package
- * store. A worker turn reads the inherited temporary directory too. The independent reads run
- * together, and a failed read rejects before the CLI starts.
+ * store. A worker turn reads the inherited temporary directory too, with the literal roots read
+ * independently and the inherited read bounded. The independent reads run together, and a failed
+ * read rejects before the CLI starts.
  * @param {ChildEvidenceState} state
  */
 async function readBeforeTurn(state) {
@@ -64,9 +66,13 @@ async function readBeforeTurn(state) {
       readShared(state),
       readLockfiles(state.cwd),
       mainRead,
-      // A worker turn reads the inherited directory and each literal system temporary directory,
-      // as a reviewer turn does.
-      snapshotInheritedTmpdir({ literalRoots: state.tmpdirLiteralRoots }),
+      // A worker turn reads the inherited directory and each literal system temporary directory.
+      // The literal roots are read without the inherited bound, so a slow inherited read cannot
+      // drop a literal entry.
+      snapshotWorkerTmpdir({
+        literalRoots: state.tmpdirLiteralRoots,
+        inheritedBoundMs: state.tmpdirReadBoundMs,
+      }),
     ]);
     state.localSourcesBefore = copiedSources;
     state.sharedBefore = shared;
@@ -246,31 +252,23 @@ async function readLocalSourceChangedInTurn(state) {
   return state.localSourcePaths;
 }
 
-// The inherited temporary directory read ends at this bound. A stalled directory read cannot be
-// canceled, so the wait ends at the bound and the turn carries no entry.
+// The worker inherited-directory read ends at this bound. A stalled directory read cannot be
+// canceled, so the wait ends at the bound. A reviewer read has no bound, and the bound covers the
+// inherited read only, never a literal root.
 const TMPDIR_READ_BOUND_MS = 5_000;
 
 /**
  * Names that a turn left in the inherited temporary directory, or in a literal system temporary
- * directory that differs from it, or [] when none, unread, or past the read bound.
+ * directory that differs from it, or [] when none or unread. A worker inherited read that passes
+ * its bound drops only inherited entries.
  * @param {ChildEvidenceState} state
  */
 async function readInheritedTmpdirEntries(state) {
-  let entries;
-  try {
-    entries = await withTimeBound(
-      state.tmpdirReadBoundMs,
-      `the inherited temporary directory read took over ${state.tmpdirReadBoundMs} ms`,
-      ({ stopped }) => {
-        const read = appearedInInheritedTmpdir(state.tmpdirBefore);
-        read.catch(() => {});
-        return Promise.race([read, stopped]);
-      },
-    );
-  } catch (err) {
-    logWarn(`inherited temporary directory not read: ${errorLine(err)}`);
-    return [];
-  }
+  const entries = state.isWorker
+    ? await appearedInWorkerTmpdir(state.tmpdirBefore, {
+        inheritedBoundMs: state.tmpdirReadBoundMs,
+      })
+    : await appearedInInheritedTmpdir(state.tmpdirBefore);
   if (entries.length > 0) {
     logDebug(
       `${state.isWorker ? "worker" : "reviewer"}: entries appeared in the inherited temporary directory or a literal one: ${entries.length}`,

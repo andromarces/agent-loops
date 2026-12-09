@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -29,10 +29,14 @@ import { createCleanRepoDir, untrackedFilesGit } from "./git-helpers.mjs";
 // file, so a mutation check still sees a leak and no `git` process runs.
 let repo;
 let temp;
+// A temporary directory outside the inherited one, so a test can remove the configured TMPDIR and
+// still hold a readable literal root.
+let outside;
 beforeEach(async () => {
   repo = await createCleanRepoDir();
   gitDouble.answer = untrackedFilesGit;
   temp = await mkdtemp(join(tmpdir(), "inherited-"));
+  outside = await mkdtemp(join(tmpdir(), "outside-"));
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
 });
 afterEach(async () => {
@@ -40,6 +44,7 @@ afterEach(async () => {
   gitDouble.answer = null;
   await removePath(repo);
   await removePath(temp);
+  await removePath(outside);
 });
 
 const turn = (roleName, act, options = {}) =>
@@ -109,6 +114,24 @@ test("an entry inside the worker's private turn directory is not reported", asyn
   });
   expect(result.status).toBe("ok");
   expect(result).not.toHaveProperty("inheritedTmpdirEntries");
+});
+
+// Usefulness: verifies issue #2236 — a worker turn whose configured TMPDIR disappears during the
+// turn still reports a leftover in a readable literal root, because the inherited read and the
+// literal-root read are independent.
+test("a worker turn whose TMPDIR disappears reports a literal-root leftover", async () => {
+  const literal = await mkdtemp(join(outside, "literal-"));
+  const result = await turn(
+    "worker",
+    async () => {
+      await rm(temp, { recursive: true, force: true });
+      await writeFile(join(literal, "leftover"), "probe");
+      return "done";
+    },
+    { tmpdirLiteralRoots: [literal] },
+  );
+  expect(result.status).toBe("ok");
+  expect(result.inheritedTmpdirEntries).toEqual(["literal-tmp/leftover"]);
 });
 
 // Usefulness: verifies the confirmed gap of issue #1713 end to end — a worker write to a literal

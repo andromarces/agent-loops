@@ -186,8 +186,8 @@ export async function runChild(options) {
     // belongs to. A rejection warns and never changes the turn.
     onTurnChild,
     // A test uses onMainWatch, mainWatchDeadlineMs, and mainReadDeadlineMs to bound the watch and
-    // the main work tree read, tmpdirReadBoundMs to bound the inherited temporary directory read,
-    // and tmpdirLiteralRoots to keep the host's `/tmp` out of the report.
+    // the main work tree read, tmpdirReadBoundMs to bound the worker inherited temporary directory
+    // read, and tmpdirLiteralRoots to keep the host's `/tmp` out of the report.
     onMainWatch,
     mainWatchDeadlineMs,
     mainReadDeadlineMs,
