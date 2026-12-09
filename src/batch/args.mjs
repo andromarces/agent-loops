@@ -9,6 +9,7 @@ import {
   DEFAULT_SETUP_TIMEOUT,
   DEFAULT_TIMEOUT,
   initRefusal,
+  openCodeOptionsError,
   readNonNegativeInt,
   readPositiveInt,
   readReportFormat,
@@ -173,6 +174,38 @@ function validateTemplate(template, { requireIssue = true } = {}) {
 }
 
 /**
+ * Refuses a fallback reviewer that cannot receive the refused prompt: orphan markers, an
+ * unsupported CLI, an invalid OpenCode pair, or the same CLI and model as the reviewer.
+ */
+function refuseUnusableFallbackReviewer(options) {
+  if (options.fallbackReviewer === null) {
+    if (options.fallbackReviewerModel !== null) {
+      throw usage("--fallback-reviewer-model requires --fallback-reviewer.");
+    }
+    if (options.fallbackReviewerEffort !== null) {
+      throw usage("--fallback-reviewer-effort requires --fallback-reviewer.");
+    }
+    return;
+  }
+  if (!supportedAgents.has(options.fallbackReviewer)) {
+    throw usage(`Unsupported fallback-reviewer: ${options.fallbackReviewer}`);
+  }
+  const openCodeRefusal = openCodeOptionsError(
+    "fallback-reviewer",
+    options.fallbackReviewer,
+    options.fallbackReviewerModel,
+    options.fallbackReviewerEffort,
+  );
+  if (openCodeRefusal) throw usage(openCodeRefusal);
+  if (
+    normalizeAgent(options.fallbackReviewer) === normalizeAgent(options.reviewer) &&
+    options.fallbackReviewerModel === options.reviewerModel
+  ) {
+    throw usage("The fallback reviewer CLI and model must differ from the reviewer.");
+  }
+}
+
+/**
  * Parses `agent-loop batch start` arguments. Throws an error with `usage: true` for a missing or
  * invalid value. An unknown model or effort logs one warning. Performs no filesystem read except
  * the explicit `--items-file`, and writes nothing.
@@ -198,6 +231,9 @@ export function parseBatchArgs(argv) {
     timeout: DEFAULT_TIMEOUT,
     reviewerSandbox: null,
     reportFormat: "json",
+    fallbackReviewer: null,
+    fallbackReviewerModel: null,
+    fallbackReviewerEffort: null,
     loops: null,
     maxSteps: null,
   };
@@ -274,6 +310,15 @@ export function parseBatchArgs(argv) {
         case "--test-cmd-timeout":
           options.testCmdTimeout = readPositiveInt(flag, read(flag), usage);
           break;
+        case "--fallback-reviewer":
+          options.fallbackReviewer = read(flag);
+          break;
+        case "--fallback-reviewer-model":
+          options.fallbackReviewerModel = read(flag);
+          break;
+        case "--fallback-reviewer-effort":
+          options.fallbackReviewerEffort = read(flag);
+          break;
         default:
           return false;
       }
@@ -327,6 +372,7 @@ export function parseBatchArgs(argv) {
     pathRefusal: () => null,
   });
   if (refusal) throw usage(refusal);
+  refuseUnusableFallbackReviewer(options);
   const logged = new Set();
   for (const role of ROLE_KINDS) {
     logRoleOptionWarnings(
@@ -334,6 +380,15 @@ export function parseBatchArgs(argv) {
       options[role],
       options[`${role}Model`],
       options[`${role}Effort`],
+      logged,
+    );
+  }
+  if (options.fallbackReviewer !== null) {
+    logRoleOptionWarnings(
+      "fallback-reviewer",
+      options.fallbackReviewer,
+      options.fallbackReviewerModel,
+      options.fallbackReviewerEffort,
       logged,
     );
   }
@@ -629,6 +684,14 @@ export async function prepareBatch(
         },
       ]),
     ),
+    fallbackReviewer:
+      options.fallbackReviewer === null || options.fallbackReviewer === undefined
+        ? null
+        : {
+            kind: options.fallbackReviewer,
+            model: options.fallbackReviewerModel,
+            effort: options.fallbackReviewerEffort,
+          },
   };
 }
 

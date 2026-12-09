@@ -584,14 +584,16 @@ export function createLoopLauncher({
       await settleChild(issue, child, () => isStopped());
     })();
     active.set(issue, promise);
-    // Both handlers keep the settle chain handled, and a failed checkpoint write is logged.
-    promise.then(
-      () => active.delete(issue),
-      (err) => {
-        active.delete(issue);
-        logError(`the child settle failed: ${err?.message ?? err}`);
-      },
-    );
+    // Both handlers keep the settle chain handled, and a failed checkpoint write is logged. A
+    // fallback relaunch starts a new settle chain for the same issue, so this one clears only its
+    // own entry.
+    const clear = () => {
+      if (active.get(issue) === promise) active.delete(issue);
+    };
+    promise.then(clear, (err) => {
+      clear();
+      logError(`the child settle failed: ${err?.message ?? err}`);
+    });
   };
 
   return { launchIssue };

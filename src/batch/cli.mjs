@@ -93,7 +93,13 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
-and the --<role>-model and --<role>-effort flags.
+the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with an optional
+--fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
+--fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
+before any state write. When a loop's last reviewer turn ends with "refusal": "provider-safety",
+and a fallback is set, the batch relaunches that loop once on its own work tree and branch with the
+fallback reviewer, through the normal reconcile and resume path. A second refusal, another abort,
+or no fallback keeps the failed loop.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -493,6 +499,9 @@ async function preparedForResume(manifest) {
       orchestratorEffort: roles.orchestrator?.effort ?? null,
       workerEffort: roles.worker?.effort ?? null,
       reviewerEffort: roles.reviewer?.effort ?? null,
+      fallbackReviewer: settings.fallbackReviewer?.kind ?? null,
+      fallbackReviewerModel: settings.fallbackReviewer?.model ?? null,
+      fallbackReviewerEffort: settings.fallbackReviewer?.effort ?? null,
     },
     { gh: runGh },
   );

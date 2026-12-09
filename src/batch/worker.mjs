@@ -46,13 +46,15 @@ export function childArguments({
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
+  // A fallback relaunch replaces only the reviewer; the other roles stay as configured.
+  const reviewer = resume.reviewer ?? prepared.roles.reviewer;
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,
     "--worker",
     prepared.roles.worker.kind,
     "--reviewer",
-    prepared.roles.reviewer.kind,
+    reviewer.kind,
     "--cwd",
     workTree,
     "--task",
@@ -64,11 +66,13 @@ export function childArguments({
   ];
   if (kind === "pr" || mode !== "work-first") args.push("--mode", mode);
   if (mode !== "review-only") args.push("--require-accept");
-  for (const role of ["orchestrator", "worker", "reviewer"]) {
+  for (const role of ["orchestrator", "worker"]) {
     const { model, effort } = prepared.roles[role];
     if (model) args.push(`--${role}-model`, model);
     if (effort) args.push(`--${role}-effort`, effort);
   }
+  if (reviewer.model) args.push("--reviewer-model", reviewer.model);
+  if (reviewer.effort) args.push("--reviewer-effort", reviewer.effort);
   if (prepared.testCmd) args.push("--test-cmd", prepared.testCmd);
   if (prepared.testCmdTimeout) args.push("--test-cmd-timeout", String(prepared.testCmdTimeout));
   args.push("--timeout", String(prepared.timeout ?? 0));

@@ -171,6 +171,69 @@ test("an effort without a model is a usage error", () => {
   ).toThrow("--worker-effort requires --worker-model for opencode.");
 });
 
+// Usefulness: a fallback model or effort without its CLI would change nothing, so it is refused
+// before any state write. Not redundant: no other test covers the orphan fallback flags.
+test("a fallback model or effort without --fallback-reviewer is a usage error", () => {
+  expect(() => parseBatchArgs([...BASE, "--fallback-reviewer-model", "claude-sonnet-5-5"])).toThrow(
+    "--fallback-reviewer-model requires --fallback-reviewer.",
+  );
+  expect(() => parseBatchArgs([...BASE, "--fallback-reviewer-effort", "high"])).toThrow(
+    "--fallback-reviewer-effort requires --fallback-reviewer.",
+  );
+});
+
+// Usefulness: the fallback must use another reviewer, because the same prompt is never resent to
+// the reviewer that refused. Not redundant: no other test compares the two reviewers.
+test("a fallback reviewer with the primary CLI and model is a usage error", () => {
+  expect(() => parseBatchArgs([...BASE, "--fallback-reviewer", "agy"])).toThrow(
+    "The fallback reviewer CLI and model must differ from the reviewer.",
+  );
+  expect(() =>
+    parseBatchArgs([
+      ...BASE,
+      "--reviewer-model",
+      "gemini-3-pro",
+      "--fallback-reviewer",
+      "agy",
+      "--fallback-reviewer-model",
+      "gemini-3-pro",
+    ]),
+  ).toThrow("The fallback reviewer CLI and model must differ from the reviewer.");
+  const options = parseBatchArgs([
+    ...BASE,
+    "--reviewer-model",
+    "gemini-3-pro",
+    "--fallback-reviewer",
+    "agy",
+    "--fallback-reviewer-model",
+    "gemini-3-flash",
+  ]);
+  expect(options.fallbackReviewer).toBe("agy");
+  expect(options.fallbackReviewerModel).toBe("gemini-3-flash");
+});
+
+// Usefulness: the fallback reviewer gets the same OpenCode pair rule as the primary reviewer, so
+// an effort without a model cannot reach a child. Not redundant: no other test covers that pair.
+test("a fallback effort without a model is a usage error", () => {
+  expect(() =>
+    parseBatchArgs([
+      ...BASE,
+      "--fallback-reviewer",
+      "opencode",
+      "--fallback-reviewer-effort",
+      "high",
+    ]),
+  ).toThrow("--fallback-reviewer-effort requires --fallback-reviewer-model for opencode.");
+});
+
+// Usefulness: an unsupported fallback CLI is refused with the same wording as a primary reviewer.
+// Not redundant: the fallback CLI has its own validation path.
+test("an unknown fallback reviewer is a usage error", () => {
+  expect(() => parseBatchArgs([...BASE, "--fallback-reviewer", "nope"])).toThrow(
+    "Unsupported fallback-reviewer: nope",
+  );
+});
+
 // Usefulness: the runtime selects no issue, so an empty set is refused.
 test("an empty selection is a usage error", () => {
   expect(() =>

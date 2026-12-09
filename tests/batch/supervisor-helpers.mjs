@@ -286,6 +286,7 @@ export function childDouble({
   warnings = [],
   failedTurnTest = null,
   abort = null,
+  reviewerRefusal = false,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -317,6 +318,17 @@ export function childDouble({
             { type: "result", role: "worker", stepsUsed: steps },
           ]
         : [];
+    if (reviewerRefusal) {
+      nextEvents.push(
+        { type: "action", action: { action: "run_reviewer" }, stepsUsed: steps },
+        {
+          type: "result",
+          role: "reviewer",
+          stepsUsed: steps + 1,
+          result: { role: "reviewer", status: "error", refusal: "provider-safety" },
+        },
+      );
+    }
     if (beforeWrite) await beforeWrite();
     await writeFile(
       transcript,

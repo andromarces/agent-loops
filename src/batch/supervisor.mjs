@@ -43,6 +43,7 @@ import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
 import {
   readTranscript,
+  reviewerRefusalFromData,
   stepsFromRead,
   transcriptAbortFromData,
   transcriptExitFromData,
@@ -916,6 +917,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         reviewerSandbox: prepared.reviewerSandbox,
         reportFormat: prepared.reportFormat,
         roles: prepared.roles,
+        ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
+          ? {}
+          : { fallbackReviewer: prepared.fallbackReviewer }),
       },
     };
     for (const item of items) loops.set(item.key, queuedLoop(paths, id, item, prepared.maxSteps));
@@ -1336,6 +1340,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     });
   };
 
+  // The fallback reviewer for one aborted loop, or null. Only the stored refusal class of the last
+  // reviewer turn selects it, and one loop uses its fallback once.
+  const refusalFallbackFor = (loop, transcript) => {
+    if (prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined) return null;
+    if (loop.fallbackUsed === true) return null;
+    return reviewerRefusalFromData(transcript.ok ? transcript.data : null) === "provider-safety"
+      ? prepared.fallbackReviewer
+      : null;
+  };
+
   const finishChild = async (issue, exitCode, { interrupted: wasInterrupted }) => {
     let loop = await readLoop(runsRoot, id, issue);
     const transcript = await readLoopTranscript(loop.transcript);
@@ -1397,6 +1411,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const abort = transcriptAbortFromData(transcript.ok ? transcript.data : null, exitCode ?? null);
     if (abort) {
+      const fallback = refusalFallbackFor(loop, transcript);
+      if (fallback !== null) {
+        const relaunched = { ...loop, fallbackUsed: true, fallbackReviewer: fallback };
+        await changeLoop(issue, {
+          fallbackUsed: true,
+          fallbackReviewer: fallback,
+        });
+        progress(`issue ${issue}: reviewer refusal; continuing with the fallback reviewer`);
+        await continueLoop(issue, relaunched, { fallbackReviewer: fallback });
+        return;
+      }
       await finishFailure(issue, loop, "aborted", {
         stepsUsed,
         remainingSteps,
@@ -1501,7 +1526,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
     }
     await finishChild(issue, exitCode, { interrupted: interruptedNow() });
-    await releaseLoopLock(issue);
+    // A fallback relaunch registers its own child, which keeps the loop lock until that child
+    // settles. The settle promise of this child stays in `active` during its own finish.
+    if (!children.has(issue)) await releaseLoopLock(issue);
     await notifyOwnerMergeOnly();
   };
 
@@ -1657,7 +1684,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
    * applies the exhaustion check, reconciles GitHub, and launches with --continue-from and the
    * recorded pull request.
    */
-  const continueLoop = async (issue, initial) => {
+  const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
@@ -1722,7 +1749,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         recordedExit.exitCode === 1
           ? transcriptAbortFromData(transcript.ok ? transcript.data : null, recordedExit.exitCode)
           : null;
-      if (abort) {
+      // A relaunch that this batch selected from the stored refusal continues, and every other
+      // exit keeps main's failure.
+      const selectedFallback =
+        fallbackReviewer !== null &&
+        abort !== null &&
+        reviewerRefusalFromData(transcript.ok ? transcript.data : null) === "provider-safety";
+      if (abort && !selectedFallback) {
         await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
@@ -1731,12 +1764,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         });
         return;
       }
-      await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
-        stepsUsed,
-        remainingSteps,
-        transcript,
-      });
-      return;
+      if (!selectedFallback) {
+        await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
+          stepsUsed,
+          remainingSteps,
+          transcript,
+        });
+        return;
+      }
     }
     if (!steps.ok) {
       await markNeedsOwner(issue, "unverified-steps", {
@@ -1788,7 +1823,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       startTime: null,
     });
     await launcher.launchIssue(issue, {
-      recovery: { continueFrom: loop.transcript, pr: decision.pr ?? loop.pr },
+      recovery: {
+        continueFrom: loop.transcript,
+        pr: decision.pr ?? loop.pr,
+        ...(fallbackReviewer === null ? {} : { reviewer: fallbackReviewer }),
+      },
     });
   };
 
