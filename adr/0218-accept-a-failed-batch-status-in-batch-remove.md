@@ -91,6 +91,7 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
 ## Links
 
 - [Issue #2222: batch remove keeps the store of every batch that has a failed loop](https://github.com/andromarces/agent-loops/issues/2222)
+- [PR #2224: Accept a failed batch status in batch remove](https://github.com/andromarces/agent-loops/pull/2224)
 - [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md) (partially superseded)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md) (status model)
 - [ADR 0172: Remove the empty batch work-tree root when a batch ends](0172-remove-the-empty-batch-work-tree-root.md) (work-tree root state)
