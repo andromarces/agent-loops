@@ -115,7 +115,7 @@ export function resolveReviewerSandbox({ earlier, nextKind, requested, path }) {
     return held;
   }
   // Only the provider-safety continuation exception may drop a containment. Every other
-  // continuation keeps main's role check and its exit 1.
+  // continuation keeps the role check and its exit 1.
   if (reviewerCliChangeAfterRefusal(earlier, nextKind)) {
     const refusal = reviewerSandboxError(
       heldSandbox === "none" ? null : heldSandbox,

@@ -266,8 +266,8 @@ test("an unpushed work tree is kept", async () => {
 });
 
 // Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a missing remote
-// branch with a readable base keeps the origin/main reason even when the open PR head matches.
-test("a missing remote branch with a readable base keeps the origin/main reason", async () => {
+// branch with a readable base keeps the unpushed reason even when the open PR head matches.
+test("a missing remote branch with a readable base keeps the unpushed reason", async () => {
   const fixture = await fixtureFor(trees.openPrUnpushed, { pr: 5 });
   const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
   const result = await fixture.cleanup({ gh: ghOpen(head) });
@@ -277,8 +277,8 @@ test("a missing remote branch with a readable base keeps the origin/main reason"
 });
 
 // Usefulness: ADR 0210 restricts the open-PR proof to a failed base read, so a local commit ahead
-// of a fetched remote branch keeps the origin/main reason even when the open PR head matches.
-test("a local-ahead branch with a matching open pull request keeps the origin/main reason", async () => {
+// of a fetched remote branch keeps the unpushed reason even when the open PR head matches.
+test("a local-ahead branch with a matching open pull request keeps the unpushed reason", async () => {
   const fixture = await fixtureFor(trees.localAhead, { pr: 5 });
   const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
   const result = await fixture.cleanup({ gh: ghOpen(head) });

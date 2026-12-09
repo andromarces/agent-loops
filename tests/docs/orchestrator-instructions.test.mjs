@@ -2049,8 +2049,8 @@ function fiveWordRuns(sentence) {
 }
 
 /**
- * Reference-file sentences that the headless prompt also states and that sit on origin/main in a
- * reference file only, so the core never held them. Each entry is a file name and the start of the
+ * Reference-file sentences that the headless prompt also states and that sit in a reference file
+ * only, so the core never held them. Each entry is a file name and the start of the
  * sentence. A sentence that a change moves out of the core never belongs here: add an entry only for
  * a sentence that was in a reference file before that change, and say why in this comment.
  */

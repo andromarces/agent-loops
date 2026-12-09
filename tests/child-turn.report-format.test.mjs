@@ -103,7 +103,7 @@ test("a json worker prompt states the tagged record", async () => {
   expect(agent.recorded[0].prompt).not.toContain("Conclusion: one or two sentences.");
 });
 
-// Usefulness: verifies a Markdown run keeps the legacy prompt when no format is stored, so main's
+// Usefulness: verifies a Markdown run keeps the legacy prompt when no format is stored, so the
 // behavior is unchanged.
 test("a run with no report format keeps the Markdown prompt", async () => {
   const agent = scripted(["Conclusion: done\nWhy: ok\nBlockers: none"]);

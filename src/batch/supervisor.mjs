@@ -552,7 +552,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let trial = null;
     // A retry batch decides from the persisted manifest as it stands now, under the store lock.
     // A stored report or trial that the retry did not clear is reused, so an identical trial never
-    // runs a second time. A batch with no retry keeps main's decision from the resume snapshot
+    // runs a second time. A batch with no retry keeps its decision from the resume snapshot
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     let refreshedCompletion;
     if (
@@ -627,7 +627,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         // the batch lock, on the value the write would replace.
         const recorded = value.status === "completed" || value.status === "failed";
         if (recorded && value.status !== status) return undefined;
-        // Main's first-completion rule: save the report only when none is stored, and save the trial
+        // The first-completion rule: save the report only when none is stored, and save the trial
         // with it. A concurrent finalizer's trial stays. A cleared retry batch has no stored report,
         // so this path recomputes it and removes the clear marker
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
@@ -731,7 +731,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (staleCompletion) return await currentResult();
     return {
-      // A cancel keeps main's interrupt result, whatever another process stored.
+      // A cancel keeps the interrupt result, whatever another process stored.
       exitCode: cancelled ? 130 : exitCodeOf(manifest, loops),
       summary: summaryOf(
         manifest,
@@ -860,7 +860,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const freezeItems = deps.freezeItems ?? freezePullRequestItems;
     const startItems = preparedItems(prepared);
     const reserveAdr = deps.reserveAdrNumbers ?? reserveAdrNumbers;
-    // A cancel keeps main's interrupt result instead of a usage refusal, so SIGINT during the
+    // A cancel keeps the interrupt result instead of a usage refusal, so SIGINT during the
     // reservation still exits 130 before any state write.
     const interruptBeforeWrite = (skippedLoops) => {
       progress(`batch ${id}: interrupted before any state write`);
@@ -1654,7 +1654,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       : undefined;
     // The manifest clear is persisted before the success checkpoint, so no crash point leaves a
     // recorded success beside an uncleared report. Only the loop that was actually retried from
-    // setup-failed clears the batch state; an ordinary loop success keeps main's behavior. A crash
+    // setup-failed clears the batch state; an ordinary loop success keeps the normal behavior. A crash
     // between the two leaves a set marker, and the next resume recomputes the completion
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     const retriedFromSetup =
@@ -1834,7 +1834,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           ? transcriptAbortFromData(transcript.ok ? transcript.data : null, recordedExit.exitCode)
           : null;
       // A relaunch that this batch selected from the stored refusal continues, and every other
-      // exit keeps main's failure.
+      // exit 1 or 2 records its failure.
       const selectedFallback =
         fallbackReviewer !== null &&
         abort !== null &&

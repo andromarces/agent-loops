@@ -1758,7 +1758,7 @@ test("a cancel during re-setup keeps the loop retryable and releases its claim",
   }
 });
 
-// Usefulness: a closed issue leaves a setup retry exactly as main leaves a failed loop, with no
+// Usefulness: a closed issue leaves a setup retry untouched, with no
 // checkpoint write, no manifest write, and the failed exit code. Not redundant: no other test
 // closes the issue before a retry.
 test("a closed issue leaves a setup retry untouched and writes nothing", async () => {
@@ -1874,9 +1874,9 @@ test("a retry that cannot use its kept work tree writes nothing", async () => {
   }
 });
 
-// Usefulness: a queued setup retry that finds a closed issue follows main's fresh-launch skip
+// Usefulness: a queued setup retry that finds a closed issue follows the fresh-launch skip
 // result instead of staying queued. Not redundant: it covers the crash-during-re-setup state.
-test("a queued setup retry on a closed issue follows main's skip", async () => {
+test("a queued setup retry on a closed issue follows the fresh-launch skip", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], { setupCmd: "install the deps" });
   const runsRoot = join(prepared.workTreeRoot, "runs");

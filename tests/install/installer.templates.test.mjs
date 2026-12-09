@@ -316,8 +316,8 @@ test.each([
 });
 
 // Usefulness: verifies the #840 acceptance — the rendered paragraph boundaries around the session-channel
-// text match origin/main for each harness (Codex splits it in two; Antigravity keeps one), so a wrapping
-// change cannot merge or split paragraphs.
+// text match the earlier rendering for each harness (Codex splits it in two; Antigravity keeps one), so a
+// wrapping change cannot merge or split paragraphs.
 test.each([
   ["codex", "CODEX_THREAD_ID", 2],
   ["antigravity", "ANTIGRAVITY_CONVERSATION_ID", 1],

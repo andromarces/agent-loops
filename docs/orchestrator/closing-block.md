@@ -53,7 +53,7 @@ under a bare heading, in prose, or before the block stays. The retry removes eac
 own terminator and changes no other byte, so a CRLF report keeps its line endings. It applies the
 same rules. So `- a`, a line of two spaces, `  more`, and `- b` read `a more; b`, while
 the same lines without `- b` read `a`, because the first parse already succeeds. The parser reads
-the block first exactly as main does. The retry never runs when any line reads as a `Verdict` line
+the block first unchanged, before the retry. The retry never runs when any line reads as a `Verdict` line
 other than the block's own final
 column-0 `Verdict:` label line, whatever its indentation or item form, so a hidden rejection keeps
 the block unparseable.
@@ -65,9 +65,9 @@ dash list: the paragraph joins as `; <prose>`, and its lines join with a space. 
 paragraph is that paragraph. A plain prose line for this run starts at column 0 with a Unicode
 letter or digit, holds at least one letter, is no list item, and ends with no pipe. That excludes
 `<`, `[`, `|`, `>`, `#`, `=`, `-`, `*`, `_`, a backtick, and a fence. Any other line starts no
-such run. A paragraph followed by a bare dash list and no prose lead keeps main's result, a bold
-lead after a paragraph keeps main's result, and a two-line paragraph after the lead followed by a
-separate bare dash list also keeps main's result. The lead follows the prose-lead rules, the whole-line bold
+such run. A paragraph followed by a bare dash list and no prose lead keeps the first-parse result, a bold
+lead after a paragraph keeps the first-parse result, and a two-line paragraph after the lead followed by a
+separate bare dash list also keeps the first-parse result. The lead follows the prose-lead rules, the whole-line bold
 heading included. The list sits directly under the
 lead, or after one blank line when the lead is plain prose. A section needs exactly one blank line
 before it. Two blank lines, or no blank line before it, start no new section, so the existing rules
@@ -186,12 +186,12 @@ Dispatch one worker turn that asks for the named result inside the closing block
 
 The parent dispatches no restatement turn when the pointer names the content of another label of the same report that holds the result.
 
-The detection is a heuristic over a small pattern list, anchored to a pointer to earlier response text. It reads a noun phrase whose `above` ends it, a verb before `above`, or a reference to the closing block. A word after `above`, such as `above target` or `above the limit`, reads as a comparison and stays out. A value that names a report label or `Verdict` stays inside the block, for example `Why: as shown above in Conclusion` or `Why: As listed above in Checks: all three jobs passed`. A folded item lead is an unformatted or bold report label name and a colon that starts a dash item, at any nesting depth, including a dash item that follows a prose line. The check reads one text per label: the folded value with each item's own lead left out, built as diagnostic text for this check. Its separators and lead markup can differ from the folded value, so it is no copy of the value. A continuation line stays in the item text it continues. A pointer inside an item keeps its signal, and a label name anywhere else in that text keeps the whole value internal, as it does in main. A label name inside prose text, after a colon or any other punctuation included, stays an internal reference, and so does a name in another item's text. A code-formatted name in inline text also stays an internal reference. A pointer that the list misses stays undetected.
+The detection is a heuristic over a small pattern list, anchored to a pointer to earlier response text. It reads a noun phrase whose `above` ends it, a verb before `above`, or a reference to the closing block. A word after `above`, such as `above target` or `above the limit`, reads as a comparison and stays out. A value that names a report label or `Verdict` stays inside the block, for example `Why: as shown above in Conclusion` or `Why: As listed above in Checks: all three jobs passed`. A folded item lead is an unformatted or bold report label name and a colon that starts a dash item, at any nesting depth, including a dash item that follows a prose line. The check reads one text per label: the folded value with each item's own lead left out, built as diagnostic text for this check. Its separators and lead markup can differ from the folded value, so it is no copy of the value. A continuation line stays in the item text it continues. A pointer inside an item keeps its signal, and a label name anywhere else in that text keeps the whole value internal. A label name inside prose text, after a colon or any other punctuation included, stays an internal reference, and so does a name in another item's text. A code-formatted name in inline text also stays an internal reference. A pointer that the list misses stays undetected.
 
 One documented worker exception returns no label. Exactly one label points outside the block, and the response text before the block holds quoted text or at least two paragraphs. Quoted text is a blockquote line or a fenced code block. A reviewer turn has no exception, because its prompt bars every reference to text outside the block.
 
 ## Report values copied from the init task
 
-A child can copy the `Init task:` label lines as plain lines at column 0. The parser cannot tell that shape from a valid block, so the report holds task values. The runtime compares each parsed report value with the value of the same label in the init task. When the report comes from the retry, the comparison reads the task value both with main's parse and with the retry parse, and a report value equal to either counts as a copy. A report value equal to an init task value of the same label adds `reportCopiedTaskLabels`. The field names each copied label, holds no response text, and gives `["Conclusion"]` as an example. A turn with no match carries no field.
+A child can copy the `Init task:` label lines as plain lines at column 0. The parser cannot tell that shape from a valid block, so the report holds task values. The runtime compares each parsed report value with the value of the same label in the init task. When the report comes from the retry, the comparison reads the task value both with the first parse and with the retry parse, and a report value equal to either counts as a copy. A report value equal to an init task value of the same label adds `reportCopiedTaskLabels`. The field names each copied label, holds no response text, and gives `["Conclusion"]` as an example. A turn with no match carries no field.
 
 Dispatch one turn of the same role that asks for the copied result, restated inside the closing block. The task supplies no comparison value for a line inside a fence, an empty value, or a value of `none` or `n/a`. A correct report can hold `none`, so the field leaves it out. The comparison reads the same label only, and a value under another label stays out. A task `Verdict:` line supplies no comparison, because `accept` is a normal reviewer answer. The field is a heuristic: an exact match costs one restatement turn.

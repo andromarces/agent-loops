@@ -998,9 +998,9 @@ test("fixed reviewer text excludes the test slot rule paths and still catches a 
   expect(`${fixed} Run pnpm install.`).toMatch(TOOL_NAME);
 });
 
-// Usefulness: verifies acceptance #2034 — the reviewer probe-copy rule keeps the plain copy method
-// of main, because `git worktree add` writes to the shared worktree registry and the reviewer turn
-// forbids a change of shared Git state. A link or junction into a copy is a risk: a recursive
+// Usefulness: verifies acceptance #2034 — the reviewer probe-copy rule keeps the plain copy method,
+// because `git worktree add` writes to the shared worktree registry and the reviewer turn forbids a
+// change of shared Git state. A link or junction into a copy is a risk: a recursive
 // delete can follow it and remove the work tree's dependencies, which issue #2028 reports as a
 // risk of that link.
 test("reviewer prompt bans the probe-copy link for every copy and states the link-safe removal", () => {

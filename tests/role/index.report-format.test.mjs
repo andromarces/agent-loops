@@ -119,7 +119,7 @@ test("--resume-interrupted keeps the stored report format", async () => {
   expect((await readRepoState(repo)).reportFormat).toBe("json");
 });
 
-// Usefulness: verifies a state written before the option existed reads as markdown, so main's
+// Usefulness: verifies a state written before the option existed reads as markdown, so the
 // behavior is unchanged for every legacy state.
 test("a state with no report format reads as markdown", async () => {
   const repo = await newCleanRunRepo(gitDouble);

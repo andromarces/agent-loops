@@ -215,8 +215,9 @@ const FALLBACK_DASH_NOTES_REPAIRED = [
 ].join("\n");
 // The issue #2078 shape: one whitespace-only line, then an indented continuation under the last
 // sub-item, then two more items. Blockers is absent, so the original block is null and one repair
-// turn runs. The repaired response keeps the shape, adds Blockers, and restates the same words. On
-// main the repaired block also parses to null, so this test fails on main and passes on the retry.
+// turn runs. The repaired response keeps the shape, adds Blockers, and restates the same words. The
+// repaired block also parses to null without the retry, so this test fails without the retry and
+// passes with it.
 const BLANK_LINE_CONTINUATION = [
   "Conclusion: done",
   "Why: tests pass",
@@ -803,7 +804,7 @@ test("a repair keeps a listed dash label value that the original holds", async (
   expect(result.reportRepairOutcome).toBeUndefined();
 });
 
-// Usefulness: verifies requirement "a fallback original keeps main's result for a faithful repair"
+// Usefulness: verifies requirement "a fallback original keeps the inherited result for a faithful repair"
 // (issue #2015 review). The repeated Checks label makes the fold fall back to raw lines, so the new
 // added-value check does not apply and the Notes dash stays accepted.
 test("a fallback original keeps the inherited result for a listed dash", async () => {
@@ -945,7 +946,7 @@ test("a report whose pointer names an earlier label carries no field with no out
   expect(result).not.toHaveProperty("reportOutsideBlockLabels");
 });
 
-// Usefulness: verifies the turn A shape with prose before the block keeps the origin/main field,
+// Usefulness: verifies the turn A shape with prose before the block keeps the outside-block field,
 // because the response holds text outside the block (issue #1918).
 test("a report whose pointer names an earlier label keeps the field with outside text", async () => {
   const response = ["The mutation runs are complete.", "", SAME_REPORT_POINTER].join("\n");
@@ -986,7 +987,7 @@ test("a report whose Notes names an earlier label carries no field with no outsi
   expect(result).not.toHaveProperty("reportOutsideBlockLabels");
 });
 
-// Usefulness: verifies the turn B shape with prose before the block keeps the origin/main field,
+// Usefulness: verifies the turn B shape with prose before the block keeps the outside-block field,
 // because the response holds text outside the block (issue #1918).
 test("a report whose Notes names an earlier label keeps the field with outside text", async () => {
   const response = ["The copies are listed in the record.", "", SAME_REPORT_NOTES].join("\n");

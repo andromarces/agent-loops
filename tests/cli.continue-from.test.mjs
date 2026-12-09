@@ -469,12 +469,12 @@ async function continueWithEditedRecord({ extra, gh, replies, mutate }) {
 }
 
 // Usefulness: verifies a gate record written before `workerAfterReview` existed restores its
-// accepted review, so a continuation passes both PR finish gates as on origin/main (#1509).
+// accepted review, so a continuation passes both PR finish gates (#1509).
 test.each([
   ["--compare-head", ["--compare-head", "42"], () => freePlanGh(CLEAN_REPO_HEAD)],
   ["--require-ci", ["--require-ci", "42"], () => prGateGh(CLEAN_REPO_HEAD)],
 ])(
-  "--continue-from restores an origin/main gate record for %s",
+  "--continue-from restores a legacy gate record for %s",
   async (_name, extra, makeGh) => {
     const { exitCode } = await continueWithEditedRecord({
       extra,

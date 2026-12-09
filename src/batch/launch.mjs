@@ -114,7 +114,7 @@ export function createLoopLauncher({
   // when the item waits or is skipped. It returns the claim read and the issue title.
   const launchEligibility = async (issue, { item, loop, retrySetup }) => {
     // Only the original failed loop keeps the no-write rule. A queued retry was already recorded
-    // by an interrupted launch, so it follows main's fresh-launch eligibility result
+    // by an interrupted launch, so it follows the fresh-launch eligibility result
     // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
     const preserveFailed = retrySetup && loop.status === "failed";
     let closures = null;
@@ -161,7 +161,7 @@ export function createLoopLauncher({
     });
     if (!eligibility.ok) {
       // A setup retry that cannot proceed leaves the failed loop untouched, with no checkpoint or
-      // manifest write, as main leaves it. A live foreign claim, a closed issue, and a blocked
+      // manifest write. A live foreign claim, a closed issue, and a blocked
       // issue all keep that result (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
       if (preserveFailed) return null;
       if (eligibility.reason === "blocked") {
@@ -325,9 +325,8 @@ export function createLoopLauncher({
     if (recordedWorkTree !== null && recordedWorkTree !== undefined) {
       const refused = await verifyWorkTree(loop);
       if (refused !== null) {
-        // A failed retry that cannot use its kept work tree leaves the loop untouched, as main
-        // leaves it, and releases the claim it just took. A queued retry follows main's
-        // fresh-launch refusal (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        // A failed retry that cannot use its kept work tree leaves the loop untouched, and
+        // releases the claim it just took. A queued retry follows the fresh-launch refusal (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup && loop.status === "failed") {
           await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
           return null;
@@ -412,8 +411,8 @@ export function createLoopLauncher({
         deps,
       });
       if (!setup.ok && isStopped()) {
-        // A canceled retry must stay retry-eligible. Main leaves a canceled setup queued, which
-        // would lose the retry; write the setup failure back and release the claim
+        // A canceled retry must stay retry-eligible. Otherwise a canceled setup stays queued,
+        // which would lose the retry; write the setup failure back and release the claim
         // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
         if (retrySetup) {
           await changeLoop(issue, {

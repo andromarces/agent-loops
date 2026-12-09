@@ -23,8 +23,8 @@ import {
   waitPrepared,
 } from "./supervisor-helpers.mjs";
 
-// Usefulness: a no-retry start reads the manifest no more often than main does, so the root
-// cleanup adds no standalone read. Not redundant: it pins the read count that main has.
+// Usefulness: a no-retry start adds no manifest read, so the root
+// cleanup adds no standalone read. Not redundant: it pins the start's read count.
 test("a no-retry start adds no manifest read before root cleanup", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");

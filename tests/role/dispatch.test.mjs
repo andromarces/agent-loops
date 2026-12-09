@@ -946,7 +946,7 @@ test("resume-interrupted exits 130 when the process-table read is canceled", asy
   expect((await readState(paths.stateFile)).stepsUsed).toBe(state.stepsUsed);
 });
 
-// Usefulness: asserts one init dispatch runs 3 top-level reads and 2 common-directory reads, below origin/main's 7 and 5.
+// Usefulness: asserts one init dispatch runs 3 top-level reads and 2 common-directory reads, below the earlier 7 and 5.
 test("one init dispatch holds the work tree identity read counts", async () => {
   const repo = await newRunRepo();
   const worker = recordingAdapter([]);

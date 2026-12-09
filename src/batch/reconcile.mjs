@@ -180,7 +180,7 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
 
   // A setup failure happens before the first attempt, so this loop's branch was never pushed. Its
   // retry accepts an absent branch only when a successful remote read confirms the ref does not
-  // exist. A failed fetch or remote read keeps main's error handling
+  // exist. A failed fetch or remote read keeps the normal error handling
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const retrySetup = isSetupRetry(loop);
   const fetched = await git(["fetch", "origin", workTree.branch], repo);

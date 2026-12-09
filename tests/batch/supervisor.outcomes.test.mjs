@@ -276,7 +276,7 @@ test("a reviewer refusal relaunches once with the fallback reviewer on the same 
   }
 });
 
-// Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with main's
+// Usefulness: the fallback is used once, so a second reviewer refusal fails the loop with the
 // aborted reason instead of relaunching again. Not redundant: no other test covers the second one.
 test("a second reviewer refusal fails the loop", async () => {
   const repo = await batchRepo();
@@ -306,9 +306,9 @@ test("a second reviewer refusal fails the loop", async () => {
   }
 });
 
-// Usefulness: a refusal with no fallback keeps main's failure and launches nothing else.
+// Usefulness: a refusal with no fallback keeps the failure and launches nothing else.
 // Not redundant: no other test runs the refusal path without a fallback.
-test("a reviewer refusal without a fallback fails the loop as on main", async () => {
+test("a reviewer refusal without a fallback fails the loop", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -329,7 +329,7 @@ test("a reviewer refusal without a fallback fails the loop as on main", async ()
   }
 });
 
-// Usefulness: an abort that is not a reviewer provider-safety refusal keeps main's failure, so a
+// Usefulness: an abort that is not a reviewer provider-safety refusal keeps the failure, so a
 // capacity or worker failure never resends the prompt. Not redundant: no other test covers it.
 test("a non-refusal abort does not relaunch", async () => {
   const repo = await batchRepo();
@@ -2522,9 +2522,9 @@ test("an interrupt during the overlap lookup reports the neutral cancel reason",
   }
 });
 
-// Usefulness: issue #2158 requires a batch completed on main to show the reason in status and
-// resume even though its stored state holds no trialMergeNotRun field.
-test("a stored batch completed on main shows the reason in status and resume", async () => {
+// Usefulness: issue #2158 requires a batch stored without the trialMergeNotRun field to show the
+// reason in status and resume.
+test("a stored batch without the trialMergeNotRun field shows the reason in status and resume", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const manifest = {
@@ -3808,9 +3808,9 @@ test("a needs-owner retry corrects a terminal status written while it ran", asyn
   }
 });
 
-// Usefulness: a retry that fails after launch keeps main's failed state beside a terminal status
+// Usefulness: a retry that fails after launch keeps the failed state beside a terminal status
 // written while it ran. Not redundant: it covers the failure retry outcome.
-test("a retry that fails after launch reports main's failed state", async () => {
+test("a retry that fails after launch reports the failed state", async () => {
   const prepared = await waitPrepared([1, 2, 3], { setupCmd: "install the deps" });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ pr: 11 });
@@ -4133,10 +4133,10 @@ test("two retries recompute every trial group", async () => {
   }
 });
 
-// Usefulness: a pull request metadata timeout on a batch without a retry keeps main's completion,
+// Usefulness: a pull request metadata timeout on a batch without a retry keeps the completion,
 // leaving the report incomplete and running no trial. Not redundant: it covers the no-retry
 // timeout path that must stay untouched.
-test("a PR metadata timeout on a batch without a retry keeps main's completion", async () => {
+test("a PR metadata timeout on a batch without a retry keeps the completion", async () => {
   const prepared = await waitPrepared([1, 2], { trialMerge: true });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ pr: 11 });

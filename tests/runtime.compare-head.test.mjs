@@ -190,7 +190,7 @@ test("a headless compare-head run names a worker turn after a rejected review", 
   );
 });
 
-// Usefulness: verifies a failed reviewer turn keeps the origin/main refusal when no worker turn
+// Usefulness: verifies a failed reviewer turn keeps the no-reviewed-state refusal when no worker turn
 // follows it, so the compare still reports a missing review (#1509).
 test("a headless compare-head run keeps the no-reviewed-state refusal after a failed reviewer turn", async () => {
   const { result } = await runCompare(freePlanGh(CLEAN_REPO_HEAD), {

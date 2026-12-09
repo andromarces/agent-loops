@@ -317,7 +317,7 @@ test("later worker turns name Conclusion as the required first line of the block
 
 // Usefulness: verifies requirement "the worker preamble states that Conclusion and Why come first"
 // (issue #2069). Both the first turn and a later one carry the order rule, and neither claims a
-// response without a Conclusion line has no block. Main reads plain prose above the first label as
+// response without a Conclusion line has no block. The parser reads plain prose above the first label as
 // the conclusion, so that claim is false.
 test("worker turns state that Conclusion and Why come first", () => {
   for (const firstTurn of [true, false]) {
@@ -913,7 +913,7 @@ test("worker turns skip the closingIssuesReferences read on a non-default PR bas
 });
 
 // Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
-// no JSON record instructions, so the Markdown prompt keeps main's rendering (ADR 0190).
+// no JSON record instructions, so the Markdown prompt keeps its rendering (ADR 0190).
 test("the first Markdown worker prompt carries each report rule once", () => {
   const prompt = workerPrompt("do the task", true, "task text");
   const count = (needle) => prompt.split(needle).length - 1;

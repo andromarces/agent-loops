@@ -80,7 +80,7 @@ const dispatches = [];
 // A live child that a case records as the child of a dead turn, so teardown ends it too.
 const children = [];
 // The fake `codex` pid and start time of each `killedDispatch` scratch, so teardown can narrow
-// pid reuse. An unread identity falls back to main's pid-only cleanup.
+// pid reuse. An unread identity falls back to the pid-only cleanup.
 const fakeStarts = new Map();
 
 /** Starts a live node process, to stand as the child of a dead turn. */
@@ -134,7 +134,7 @@ async function endTree(child) {
 }
 
 // Ends every spawned dispatcher and every fake `codex`, on every path of a test, a startup timeout
-// included: the tree of a live dispatcher first, then each fake by main's pid-only cleanup. When a
+// included: the tree of a live dispatcher first, then each fake by the pid-only cleanup. When a
 // start time was recorded, the signal waits for that identity; an unread identity falls back to
 // the pid-only cleanup.
 async function endSpawned() {
@@ -149,7 +149,7 @@ async function endSpawned() {
     const fake = fakeStarts.get(dir);
     fakeStarts.delete(dir);
     if (fake === undefined) {
-      // Main's cleanup for a fake whose pid was written but whose identity was never recorded.
+      // The cleanup for a fake whose pid was written but whose identity was never recorded.
       const pid = await fakePid(dir);
       if (pid !== null && processExists(pid)) {
         try {
@@ -199,7 +199,7 @@ setInterval(() => {}, 1000);
 setTimeout(() => process.exit(0), 60000);
 `;
 
-// The killed-turn wait keeps main's 5 s bound and 50 ms poll. The state read after the kill is a
+// The killed-turn wait keeps the 5 s bound and 50 ms poll. The state read after the kill is a
 // read only, so it has its own bound; the recovery call is awaited to completion, so no work of it
 // survives teardown.
 const DEAD_TURN_WAIT_MS = 5000;
@@ -216,7 +216,7 @@ const DESCENDANT_SETTLE_RESERVE_MS = 1000;
 // keeps that bound instead of a share of the 5 s liveness bound (issue #2170).
 const DESCENDANT_READ_BOUND_MS = 30_000;
 // The read timeout is sampled before the spawn call, so it also covers that call and the
-// child's start. One second is the same reserve main gives the settlement.
+// child's start. One second is the same reserve the product gives the settlement.
 const DESCENDANT_LAUNCH_ALLOWANCE_MS = 1000;
 // The least read timeout that is worth starting.
 const DESCENDANT_MIN_READ_MS = 1000;
@@ -450,7 +450,7 @@ function describeTurn(
  * settlement reserve and the launch allowance. The reader kills itself at that timeout, and once
  * the descendant phase has started a retry is gated only by the phase deadline. A read that does
  * not settle by the phase deadline is detached and fails the wait. Another platform starts no
- * descendant read and keeps main's bound. `reads`, `below`, `platform`, `now`, and `sleep` are
+ * descendant read and keeps the 5 s liveness bound. `reads`, `below`, `platform`, `now`, and `sleep` are
  * injectable so a test drives the wait itself. Resolves with the last reads; rejects with the pids,
  * the reads, and the elapsed time.
  */
@@ -499,7 +499,7 @@ async function waitForKilledTurn(
         last = { ...last, below: lastCompletedBelow };
       }
       const finishedAt = now();
-      // Main fails a liveness read that finishes after its bound, whether or not it read gone.
+      // The wait fails a liveness read that finishes after its bound, whether or not it read gone.
       if (finishedAt > deadline) {
         throw stopped(`the wait passed after its ${effectiveBoundMs} ms bound`);
       }
@@ -724,7 +724,7 @@ async function killedDispatch({
   fakeStarts.set(scratch, fake);
   const killedAt = Date.now();
   child.kill("SIGKILL");
-  // Main's cleanup: signal the fake by pid when the dispatcher is killed, whether or not its
+  // The cleanup: signal the fake by pid when the dispatcher is killed, whether or not its
   // recorded identity was read. The recorded start time narrows the teardown signal; an unread
   // identity falls back to this pid-only cleanup.
   if (!keepChild && processExists(turn.pid)) {
@@ -1054,8 +1054,8 @@ test("the dead-turn wait resolves when the lock rule reads every recorded pid go
 
 // Usefulness: verifies issue #2042 blockers 2 and 3, that the wait reports the pids, the liveness
 // reads, the identity read time, and the elapsed time at its bound, and starts no read after it.
-// The case passes the budget left after the identity read, so the wait uses the smaller of main's
-// 5 s and that budget. Not redundant: no other case drives the shared budget or the failure text.
+// The case passes the budget left after the identity read, so the wait uses the smaller of the
+// 5 s bound and that budget. Not redundant: no other case drives the shared budget or the failure text.
 test("the dead-turn wait spends the budget left after the identity read", async () => {
   let clock = 0;
   let calls = 0;
@@ -1198,7 +1198,7 @@ test("the dead-turn wait reports a live descendant at its bound", async () => {
 
 // Usefulness: verifies issue #2170, that the descendant read keeps the product's 30 s phase budget
 // instead of a share of the 5 s liveness bound: a read that settles at 5 s is accepted. Not
-// redundant: every other descendant case settles inside main's about 4 s window.
+// redundant: every other descendant case settles inside the about 4 s window.
 // In-process: an injected clock settles the reader at 5000 ms.
 test("the dead-turn wait gives the descendant read the product read budget", async () => {
   let clock = 0;
@@ -1552,8 +1552,8 @@ test("the dead-turn wait schedules no settlement wait at the deadline", async ()
 });
 
 // Usefulness: verifies issue #2170, that a live descendant found after the liveness bound still
-// allows a clean retry inside the descendant phase. Not redundant: main's loop rechecks the
-// liveness bound on every retry and fails this case.
+// allows a clean retry inside the descendant phase. Not redundant: a loop that rechecks the
+// liveness bound on every retry fails this case.
 // In-process: the first read returns a live descendant after 5.2 s, the second returns gone.
 test("the dead-turn wait retries a live descendant after the liveness bound", async () => {
   let clock = 0;
@@ -1724,11 +1724,11 @@ test("the dead-turn wait gives the descendant read the budget of one clock sampl
   expect(belowCalls).toBe(1);
 });
 
-// Usefulness: verifies issue #2148 finding 2, that the wait keeps main's bound and starts no
+// Usefulness: verifies issue #2148 finding 2, that the wait keeps the 5 s bound and starts no
 // descendant read on a platform that does not use the Windows table rule. Not redundant: every
 // other descendant case runs on the Windows path.
 // In-process: an injected platform, clock, and reader stand in for a macOS or Ubuntu host.
-test("the dead-turn wait keeps main's bound on a non-Windows platform", async () => {
+test("the dead-turn wait keeps the 5 s bound on a non-Windows platform", async () => {
   let clock = 0;
   let belowCalls = 0;
   const reads = async () => {

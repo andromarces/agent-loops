@@ -342,9 +342,9 @@ test.each(["read-only", "workspace-write"])(
 );
 
 // Usefulness: without a stored provider-safety refusal, a Codex contained reviewer that switches
-// to Claude keeps main's role check: exit 1, not the sandbox switch refusal. In-process only: the
+// to Claude keeps the role check: exit 1, not the sandbox switch refusal. In-process only: the
 // assertion needs the process exit code, not a new process.
-test("a continuation without a refusal keeps main's exit 1 for a non-Codex switch", async () => {
+test("a continuation without a refusal keeps exit 1 for a non-Codex switch", async () => {
   const ws = await workspace();
   const earlier = {
     task: "long task",
