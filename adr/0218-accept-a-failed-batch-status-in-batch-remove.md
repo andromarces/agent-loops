@@ -7,13 +7,20 @@ accepted
 ## Supersedes
 
 This ADR partially supersedes [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md).
-The replaced parts are decision 2's item that the `batch.json` status is `completed`, its sentence
-that every non-`completed` status keeps the store, acceptance check 1's `completed`-only wording,
-and the consequence that a finished batch costs no store read as `completed` only.
+It supersedes two parts of ADR 0205:
+
+- The completed-only status rule: decision 2's item that the `batch.json` status is `completed`, its
+  sentence that every non-`completed` status keeps the store, acceptance check 1's
+  `completed`-only wording, and the consequence that a finished batch costs no store read as
+  `completed` only.
+- The live-claim-only claim condition: decision 2's claim item that only a live claim of this
+  batch keeps the store. A dead claim of this batch also keeps the store when its loop checkpoint
+  is `failed`, the checkpoint that authorizes a reclaim.
+
 Every other decision, acceptance check, consequence, and alternative of ADR 0205 stays in force,
 including every other keep reason and the requirement that every loop is terminal, no decision is
-pending, no claim of this batch is live, no lock or supervisor lease is live, and the work-tree
-root is gone.
+pending, no live claim of this batch exists, no lock or supervisor lease is live, and the
+work-tree root is gone.
 
 ## Date
 
@@ -52,13 +59,14 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    condition's reason, as on main.
 4. The reference page, the `batch` help text, and the comments and JSDoc of
    `src/batch/remove.mjs` state that the accepted batch statuses are `completed` and `failed`.
-5. A resume registers its supervisor lease before any write, including the finalization of an
-   already-ended batch. The lease is created under the batch control gate with no parent creation,
-   and the gate refuses a missing `batch.json`. A removal that deleted the store before the gate
-   makes the resume exit with the unknown-batch usage error (`No batch <id>.`, exit 2) before any
-   checkout, claim, checkpoint, or lease write. An ENOENT from the gate's lock write in that window
-   maps to the same error, and every other error keeps its handling. Removal takes the same gate and
-   sees the live lease otherwise, so one command wins the race and the other writes nothing.
+5. A resume that finds the batch store removed recreates no store, checkpoint, claim, or lease,
+   and exits with the unknown-batch usage error (`No batch <id>.`, exit 2). Every store write on
+   that path takes a lock with no parent creation: the batch control gate for the lease, the batch
+   lock for the ended finalization and the idle/waiting update, and the loop lock for the residual
+   reap. Each maps a missing-store ENOENT to that error, and every other error keeps its handling.
+   A resume with actionable work takes the supervisor lease after its reads and before it marks the
+   batch running or launches a loop. The already-ended finalization and the idle/waiting path take
+   no lease. A removal that runs after the lease sees it and keeps the store.
 6. A claim record of this batch keeps the store only where the next batch can reclaim it. A live
    claim keeps it for the existing reason `item <key> holds a live claim`. A dead claim of this
    batch keeps it with the reason `the stale claim of item <key> names this batch` only when that
@@ -66,9 +74,9 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    whose checkpoint is not `failed`, such as one left after a successful cleanup, is not a keep
    reason, so a completed batch that main removed is removed again and that claim stays in place.
    Live claims are checked before dead ones, so a live claim reports main's reason even after an
-   earlier dead claim. The removal
-   never releases, edits, or deletes a claim, and it writes nothing when no reclaimable stale claim
-   exists, so ADR 0205 decision 5 and its no-write rule stay in force.
+   earlier dead claim. The removal never releases, edits, or deletes a claim, and it writes
+   nothing when no reclaimable stale claim exists, so ADR 0205 decision 5 and its no-write rule
+   stay in force.
 
 ## Acceptance checks
 
@@ -80,9 +88,9 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    status as the reason.
 4. Every existing removal test passes unchanged.
 5. `docs/reference/batch.md` and the `batch` help text state the accepted batch statuses.
-6. A resume of an already-ended batch that loses its store before the lease exits with the
-   unknown-batch usage error, recreates no store, checkpoint, claim, or lease, and writes nothing.
-   The same error covers an ENOENT from the gate's lock write in that window.
+6. A resume that loses the store to a removal before a guarded store write, or at the lease gate,
+   exits with the unknown-batch usage error, recreates no store, checkpoint, claim, or lease, and
+   writes nothing. The same error covers an ENOENT from the gate's lock write in that window.
 7. A dead claim of this batch for a failed loop keeps the store; a dead claim for a succeeded loop
    is not a keep reason, so a completed batch that main removed is removed again and the claim
    stays in place; a live claim reports main's reason after an earlier dead claim; and a removal
@@ -101,8 +109,13 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
   next batch reclaims that claim through the checkpoint, or an owner releases it.
 - A completed batch with a dead claim whose checkpoint is not `failed` is removed again, as on
   main, and the claim stays in place.
-- A resume that races a removal has one winner. The resume stops before a checkout, claim,
-  checkpoint, or lease write when the removal already deleted the store.
+- A resume that races a removal recreates no store, checkpoint, claim, or lease and exits with the
+  unknown-batch usage error when the removal wins before a guarded store write or the lease. A
+  removal that runs after the lease sees it and keeps the store.
+- Known limit: two concurrent lease-less finalizations of one batch can both run the trial merge.
+  The later one recreates the default work-tree root at `src/batch/trial-merge.mjs` after the
+  earlier finalization or a removal deleted it. Main behaves the same for `completed` batches, and
+  this change does not alter it.
 
 ## Alternatives
 

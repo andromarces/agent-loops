@@ -178,7 +178,7 @@ Exit codes:
 
 ## Interruption and resume
 
-A resume registers its supervisor lease before any write, including the finalization of an already-ended batch. The lease is taken under the batch control gate, and that gate never creates a missing store. If a `batch remove` deleted the store before the gate, the resume exits with the unknown-batch usage error (exit 2) and creates no store, claim, checkpoint, or lease write. If the removal runs after the lease, it keeps the store.
+A resume that finds the batch store removed recreates no store, checkpoint, claim, or lease, and exits with the unknown-batch usage error (exit 2). Every store write on that path takes a lock that does not create a missing parent and maps the missing-store error to that usage error. A resume with actionable work takes the supervisor lease after its reads and before it marks the batch running or launches a loop. The already-ended finalization and the idle or waiting path take no lease. A removal that runs after the lease sees it and keeps the store. Concurrent lease-less finalizations can still recreate the default work-tree root during a trial merge; that window exists on main for `completed` batches.
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes every checkpoint, marks unfinished loops `interrupted`, keeps every work tree and claim, and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
 
