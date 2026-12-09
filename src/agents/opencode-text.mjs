@@ -37,9 +37,9 @@ const ERROR_TEXT_LIMIT = 4000;
  * own line. That join is returned unchanged when its trimmed form gives a report. Otherwise a
  * part whose first line is a lone report heading starts its own line when the text so far ends in
  * a non-whitespace character and a later unfenced line of that part opens a report label, plain
- * or bold. Every candidate is tested with the plain-join rules first, in their order, so the
- * plain join's choice is kept whenever it made one; the null-only blank-line retry runs only when
- * every candidate is null under those rules.
+ * or bold. The plain join is selected when its trimmed text gives a first-parse report, and the
+ * heading-split join otherwise; the null-only blank-line retry then runs on the selected text, so
+ * it never changes which join is chosen (ADR 0184, decision 4).
  * The last message that holds a closing block attempt governs alone: earlier
  * attempt-holding messages drop, messages without an attempt stay. The split guard reads the
  * plain join, so its result never changes.

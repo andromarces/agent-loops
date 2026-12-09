@@ -329,9 +329,9 @@ function closingBlock(
 ) {
   // A bold label inside a fenced code block stays text.
   const { lines, fenced } = normalizedReportLines(response, boldLabels, legacyBoldHeadings);
-  // A `Conclusion:` line inside a fence never starts the block, and a fenced line supplies no label
-  // when `blankFenced` holds. The guard scan keeps a fenced `Conclusion:` line as the start when
-  // `includeFencedStart` holds.
+  // By default a `Conclusion:` line inside a fence starts no block, and a fenced line supplies no
+  // label when `blankFenced` holds. The guard scan makes fenced lines eligible starts when
+  // `includeFencedStart` holds, and it selects the last eligible `Conclusion:` line.
   const blockFrom = (first) =>
     blankFenced ? withoutFencedLines(lines, first, fenced) : lines.slice(first);
   let start = -1;
@@ -665,9 +665,10 @@ function chosenReport(response, { boldLabels = true } = {}) {
 }
 
 /**
- * The report of `response` under the first parse alone, without the null-only blank-line retry. A
- * caller that chooses between candidate texts calls this for every candidate first, so the first
- * parse's choice is kept whenever it made one.
+ * The report of `response` under the first parse alone, without the null-only blank-line retry. The
+ * OpenCode join calls this on the trimmed plain join and keeps that join when the result is non-null;
+ * otherwise it returns the heading-split join, and the retry then runs on the selected text (ADR
+ * 0184, decision 4).
  * @param {string} response
  * @param {{ boldLabels?: boolean }} [options]
  * @returns {ReturnType<typeof parseReportBlock>}
@@ -1654,9 +1655,9 @@ export function parseVerdict(response) {
 }
 
 /**
- * The verdict for the OpenCode split-message guard. It keeps a `Conclusion:` line inside a fence
- * as the block start, so every stream that a split refused still refuses. It never supplies a
- * report or a gate.
+ * The verdict for the OpenCode split-message guard. It makes fenced lines eligible starts and
+ * selects the last eligible `Conclusion:` line as the block start, so every stream that a split
+ * refused still refuses. It never supplies a report or a gate.
  * @param {string} response
  * @returns {"accept" | "reject" | "unknown"}
  */

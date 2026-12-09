@@ -404,7 +404,7 @@ const PROBE_INSTALL_BAN = `Run no ${NO_DEPENDENCY_INSTALL} in any probe copy.`;
 const PROBE_REMOVE_WORK_TREE =
   'Remove the probe work tree with `git worktree remove --force "<probe copy>"` before any folder delete.';
 
-// The reviewer keeps the plain copy method of main: `git worktree add` writes to the shared
+// The reviewer keeps the plain copy method: `git worktree add` writes to the shared
 // worktree registry, which the read-only turn does not change. The ban covers a copy of the current
 // commit as well as a copy of another commit.
 const PROBE_REVIEWER_NO_LINK =
