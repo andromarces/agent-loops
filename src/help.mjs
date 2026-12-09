@@ -109,9 +109,9 @@ Subcommands:
                                 before any state write. A stored --reviewer-sandbox of read-only or
                                 workspace-write with a non-Codex fallback is also refused, and the
                                 refusal names --reviewer-sandbox. The same refusal applies to a
-                                continuation only after that stored refusal; every other
-                                continuation keeps main's role check and exit 1. A none mode is
-                                cleared on the allowed switch. When the
+                                continuation only after that stored refusal. A reviewer CLI or
+                                model change without that stored refusal is refused with exit 1. A
+                                none mode is cleared on the allowed switch. When the
                                 last child turn of a loop's final attempt is a reviewer turn with
                                 "refusal": "provider-safety" and a fallback is set, the batch
                                 relaunches that loop once on its own work tree and branch with the
