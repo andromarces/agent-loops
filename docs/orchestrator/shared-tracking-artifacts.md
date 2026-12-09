@@ -45,6 +45,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 Every command passes that run's `--cwd`. Each run ends with its own `finish` or `abort`, and the guard releases only after every run is terminal. Before the last `finish` of concurrent runs in one repository, run `agent-loop role overlap` with each run's `--cwd`, and name each group under `open` in the finish summary as needing combined validation, and each unknown work tree too.
 
+While concurrent runs in one repository are not all terminal, keep the work tree and the run state of each terminal run. Before the last `finish`, run `agent-loop role overlap` with every run's `--cwd`, then remove each kept work tree and its run state as [Removing a work tree](work-tree-removal.md) states. When the last run ends `aborted` or `halted` instead of `finished`, run the check over the kept work trees before you remove them, and name each group and each unknown work tree in the report to the user.
+
 A turn runs one test command at a time, with no concurrent or background run.
 
 Runs on one host share the test slot table (default 1). A targeted test run with `--if-held` waits while any slot is held. Without a local test run, a reviewer turn's only test evidence is the required CI checks ([Reviewer prompts and runtime evidence](reviewer-evidence.md)). A parent can raise `AGENT_LOOP_TEST_SLOTS` before dispatch.
