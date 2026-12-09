@@ -81,8 +81,15 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     no turn signal. Every reviewer turn that read the store before it started carries the field: an
     ok turn, a handled error, a turn that a mutation or a snapshot error halted, and a canceled
     turn. The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
-    interrupted dispatch. Report `packageStoreEntries` under `open` in the finish summary, and do not treat
-    it as a reason to reject.
+    interrupted dispatch.
+  - The parent runs the dependency install of a new run's work tree before it dispatches a
+    reviewer turn of a concurrent run, where it can.
+  - pnpm records each project that it installs under `projects/` in the store. When the parent ran
+    its own dependency install in another work tree while a reviewer turn ran, a
+    `packageStoreEntries` entry under `projects/` can come from that install. Report that entry
+    under `notes` in the finish summary, and name the install, not under `open`.
+  - Report every other `packageStoreEntries` entry under `open` in the finish summary, and do not
+    treat it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` only when a `pre-commit` or `pre-push` hook run of
   the turn counts as outside. A run counts as outside when its start-to-exit span is not fully
   inside one interval in which a test-slot wrapper held a slot during that turn; an endpoint outside
