@@ -331,11 +331,10 @@ Apply these parent rules:
     Ignored paths are never read.
   - The field redacts each path like the other path fields, names at most 20 paths, and keeps a
     fixed root lockfile name byte-identical.
-- A reviewer envelope carries `inheritedTmpdirEntries` only when entries appeared directly in the
-  inherited temporary directory or a literal system temporary directory during the turn. A
-  worker envelope carries it only for a literal system temporary directory. A worker turn can
-  write in the inherited directory. One example is a probe directory that a turn created
-  there.
+- A reviewer or worker envelope carries `inheritedTmpdirEntries` only when entries appeared
+  directly in the inherited temporary directory or a literal system temporary directory during
+  the turn: a worker turn can write in the inherited directory, and such an entry is reported
+  too. A worker turn reads the literal roots independently of the inherited directory: a failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds, and the bound covers every inherited filesystem call, including the readdir, the TMPDIR realpath, and the `registered/` identity lookup, and a read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. It is a diagnostic. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
@@ -350,10 +349,9 @@ Apply these parent rules:
   `notes` item. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
     Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
-    literal root that resolves to the inherited directory while it reads that directory too. A root
-    that holds the inherited directory is read, and a write directly in it is still seen. When the
-    inherited directory is itself a literal root, a worker turn reports a new entry there too.
-    The two writes cannot be told apart.
+    literal root that resolves to the inherited directory while it reads that directory too, and a
+    new entry there is reported once as an inherited entry. A root that holds the inherited
+    directory is read, and a write directly in it is still seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
     as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
     entry is unattributed like every other entry, and a turn that reports its own leftover makes it
@@ -373,8 +371,15 @@ Apply these parent rules:
     delete.
 - A reviewer envelope carries `packageStoreEntries` only when entries changed during the turn in
   the pnpm package store that the work tree records as `storeDir`. It is advisory: the runtime
-  cannot attribute a change to the turn, and it does not revert one. Report it in the finish
-  summary under `open`, and do not treat it as a reason to reject.
+  cannot attribute a change to the turn, and it does not revert one.
+  - The parent runs the dependency install of a new run's work tree before it dispatches a
+    reviewer turn of a concurrent run, where it can.
+  - pnpm records each project that it installs under `projects/` in the store. When the parent ran
+    its own dependency install in another work tree while a reviewer turn ran, a
+    `packageStoreEntries` entry under `projects/` can come from that install. Report that entry
+    under `notes` in the finish summary, and name the install, not under `open`.
+  - Report every other `packageStoreEntries` entry under `open` in the finish summary, and do not
+    treat it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a Checks line as not accepted. Only the reviewer

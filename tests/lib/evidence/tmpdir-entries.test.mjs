@@ -4,15 +4,58 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   appearedInInheritedTmpdir,
+  appearedInWorkerTmpdir,
   literalTmpdirRoots,
   snapshotInheritedTmpdir,
+  snapshotWorkerTmpdir,
 } from "../../../src/lib/evidence/tmpdir-entries.mjs";
 import { withTurnTmpdir } from "../../../src/lib/turn-tmpdir.mjs";
 import { removePath } from "../../fs-helpers.mjs";
 
+// Delays only the filesystem call that a test names, so a worker inherited step can pass its bound
+// in the readdir, the realpath, or the registered-turn identity lookup.
+const fsDelays = vi.hoisted(() => ({
+  readdir: { path: null, ms: 0 },
+  realpath: { path: null, ms: 0 },
+  lstat: { path: null, ms: 0 },
+  realpathCalls: [],
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal();
+  const delay = async (entry, path) => {
+    if (entry.path !== null && path === entry.path && entry.ms > 0) {
+      await new Promise((resolve) => setTimeout(resolve, entry.ms));
+    }
+  };
+  return {
+    ...real,
+    readdir: async (path, ...rest) => {
+      await delay(fsDelays.readdir, path);
+      return real.readdir(path, ...rest);
+    },
+    realpath: async (path, ...rest) => {
+      fsDelays.realpathCalls.push({ path, at: Date.now() });
+      await delay(fsDelays.realpath, path);
+      return real.realpath(path, ...rest);
+    },
+    lstat: async (path, ...rest) => {
+      await delay(fsDelays.lstat, path);
+      return real.lstat(path, ...rest);
+    },
+  };
+});
+
+const resetDelays = () => {
+  fsDelays.readdir = { path: null, ms: 0 };
+  fsDelays.realpath = { path: null, ms: 0 };
+  fsDelays.lstat = { path: null, ms: 0 };
+  fsDelays.realpathCalls = [];
+};
+
 let root;
 let runsRoot;
 beforeEach(async () => {
+  resetDelays();
   root = await mkdtemp(join(tmpdir(), "entries-"));
   // Outside `root`, so the host-wide registry of turn directories is no entry of the listed one.
   runsRoot = await mkdtemp(join(tmpdir(), "entries-runs-"));
@@ -21,6 +64,7 @@ beforeEach(async () => {
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, root);
 });
 afterEach(async () => {
+  resetDelays();
   vi.unstubAllEnvs();
   await removePath(root);
   await removePath(runsRoot);
@@ -56,25 +100,16 @@ test("lists the post-turn entries with no confirming read or wait", async () => 
 });
 
 // Usefulness: verifies requirement "only the runtime's own turn directories are left out" (issue
-// #1024): the directory that `withTurnTmpdir` created is not reported while it exists, in the
-// inherited read and in a literal root that is the same directory, and an unmanaged `al-`
-// directory that a reviewer created is, so the prefix alone hides nothing.
+// #1024): the directory that `withTurnTmpdir` created is not reported while it exists, and an
+// unmanaged `al-` directory that a reviewer created is, so the prefix alone hides nothing.
 test("leaves out the directory the runtime created and reports an unmanaged al- directory", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [] });
-  const beforeLiteral = await snapshotInheritedTmpdir({
-    literalRoots: [root],
-    includeInherited: false,
-  });
   await mkdir(join(root, "al-probe"));
   const seen = await withTurnTmpdir(async (env) => {
     expect(env).toBeDefined();
-    return {
-      inherited: await appearedInInheritedTmpdir(before),
-      literal: await appearedInInheritedTmpdir(beforeLiteral, { includeInherited: false }),
-    };
+    return appearedInInheritedTmpdir(before);
   });
-  expect(seen.inherited).toEqual(["al-probe"]);
-  expect(seen.literal).toEqual(["literal-tmp/al-probe"]);
+  expect(seen).toEqual(["al-probe"]);
 });
 
 // Usefulness: verifies requirement "a directory the runtime did not remove is reportable" (issue
@@ -133,18 +168,6 @@ test("reports an entry of a literal root that is the inherited directory once", 
   expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
 
-// Usefulness: verifies a caller can keep the inherited-directory entries out, which a worker turn
-// does, while a literal root entry stays reported.
-test("leaves the inherited entries out when the caller reports literal roots only", async () => {
-  const literal = await mkdtemp(join(root, "literal-"));
-  const before = await snapshotInheritedTmpdir({ literalRoots: [literal] });
-  await writeFile(join(root, "pr-body"), "");
-  await writeFile(join(literal, "x"), "probe");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([
-    "literal-tmp/x",
-  ]);
-});
-
 // Usefulness: verifies the confirmed gap for the `TMPDIR=/tmp/<sub>` case: the literal root still
 // holds the inherited directory, and a write directly in it stays unreported when the ancestor is
 // skipped. The before/after read keeps a pre-existing entry and the inherited entry out.
@@ -159,21 +182,12 @@ test("reports a new entry of a literal root that holds the inherited directory",
   expect(await appearedInInheritedTmpdir(before)).toEqual(["literal-tmp/x", "y"]);
 });
 
-// Usefulness: verifies a worker turn reports a new entry when the literal root is the inherited
-// directory, as a reviewer turn does, because the runtime cannot tell the two writes apart.
-test("reports an entry when the literal root is the inherited directory and the inherited report is off", async () => {
-  const before = await snapshotInheritedTmpdir({ literalRoots: [root], includeInherited: false });
-  await writeFile(join(root, "x"), "");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([
-    "literal-tmp/x",
-  ]);
-});
-
-// Usefulness: verifies a literal root that cannot be read gives no entry instead of a false change.
+// Usefulness: verifies a literal root that cannot be read gives no literal entry instead of a
+// false change, while the inherited directory is still reported.
 test("reads a literal root that does not exist as no entry", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [join(root, "missing")] });
   await writeFile(join(root, "x"), "");
-  expect(await appearedInInheritedTmpdir(before, { includeInherited: false })).toEqual([]);
+  expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
 
 // Usefulness: pins the platform roots of the confirmed gap (issue #1713): POSIX has the literal
@@ -189,6 +203,94 @@ test("lists at most 20 names", async () => {
   const before = await snapshotInheritedTmpdir({ literalRoots: [] });
   for (let i = 0; i < 25; i += 1) await mkdir(join(root, `p${String(i).padStart(2, "0")}`));
   expect(await appearedInInheritedTmpdir(before)).toHaveLength(20);
+});
+
+// Usefulness: verifies issue #2236 — a worker literal-root entry is never displaced by inherited
+// entries: one literal leftover stays listed although 20 inherited names sort before it.
+test("a worker turn keeps a literal-root entry when 20 inherited entries sort before it", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal] });
+  for (let i = 0; i < 20; i += 1) await mkdir(join(root, `a${String(i).padStart(2, "0")}`));
+  await writeFile(join(literal, "leftover"), "probe");
+  const entries = await appearedInWorkerTmpdir(before);
+  expect(entries).toContain("literal-tmp/leftover");
+  expect(entries).toHaveLength(20);
+});
+
+// Usefulness: verifies issue #2236 — the whole worker inherited step, the realpath of TMPDIR
+// included, sits inside one bound. A 5.3 second realpath ends at 5 seconds, logs the timeout, and
+// keeps the literal-root entry.
+test("a worker inherited realpath past the bound keeps literal-root entries", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  fsDelays.realpath = { path: root, ms: 5_300 };
+  const started = Date.now();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 5000 ms"))).toBe(true);
+  } finally {
+    resetDelays();
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies issue #2236 — a worker readdir that passes the bound starts no realpath or
+// other inherited call afterwards, so the losing branch stops at its next call.
+test("a worker readdir past the bound starts no realpath", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  const started = Date.now();
+  const deadline = started + 500;
+  fsDelays.readdir = { path: root, ms: 5_300 };
+  fsDelays.realpathCalls = [];
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 500 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 500 ms"))).toBe(true);
+    // Let the delayed readdir resolve, then check that no realpath started after the deadline.
+    const remaining = 5_400 - (Date.now() - started);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    expect(fsDelays.realpathCalls.some((call) => call.path === root && call.at >= deadline)).toBe(
+      false,
+    );
+  } finally {
+    resetDelays();
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies issue #2236 — the registered-turn identity lookup is inside the worker
+// bound. A 5.3 second lstat of another run's registration ends at the bound with the warning and
+// keeps the literal-root entry.
+test("a worker registered lookup past the bound ends at the bound and keeps literal entries", async () => {
+  const literal = await mkdtemp(join(root, "literal-"));
+  const before = await snapshotWorkerTmpdir({ literalRoots: [literal], inheritedBoundMs: 5_000 });
+  await writeFile(join(literal, "leftover"), "probe");
+  const dir = join(root, "al-Ab1234");
+  await mkdir(dir);
+  const { dev, ino } = await stat(dir, { bigint: true });
+  await mkdir(join(runsRoot, "turn-tmpdirs"), { recursive: true });
+  const registryFile = join(runsRoot, "turn-tmpdirs", "al-Ab1234");
+  await writeFile(registryFile, `${dev}:${ino}`);
+  fsDelays.lstat = { path: registryFile, ms: 5_300 };
+  const started = Date.now();
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const entries = await appearedInWorkerTmpdir(before, { inheritedBoundMs: 500 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(entries).toEqual(["literal-tmp/leftover"]);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("took over 500 ms"))).toBe(true);
+  } finally {
+    resetDelays();
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: verifies requirement "a reviewer turn tells the turn directory of a concurrent run

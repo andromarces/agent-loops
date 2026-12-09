@@ -13,6 +13,7 @@ import {
   reportBlock,
   reportLabelOrder,
   secretFileRule,
+  targetedRunRule,
   tempPathRule,
   tempRemovalRule,
   testSlotRule,
@@ -115,8 +116,8 @@ const foreignCheckoutEditRule =
 // Every turn runs with a private temporary directory that the runtime removes, unless its creation
 // fails and the turn uses the inherited directory (ADR 0047, ADR 0068).
 // A literal `/tmp` path in Git Bash resolves to the inherited directory, which that removal does not
-// cover, so a scratch file there outlives the turn and shows up as a reviewer
-// `inheritedTmpdirEntries` entry. The reviewer prompt carries the same rule.
+// cover, so a scratch file there outlives the turn and shows up as an `inheritedTmpdirEntries`
+// entry of the worker envelope. The reviewer prompt carries the same rule.
 // A literal `/tmp` path stays forbidden even when TMPDIR names another directory, because another
 // run can hold the same name. The runtime reports such a write on POSIX as a
 // `literal-tmp/` entry when the inherited directory is another path.
@@ -221,6 +222,8 @@ ${reportBlock}`;
 
 ${fullSuiteRule(slotOptions)}
 
+${targetedRunRule(slotOptions)}
+
 ${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
@@ -275,7 +278,9 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${fullSuiteRule(slotOptions)}
+${initTaskBlock(task)}${targetedRunRule(slotOptions)}
+
+${fullSuiteRule(slotOptions)}
 
 Instructions:
 ${prompt}

@@ -43,15 +43,22 @@ export async function unregisterTurnTmpdir(name) {
  * True when `name`, an entry of the inherited temporary directory `parent`, is the directory that
  * an agent-loop process registered: the name has the shape of a turn directory, a registration of
  * it exists, and the entry now has the recorded device and inode. Any unreadable or malformed
- * registration reads as not registered.
+ * registration reads as not registered. `isStopped` is checked before each filesystem call, so a
+ * step that passes its deadline starts no further call.
+ * @param {string} parent
+ * @param {string} name
+ * @param {{ isStopped?: () => boolean }} [options]
  */
-export async function isRegisteredTurnTmpdir(parent, name) {
+export async function isRegisteredTurnTmpdir(parent, name, { isStopped = () => false } = {}) {
   if (!TURN_DIR_NAME.test(name)) return false;
   try {
+    if (isStopped()) return false;
     const file = join(registryDir(), name);
     const info = await lstat(file);
+    if (isStopped()) return false;
     if (!info.isFile() || info.size > MAX_BYTES) return false;
     const recorded = (await readFile(file, "utf8")).trim();
+    if (isStopped()) return false;
     if (!IDENTITY.test(recorded)) return false;
     const entry = await lstat(join(parent, name), { bigint: true });
     return entry.isDirectory() && recorded === fileIdentity(entry);

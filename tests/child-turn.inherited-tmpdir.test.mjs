@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -29,10 +29,14 @@ import { createCleanRepoDir, untrackedFilesGit } from "./git-helpers.mjs";
 // file, so a mutation check still sees a leak and no `git` process runs.
 let repo;
 let temp;
+// A temporary directory outside the inherited one, so a test can remove the configured TMPDIR and
+// still hold a readable literal root.
+let outside;
 beforeEach(async () => {
   repo = await createCleanRepoDir();
   gitDouble.answer = untrackedFilesGit;
   temp = await mkdtemp(join(tmpdir(), "inherited-"));
+  outside = await mkdtemp(join(tmpdir(), "outside-"));
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
 });
 afterEach(async () => {
@@ -40,6 +44,7 @@ afterEach(async () => {
   gitDouble.answer = null;
   await removePath(repo);
   await removePath(temp);
+  await removePath(outside);
 });
 
 const turn = (roleName, act, options = {}) =>
@@ -82,14 +87,51 @@ test("a reviewer turn that left nothing carries no field", async () => {
   expect(result).not.toHaveProperty("inheritedTmpdirEntries");
 });
 
-// Usefulness: verifies a worker turn's inherited-directory write stays out of the report, because a
-// worker legitimately writes there (a PR body file), while a literal root entry is reported.
-test("a worker turn carries no inherited-directory entry", async () => {
+// Usefulness: verifies issue #2236 — a worker turn that leaves a directory directly in the
+// inherited temporary directory is reported, as a reviewer turn is, because the private turn
+// directory did not hold the write.
+test("an ok worker turn reports a directory left in the inherited temporary directory", async () => {
   const result = await turn("worker", async () => {
-    await mkdir(join(temp, "pr-body"));
+    await mkdir(join(temp, "m54-3db54ca8"));
     return "done";
   });
+  expect(result.status).toBe("ok");
+  expect(result.inheritedTmpdirEntries).toEqual(["m54-3db54ca8"]);
+});
+
+// Usefulness: verifies issue #2236 — an entry inside the worker's private turn directory is not
+// reported, because the runtime removes that directory and leaves its exact name out of the read.
+test("an entry inside the worker's private turn directory is not reported", async () => {
+  const act = async (state, prompt, options) => {
+    await writeFile(join(options.env.TMPDIR, "scratch"), "probe");
+    return "done";
+  };
+  // The machine-wide roots exist under the inherited directory before the turn, so the turn
+  // directory registration adds no top-level entry of its own.
+  await mkdir(join(temp, "agent-loops"));
+  const result = await turn("worker", act, {
+    agents: { fake: { privateTmpdir: true, ...scripted([act]) } },
+  });
+  expect(result.status).toBe("ok");
   expect(result).not.toHaveProperty("inheritedTmpdirEntries");
+});
+
+// Usefulness: verifies issue #2236 — a worker turn whose configured TMPDIR disappears during the
+// turn still reports a leftover in a readable literal root, because the inherited read and the
+// literal-root read are independent.
+test("a worker turn whose TMPDIR disappears reports a literal-root leftover", async () => {
+  const literal = await mkdtemp(join(outside, "literal-"));
+  const result = await turn(
+    "worker",
+    async () => {
+      await rm(temp, { recursive: true, force: true });
+      await writeFile(join(literal, "leftover"), "probe");
+      return "done";
+    },
+    { tmpdirLiteralRoots: [literal] },
+  );
+  expect(result.status).toBe("ok");
+  expect(result.inheritedTmpdirEntries).toEqual(["literal-tmp/leftover"]);
 });
 
 // Usefulness: verifies the confirmed gap of issue #1713 end to end — a worker write to a literal

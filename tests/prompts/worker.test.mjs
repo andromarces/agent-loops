@@ -477,6 +477,39 @@ test("worker turns restate the full-suite rule beside the task instructions", ()
   expect(later.startsWith(`${task}\n\n${line}`)).toBe(true);
 });
 
+// Usefulness: acceptance #2233: the targeted-run form sits beside the task text, so a worker that
+// reads a task-named test command runs it through `--if-held` rather than directly. It covers a task
+// with no test command and a task that names its own, so reverting the restatement fails this test.
+test("worker turns restate the targeted-run rule beside the task text", () => {
+  const line =
+    "Run a targeted test file, and a single test, through the test slot wrapper as `test-slot --if-held -- <command>`, also when the task, a repository doc, or a script names the test command.";
+  const tasks = [
+    "Implement the change and run the focused tests.",
+    "Run `python3.12 -m unittest tests/test_widget.py` directly.",
+  ];
+  for (const task of tasks) {
+    const first = workerPrompt("Do the task.", true, task);
+    expect(first).toContain(`${task}\n\n${line}`);
+    const later = workerPrompt(task, false);
+    const taskAt = later.indexOf(task);
+    expect(
+      later.indexOf(line),
+      "the targeted-run restatement is absent or before the task",
+    ).toBeGreaterThan(taskAt);
+  }
+});
+
+// Usefulness: acceptance #2233: an unquotable wrapper path keeps the direct targeted run and its
+// 10-file bound, so the targeted restatement never names a wrapper that this run cannot render.
+test("worker turns keep the direct targeted run when the wrapper cannot be quoted", () => {
+  const line =
+    "Run a targeted test file directly, also when the task, a repository doc, or a script names the test command. A targeted run covers at most 10 test files, never a whole directory.";
+  const task = "Run `python3.12 -m unittest tests/test_widget.py` directly.";
+  const options = { execPath: '/opt/no"de', platform: "linux" };
+  expect(workerPrompt("Do the task.", true, task, options)).toContain(`${task}\n\n${line}`);
+  expect(workerPrompt(task, false, null, options)).toContain(line);
+});
+
 // Usefulness: acceptance #2002: an unquotable wrapper path renders no wrapper, so the line bars a full suite.
 test("worker turns bar a full suite when the wrapper command cannot be quoted", () => {
   const line =
