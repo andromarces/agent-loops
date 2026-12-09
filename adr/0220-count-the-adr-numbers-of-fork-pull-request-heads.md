@@ -42,10 +42,12 @@ migration sequence or changelog version sequence of its own.
 
 1. **Read every fork pull request head.** When the base branch holds at least one ADR file, after
    the existing reservation fetch, the batch reads the complete list of open pull requests of the
-   repository that `origin` names. It resolves the slug and host from the origin remote URL through
-   the shared repository-identity resolver, and it sends every list request to that host with
-   `--hostname`. It does not use an unpinned `gh repo view`, which follows `gh repo set-default`
-   and can name another repository. The read takes two complete passes: the pager pages, a
+   repository that `origin` names. It resolves the slug and host from the first configured
+   `remote.origin.url` value, the one `git fetch origin` reads when origin holds more than one
+   URL, through the shared repository-identity resolver. It sends every list request to that host
+   with `--hostname`. It does not use an unpinned `gh repo view`, which follows
+   `gh repo set-default` and can name another repository. The read takes two complete passes: the
+   pager pages, a
    following page that proves a short page was last, and a check that every page except the last
    holds exactly the page size. Both passes must give the same set of pull request numbers with the
    same head repository identity and head SHA. The read retries a bounded three attempts and then
@@ -56,9 +58,12 @@ migration sequence or changelog version sequence of its own.
    the reservation fetch: `--no-tags`, `--refmap=`, `--no-recurse-submodules`, and
    `--no-write-fetch-head`. The temporary ref name is unique to the reservation call, so two
    concurrent reservations in one repository never share it. The `adr/` tree of that ref is read
-   in raw form, and the temporary ref is removed on every exit path, a failed fetch included. A
-   failed removal refuses the start and names the leftover ref, so the owner can remove it. No
-   origin branch, remote-tracking ref, or `FETCH_HEAD` is changed.
+   in raw form, and the temporary ref is removed on every exit path, a failed fetch included. The
+   reservation signal is checked before each fork fetch and tree read, so a cancel starts no new
+   fetch, and the cleanup runs without that signal. A failed removal refuses the start and names
+   the leftover ref, so the owner can remove it. When a cancel and a failed removal happen
+   together, the start keeps exit 130 and logs one warning that names the leftover ref. No origin
+   branch, remote-tracking ref, or `FETCH_HEAD` is changed.
 3. **A same-repository pull request keeps the origin-branch reading.** Its head is already on an
    `origin` branch, which the existing reservation fetch reads. It gets no `refs/pull` fetch and no
    extra read.
@@ -71,10 +76,12 @@ migration sequence or changelog version sequence of its own.
    error as the existing reservation failures. The start exits 2 before any state write. The
    message names the failed read, or the leftover ref for a failed removal, and holds no raw Git or
    `gh` stderr, no absolute path, and no URL credential.
-6. **A cancel stays a cancel.** A canceled or aborted list or fork-head read keeps its cancel class
-   instead of becoming a usage error. A SIGINT during the reservation then ends `batch start` with
-   exit 130 before any state write, as ADR 0106 and `docs/reference/batch.md` state, rather than
-   reporting a refused setting.
+6. **A cancel stays a cancel.** The run signal is checked before every list pass, fork fetch, and
+   tree read. A canceled or aborted read keeps its cancel class instead of becoming a usage error,
+   and the cleanup still runs. A SIGINT during the reservation then ends `batch start` with exit
+   130 before any state write, as ADR 0106 and `docs/reference/batch.md` state, rather than
+   reporting a refused setting. A cancel with a failed removal keeps exit 130 and logs one warning
+   that names the leftover ref.
 7. **The batch reserves ADR numbers only.** No non-ADR sequential identifier is reserved.
    `docs/orchestrator/shared-tracking-artifacts.md` covers migration numbers, changelog release
    versions, and any other sequential identifier through the orchestrator's per-run reservation,
@@ -94,13 +101,17 @@ migration sequence or changelog version sequence of its own.
 6. No temporary ref remains after a successful fork read and after a failed fork read, and a
    concurrent reservation reads the same fork head without sharing a ref name.
 7. A base branch with no ADR file makes no GitHub call.
-8. The list read resolves the origin slug and host, never uses `gh repo view`, and sends every call
-   to that host.
+8. The list read resolves the first origin URL, never uses `gh repo view`, and sends every call to
+   that URL's host. An origin with two URLs never lists the repository that the fetch does not
+   read.
 9. Two issue or task items in a work mode receive distinct numbers, as ADR 0217 requires.
 10. A canceled list read and a canceled fork-head read keep the cancel, and `batch start` exits 130
-    with no state write.
-11. The reference page and the batch help text state the origin repository, the stable double read,
-    the unique temporary ref and failed-removal refusal, and the exit 130 cancel.
+    with no state write. A cancel during the first fork fetch starts no second fork fetch.
+11. A cancel with a failed temporary-ref removal exits 130 and logs one warning that names the ref;
+    a failed removal with no cancel exits 2 and names the ref.
+12. The reference page and the batch help text state the origin repository, the stable double read,
+    the unique temporary ref and failed-removal refusal, the exit 130 cancel, the stored
+    `adrNumber`, and the task rule line.
 
 ## Consequences
 
@@ -115,8 +126,10 @@ migration sequence or changelog version sequence of its own.
 - A fork pull request with an unreadable list entry or head refuses the start instead of reserving
   a number that may collide.
 - A temporary ref that cannot be removed refuses the start and names the ref, so the owner can
-  remove it.
-- A canceled list or fork-head read ends the start with exit 130 and writes no state.
+  remove it. A cancel that arrives with a failed removal keeps exit 130 and logs one warning that
+  names the leftover ref.
+- A canceled list or fork-head read ends the start with exit 130 and writes no state, and a cancel
+  before a later fork head starts no further fetch.
 - A repository that does not use ADR files pays no GitHub call and no extra fetch.
 - A migration number or a changelog version is still the orchestrator's per-run reservation, not
   the batch's. A repository that declares such a sequence keeps the orchestrator rule.

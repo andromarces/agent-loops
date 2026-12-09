@@ -829,6 +829,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         base: prepared.base,
         items: startItems,
         gh,
+        signal: controller.signal,
         ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),
       });
     } catch (err) {

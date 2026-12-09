@@ -89,7 +89,10 @@ open pull request head, a fork head included, for each issue or task item in a w
 It reads the list twice and accepts only two equal passes, retrying three times, and it
 fetches a fork head into a temporary ref unique to the call. A failed or unstable read, a
 fork head read, or a temporary ref that cannot be removed is a refusal before any state
-write. A canceled read keeps the cancel, so SIGINT exits 130.
+write. A canceled read keeps the cancel, so SIGINT exits 130. It stores the number as
+adrNumber in the frozen item and the loop checkpoint, so resume and set-task keep it and
+status shows it. The loop task ends with one rule line that names the reserved number and
+asks for that ADR only.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or

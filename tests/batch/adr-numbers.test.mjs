@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
-import { afterAll, beforeAll, expect, test } from "vite-plus/test";
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import { reserveAdrNumbers } from "../../src/batch/adr-numbers.mjs";
 import { git } from "../../src/batch/git.mjs";
 import { batchPaths, createBatchStore, readLoop, readManifest } from "../../src/batch/store.mjs";
@@ -877,4 +877,120 @@ test("a canceled list read during start exits 130 with no state write", async ()
   expect(summary.status).toBe("interrupted");
   expect(child.calls).toHaveLength(0);
   await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: origin can hold more than one URL, and the list must use the first URL, the one
+// `git fetch origin` reads, not the last one. Not redundant: the single-URL case cannot tell the
+// two choices apart.
+test("the list read uses the first origin URL, the one git fetch reads", async () => {
+  const { main, base, bare } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const other = "https://github.com/other/r.git";
+  await execa("git", ["remote", "set-url", "--add", "origin", other], { cwd: main });
+  await execa("git", ["config", "--add", `url.${bare.replaceAll("\\", "/")}.insteadOf`, other], {
+    cwd: main,
+  });
+  const gh = pullsGh([[[forkPull(42)]], [[forkPull(42)]]]);
+  const numbers = await reserveAdrNumbers({ repo: main, base, items: [issueItem], gh });
+  expect(numbers.get(1)).toBe(31);
+  expect(gh.calls.every((args) => !String(args[1]).includes("repos/other/r/"))).toBe(true);
+});
+
+// Usefulness: a cancel during the first fork fetch starts no second fork fetch and still ends
+// start with exit 130 and no state write. Not redundant: the earlier cancel case fails before any
+// fork fetch.
+test("a cancel during the first fork fetch starts no second fetch", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  await pushForkHead(main, base, 84, "0040-fork.md");
+  const abort = new AbortController();
+  let forkFetches = 0;
+  const gitRun = async (args, cwd, options) => {
+    if (args[0] === "fetch" && args.some((arg) => arg.startsWith("refs/pull/"))) {
+      forkFetches += 1;
+      abort.abort(new Error("stopped in the fork fetch"));
+    }
+    return git(args, cwd, options);
+  };
+  const gh = pullsGh(
+    [
+      [forkPull(42), forkPull(84)],
+      [forkPull(42), forkPull(84)],
+    ].map((page) => [page]),
+  );
+  const preparedRun = await preparedFor({ main, base }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const { exitCode, summary } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh,
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: abort.signal,
+      gitRun,
+    },
+  });
+  expect(exitCode).toBe(130);
+  expect(summary.status).toBe("interrupted");
+  expect(forkFetches).toBe(1);
+  expect(child.calls).toHaveLength(0);
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a cancel together with a failed ref removal keeps exit 130 but warns the leftover
+// ref once, so the owner can remove it. Not redundant: the failed removal without a cancel exits 2.
+test("a cancel with a failed ref removal exits 130 and warns the ref", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const abort = new AbortController();
+  let leftover = null;
+  const gitRun = async (args, cwd, options) => {
+    if (args[0] === "fetch" && args.some((arg) => arg.startsWith("refs/pull/"))) {
+      abort.abort(new Error("stopped in the fork fetch"));
+    }
+    if (args[0] === "update-ref" && args[1] === "-d") {
+      leftover = args[2];
+      return { exitCode: 1, stdout: "", stderr: "fatal: cannot lock C:/secret/path" };
+    }
+    return git(args, cwd, options);
+  };
+  const gh = pullsGh([[[forkPull(42)]], [[forkPull(42)]]]);
+  const preparedRun = await preparedFor({ main, base }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const lines = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+    lines.push(args.map(String).join(" "));
+  });
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared: preparedRun,
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        reserveAdrNumbers,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: abort.signal,
+        gitRun,
+      },
+    });
+    expect(exitCode).toBe(130);
+    expect(summary.status).toBe("interrupted");
+    expect(leftover).toMatch(/^refs\/batch-adr-fork\//);
+    const warning = lines.find((line) => line.includes("warn") && line.includes(leftover));
+    expect(warning, lines.join("\n")).toBeTruthy();
+    expect(warning).not.toContain("C:/secret/path");
+    expect(warning).not.toContain(main);
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    spy.mockRestore();
+  }
 });
