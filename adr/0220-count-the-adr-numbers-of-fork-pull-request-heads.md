@@ -1,0 +1,124 @@
+# 0220. Count the ADR numbers of fork pull request heads
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes [ADR 0217: Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md).
+These parts are replaced:
+
+- Decision 2's read of the highest ADR number on the base branch and on every remote-tracking
+  branch of `origin`, because an open pull request head from a fork holds no origin branch.
+- Acceptance check 1's statement that the next numbers sit above every number on the base and on
+  every remote-tracking branch of `origin`.
+- The consequence sentence "A pull request head in a fork is not counted."
+
+Decision 1's ADR-only scope, decision 2's fetch, storage, ordering, and failure rules, decisions 3
+to 7, and acceptance checks 2 to 10 stay in force.
+
+## Date
+
+2026-12-09
+
+## Context
+
+[ADR 0217](0217-reserve-the-adr-number-of-each-batch-loop.md) reserves one ADR number per batch
+loop. It reads the base branch and every remote-tracking branch of `origin`. A pull request whose
+head is in a fork has no branch on `origin`, so an ADR number on that head is not counted and a
+sibling loop can take it.
+
+The "Sequential identifiers" rule in `docs/orchestrator/shared-tracking-artifacts.md` asks a run
+to count every number that the base branch, a remote branch, or an open pull request already uses.
+The batch met the remote-branch part only.
+
+ADR 0217 decision 1 keeps non-ADR sequential identifiers out of the batch reservation. Issue #2221
+also asks whether the batch should reserve those identifiers. The orchestrator rule already covers
+them through the per-run reservation in the task of each run, and this repository declares no
+migration sequence or changelog version sequence of its own.
+
+## Decision
+
+1. **Read every fork pull request head.** When the base branch holds at least one ADR file, after
+   the existing reservation fetch, the batch reads the complete list of open pull requests of the
+   batch repository. It reads `repos/<slug>/pulls` through the paginated REST pager on the batch
+   repository host, every page, and judges every pager `Link` target against that host. The slug
+   and host come from the shared repository-location resolver. A pull request whose
+   `head.repo.full_name` differs from its `base.repo.full_name` is a fork pull request; a null
+   `head.repo`, such as a deleted fork, counts as a fork.
+2. **Fetch a fork head into a temporary ref.** Each fork head is fetched through
+   `refs/pull/<n>/head` on `origin` into one temporary ref. The fetch uses the same safety flags as
+   the reservation fetch: `--no-tags`, `--refmap=`, `--no-recurse-submodules`, and
+   `--no-write-fetch-head`. The `adr/` tree of that ref is read in raw form, and the temporary ref
+   is removed on every exit path, a failed fetch included. No origin branch, remote-tracking ref,
+   or `FETCH_HEAD` is changed.
+3. **A same-repository pull request keeps the origin-branch reading.** Its head is already on an
+   `origin` branch, which the existing reservation fetch reads. It gets no `refs/pull` fetch and no
+   extra read.
+4. **The existing switch and the empty batch stay.** A base branch with no ADR file makes no
+   GitHub call and no extra fetch. A batch with no reservable item reads nothing, as on main.
+5. **A failed or incomplete read refuses the start.** A failed or incomplete open pull request
+   list, an unreadable repository location, an entry without a readable number or head/base
+   repository identity, and a failed fork-head fetch or tree read each throw the same usage error
+   as the existing reservation failures. The start exits 2 before any state write. The message
+   names the failed read and holds no raw Git or `gh` stderr and no absolute path.
+6. **The batch reserves ADR numbers only.** No non-ADR sequential identifier is reserved.
+   `docs/orchestrator/shared-tracking-artifacts.md` covers migration numbers, changelog release
+   versions, and any other sequential identifier through the orchestrator's per-run reservation,
+   and this repository declares none. ADR 0217 decision 1 stays in force.
+
+## Acceptance checks
+
+1. An ADR number that only a fork pull request head holds is counted, and the next loop does not
+   reserve it again.
+2. A failed or incomplete open pull request list exits 2 before any state write.
+3. A failed fork-head fetch or tree read exits 2 before any state write.
+4. A same-repository pull request keeps the result of its origin branch and gets no `refs/pull`
+   fetch.
+5. No temporary ref remains after a successful fork read and after a failed fork read.
+6. A base branch with no ADR file makes no GitHub call.
+7. Two issue or task items in a work mode receive distinct numbers, as ADR 0217 requires.
+8. The reference page and the batch help text state the fork read and the ADR-only reservation.
+
+## Consequences
+
+- Two loops of one batch cannot take an ADR number that an open fork pull request head holds.
+- A batch start with an ADR base makes one complete open pull request list read and one fetch per
+  fork pull request head. A same-repository pull request adds no read.
+- A fork pull request with an unreadable list entry or head refuses the start instead of reserving
+  a number that may collide.
+- A repository that does not use ADR files pays no GitHub call and no extra fetch.
+- A migration number or a changelog version is still the orchestrator's per-run reservation, not
+  the batch's. A repository that declares such a sequence keeps the orchestrator rule.
+
+## Alternatives
+
+1. **Read every open pull request head through `refs/pull`.** Rejected. A same-repository head is
+   already on an origin branch, so the extra fetch would add a read and no number.
+2. **Read the fork head from the REST API.** Rejected. The tree read applies the same raw ADR file
+   pattern as every other ref, and the repository host can deny the contents endpoint.
+3. **Leave a fork head uncounted.** Rejected by issue #2221. A sibling loop can then take a number
+   that an open pull request already holds.
+4. **Reserve the next migration number or changelog version.** Rejected. No repository file
+   declares either sequence, and the orchestrator rule already reserves a per-run number in each
+   task.
+5. **Skip the list read when no fork exists.** Rejected. The list is the only proof that no fork
+   pull request is open, and a list that cannot be proved complete is a failed read.
+6. **Advances on a failed list read.** Rejected. A guessed number can collide with a fork head, and
+   the batch would launch with no proof.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2221: Extend batch identifier reservation to fork pull request heads and non-ADR identifiers](https://github.com/andromarces/agent-loops/issues/2221)
+- [ADR 0217: Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md)
+- [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
+- [ADR 0121: Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md)
+- [ADR 0165: Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md)
+- Implementation: `src/batch/adr-numbers.mjs`, `src/batch/supervisor.mjs`, `src/batch/overlap.mjs`
+- Tests: `tests/batch/adr-numbers.test.mjs`
+- [ADR Index](README.md)

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -44,6 +44,54 @@ async function addAdr(repo, file) {
   await writeFile(join(repo, "adr", file), "# ADR\n");
   await execa("git", ["add", "adr"], { cwd: repo });
   await execa("git", ["commit", "-m", `add ${file}`], { cwd: repo });
+}
+
+const issueItem = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+
+// A repository with one base ADR and a local bare origin, for the fork-head cases.
+async function originRepo() {
+  const main = await newRepo();
+  bases.push(main);
+  const bare = await mkdtemp(join(tmpdir(), "adr-fork-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  const mainBase = await currentBranch(main);
+  await addAdr(main, "0001-first.md");
+  await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
+  return { main, base: mainBase };
+}
+
+// Commits an ADR on a local branch, pushes that commit only to the synthetic pull request ref, and
+// deletes the local branch, so no origin branch holds the number.
+async function pushForkHead(main, base, pr, file) {
+  const branch = `fork-${pr}`;
+  await execa("git", ["checkout", "-q", "-b", branch], { cwd: main });
+  await addAdr(main, file);
+  await execa("git", ["push", "origin", `HEAD:refs/pull/${pr}/head`], { cwd: main });
+  await execa("git", ["checkout", "-q", base], { cwd: main });
+  await execa("git", ["branch", "-D", branch], { cwd: main });
+}
+
+const forkPull = (number) => ({
+  number,
+  head: { repo: { full_name: `fork-${number}/r` } },
+  base: { repo: { full_name: "o/r" } },
+});
+
+const sameRepoPull = (number) => ({
+  number,
+  head: { repo: { full_name: "o/r" } },
+  base: { repo: { full_name: "o/r" } },
+});
+
+async function temporaryRefs(repo) {
+  return (
+    await execa("git", ["for-each-ref", "--format=%(refname)", "refs/batch-adr-fork"], {
+      cwd: repo,
+    })
+  ).stdout.trim();
 }
 
 // One synthetic repository with ADR files on the base and on two remote branches serves every
@@ -430,4 +478,137 @@ test("a resumed loop launches the stored number", async () => {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await run.catch(() => {});
   }
+});
+
+// One start whose reservation fails before any state write. The child records a launch but the
+// reservation runs before a child can start.
+async function failedStart({ main, base }, gh) {
+  const preparedRun = await preparedFor({ main, base }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const error = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh,
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
+  }).then(
+    () => null,
+    (caught) => caught,
+  );
+  return { error, runsRoot, child };
+}
+
+// Usefulness: an ADR number that only a fork pull request head holds is counted, so the next loop
+// does not reserve it again. Not redundant: no other case reads a ref that is not an origin branch.
+test("an ADR number on a fork pull request head is not reserved again", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  const numbers = await reserveAdrNumbers({
+    repo: main,
+    base,
+    items: [issueItem],
+    gh: fakeGh({ openPulls: [forkPull(42)] }),
+  });
+  expect(numbers.get(1)).toBe(31);
+});
+
+// Usefulness: a failed or incomplete open pull request list is a usage refusal before any state
+// write, so a start exits 2 with no guessed number. Not redundant: the tree-read case starts from
+// a successful list.
+test("a failed or incomplete open pull request list refuses start with no state write", async () => {
+  const { main, base } = await originRepo();
+  for (const gh of [fakeGh({ unreadablePulls: true }), fakeGh({ foreignPullsLink: true })]) {
+    const { error, runsRoot } = await failedStart({ main, base }, gh);
+    expect(error?.usage).toBe(true);
+    expect(error.message).toContain("open pull request list");
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  }
+});
+
+// Usefulness: a fork head that cannot be fetched is a usage refusal before any state write, so a
+// start never runs with a number that a fork head may already hold. Not redundant: the list case
+// refuses before any fork fetch.
+test("a failed fork head read refuses start with no state write", async () => {
+  const { main, base } = await originRepo();
+  const { error, runsRoot } = await failedStart(
+    { main, base },
+    fakeGh({ openPulls: [forkPull(77)] }),
+  );
+  expect(error?.usage).toBe(true);
+  expect(error.message).toContain("fork head fetch of pull request 77");
+  await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a same-repository pull request keeps the reading of its origin branch and its
+// synthetic refs/pull head is not fetched. Not redundant: the fork case reads a refs/pull head.
+test("a same-repository pull request keeps the origin branch result", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 7, "0040-fork.md");
+  await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: main });
+  await addAdr(main, "0009-nine.md");
+  await execa("git", ["push", "origin", "feature"], { cwd: main });
+  await execa("git", ["checkout", "-q", base], { cwd: main });
+  await execa("git", ["branch", "-D", "feature"], { cwd: main });
+  const numbers = await reserveAdrNumbers({
+    repo: main,
+    base,
+    items: [issueItem],
+    gh: fakeGh({ openPulls: [sameRepoPull(7)] }),
+  });
+  expect(numbers.get(1)).toBe(10);
+  expect(await temporaryRefs(main)).toBe("");
+});
+
+// Usefulness: no temporary ref remains after a successful fork read and after a failed fork read,
+// so a reservation leaves the repository as it found it. Not redundant: no other case lists refs.
+test("no temporary ref remains after a successful or failed fork read", async () => {
+  const { main, base } = await originRepo();
+  await pushForkHead(main, base, 42, "0030-fork.md");
+  await reserveAdrNumbers({
+    repo: main,
+    base,
+    items: [issueItem],
+    gh: fakeGh({ openPulls: [forkPull(42)] }),
+  });
+  expect(await temporaryRefs(main)).toBe("");
+  const error = await reserveAdrNumbers({
+    repo: main,
+    base,
+    items: [issueItem],
+    gh: fakeGh({ openPulls: [forkPull(99)] }),
+  }).catch((caught) => caught);
+  expect(error?.usage).toBe(true);
+  expect(await temporaryRefs(main)).toBe("");
+});
+
+// Usefulness: a base branch with no ADR file makes no open pull request read, so the existing
+// switch still guards every GitHub call. Not redundant: the other cases read a list.
+test("a base branch with no ADR file makes no gh call", async () => {
+  const main = await newRepo();
+  bases.push(main);
+  const bare = await mkdtemp(join(tmpdir(), "adr-plain-fork-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  const mainBase = await currentBranch(main);
+  await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: main });
+  await addAdr(main, "0009-nine.md");
+  await execa("git", ["checkout", "-q", mainBase], { cwd: main });
+  await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
+  await execa("git", ["push", "origin", "feature"], { cwd: main });
+  const calls = [];
+  const gh = async (args, cwd, options) => {
+    calls.push(args);
+    return fakeGh({ openPulls: [forkPull(42)] })(args, cwd, options);
+  };
+  const numbers = await reserveAdrNumbers({ repo: main, base: mainBase, items: [issueItem], gh });
+  expect(numbers.size).toBe(0);
+  expect(calls).toEqual([]);
 });

@@ -805,6 +805,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       repo: prepared.repo,
       base: prepared.base,
       items: startItems,
+      gh,
       ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),
     });
     const numberedItems = startItems.map((item) =>
