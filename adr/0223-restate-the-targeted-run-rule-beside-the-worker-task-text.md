@@ -50,6 +50,7 @@ Andro Marces
 ## Links
 
 - [Issue #2233: Worker turns still run targeted tests outside the test-slot wrapper after #2002](https://github.com/andromarces/agent-loops/issues/2233)
+- [PR #2239: Restate the targeted-run rule beside the worker task text](https://github.com/andromarces/agent-loops/pull/2239)
 - [ADR 0166: Restate the full-suite rule beside the worker task text](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md)
 - [ADR 0044: Route a targeted run through the test slot while a slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md)
 - [ADR 0138: Run one test command at a time in the child test-run rule](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md)
