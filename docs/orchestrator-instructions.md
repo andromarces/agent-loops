@@ -373,8 +373,15 @@ Apply these parent rules:
     delete.
 - A reviewer envelope carries `packageStoreEntries` only when entries changed during the turn in
   the pnpm package store that the work tree records as `storeDir`. It is advisory: the runtime
-  cannot attribute a change to the turn, and it does not revert one. Report it in the finish
-  summary under `open`, and do not treat it as a reason to reject.
+  cannot attribute a change to the turn, and it does not revert one.
+  - The parent runs the dependency install of a new run's work tree before it dispatches a
+    reviewer turn of a concurrent run, where it can.
+  - pnpm records each project that it installs under `projects/` in the store. When the parent ran
+    its own dependency install in another work tree while a reviewer turn ran, a
+    `packageStoreEntries` entry under `projects/` can come from that install. Report that entry
+    under `notes` in the finish summary, and name the install, not under `open`.
+  - Report every other `packageStoreEntries` entry under `open` in the finish summary, and do not
+    treat it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a Checks line as not accepted. Only the reviewer

@@ -429,6 +429,36 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
+// Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own
+// dependency install in another work tree as the source of a `projects/` entry and sends that
+// entry to `notes`, while every other entry stays under `open`. A removed rule fails here in either
+// copy, and the headless parent stays out of this case.
+test("each interactive parent copy sends a parent-install projects/ entry to notes", async () => {
+  const copies = [
+    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
+    [
+      "docs/orchestrator/runtime-advisory-fields.md",
+      await readSectionText("runtime-advisory-fields.md"),
+    ],
+  ];
+  const rules = [
+    [
+      /dependency install/i,
+      /new run's? work tree/i,
+      /before/i,
+      /reviewer turn/i,
+      /concurrent run/i,
+      /where it can/i,
+    ],
+    [/projects\//i, /its own dependency install/i, /another work tree/i],
+    [/under `notes`/i, /name the install/i, /not under `open`/i],
+    [/every other/i, /`packageStoreEntries`/i, /under `open`/i, /not .*reject/i],
+  ];
+  for (const [name, text] of copies) {
+    for (const rule of rules) expectRuleInCopy(name, text, ...rule);
+  }
+});
+
 // Usefulness: verifies the finish-output reference places the delivered-state rule in a PR-declared section and keeps it out of the review-only section (issue #2080).
 test("finish-output places the merge-pending rule in a PR-declared section", async () => {
   const text = await readFile(join(referenceSectionsDir, "finish-output.md"), "utf8");
