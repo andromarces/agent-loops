@@ -1,6 +1,7 @@
 // Removal of a finished batch store (adr/0205-remove-a-finished-batch-store.md). One foreground
-// command deletes <runs root>/batches/<batch id>/ only, and only when the batch is completed with
-// every loop terminal. It never deletes or releases a claim, and a kept store is left untouched.
+// command deletes <runs root>/batches/<batch id>/ only, and only when the batch is completed or
+// failed with every loop terminal. It never deletes or releases a claim, and a kept store is left
+// untouched.
 import { lstat, readdir, realpath, rename, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { samePath } from "../lib/canonical-path.mjs";
@@ -147,7 +148,7 @@ async function workTreeRootBlocker(manifest) {
 }
 
 async function removalBlocker({ runsRoot, manifest, paths }) {
-  if (manifest.status !== "completed") {
+  if (manifest.status !== "completed" && manifest.status !== "failed") {
     return `the batch is ${manifest.status ?? "not finished"}`;
   }
   return (
@@ -375,10 +376,11 @@ async function finishOrMissing({ paths, id, store, tombstone, deps }) {
 }
 
 /**
- * Removes one finished batch store. Only a `completed` batch whose loops are all terminal, with no
- * pending decision, live claim, live supervisor, or remaining work-tree root, is removable; any
- * other state keeps the store. The store is renamed to a tombstone first, so a failed delete leaves
- * a retryable path. The store directory is the only path removed, and no link is followed.
+ * Removes one finished batch store. Only a `completed` or `failed` batch whose loops are all
+ * terminal, with no pending decision, live claim, live supervisor, or remaining work-tree root, is
+ * removable; any other state keeps the store. The store is renamed to a tombstone first, so a
+ * failed delete leaves a retryable path. The store directory is the only path removed, and no link
+ * is followed.
  * `deps` injects the guard, lock helpers, rename, and link-safe delete for an in-process test.
  * @param {{ runsRoot: string, id: string, deps?: object }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}

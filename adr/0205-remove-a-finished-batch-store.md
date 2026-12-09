@@ -2,7 +2,24 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0218: Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md). The superseded parts are:
+
+- Decision 2's item that the `batch.json` status is `completed`. The accepted statuses are now `completed` and `failed`.
+- Decision 2's sentence that a `running`, `interrupted`, or any other non-`completed` status keeps the store. Only a status that is neither `completed` nor `failed` keeps the store for its status.
+- Acceptance check 1's `completed`-only wording. A `failed` batch store is removed on the same conditions.
+- The consequence that a finished batch costs no store, read as `completed` only. A `failed` batch whose loops are terminal and whose other removal conditions hold also costs no store.
+
+Every other decision, acceptance check, consequence, and alternative stays in force, including every other keep reason.
+
+## Superseded by
+
+[adr/0218-accept-a-failed-batch-status-in-batch-remove.md](0218-accept-a-failed-batch-status-in-batch-remove.md)
+partially supersedes this ADR. The replaced parts are decision 2's `completed`-only status rule, its
+sentence that every non-`completed` status keeps the store, acceptance check 1's `completed`-only
+wording, and the consequence that a finished batch costs no store read as `completed` only. Every
+other decision, acceptance check, consequence, and alternative stays in force.
 
 ## Date
 
@@ -38,7 +55,7 @@ refused with exit 2 before any filesystem access.
 
 The command removes the store only when all of these hold:
 
-- The `batch.json` status is `completed`.
+- The `batch.json` status is `completed`. Superseded in part by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): the status may be `completed` or `failed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`,
   `waiting`, `running`, or `queued` loop keeps the store.
 - No loop record names a decision that has no answer. The loop record is the same source that
@@ -50,7 +67,7 @@ The command removes the store only when all of these hold:
 - The recorded batch work-tree root no longer exists.
 
 A `running`, `interrupted`, or any other non-`completed` status keeps the store and the summary
-names the status as the reason. The command names the first failing reason, as `batch audit
+names the status as the reason. Superseded in part by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): only a status that is neither `completed` nor `failed` keeps the store for its status; a `failed` batch keeps the store only when another keep condition holds. The command names the first failing reason, as `batch audit
 remove` does.
 
 ### 3. Containment is checked before any store access
@@ -155,7 +172,9 @@ batch commands do.
 ## Acceptance
 
 1. A `completed` batch store is removed when every loop is terminal, no decision is pending, no
-   live claim or supervisor or lock holds it, and the work-tree root is gone.
+   live claim or supervisor or lock holds it, and the work-tree root is gone. Superseded in part by
+   [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch store is
+   removed on the same conditions.
 2. A `running` batch keeps its store and the summary names the reason.
 3. An `interrupted` batch keeps its store and the summary names the reason.
 4. A `needs-owner` loop keeps the store and the summary names the reason.
@@ -187,7 +206,9 @@ batch commands do.
 
 ## Consequences
 
-- A finished batch costs no store after the owner runs one command.
+- A finished batch costs no store after the owner runs one command. Superseded in part by
+  [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a `failed` batch whose loops are
+  terminal and whose other removal conditions hold also costs no store.
 - A kept store stays resumable, inspectable, and answerable, so `batch resume`, `batch answer`,
   and a pending decision path still find their evidence.
 - A removal that fails after the rename leaves one tombstone that the same command finishes. The

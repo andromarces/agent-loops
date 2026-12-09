@@ -728,6 +728,46 @@ test("batch remove deletes the store of a completed batch", async () => {
   await expect(stat(join(runsRoot, "batches"))).resolves.toBeDefined();
 });
 
+// Usefulness: a failed batch with every loop terminal is as finished as a completed one, so
+// remove deletes its store instead of leaving it for a hand delete (issue #2222, ADR 0218).
+test("batch remove deletes the store of a failed batch with terminal loops", async () => {
+  const id = nextRemoveId();
+  const { dir } = await makeBatchStore({
+    id,
+    manifest: {
+      status: "failed",
+      issues: [11, 12],
+      items: [
+        { key: 11, kind: "issue", number: 11 },
+        { key: 12, kind: "issue", number: 12 },
+      ],
+    },
+    loops: [
+      succeededLoop({ status: "failed", reason: "worker-failed" }),
+      succeededLoop({ issue: 12, key: 12 }),
+    ],
+  });
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a failed batch with a non-terminal loop is still resumable work, so its store stays
+// with the loop reason and no write (ADR 0218, ADR 0205).
+test("batch remove keeps a failed batch store while a loop is non-terminal", async () => {
+  const { dir, id } = await makeBatchStore({
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "running" })],
+  });
+  const before = await treeSnapshot(dir);
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.removed).toBe(false);
+  expect(summary.reason).toContain("running");
+  await expect(treeSnapshot(dir)).resolves.toEqual(before);
+});
+
 // Usefulness: a running batch can still write checkpoints, so its store is kept (ADR 0205).
 test("batch remove keeps a running batch store and names the reason", async () => {
   const { dir, id } = await makeBatchStore({ manifest: { status: "running" } });
