@@ -99,7 +99,7 @@ Both commands write one exclusive control file per item under `controls/` in the
 - `batch.json` status is `completed` or `failed`.
 - Every loop is `succeeded`, `skipped`, `failed`, or `stopped`. A `needs-owner`, `interrupted`, `waiting`, `running`, or `queued` loop keeps the store.
 - No loop record names a decision without an answer. A historical decision file left by a stop that cleared the loop no longer keeps it.
-- No claim record of this batch remains. A live claim of this batch keeps the store; a stale claim of this batch keeps it too, so the next batch can reclaim the item through the failed checkpoint. A claim of another batch is neither a keep reason nor removed.
+- No reclaimable stale claim of this batch remains. A live claim of this batch keeps the store. A dead claim of this batch keeps it only when that item's loop checkpoint is `failed`, the checkpoint that authorizes the next batch to reclaim the claim. A dead claim whose checkpoint is not `failed` keeps main's behavior and does not keep the store. A claim of another batch is neither a keep reason nor removed.
 - No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
@@ -178,7 +178,7 @@ Exit codes:
 
 ## Interruption and resume
 
-A resume re-checks the batch store after it registers its supervisor lease. If a `batch remove` deleted the store before that lease, the resume stops with the missing-batch usage error and creates no store, claim, or checkpoint write.
+A resume registers its supervisor lease before any write, including the finalization of an already-ended batch. The lease is taken under the batch control gate, and that gate never creates a missing store. If a `batch remove` deleted the store before the gate, the resume exits with the unknown-batch usage error (exit 2) and creates no store, claim, checkpoint, or lease write. If the removal runs after the lease, it keeps the store.
 
 The first SIGINT stops new launches, forwards SIGINT to each live child, and waits up to 30 seconds for each to exit. Each child writes its transcript and exit code. The batch then writes every checkpoint, marks unfinished loops `interrupted`, keeps every work tree and claim, and exits 130. A second SIGINT ends the child trees without waiting. A hard kill runs no handler; the next `batch resume` checks process ownership before anything else.
 

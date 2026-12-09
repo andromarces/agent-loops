@@ -666,18 +666,18 @@ function pendingDecision(batchId, overrides = {}) {
   };
 }
 
-async function writeClaim(runsRoot, manifest, batchId) {
-  const file = batchPaths(runsRoot).claim(manifest.repoKey, 11);
+async function writeClaim(runsRoot, manifest, batchId, issue = 11, pid = process.pid) {
+  const file = batchPaths(runsRoot).claim(manifest.repoKey, issue);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(
     file,
     `${JSON.stringify(
       {
         batchId,
-        issue: 11,
+        issue,
         repo: manifest.repo,
         workTree: null,
-        pid: process.pid,
+        pid,
         startTime: null,
         createdAt: new Date().toISOString(),
       },
@@ -812,6 +812,41 @@ test("batch remove keeps a failed batch store while a stale claim of this batch 
   await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
 });
 
+// Usefulness: a completed batch that main removed is still removed when a dead claim remains for
+// a succeeded loop, because that checkpoint cannot authorize a reclaim (ADR 0218).
+test("batch remove deletes a completed store beside a dead claim that cannot authorize a reclaim", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({ id, loops: [succeededLoop()] });
+  await writeClaim(removeRunsRoot, manifest, id, 11, await deadPid());
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(0);
+  expect(summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: a live claim keeps main's reason even when a dead claim of an earlier item cannot
+// authorize a reclaim, so the owner sees the real keep reason (ADR 0218).
+test("batch remove reports a live claim after an earlier stale claim", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: {
+      issues: [11, 12],
+      items: [
+        { key: 11, kind: "issue", number: 11 },
+        { key: 12, kind: "issue", number: 12 },
+      ],
+    },
+    loops: [succeededLoop({ status: "failed" }), succeededLoop({ issue: 12, key: 12 })],
+  });
+  await writeClaim(removeRunsRoot, manifest, id, 11, await deadPid());
+  await writeClaim(removeRunsRoot, manifest, id, 12);
+  const { code, summary } = await removeDirect(id);
+  expect(code).toBe(1);
+  expect(summary.reason).toBe("item 12 holds a live claim");
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+});
+
 // Usefulness: a removal that wins the race before the resume lease must not let the resume
 // recreate the store, take a claim, or write a checkpoint (issue #2222, ADR 0218).
 test("a resume that loses the store before its lease makes no store, checkpoint, or claim", async () => {
@@ -842,6 +877,40 @@ test("a resume that loses the store before its lease makes no store, checkpoint,
   expect(error).toMatchObject({ usage: true });
   await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(join(dir, "loops", "issue-11.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: an already-ended failed batch whose store a removal deleted before the resume lease
+// must not recreate the store through finalization; it exits with the unknown-batch usage error
+// (issue #2222, ADR 0218).
+test("a resume of an ended batch that loses its store before the lease recreates nothing", async () => {
+  const id = nextRemoveId();
+  const { dir, manifest } = await makeBatchStore({
+    id,
+    manifest: { status: "failed" },
+    loops: [succeededLoop({ status: "failed" })],
+  });
+  const claim = batchPaths(removeRunsRoot).claim(manifest.repoKey, 11);
+  const error = await runBatch({
+    prepared: { id, resume: true },
+    runsRoot: removeRunsRoot,
+    gh: async () => {
+      throw new Error("a resume of a removed store must read no GitHub");
+    },
+    deps: {
+      notifier: async () => ({ spawned: false, ok: true }),
+      installSignal: false,
+      beforeResumeLease: async () => {
+        await removePath(dir);
+      },
+    },
+  }).then(
+    () => null,
+    (err) => err,
+  );
+  expect(error).toMatchObject({ usage: true });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(dir, "batch.json"))).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
 });
 

@@ -272,29 +272,31 @@ export async function runBatch(options) {
     hasLiveChildren: () => false,
     stopAfterThrow: async () => {},
     lease: null,
-    storeGone: false,
     createLease: async () => {
       if (run.lease !== null) return;
+      const id = options.prepared.id;
       try {
         run.lease = await withControlGate(
-          { paths, batchId: options.prepared.id },
+          { paths, batchId: id },
           async () => {
             // The gate runs with no parent creation, so a removal that already deleted the store
-            // leaves it deleted. The manifest read under the gate proves the store still exists,
+            // leaves it deleted. A missing batch.json under the gate also refuses a stranded path,
             // and removal takes the same gate before it renames the store.
-            if ((await readManifest(options.runsRoot, options.prepared.id)) === null) return null;
-            return createSupervisorLease({ paths, batchId: options.prepared.id });
+            if ((await stat(paths.manifest(id)).catch(() => null)) === null) {
+              throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
+            }
+            return createSupervisorLease({ paths, batchId: id });
           },
           { createParent: false },
         );
       } catch (err) {
-        if (err?.code === "ENOENT" && err?.lockParentMissing) {
-          run.storeGone = true;
-          return;
+        // A removal between the gate's parent check and its lock write surfaces as a raw ENOENT.
+        // Only that missing-store case maps to the unknown-batch usage error.
+        if (err?.code === "ENOENT") {
+          throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
         }
         throw err;
       }
-      if (run.lease === null) run.storeGone = true;
     },
   };
   let keepListeners = false;
@@ -545,7 +547,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       completionCleared ||
       (manifest.setupRetryIssues?.length ?? 0) > 0
     ) {
-      const decision = await updateManifestReturning(runsRoot, id, (value) => value);
+      const decision = await updateManifestReturning(runsRoot, id, (value) => value, {
+        createParent: false,
+      });
       if (decision.manifest !== undefined) manifest = decision.manifest;
       if (!sameStoredValue(manifest.completionEpoch, completionEpochBefore)) {
         staleCompletion = true;
@@ -594,40 +598,45 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         trial = null;
       }
     }
-    const updated = await updateManifestReturning(runsRoot, id, (value) => {
-      // A retry clear after this command read the manifest invalidates the read. The older
-      // finalizer refuses every field, so the cleared state stays for the next resume
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
-        staleCompletion = true;
-        return undefined;
-      }
-      // A finalizer never moves a batch that another process recorded terminal, so a cancel of
-      // this command cannot undo a completion that already stored its report. The checks run under
-      // the batch lock, on the value the write would replace.
-      const recorded = value.status === "completed" || value.status === "failed";
-      if (recorded && value.status !== status) return undefined;
-      // Main's first-completion rule: save the report only when none is stored, and save the trial
-      // with it. A concurrent finalizer's trial stays. A cleared retry batch has no stored report,
-      // so this path recomputes it and removes the clear marker
-      // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
-      const savesOverlap = overlap !== null && value.overlapGroups === undefined;
-      const trialUnchanged = sameStoredValue(value.trialMergeGroups, storedTrialBefore);
-      const clearsMarker = completionCleared && !cancelled;
-      return {
-        ...value,
-        status,
-        ...(pausedReason === null ? {} : { pauseReason: pausedReason }),
-        ...(savesOverlap
-          ? {
-              overlapGroups: overlap.groups,
-              overlapIncomplete: overlap.incomplete,
-              ...(trialUnchanged ? { trialMergeGroups: trial ?? undefined } : {}),
-            }
-          : {}),
-        ...(clearsMarker ? { completionCleared: undefined } : {}),
-      };
-    });
+    const updated = await updateManifestReturning(
+      runsRoot,
+      id,
+      (value) => {
+        // A retry clear after this command read the manifest invalidates the read. The older
+        // finalizer refuses every field, so the cleared state stays for the next resume
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        if (!sameStoredValue(value.completionEpoch, completionEpochBefore)) {
+          staleCompletion = true;
+          return undefined;
+        }
+        // A finalizer never moves a batch that another process recorded terminal, so a cancel of
+        // this command cannot undo a completion that already stored its report. The checks run under
+        // the batch lock, on the value the write would replace.
+        const recorded = value.status === "completed" || value.status === "failed";
+        if (recorded && value.status !== status) return undefined;
+        // Main's first-completion rule: save the report only when none is stored, and save the trial
+        // with it. A concurrent finalizer's trial stays. A cleared retry batch has no stored report,
+        // so this path recomputes it and removes the clear marker
+        // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
+        const savesOverlap = overlap !== null && value.overlapGroups === undefined;
+        const trialUnchanged = sameStoredValue(value.trialMergeGroups, storedTrialBefore);
+        const clearsMarker = completionCleared && !cancelled;
+        return {
+          ...value,
+          status,
+          ...(pausedReason === null ? {} : { pauseReason: pausedReason }),
+          ...(savesOverlap
+            ? {
+                overlapGroups: overlap.groups,
+                overlapIncomplete: overlap.incomplete,
+                ...(trialUnchanged ? { trialMergeGroups: trial ?? undefined } : {}),
+              }
+            : {}),
+          ...(clearsMarker ? { completionCleared: undefined } : {}),
+        };
+      },
+      { createParent: false },
+    );
     manifest = updated.manifest;
     const complete = status === "completed" || status === "failed";
     // Every refusal point returns through this one path. It reads the persisted manifest and every
@@ -751,6 +760,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       loops.set(issue, loop);
     }
+    await deps.beforeResumeLease?.(runsRoot, id);
+    const unknownBatch = () => Object.assign(new Error(`No batch ${id}.`), { usage: true });
+    // A write on a store that a removal deleted must refuse instead of recreating it. Only the
+    // missing-store ENOENT maps to the unknown-batch usage error; every other error is unchanged.
+    const guardResumeWrite = async (write) => {
+      try {
+        return await write();
+      } catch (err) {
+        if (err?.code === "ENOENT") throw unknownBatch();
+        throw err;
+      }
+    };
     const pending = manifest.issues.some((issue) => {
       const loop = loops.get(issue);
       return (
@@ -760,7 +781,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       );
     });
     if (!pending) {
-      return finalizeBatch();
+      return guardResumeWrite(() => finalizeBatch());
     }
     const actionable = [];
     for (const issue of manifest.issues) {
@@ -786,34 +807,39 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
     }
     if (actionable.length === 0) {
-      for (const issue of manifest.issues) {
-        const loop = loops.get(issue);
-        if (loop.status !== "needs-owner") continue;
-        const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
-        const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
-        if (release === null) lockSkipped.add(issue);
-        else await release();
-      }
-      if (lockSkipped.size === 0) {
+      const outcome = await guardResumeWrite(async () => {
+        for (const issue of manifest.issues) {
+          const loop = loops.get(issue);
+          if (loop.status !== "needs-owner") continue;
+          const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+          const release = await tryStateLock(lockFile, {
+            label: "Batch loop",
+            noun: "batch loop",
+            createParent: false,
+          });
+          if (release === null) lockSkipped.add(issue);
+          else await release();
+        }
+        if (lockSkipped.size !== 0) return null;
         if (manifest.status !== "waiting") {
           manifest = (
-            await updateManifestReturning(runsRoot, id, (value) => ({
-              ...value,
-              status: "waiting",
-              pauseReason: null,
-            }))
+            await updateManifestReturning(
+              runsRoot,
+              id,
+              (value) => ({
+                ...value,
+                status: "waiting",
+                pauseReason: null,
+              }),
+              { createParent: false },
+            )
           ).manifest;
         }
         return finalizeBatch();
-      }
+      });
+      if (outcome !== null) return outcome;
     }
-    await deps.beforeResumeLease?.(runsRoot, id);
     await run.createLease();
-    // A removal that won the race before the lease deleted the store. Re-check before any
-    // checkout, claim, or checkpoint write, so a stale read never acts on a removed store.
-    if (run.storeGone || (await readManifest(runsRoot, id)) === null) {
-      throw Object.assign(new Error(`No batch ${id}.`), { usage: true });
-    }
     // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
     // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
     // batch running before it runs setup
@@ -2159,12 +2185,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   return finalizeBatch();
 }
 
-async function updateManifestReturning(runsRoot, id, updater) {
+async function updateManifestReturning(runsRoot, id, updater, options = {}) {
   let next;
-  const changed = await updateManifest(runsRoot, id, async (value) => {
-    next = await updater(value);
-    return next;
-  });
+  const changed = await updateManifest(
+    runsRoot,
+    id,
+    async (value) => {
+      next = await updater(value);
+      return next;
+    },
+    options,
+  );
   const manifest = next == null ? await readManifest(runsRoot, id) : storedValue(next);
   return { manifest, changed };
 }

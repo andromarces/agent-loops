@@ -137,8 +137,8 @@ Subcommands:
   agent-loop batch remove       Remove the store of a completed or failed batch. Requires
                                 --batch <id>.
                                 It deletes only the batch store, after every loop is terminal
-                                and no pending decision, claim record of this batch, live
-                                supervisor or lock, or work-tree root keeps it. A running,
+                                and no pending decision, reclaimable stale claim of this batch,
+                                live supervisor or lock, or work-tree root keeps it. A running,
                                 interrupted, needs-owner,
                                 paused, or otherwise unfinished batch keeps the store and
                                 exits 1 with the reason. A linked batches or store directory is

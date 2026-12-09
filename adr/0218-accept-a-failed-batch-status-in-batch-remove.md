@@ -43,30 +43,31 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    is the status rule in `removalBlocker` in `src/batch/remove.mjs`; no other removal condition
    changes.
 2. The remaining removal conditions stay as ADR 0205 states them. Every loop must be `succeeded`,
-   `skipped`, `failed`, or `stopped`; no loop record may name an unanswered decision; no claim
-   record of this batch may remain; no live supervisor lease, control lock, or batch lock may hold
-   the batch; and the recorded batch work-tree root must be gone.
+   `skipped`, `failed`, or `stopped`; no loop record may name an unanswered decision; no
+   reclaimable stale claim of this batch may remain; no live supervisor lease, control lock, or
+   batch lock may hold the batch; and the recorded batch work-tree root must be gone.
 3. Every other status keeps the store. `running`, `interrupted`, `paused`, and any status that
    is neither `completed` nor `failed` still keep the store with the reason `the batch is
    <status>`. A `failed` batch that fails any condition of item 2 keeps the store with that
    condition's reason, as on main.
 4. The reference page, the `batch` help text, and the comments and JSDoc of
    `src/batch/remove.mjs` state that the accepted batch statuses are `completed` and `failed`.
-5. A resume re-checks the store after it registers its supervisor lease. The lease is created under
-   the batch control gate with no parent creation, and that gate holds a fresh manifest read. A
-   removal that deleted the store before the gate cannot be undone by the lease: the gate fails
-   with a missing parent, and the resume stops with the usage error that names the missing batch.
-   After the lease, the resume reads `batch.json` again before any checkout, claim, or checkpoint
-   write; a missing manifest stops it the same way. Removal sees the live lease and keeps the
-   store, so one command wins the race and the other writes nothing.
-6. A claim record of this batch still keeps the store. A live claim keeps it for the existing
-   reason `item <key> holds a live claim`. A stale claim of this batch, whose owner is dead, keeps
-   it with the reason `the stale claim of item <key> names this batch`, because claim acquisition
-   reclaims a dead claim only from the failed checkpoint of the batch that owns it. Deleting that
-   checkpoint first would leave a claim that the next batch cannot prove stale, so the next batch
-   would skip the item. The removal never releases, edits, or deletes a claim, and it writes
-   nothing when no stale claim of this batch exists, so ADR 0205 decision 5 and its no-write rule
-   stay in force.
+5. A resume registers its supervisor lease before any write, including the finalization of an
+   already-ended batch. The lease is created under the batch control gate with no parent creation,
+   and the gate refuses a missing `batch.json`. A removal that deleted the store before the gate
+   makes the resume exit with the unknown-batch usage error (`No batch <id>.`, exit 2) before any
+   checkout, claim, checkpoint, or lease write. An ENOENT from the gate's lock write in that window
+   maps to the same error, and every other error keeps its handling. Removal takes the same gate and
+   sees the live lease otherwise, so one command wins the race and the other writes nothing.
+6. A claim record of this batch keeps the store only where the next batch can reclaim it. A live
+   claim keeps it for the existing reason `item <key> holds a live claim`. A dead claim of this
+   batch keeps it with the reason `the stale claim of item <key> names this batch` only when that
+   item's loop checkpoint is `failed`, the checkpoint that authorizes a reclaim. A dead claim
+   whose checkpoint is not `failed`, such as one left after a successful cleanup, is not a keep
+   reason, so a completed batch that main removed is removed again. Live claims are checked before
+   dead ones, so a live claim reports main's reason even after an earlier dead claim. The removal
+   never releases, edits, or deletes a claim, and it writes nothing when no reclaimable stale claim
+   exists, so ADR 0205 decision 5 and its no-write rule stay in force.
 
 ## Acceptance checks
 
@@ -78,10 +79,13 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    status as the reason.
 4. Every existing removal test passes unchanged.
 5. `docs/reference/batch.md` and the `batch` help text state the accepted batch statuses.
-6. A resume that finds its store removed before the lease stops with a usage error, creates no
-   store directory, writes no checkpoint, and takes no claim.
-7. A failed batch store with a stale claim owned by that batch is kept with the stale-claim reason,
-   and a removal with no stale claim writes no claim.
+6. A resume of an already-ended batch that loses its store before the lease exits with the
+   unknown-batch usage error, recreates no store, checkpoint, claim, or lease, and writes nothing.
+   The same error covers an ENOENT from the gate's lock write in that window.
+7. A dead claim of this batch for a failed loop keeps the store; a dead claim for a succeeded loop
+   is not a keep reason, so a completed batch that main removed is removed again; a live claim
+   reports main's reason after an earlier dead claim; and a removal with no such claim writes no
+   claim.
 
 ## Consequences
 
@@ -92,10 +96,11 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
 - No new flag, deletion path, or lock changes. The status rule stays one check in one function.
 - A batch that fails after some loops succeeded no longer needs a hand delete, so its transcripts
   and logs do not accumulate beside the stores of completed batches.
-- A removal cannot leave a stale claim that blocks the item. The store stays until the next batch
-  reclaims that claim through the failed checkpoint, or an owner releases it.
-- A resume that races a removal has one winner. The resume stops before a checkout, claim, or
-  checkpoint write when the removal already deleted the store.
+- A dead claim whose loop checkpoint is `failed` cannot block the item. The store stays until the
+  next batch reclaims that claim through the checkpoint, or an owner releases it.
+- A completed batch with a dead claim whose checkpoint is not `failed` is removed again, as on main.
+- A resume that races a removal has one winner. The resume stops before a checkout, claim,
+  checkpoint, or lease write when the removal already deleted the store.
 
 ## Alternatives
 

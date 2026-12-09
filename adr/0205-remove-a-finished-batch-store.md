@@ -10,16 +10,19 @@ Partially superseded by [ADR 0218: Accept a failed batch status in batch remove]
 - Decision 2's sentence that a `running`, `interrupted`, or any other non-`completed` status keeps the store. Only a status that is neither `completed` nor `failed` keeps the store for its status.
 - Acceptance check 1's `completed`-only wording. A `failed` batch store is removed on the same conditions.
 - The consequence that a finished batch costs no store, read as `completed` only. A `failed` batch whose loops are terminal and whose other removal conditions hold also costs no store.
+- Decision 2's claim item that only a live claim of this batch keeps the store. A dead claim of this batch also keeps the store when that item's loop checkpoint is `failed`, because that checkpoint authorizes the next batch to reclaim the claim.
 
-Every other decision, acceptance check, consequence, and alternative stays in force, including every other keep reason.
+Every other decision, acceptance check, consequence, and alternative stays in force.
 
 ## Superseded by
 
 [adr/0218-accept-a-failed-batch-status-in-batch-remove.md](0218-accept-a-failed-batch-status-in-batch-remove.md)
 partially supersedes this ADR. The replaced parts are decision 2's `completed`-only status rule, its
 sentence that every non-`completed` status keeps the store, acceptance check 1's `completed`-only
-wording, and the consequence that a finished batch costs no store read as `completed` only. Every
-other decision, acceptance check, consequence, and alternative stays in force.
+wording, the consequence that a finished batch costs no store read as `completed` only, and
+decision 2's claim item that only a live claim of this batch keeps the store. A dead claim of this
+batch now also keeps the store when its loop checkpoint is `failed`. Every other decision,
+acceptance check, consequence, and alternative stays in force.
 
 ## Date
 
@@ -62,7 +65,8 @@ The command removes the store only when all of these hold:
   `batch status` and `batch answer` read, so a decision file left behind by a stop that cleared
   the loop is history and does not keep the store.
 - No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor
-  removed.
+  removed. Superseded in part by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md):
+  a dead claim of this batch also keeps the store when its loop checkpoint is `failed`.
 - No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
@@ -180,7 +184,9 @@ batch commands do.
 4. A `needs-owner` loop keeps the store and the summary names the reason.
 5. A pending decision keeps the store and the summary names the reason. A historical decision
    file whose loop no longer names it does not keep the store.
-6. A live claim of this batch keeps the store, and the claim file stays.
+6. A live claim of this batch keeps the store, and the claim file stays. Extended by
+   [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a dead claim of this batch also
+   keeps the store when its loop checkpoint is `failed`.
 7. A claim of another batch survives a successful removal.
 8. A link inside the store that names a path outside it leaves the target intact.
 9. A linked store root and a linked `batches` directory are refused with no write and no delete at

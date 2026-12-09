@@ -125,16 +125,21 @@ async function loopBlocker(runsRoot, manifest) {
 async function claimBlocker(runsRoot, manifest) {
   if (typeof manifest.repoKey !== "string") return "the recorded repository key is missing";
   if (!Array.isArray(manifest.issues)) return "the batch has no item list";
+  const stale = [];
   for (const key of manifest.issues) {
     const claim = await readClaim(runsRoot, manifest.repoKey, key);
     if (!claim.exists) continue;
     if (!claim.parsed) return `the claim of item ${key} is unreadable`;
     if (claim.record.batchId !== manifest.id) continue;
     if (claim.live) return `item ${key} holds a live claim`;
-    // A dead claim of this batch authorizes the next batch to reclaim the item through this
-    // batch's failed checkpoint. Deleting the checkpoint first would leave a claim that the next
-    // batch cannot prove stale, so the store stays until that reclaim or a release.
-    return `the stale claim of item ${key} names this batch`;
+    stale.push(key);
+  }
+  for (const key of stale) {
+    // Claim acquisition reclaims a dead claim only from the failed checkpoint of the batch that
+    // names it. Deleting that checkpoint first would leave a claim the next batch cannot prove
+    // stale, so a stale claim keeps the store only for a failed loop checkpoint.
+    const loop = await readLoop(runsRoot, manifest.id, key);
+    if (loop?.status === "failed") return `the stale claim of item ${key} names this batch`;
   }
   return null;
 }
