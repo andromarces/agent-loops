@@ -29,47 +29,38 @@ async function adrFiles(ref, repo, gitRun) {
 
 /**
  * The next ADR number of each item that can create one, keyed by item identity. A batch with no
- * such item reserves nothing and reads nothing. Otherwise it fetches every origin branch, then
- * reads the base tree and every remote-tracking branch of `origin`. A base branch with no
- * `adr/NNNN-*.md` file reserves nothing. Each issue or task item in a work mode takes the next
- * number in launch order; a pull request item and a review-only item take none. A repository with
- * no origin remote skips the fetch and reads its local base branch only. A failed fetch, ref list,
- * or tree read throws a usage error that names the read, before any state write, and holds no raw
- * stderr or absolute path.
+ * such item reserves nothing and reads nothing. Otherwise it fetches every origin branch into the
+ * remote-tracking refs, then reads the base tree and every remote-tracking branch of `origin`. A
+ * base branch with no `adr/NNNN-*.md` file reserves nothing. Each issue or task item in a work
+ * mode takes the next number in launch order; a pull request item and a review-only item take
+ * none. The fetch disables configured refspec mappings and submodule recursion, so it writes only
+ * remote-tracking refs. A failed fetch, ref list, or tree read throws a usage error that names the
+ * read, before any state write, and holds no raw stderr or absolute path.
  * @returns {Promise<Map<number|string, number>>}
  */
 export async function reserveAdrNumbers({ repo, base, items, gitRun = git }) {
   const reservable = items.filter(canReserve);
   if (reservable.length === 0) return new Map();
 
-  const origin = await gitRun(["remote", "get-url", "origin"], repo);
-  const hasOrigin = origin.exitCode === 0;
-  let baseRef;
-  if (hasOrigin) {
-    const fetched = await gitRun(["fetch", "--no-tags", "origin", ORIGIN_BRANCHES], repo);
-    if (fetched.exitCode !== 0) throw readFailure("reservation fetch of origin", fetched);
-    baseRef = `refs/remotes/origin/${base}`;
-  } else {
-    baseRef = `refs/heads/${base}`;
-  }
+  const fetched = await gitRun(
+    ["fetch", "--no-tags", "--refmap=", "--no-recurse-submodules", "origin", ORIGIN_BRANCHES],
+    repo,
+  );
+  if (fetched.exitCode !== 0) throw readFailure("reservation fetch of origin", fetched);
+  const baseRef = `refs/remotes/origin/${base}`;
 
   const baseFiles = await adrFiles(baseRef, repo, gitRun);
   if (baseFiles.length === 0) return new Map();
 
-  const refs = [baseRef];
-  if (hasOrigin) {
-    const listed = await gitRun(
-      ["for-each-ref", "--format=%(refname)", "refs/remotes/origin"],
-      repo,
-    );
-    if (listed.exitCode !== 0) throw readFailure("ref list of origin", listed);
-    refs.push(
-      ...listed.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-    );
-  }
+  const listed = await gitRun(["for-each-ref", "--format=%(refname)", "refs/remotes/origin"], repo);
+  if (listed.exitCode !== 0) throw readFailure("ref list of origin", listed);
+  const refs = [
+    baseRef,
+    ...listed.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  ];
 
   let highest = 0;
   for (const ref of new Set(refs)) {

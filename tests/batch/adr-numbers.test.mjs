@@ -27,6 +27,18 @@ async function currentBranch(repo) {
   return (await execa("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repo })).stdout;
 }
 
+async function setIdentity(repo) {
+  await execa("git", ["config", "user.email", "batch-adr@example.test"], { cwd: repo });
+  await execa("git", ["config", "user.name", "Batch ADR Test"], { cwd: repo });
+}
+
+// A fresh repository with a local Git identity, so a commit succeeds without an ambient one.
+async function newRepo() {
+  const repo = await createTempRepo();
+  await setIdentity(repo);
+  return repo;
+}
+
 async function addAdr(repo, file) {
   await mkdir(join(repo, "adr"), { recursive: true });
   await writeFile(join(repo, "adr", file), "# ADR\n");
@@ -40,7 +52,7 @@ let repo;
 let remote;
 let base;
 beforeAll(async () => {
-  repo = await createTempRepo();
+  repo = await newRepo();
   bases.push(repo);
   base = await currentBranch(repo);
   await addAdr(repo, "0001-first.md");
@@ -88,8 +100,8 @@ test("two loops get distinct numbers above every remote branch", async () => {
 });
 
 // Usefulness: two loops of one start launch with distinct numbers above the remote branches, and
-// the numbers reach each child task. Not redundant: the reservation case above does not run a
-// start, and the resume case does not reserve from the repository.
+// each child task holds its own reservation line. Not redundant: the reservation case above does
+// not run a start, and the resume case does not reserve from the repository.
 test("a start gives two loops distinct task lines", async () => {
   const preparedRun = await preparedFor({ main: repo, base }, [1, 2], { loops: 2 });
   const runsRoot = join(preparedRun.workTreeRoot, "runs");
@@ -121,7 +133,7 @@ test("a start gives two loops distinct task lines", async () => {
 // reservation fetches origin first. Not redundant: every other repository case already holds its
 // remote-tracking refs.
 test("a start counts a branch that only origin holds", async () => {
-  const main = await createTempRepo();
+  const main = await newRepo();
   bases.push(main);
   const bare = await mkdtemp(join(tmpdir(), "adr-unfetched-"));
   bases.push(bare);
@@ -136,6 +148,7 @@ test("a start counts a branch that only origin holds", async () => {
   bases.push(cloneRoot);
   const clone = join(cloneRoot, "clone");
   await execa("git", ["clone", bare, clone]);
+  await setIdentity(clone);
   await addAdr(clone, "0009-nine.md");
   await execa("git", ["push", "origin", "HEAD:feature"], { cwd: clone });
 
@@ -154,10 +167,54 @@ test("a start counts a branch that only origin holds", async () => {
   expect(task).toContain("Reserved ADR number: 0010.");
 });
 
+// Usefulness: the reservation fetch writes only remote-tracking refs, so a configured
+// remote.origin.fetch mapping never force-updates a local branch with a local-only commit.
+// Not redundant: no other test sets a custom origin fetch refspec.
+test("a start keeps a local branch that a configured refspec maps", async () => {
+  const main = await newRepo();
+  bases.push(main);
+  const bare = await mkdtemp(join(tmpdir(), "adr-refmap-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: main });
+  const mainBase = await currentBranch(main);
+  await addAdr(main, "0001-first.md");
+  await execa("git", ["push", "-u", "origin", mainBase], { cwd: main });
+  await execa("git", ["update-ref", `refs/remotes/origin/${mainBase}`, "HEAD"], { cwd: main });
+  await execa("git", ["push", "origin", `${mainBase}:feature`], { cwd: main });
+  const remoteHead = (
+    await execa("git", ["rev-parse", "refs/remotes/origin/feature"], { cwd: main })
+  ).stdout;
+
+  await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: main });
+  await writeFile(join(main, "local-only.txt"), "local only\n");
+  await execa("git", ["add", "local-only.txt"], { cwd: main });
+  await execa("git", ["commit", "-m", "local only"], { cwd: main });
+  const localHead = (await execa("git", ["rev-parse", "HEAD"], { cwd: main })).stdout;
+  await execa("git", ["checkout", "-q", mainBase], { cwd: main });
+  await execa("git", ["config", "remote.origin.fetch", "+refs/heads/feature:refs/heads/feature"], {
+    cwd: main,
+  });
+  expect(localHead).not.toBe(remoteHead);
+
+  const preparedRun = await preparedFor({ main, base: mainBase }, [1]);
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const child = childDouble({ summary: SUMMARY, steps: 1 });
+  const { exitCode } = await runBatch({
+    prepared: preparedRun,
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+  });
+  expect(exitCode).toBe(0);
+  const keptHead = (await execa("git", ["rev-parse", "refs/heads/feature"], { cwd: main })).stdout;
+  expect(keptHead).toBe(localHead);
+});
+
 // Usefulness: a non-ASCII file name counts toward the highest number, so raw tree paths are read
 // instead of Git's quoted display form. Not redundant: the shared repository uses ASCII names only.
 test("a non-ASCII ADR file name counts", async () => {
-  const main = await createTempRepo();
+  const main = await newRepo();
   bases.push(main);
   const bare = await mkdtemp(join(tmpdir(), "adr-unicode-"));
   bases.push(bare);
@@ -174,27 +231,13 @@ test("a non-ASCII ADR file name counts", async () => {
   expect(numbers.get(1)).toBe(21);
 });
 
-// Usefulness: a repository with no origin remote skips the fetch and reads its base branch only,
-// instead of refusing the start. Not redundant: every other repository case has an origin remote.
-test("a repository with no origin remote reads its base branch", async () => {
-  const plain = await createTempRepo();
-  bases.push(plain);
-  const plainBase = await currentBranch(plain);
-  await addAdr(plain, "0001-first.md");
-  const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
-  const numbers = await reserveAdrNumbers({ repo: plain, base: plainBase, items });
-  expect(numbers.get(1)).toBe(2);
-});
-
 // Usefulness: a failed tree read names the ref without raw stderr or an absolute repository path,
 // so the refusal is safe to show. Not redundant: the CLI failure case uses a real Git message,
 // which does not hold a path.
 test("a failed read names the ref without an absolute path", async () => {
-  const main = await createTempRepo();
+  const main = await newRepo();
   bases.push(main);
   const gitRun = async (args) => {
-    if (args[0] === "remote")
-      return { exitCode: 0, stdout: "https://example.test/o/r.git", stderr: "" };
     if (args[0] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
     if (args[0] === "ls-tree" && args.includes("refs/remotes/origin/main")) {
       const zero = args.includes("-z");
@@ -226,19 +269,23 @@ test("a failed read names the ref without an absolute path", async () => {
   expect(error.message).not.toContain(main);
 });
 
-// Usefulness: a base with no ADR file reserves nothing even when a remote branch holds one, and
+// Usefulness: a base with no ADR file reserves nothing even when an origin branch holds one, and
 // the loop task gains no reservation line. Not redundant: the other case has a base that holds ADR
 // files.
 test("a base with no ADR file reserves nothing and adds no task line", async () => {
-  const plain = await createTempRepo();
+  const plain = await newRepo();
   bases.push(plain);
+  const bare = await mkdtemp(join(tmpdir(), "adr-empty-base-"));
+  bases.push(bare);
+  await execa("git", ["init", "--bare", bare]);
+  await execa("git", ["remote", "add", "origin", bare], { cwd: plain });
   const plainBase = await currentBranch(plain);
   await execa("git", ["checkout", "-q", "-b", "feature"], { cwd: plain });
   await addAdr(plain, "0009-nine.md");
-  const feature = (await execa("git", ["rev-parse", "HEAD"], { cwd: plain })).stdout;
   await execa("git", ["checkout", "-q", plainBase], { cwd: plain });
+  await execa("git", ["push", "-u", "origin", plainBase], { cwd: plain });
   await execa("git", ["update-ref", `refs/remotes/origin/${plainBase}`, "HEAD"], { cwd: plain });
-  await execa("git", ["update-ref", `refs/remotes/origin/feature`, feature], { cwd: plain });
+  await execa("git", ["push", "origin", "feature"], { cwd: plain });
 
   const items = [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }];
   const numbers = await reserveAdrNumbers({ repo: plain, base: plainBase, items });
