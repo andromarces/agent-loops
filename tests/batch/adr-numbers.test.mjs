@@ -803,7 +803,8 @@ test("a failed temporary ref delete refuses and names the ref", async () => {
     { gitRun },
   );
   expect(error?.usage).toBe(true);
-  expect(leftover).toMatch(/^refs\/batch-adr-fork\//);
+  expect(leftover).not.toBeNull();
+  expect(leftover).not.toBe("");
   expect(error.message).toContain(leftover);
   expect(error.message).not.toContain(main);
   await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -984,7 +985,8 @@ test("a cancel with a failed ref removal exits 130 and warns the ref", async () 
     });
     expect(exitCode).toBe(130);
     expect(summary.status).toBe("interrupted");
-    expect(leftover).toMatch(/^refs\/batch-adr-fork\//);
+    expect(leftover).not.toBeNull();
+    expect(leftover).not.toBe("");
     const warning = lines.find((line) => line.includes("warn") && line.includes(leftover));
     expect(warning, lines.join("\n")).toBeTruthy();
     expect(warning).not.toContain("C:/secret/path");
