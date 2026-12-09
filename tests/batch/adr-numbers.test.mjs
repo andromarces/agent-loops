@@ -110,7 +110,13 @@ test("a start gives two loops distinct task lines", async () => {
     prepared: preparedRun,
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
   });
   expect(exitCode).toBe(0);
   const numbers = summary.loops.map((loop) => loop.adrNumber).sort((left, right) => left - right);
@@ -144,7 +150,13 @@ test("a start leaves FETCH_HEAD unchanged", async () => {
     prepared: preparedRun,
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
   });
   expect(exitCode).toBe(0);
   const after = (await execa("git", ["rev-parse", "--verify", "FETCH_HEAD"], { cwd: repo })).stdout;
@@ -181,7 +193,13 @@ test("a start counts a branch that only origin holds", async () => {
     prepared: preparedRun,
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
   });
   expect(exitCode).toBe(0);
   expect(summary.loops[0].adrNumber).toBe(10);
@@ -226,7 +244,13 @@ test("a start keeps a local branch that a configured refspec maps", async () => 
     prepared: preparedRun,
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
   });
   expect(exitCode).toBe(0);
   const keptHead = (await execa("git", ["rev-parse", "refs/heads/feature"], { cwd: main })).stdout;
@@ -385,7 +409,13 @@ test("a resumed loop launches the stored number", async () => {
     prepared: { ...preparedRun, resume: true },
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      reserveAdrNumbers,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+    },
   });
   try {
     const call = await waitForLaunch(child, 0);
