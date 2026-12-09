@@ -429,8 +429,10 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
 
 // Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own
 // dependency install in another work tree as the source of a `projects/` entry and sends that
-// entry to `notes`, while every other entry stays under `open`. A removed rule fails here in either
-// copy, and the headless parent stays out of this case.
+// entry to `notes`, while every other entry stays under `open`. The copy also pins the overlap
+// condition of that rule: the install ran while a reviewer turn ran, so an entry that the reviewer
+// turn wrote stays under `open` (issue #2244). A removed term fails here in either copy, and the
+// headless parent stays out of this case.
 test("each interactive parent copy sends a parent-install projects/ entry to notes", async () => {
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
@@ -448,7 +450,12 @@ test("each interactive parent copy sends a parent-install projects/ entry to not
       /concurrent run/i,
       /where it can/i,
     ],
-    [/projects\//i, /its own dependency install/i, /another work tree/i],
+    [
+      /projects\//i,
+      /its own dependency install/i,
+      /another work tree/i,
+      /while a reviewer turn ran/i,
+    ],
     [/under `notes`/i, /name the install/i, /not under `open`/i],
     [/every other/i, /`packageStoreEntries`/i, /under `open`/i, /not .*reject/i],
   ];
