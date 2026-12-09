@@ -12,6 +12,21 @@ const FILE_CHANGE_RULE =
 const SCRATCH_WRITE_ALLOWED =
   "A test, build, or probe is allowed when every write goes to an ignored path or to a temporary file outside the repository";
 
+// Usefulness: acceptance #2208: a reviewer runs probes and tests, so the rendered rule redirects every system or host target of a script those commands run and leaves only metadata, lock, and cache writes out.
+test("reviewer prompt bounds a program it runs to an ignored path or a temporary directory", () => {
+  const prompt = reviewerPrompt({ prompt: "check the tests" }).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into an ignored path or a temporary directory of this turn.",
+  );
+  expect(prompt).toContain("Never run it against its real system or host targets.");
+  expect(prompt).toContain(
+    "The rule also holds when a test suite or another command runs that script.",
+  );
+  expect(prompt).toContain(
+    "It does not cover the writes that Git and the test slot wrapper make to their own repository metadata or lock files, or the writes of a tool to its own default cache.",
+  );
+});
+
 // Usefulness: verifies every reviewer turn keeps the read-only guard and asks
 // for the closing report block plus the optional checks, notes, and deferred
 // labels, so the orchestrator receives the reviewer's reasoning, reported

@@ -152,6 +152,21 @@ test("first worker turn limits every edit to the run work tree", () => {
   );
 });
 
+// Usefulness: acceptance #2208: a worker ran a scratch host cleanup script whose deletion target stayed on the real host temporary directory, so the rendered rule redirects every such target and also holds when a test suite runs the script.
+test("first worker turn bounds a program it runs to the turn temporary directory and the run work tree", () => {
+  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into the turn temporary directory or the run work tree.",
+  );
+  expect(prompt).toContain("Never run it against its real system or host targets.");
+  expect(prompt).toContain(
+    "The rule also holds when a test suite or another command runs that script.",
+  );
+  expect(prompt).toContain(
+    "It does not cover the writes that Git, the test slot wrapper, and the body-lock command make to their own repository metadata or lock files, or the writes of a tool to its own default cache.",
+  );
+});
+
 // Usefulness: acceptance #1551: a worker whose edit landed in another checkout restored the files
 // there, which can discard an uncommitted change of the user, and its own envelope named no path.
 // The rule reports the paths and stops, and never restores or discards a file in another checkout.
