@@ -6,8 +6,10 @@ import { execa } from "execa";
 import {
   branchCheckedOutElsewhere,
   createPrWorkTree,
+  gitOrThrow,
   identityEqual,
   pathIdentity,
+  planPrWorkTree,
   removeDirectoryTree,
   removeDirectoryWithoutLinks,
 } from "../../src/batch/git.mjs";
@@ -104,6 +106,28 @@ async function codeOf(fn) {
   } catch (err) {
     return err?.code ?? err?.message ?? String(err);
   }
+}
+
+/** Every ref of the repository and its commit, so a leftover temporary ref changes the text. */
+async function refSnapshot(repo) {
+  const listed = await execa("git", ["for-each-ref", "--format=%(refname) %(objectname)"], {
+    cwd: repo,
+  });
+  return listed.stdout;
+}
+
+/** A Git runner that runs a competing fetch after a fetch and before the next Git read. */
+function interleavedFetch(repo, observed) {
+  return async (args, cwd) => {
+    const stdout = await gitOrThrow(args, cwd);
+    if (args[0] === "fetch") {
+      await execa("git", ["fetch", "origin", "refs/heads/main"], { cwd: repo });
+      observed.movedTo = (
+        await execa("git", ["rev-parse", "FETCH_HEAD"], { cwd: repo })
+      ).stdout.trim();
+    }
+    return stdout;
+  };
 }
 
 // One shared setup builds the seed repository and runs every Git scenario once. Each scenario has
@@ -242,6 +266,48 @@ beforeAll(async () => {
     ).stdout.trim();
     return { corrected, remoteHead };
   });
+
+  scenarios.concurrentFetch = await scenarioRepo(seed, async (repo) => {
+    const observed = { movedTo: null };
+    let plan = null;
+    let code = null;
+    try {
+      plan = await planPrWorkTree({
+        repo,
+        branch: "feature-b",
+        head: headB,
+        number: 2,
+        run: interleavedFetch(repo, observed),
+      });
+    } catch (err) {
+      code = err?.code ?? err?.message ?? String(err);
+    }
+    return { plan, code, expected: headB, mainHead, movedTo: observed.movedTo };
+  });
+
+  scenarios.tempRefSuccess = await scenarioRepo(seed, async (repo) => {
+    const before = await refSnapshot(repo);
+    const code = await codeOf(() =>
+      planPrWorkTree({ repo, branch: "feature-b", head: headB, number: 2 }),
+    );
+    return { before, after: await refSnapshot(repo), code };
+  });
+
+  scenarios.tempRefSkip = await scenarioRepo(seed, async (repo) => {
+    const before = await refSnapshot(repo);
+    const code = await codeOf(() =>
+      planPrWorkTree({ repo, branch: "feature-a", head: mainHead, number: 3 }),
+    );
+    return { before, after: await refSnapshot(repo), code };
+  });
+
+  scenarios.tempRefFailedFetch = await scenarioRepo(seed, async (repo) => {
+    const before = await refSnapshot(repo);
+    const code = await codeOf(() =>
+      planPrWorkTree({ repo, branch: "feature-a", head: headA, number: 999 }),
+    );
+    return { before, after: await refSnapshot(repo), code };
+  });
 }, 120_000);
 
 afterAll(async () => {
@@ -264,6 +330,30 @@ test("a PR work tree fetches the head commit", () => {
 // Usefulness: a head that changed between the freeze and the fetch never reaches a review.
 test("a PR work tree refuses a head that moved since the freeze", () => {
   expect(scenarios.moved.code).toBe("pr-head-moved");
+});
+
+// Usefulness: a fetch that moves FETCH_HEAD between the pull request fetch and the head read does
+// not change the head the plan compares. Not redundant: every other scenario reads the head with
+// no interleaved fetch in the same work tree.
+test("a concurrent fetch does not change the compared pull request head", () => {
+  expect(scenarios.concurrentFetch.movedTo).toBe(scenarios.concurrentFetch.mainHead);
+  expect(scenarios.concurrentFetch.code).toBe(null);
+  expect(scenarios.concurrentFetch.plan.fetched).toBe(scenarios.concurrentFetch.expected);
+});
+
+// Usefulness: the temporary ref of a plan is removed after a success, after a skip, and after a
+// failed fetch. Not redundant: no other test inspects the refs of the main work tree after a plan.
+test("a pull request plan leaves no temporary ref", () => {
+  for (const outcome of [
+    scenarios.tempRefSuccess,
+    scenarios.tempRefSkip,
+    scenarios.tempRefFailedFetch,
+  ]) {
+    expect(outcome.after).toBe(outcome.before);
+  }
+  expect(scenarios.tempRefSuccess.code).toBe(null);
+  expect(scenarios.tempRefSkip.code).toBe("pr-head-moved");
+  expect(scenarios.tempRefFailedFetch.code).not.toBe(null);
 });
 
 // Usefulness: the named PR branch fast-forwards to the frozen head without a reset.

@@ -1,5 +1,6 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
+import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
@@ -144,16 +145,53 @@ export async function branchCheckedOutElsewhere(
 
 /**
  * Reads whether the frozen pull request head can run on a named local branch without a reset. The
- * fetched `refs/pull/<n>/head` commit must equal the frozen head. A missing local branch is created
- * later; an existing branch at the head or behind it is used, with a fast-forward in the second
- * case. A branch with commits the frozen head lacks, or one checked out in another work tree, is
- * refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the loop's
- * kept checkout, which a setup retry accepts as its own.
+ * fetched `refs/pull/<n>/head` commit must equal the frozen head. The fetch writes a temporary ref
+ * unique to this call instead of `FETCH_HEAD`, so a concurrent fetch in the same work tree cannot
+ * change the commit that is read, and the ref is removed on every exit path. A missing local branch
+ * is created later; an existing branch at the head or behind it is used, with a fast-forward in the
+ * second case. A branch with commits the frozen head lacks, or one checked out in another work
+ * tree, is refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the
+ * loop's kept checkout, which a setup retry accepts as its own. `run` executes the fetch and the
+ * head read, so a caller can interleave another command between them.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
-export async function planPrWorkTree({ repo, branch, head, number, ownWorkTree = null }) {
-  await gitOrThrow(["fetch", "origin", `refs/pull/${number}/head`], repo);
-  const fetched = await gitOrThrow(["rev-parse", "FETCH_HEAD"], repo);
+export async function planPrWorkTree({
+  repo,
+  branch,
+  head,
+  number,
+  ownWorkTree = null,
+  run = gitOrThrow,
+}) {
+  const ref = `refs/batch-pr-head/${process.pid}-${randomUUID()}/${number}`;
+  let fetched = null;
+  let failure = null;
+  let removed;
+  try {
+    await run(
+      [
+        "fetch",
+        "--no-tags",
+        "--refmap=",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "origin",
+        `refs/pull/${number}/head:${ref}`,
+      ],
+      repo,
+    );
+    fetched = await run(["rev-parse", ref], repo);
+  } catch (err) {
+    failure = err;
+  } finally {
+    removed = await git(["update-ref", "-d", ref], repo);
+  }
+  if (removed.exitCode !== 0) {
+    throw new Error(
+      `the temporary ref ${ref} could not be removed: ${removed.stderr || `exit ${removed.exitCode}`}`,
+    );
+  }
+  if (failure !== null) throw failure;
   if (typeof head !== "string" || head.trim() === "" || fetched !== head) {
     const error = prBranchError(
       "pr-head-moved",
