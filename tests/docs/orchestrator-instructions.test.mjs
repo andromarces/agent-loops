@@ -592,14 +592,19 @@ test("the selection section excludes issues that a non-default-base PR body clos
   expectRule(instructions, /exclude every issue/i, /body closes/i);
 });
 
-// Usefulness: verifies acceptance #2258: the selection section excludes an issue that an open PR references without a closing keyword, and names the title, body, and commit-message reads that find it. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
+// Usefulness: verifies acceptance #2258 and the reviewed title and 250-commit rules: the selection section excludes every issue an open PR references, reads the title with or without a closing keyword, and asks which issues an incomplete commit read closes or references. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
 test("the selection section excludes issues that an open PR references without a closing keyword", async () => {
   const instructions = await readSectionText("batch-runs.md");
   expect(instructions).toContain(
     "gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000",
   );
   expectRule(instructions, /exclude every issue/i, /references without a closing keyword/i);
-  expectRule(instructions, /PR `title`/i, /`body`/i, /commit message/i);
+  expectRule(instructions, /`title`/i, /with or without a closing keyword/i);
+  expectRule(instructions, /exclude every issue/i, /title references/i);
+  expectRule(instructions, /title closing keyword/i, /closingIssuesReferences/i);
+  expectRule(instructions, /`body`/i, /references without a closing keyword/i);
+  expectRule(instructions, /250 commits/i, /incomplete/i);
+  expectRule(instructions, /stop issue selection/i, /ask the user/i, /closes or references/i);
   expectRule(instructions, /same grammar/i, /ignored contexts/i);
   expectRule(instructions, /another repository/i, /does not count/i);
 });

@@ -1,4 +1,4 @@
-# 0232. Exclude an issue that an open PR references without a closing keyword
+# 0232. Exclude an issue that an open PR references
 
 ## Status
 
@@ -20,22 +20,25 @@ A PR can do part of an issue and leave it open on purpose. Without a rule, a bat
 
 ## Decision
 
-1. **One outcome for a non-closing reference.** An issue that an open PR references without a closing keyword is excluded from selection, in the same way as an issue that the PR closes. It does not stay eligible.
-2. **Read the reference from three places.** Read the reference from the PR title, the PR body, and every commit message of the PR. Add `title` to the `gh pr list --json` field list of the documented command. The commit read is the existing paginated read, and its 250-commit rule stays unchanged.
-3. **The reference grammar is the closing-keyword grammar.** A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL, with or without a keyword. A reference to another repository does not count. The same ignored contexts apply: an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines, and an unclosed inline comment is literal text.
-4. **The closing-keyword rules stay unchanged.** `closingIssuesReferences`, the non-default-base PR body read, and the keyword list keep their current rules.
-5. **No runtime selection behavior changes.** The runtime selects no issue. This change updates the selection rule that the skill applies, and the runtime eligibility check keeps its `closed-by-open-pr` behavior.
+1. **One outcome for every reference.** An issue that an open PR references is excluded from selection, the same as an issue that the PR closes. It does not stay eligible, whether the reference closes the issue or not.
+2. **Read the title for every reference.** Read the PR title for every same-repository reference, with or without a closing keyword, and exclude every issue that a title references. GitHub records no title closing keyword in `closingIssuesReferences`, so a closing keyword such as `Fixes #123` in a title counts too. Add `title` to the `gh pr list --json` field list of the documented command.
+3. **Read the body and commit messages.** Read the PR body for a reference without a closing keyword, and exclude every issue that a body references without one. Read every commit message for a closing keyword or a reference without one, and exclude every issue that a commit message closes or references without one. The commit read is the existing paginated read.
+4. **The 250-commit stop stays.** A commit read that returns 250 commits is incomplete, and issue selection stops for that PR. The question to the user asks which issues the PR closes or references.
+5. **The reference grammar is the closing-keyword grammar.** A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL, with or without a keyword. A reference to another repository does not count. The same ignored contexts apply: an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines, and an unclosed inline comment is literal text.
+6. **The closing-keyword rules stay unchanged.** `closingIssuesReferences`, the non-default-base PR body read, and the keyword list keep their current rules.
+7. **No runtime selection behavior changes.** The runtime selects no issue. This change updates the selection rule that the skill applies, and the runtime eligibility check keeps its `closed-by-open-pr` behavior.
 
 ## Consequences
 
-- A batch selection never picks an issue that an open PR names without a closing keyword, so a loop does not work beside that PR.
-- The issue stays selectable after the PR merges or closes.
+- A batch selection never picks an issue that an open PR title, body, or commit message references, whether the reference closes it or not, so a loop does not work beside that PR.
+- An issue that a PR's reference excluded becomes selectable again after that PR merges or closes only when no other open PR closes or references it.
 - The runtime eligibility refresh still skips only an issue that an open PR closes. The skill excludes the broader set before the frozen set reaches the runtime.
 
 ## Alternatives
 
 1. **Keep the issue eligible and name the PR in the worker prompt.** Not taken. The worker prompt would carry the PR number, but the worker could still duplicate or conflict with the open PR, which the exclusion exists to prevent.
 2. **Read only the body.** Not taken. A PR title or a commit message can name an issue without a closing keyword, and a body-only read misses it.
+3. **Read the title only for references without a closing keyword.** Not taken. GitHub records no title closing keyword in `closingIssuesReferences`, so an issue closed by `Fixes #123` in a title would stay eligible.
 
 ## Authors
 

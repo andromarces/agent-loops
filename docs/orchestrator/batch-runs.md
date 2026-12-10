@@ -52,7 +52,9 @@ gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,
 
 Exclude every issue that the list names in `closingIssuesReferences`.
 
-Exclude every issue that an open PR references without a closing keyword, the same as an issue that it closes. Read the reference from the PR `title`, the PR `body`, and every commit message of the PR.
+Read the `title` of every open PR for references, with or without a closing keyword. Exclude every issue that a title references. GitHub does not record a title closing keyword in `closingIssuesReferences`, so a closing keyword such as `Fixes #123` in a title counts here too.
+
+Read the `body` of every open PR for references without a closing keyword. Exclude every issue that a body references without one.
 
 GitHub records a closing link only when the PR base is the default branch. Read the default branch name before you compare:
 
@@ -62,7 +64,7 @@ gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
 
 For each open PR whose `baseRefName` is not that default branch, read its `body` for closing keywords. Exclude every issue that the body closes.
 
-Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword or a reference inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text. A reference without a closing keyword follows the same grammar and ignored contexts. A reference to another repository does not count, with or without a keyword.
+Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword or a reference inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text. A reference follows the same grammar and ignored contexts, with or without a closing keyword. A reference to another repository does not count, with or without a keyword.
 
 A PR commit message can hold a closing keyword or a reference without a closing keyword. A closing keyword in a PR commit message also closes an issue at merge. `closingIssuesReferences` shows only the links that GitHub has recorded, so read the commit messages of each open PR number from the first reply. The paginated read covers every page that the API returns:
 
@@ -70,4 +72,4 @@ A PR commit message can hold a closing keyword or a reference without a closing 
 gh api --paginate "repos/{owner}/{repo}/pulls/<n>/commits" --jq '.[].commit.message'
 ```
 
-Exclude every issue that a commit message closes or references without a closing keyword. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes before you select any issue.
+Exclude every issue that a commit message closes or references without a closing keyword. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes or references before you select any issue.
