@@ -31,6 +31,7 @@ async function ghJson(gh, args, cwd, label) {
 }
 
 const owner = (reason) => ({ status: "needs-owner", reason, pr: null });
+const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
 
 // The success of a merged pull request, or null when no merged head matches the local branch.
 async function mergedOutcome(merged, workTree, git) {
@@ -183,21 +184,40 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
   // exist. A failed fetch or remote read keeps the normal error handling
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const retrySetup = isSetupRetry(loop);
+  // A loop that reached an attempt with no pull request can also hold no remote branch, because a
+  // replacement or another stop ended it before its first push. Its observed base commit and the
+  // remote read below decide whether the branch may resume (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  const absentAfterAttempt =
+    Number.isInteger(loop.attempts) &&
+    loop.attempts > 0 &&
+    loop.pr == null &&
+    loop.prUndeclared == null;
   const fetched = await git(["fetch", "origin", workTree.branch], repo);
   let remoteReadFailed = fetched.exitCode !== 0;
-  let remoteAbsent = false;
+  let retryAbsent = false;
   let remoteHead = null;
-  if (remoteReadFailed && retrySetup) {
-    const remote = await git(
-      ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`],
-      repo,
-    );
-    if (remote.exitCode === 2 && remote.stdout === "") {
-      remoteReadFailed = false;
-      remoteAbsent = true;
+  let absenceConfirmed = false;
+  const readRemoteRef = () =>
+    git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`], repo);
+  if (retrySetup) {
+    // The setup retry keeps its original read handling, including a timed-out fetch.
+    if (remoteReadFailed) {
+      const remote = await readRemoteRef();
+      if (remote.exitCode === 2 && remote.stdout === "") {
+        remoteReadFailed = false;
+        retryAbsent = true;
+      }
+    }
+  } else if (absentAfterAttempt) {
+    // The new case never reads Git text. A nonzero fetch exit is accepted when the ls-remote
+    // confirms absence by its exit code and empty stdout. A timed-out fetch or ls-remote fails
+    // the clause.
+    if (remoteReadFailed && fetched.timedOut !== true) {
+      const remote = await readRemoteRef();
+      absenceConfirmed = remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "";
     }
   }
-  if (!remoteReadFailed && !remoteAbsent) {
+  if (!remoteReadFailed && !retryAbsent) {
     const head = await git(
       ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${workTree.branch}`],
       repo,
@@ -294,6 +314,26 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     const succeeded = await mergedOutcome(merged, workTree, git);
     if (succeeded !== null) return succeeded;
     return owner("the merged pull request head lacks a local commit");
+  }
+
+  // The new case adds a resume only when every clause holds. Any failure returns the result that
+  // this path returned before the case existed: a failed fetch is a failed remote read
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  if (absenceConfirmed) {
+    let resume = pulls.length === 0 && state.clean;
+    if (resume) {
+      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      resume = status.timedOut !== true && status.exitCode === 0 && status.stdout === "";
+    }
+    if (resume) {
+      const baseCommit = workTree.base;
+      resume =
+        isCommit(baseCommit) &&
+        (state.head === baseCommit ||
+          (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
+    }
+    if (resume) return { status: "resume", reason: null, pr: null };
+    return owner("the remote branch could not be read");
   }
 
   if (remoteReadFailed) {

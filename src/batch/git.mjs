@@ -98,8 +98,9 @@ export function identityEqual(current, recorded) {
 }
 
 /**
- * Creates the linked work tree of one loop from `origin/<base>` and records its identity.
- * @returns {Promise<{ path: string, canonicalPath: string, dev: string, ino: string, branch: string }>}
+ * Creates the linked work tree of one loop from `origin/<base>` and records its identity and the
+ * base commit it checked out.
+ * @returns {Promise<{ path: string, canonicalPath: string, dev: string, ino: string, branch: string, base: string }>}
  */
 export async function createLoopWorkTree({ repo, base, workTree, branch }) {
   await mkdir(dirname(workTree), { recursive: true });
@@ -109,12 +110,14 @@ export async function createLoopWorkTree({ repo, base, workTree, branch }) {
   );
   const identity = await pathIdentity(workTree);
   if (identity === null) throw new Error("The new work tree is missing after git worktree add.");
+  const baseCommit = await gitOrThrow(["rev-parse", "--verify", "HEAD"], workTree);
   return {
     path: resolve(workTree),
     canonicalPath: await canonicalPath(workTree),
     dev: String(identity.dev),
     ino: String(identity.ino),
     branch,
+    base: baseCommit,
   };
 }
 

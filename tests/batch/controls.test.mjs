@@ -23,6 +23,8 @@ import {
   updateLoop,
 } from "../../src/batch/store.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
+import { createLoopWorkTree } from "../../src/batch/git.mjs";
+import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
@@ -340,6 +342,58 @@ test("batch set-task replaces a running task and leaves the other loop running",
     child.pending[2].resolve({ exitCode: 0 });
     const { exitCode } = await run;
     expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a task replaced during the first attempt, before the loop's first push, resumes on
+// the next launch with the replacement text. Not redundant: it covers the set-task path with an
+// attempt, no pull request, and an absent remote branch.
+test("a set-task replacement before the first push resumes the loop", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Replacement before the first push.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await waitForLaunch(child, 1);
+    expect(taskOf(relaunch)).toBe("Replacement before the first push.");
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      attempts: 2,
+      pr: null,
+      status: "running",
+    });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode, summary } = await run;
+    expect(exitCode).toBe(0);
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2, pr: null });
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
