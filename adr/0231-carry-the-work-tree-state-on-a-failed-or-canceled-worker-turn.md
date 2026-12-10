@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0122: Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md). ADR 0122 decision 1 read the open PR only after a worker turn that ends `ok`. The dispatch now reads it after a failed worker turn too, and a canceled turn still reads no PR. The `head` and `clean` read, and every other decision of ADR 0122, stays in force.
+This ADR partially supersedes [ADR 0122: Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md). ADR 0122 decision 1 read the open PR only after a worker turn that ends `ok`. The dispatch now reads it after a failed worker turn too, and a canceled turn starts no PR read. The `head` and `clean` read, and every other decision of ADR 0122, stays in force.
 
 ## Date
 
@@ -23,19 +23,23 @@ On 2026-12-10, an interactive run had a worker turn that ended `status: "error"`
 ## Decision
 
 1. **Worker field on every outcome.** A failed or canceled worker turn carries `workTree`, with the `head` and `clean` state read after the turn. The field appears in the dispatch envelope and in `lastResult` of the state file. The success-path field and every reviewer envelope stay unchanged.
-2. **Same read, no new bound.** The failed path reads the work tree with the snapshot read of the success path, after the turn, and without the turn signal, as the other failed-turn reads do. A cancel that already aborted the turn signal therefore still reports the state. A failed read or a read that passes its existing bound reports no field and logs one warning, so an unread work tree is never reported as clean or unchanged.
-3. **PR read.** The dispatch reads the open PR of the run branch with the read of the success path when the worker result carries a work tree, whatever the turn status. A failed read or no match adds no field, as on the success path.
-4. **Canceled turn reads no PR.** The PR read takes the turn signal, so a canceled turn reports no `pr`. A cancel adds no GitHub or Git read to the turn. The `head` and `clean` state is still reported.
-5. **No fatal-path event.** The headless fatal path emits one transcript event per evidence field. `workTree` adds no event, so the existing transcript events and their tests stay unchanged.
-6. **Headless copy.** The headless result prompt carries `workTree` for a failed worker result, so `src/prompts/orchestrator.mjs` states that a failed worker turn carries it. The headless runtime reads no envelope PR, so that copy names no `pr` field.
-7. **Docs and tests.** `docs/orchestrator-instructions.md` states that a failed or canceled worker turn carries `workTree`, that a failed turn carries `pr` too, and that a canceled turn carries no `pr`. `tests/role/dispatch.work-tree.test.mjs` covers a failing turn that commits before it fails, the PR of a failed turn, a canceled turn, and a failed post-turn read. Each updated parent copy has its own test that fails when the sentence is lost.
+2. **Same read, no new bound.** The failed path reads the work tree with the snapshot read of the success path, after the turn, on the second-SIGINT signal, and marks it as a running evidence read as the other post-turn reads do. A second SIGINT ends the read and the run still writes its cancel result (ADR 0036). A failed read reports no field and logs one warning, so an unread work tree is never reported as clean or unchanged.
+3. **A canceled read reports no field, once.** A snapshot read that a cancel interrupts reports no `workTree` field and keeps that outcome, so the turn never starts a second read.
+4. **PR read.** The dispatch reads the open PR of the run branch with the read of the success path when the worker result carries a work tree, whatever the turn status, unless the turn is canceled.
+5. **A canceled turn starts no PR read.** A canceled worker turn never starts the PR lookup, so it never carries `workTree.pr` and the cancel starts no Git or GitHub read. The `head` and `clean` state is still reported when a snapshot captured it.
+6. **A cancel of the PR read keeps the canceled outcome.** A cancel that lands while the PR read runs after a failed or fatal worker turn records the interrupted lifecycle and exit 130, as ADR 0122 requires. The dispatch reads the cancel state after the read, never from the error that ended the turn alone.
+7. **No fatal-path event.** The headless fatal path emits one transcript event per evidence field. `workTree` adds no event, so the existing transcript events and their tests stay unchanged.
+8. **Headless copy.** The headless result prompt carries `workTree` for a failed worker result, so `src/prompts/orchestrator.mjs` states that a failed worker turn carries it. The headless runtime reads no envelope PR, so that copy names no `pr` field.
+9. **Docs and tests.** `docs/orchestrator-instructions.md` states that a failed or canceled worker turn carries `workTree`, that a failed turn carries `pr` too, and that a canceled turn carries no `pr`. `tests/role/dispatch.work-tree.test.mjs` covers a failing turn that commits before it fails, the PR of a failed turn, a canceled turn, a cancel of the PR read, a canceled snapshot read, and a failed post-turn read. `tests/role/index.sigint.test.mjs` covers a second SIGINT during the failed-turn snapshot. Each updated parent copy has its own test that fails when the sentence is lost.
 
 ## Consequences
 
 - A worker turn that commits, pushes, or leaves a change before it fails now gives the parent its head, its clean state, and its open PR without a further turn.
-- A canceled worker turn gives the parent the head and the clean state, and no PR.
+- A canceled worker turn gives the parent the head and the clean state when the snapshot captured it, and no PR.
 - A failed work tree read or a cancel during the read carries no field, so an absent field on a failed turn proves nothing about the work tree, as on the success path.
-- A failed or canceled worker turn costs one work tree snapshot read that it did not read before. The read takes no new bound and starts no process beyond the Git reads of the snapshot.
+- A second SIGINT during the failed-turn snapshot ends the read and the run still writes its canceled result, so the state never stays `dispatched` (ADR 0036).
+- A cancel of the PR read after a failed or fatal turn keeps exit 130 and the interrupted lifecycle.
+- A failed or canceled worker turn costs one work tree snapshot read that it did not read before, and a canceled read starts no second one. The read takes no new bound and starts no process beyond the Git reads of the snapshot.
 - An envelope of a failed turn without `workTree` still restores the parent dependency install (ADR 0227).
 
 ## Alternatives
@@ -62,6 +66,8 @@ Andro Marces
 - [Tests: dispatch work tree](../tests/role/dispatch.work-tree.test.mjs)
 - [Tests: instructions](../tests/docs/orchestrator-instructions.test.mjs)
 - [Tests: headless prompt](../tests/prompts/orchestrator.test.mjs)
+- [ADR 0036: Bound every snapshot-path read and end the evidence snapshot on a second cancel](0036-bound-every-snapshot-path-read-and-end-the-evidence-snapshot-on-a-second-cancel.md)
 - [ADR 0122: Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md)
+- [ADR 0203: Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md)
 - [ADR 0227: Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md)
 - [ADR Index](README.md)

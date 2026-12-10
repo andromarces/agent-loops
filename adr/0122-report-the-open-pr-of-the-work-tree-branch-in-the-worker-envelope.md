@@ -35,10 +35,10 @@ A worker can push the run branch before its report. The runtime can then read th
 
 ## Consequences
 
-- A worker turn that opens a PR gives the parent the PR number and head without free text from the child.
+- A worker turn that opens a PR gives the parent the PR number and head without free text from the child. (Partially superseded by [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): a failed worker turn reads the PR too.)
 - A run with no open PR, an ambiguous branch, a fork PR, or a failed read keeps its turn status. The parent reads no field and adds no PR source.
-- A cancel keeps the turn canceled: exit 130 and an interrupted lifecycle.
-- The worker envelope read is one extra `git` read and two extra `gh` reads per worker turn. A detached head reads no GitHub state.
+- A cancel keeps the turn canceled: exit 130 and an interrupted lifecycle. (In force after [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): a cancel of the PR read keeps this outcome, and a canceled turn starts no PR read.)
+- The worker envelope read is one extra `git` read and two extra `gh` reads per worker turn. A detached head reads no GitHub state. (Partially superseded by [ADR 0203](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) and [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): the read also runs after a failed worker turn.)
 - A PR head that moves after the worker push stays visible. The parent compares it with `workTree.head` before a completion decision.
 - The headless `agent-loop` loop keeps its own resolver and does not share this field.
 

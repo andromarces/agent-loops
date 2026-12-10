@@ -28,6 +28,7 @@ import {
   recordingAdapter,
   stdinPrompt,
   withRepo,
+  WORKER_REPLY,
 } from "./helpers.mjs";
 import { createBarrierTest } from "../barrier-helpers.mjs";
 
@@ -150,4 +151,93 @@ test("a failed work tree read after a failed worker turn reports no work tree st
   expect(result.payload).toMatchObject({ role: "worker", status: "error" });
   expect(result.payload).not.toHaveProperty("workTree");
   expect((await readRepoState(repo)).lastResult).not.toHaveProperty("workTree");
+});
+
+// Usefulness: verifies requirement "a snapshot read that a cancel interrupts reports no workTree
+// field, and never starts a second read" (issue #2259): a second read would report a tree state
+// that the canceled read did not capture.
+test("a canceled work tree read reports no workTree and starts no second snapshot", async () => {
+  const repo = await newRunRepo();
+  const controller = new AbortController();
+  let statusCalls = 0;
+  gitDouble.answer = (command, args) => {
+    if (args[0] !== "status") return undefined;
+    statusCalls += 1;
+    if (statusCalls === 1) {
+      controller.abort();
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    }
+    return undefined;
+  };
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(async () => WORKER_REPLY),
+    stdin: stdinPrompt,
+    signal: controller.signal,
+  });
+
+  expect(result.exitCode).toBe(130);
+  expect(statusCalls).toBe(1);
+  expect(result.payload).not.toHaveProperty("workTree");
+  const state = await readRepoState(repo);
+  expect(state.lifecycle).toBe("interrupted");
+  expect(state.lastResult).not.toHaveProperty("workTree");
+});
+
+// Usefulness: verifies requirement "a cancel of the PR read after a fatal worker error records the
+// interrupted run" (issue #2259): ADR 0122 requires exit 130 and an interrupted lifecycle for a
+// canceled turn, and the error that ended the turn is not the cancel itself.
+test("a cancel of the PR read after a fatal worker error records the interrupted run", async () => {
+  const repo = await newRunRepo();
+  await execa("git", ["remote", "add", "origin", "https://github.com/owner/repo"], { cwd: repo });
+  const controller = new AbortController();
+  const calls = [];
+  const gh = async (args) => {
+    calls.push(args.join(" "));
+    controller.abort();
+    return { status: 0, stdout: "owner/repo https://github.com/owner/repo\n", stderr: "" };
+  };
+  const worker = async () => {
+    throw Object.assign(new Error("mutation"), { name: "MutationError" });
+  };
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(worker),
+    stdin: stdinPrompt,
+    gh,
+    signal: controller.signal,
+  });
+
+  expect(calls.length).toBeGreaterThan(0);
+  expect(result.exitCode).toBe(130);
+  const state = await readRepoState(repo);
+  expect(state.lifecycle).toBe("interrupted");
+});
+
+// Usefulness: verifies requirement "a canceled worker turn never starts the PR read" (issue #2259):
+// a canceled turn carries no `pr`, and the cancel starts no Git or GitHub read.
+test("a canceled worker turn starts no PR read", async () => {
+  const repo = await newRunRepo();
+  await execa("git", ["remote", "add", "origin", "https://github.com/owner/repo"], { cwd: repo });
+  const calls = [];
+  const gh = async (...call) => {
+    calls.push(call);
+    throw new Error("the PR read must not start for a canceled turn");
+  };
+  const worker = async () => {
+    throw Object.assign(new Error("canceled"), { isCanceled: true });
+  };
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: agents(worker),
+    stdin: stdinPrompt,
+    gh,
+  });
+
+  expect(result.exitCode).toBe(130);
+  expect(calls).toHaveLength(0);
+  expect(result.payload.workTree).not.toHaveProperty("pr");
+  const state = await readRepoState(repo);
+  expect(state.lifecycle).toBe("interrupted");
+  expect(state.lastResult.workTree).not.toHaveProperty("pr");
 });

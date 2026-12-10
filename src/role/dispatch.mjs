@@ -396,7 +396,7 @@ async function dispatchLocked(
       }
     }
   } catch (err) {
-    const canceled = Boolean(readProp(err, "isCanceled"));
+    let canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
     let evidence = {
       status: "error",
@@ -404,9 +404,12 @@ async function dispatchLocked(
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
       ...failedTurnEvidence(err),
     };
-    if (readsWorkTreePr(evidence, { roleName, gh })) {
+    // A canceled turn starts no PR read, so it never carries `workTree.pr` (ADR 0231).
+    if (!canceled && !signal?.aborted && readsWorkTreePr(evidence, { roleName, gh })) {
       evidence = await addWorkTreePr(evidence, { cwd: args.cwd, gh, signal });
     }
+    // A cancel that lands during the read keeps the interrupted lifecycle and exit 130 (ADR 0122).
+    canceled = canceled || Boolean(signal?.aborted);
     const payload = dispatchPayload(roleName, evidence, reportFormat);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
