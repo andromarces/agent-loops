@@ -877,7 +877,21 @@ test("reviewer prompt without a scratch folder names none", () => {
 test("reviewer prompt bars a literal path to the system temporary directory", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Build a temporary path outside the repository from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory, such as `/tmp`. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports.",
+    "Build a temporary path outside the repository from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory, such as `/tmp`. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports. Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
+  );
+});
+
+// Usefulness: verifies acceptance #2255 — a reviewer turn sent discarded output to `/tmp/null` and
+// wrote probe files under the system temporary directory. The rule names the null device for each
+// shell and places every probe, scratch, or redirect target file under the TMPDIR directory, so the
+// literal-path bar covers both without a runtime change.
+test("reviewer prompt sends discarded output to the null device and probe files under TMPDIR", () => {
+  const prompt = reviewerPrompt({ prompt: "check the fix" }).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
+  );
+  expect(prompt).toContain(
+    "Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
   );
 });
 

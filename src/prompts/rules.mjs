@@ -388,7 +388,7 @@ export function initTaskBlock(task) {
  * temporary path lies outside of, and `literalExample` optionally extends the bar on a literal path.
  */
 export const tempPathRule = (place, literalExample = "") =>
-  `Build a temporary path outside the ${place} from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory${literalExample}. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports.`;
+  `Build a temporary path outside the ${place} from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory${literalExample}. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports. Send a discarded output to the null device, never to a file such as \`/tmp/null\`. The null device is \`/dev/null\` in a POSIX shell or Git Bash, \`$null\` in PowerShell, and \`NUL\` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.`;
 
 /**
  * The temporary-file removal rule of the worker and reviewer prompts. `place` names the tree that
