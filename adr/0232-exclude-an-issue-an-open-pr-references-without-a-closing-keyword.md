@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2258: State whether an issue that an open PR references without a closing keyword is excluded from selection](https://github.com/andromarces/agent-loops/issues/2258)
+- [Pull request #2262: Exclude an issue that an open PR references without a closing keyword](https://github.com/andromarces/agent-loops/pull/2262)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - Docs: `docs/orchestrator/batch-runs.md`
 - Tests: `tests/docs/orchestrator-instructions.test.mjs`
