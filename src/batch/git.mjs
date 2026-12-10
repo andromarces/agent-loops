@@ -1,12 +1,16 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
+import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
+import { logWarn } from "../lib/log.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
+// The bound on Git's wait for the packed-refs lock during the temporary-ref delete.
+const PACKED_REFS_TIMEOUT_MS = 5000;
 
 /**
  * Runs one Git command and returns its exit code and trimmed output. `env` adds to the inherited
@@ -144,16 +148,62 @@ export async function branchCheckedOutElsewhere(
 
 /**
  * Reads whether the frozen pull request head can run on a named local branch without a reset. The
- * fetched `refs/pull/<n>/head` commit must equal the frozen head. A missing local branch is created
- * later; an existing branch at the head or behind it is used, with a fast-forward in the second
- * case. A branch with commits the frozen head lacks, or one checked out in another work tree, is
- * refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the loop's
- * kept checkout, which a setup retry accepts as its own.
+ * fetched `refs/pull/<n>/head` commit must equal the frozen head. The fetch writes a temporary ref
+ * unique to this call instead of `FETCH_HEAD`, so a concurrent fetch in the same work tree cannot
+ * change the commit that is read, and deletion of the ref is attempted on every exit path within a bounded wait
+ * for the packed-refs lock. A missing local branch
+ * is created later; an existing branch at the head or behind it is used, with a fast-forward in the
+ * second case. A branch with commits the frozen head lacks, or one checked out in another work
+ * tree, is refused before any claim or work-tree write. `ownWorkTree` is the canonical path of the
+ * loop's kept checkout, which a setup retry accepts as its own. `run` executes every command and
+ * returns its result, so a caller can interleave another command between the fetch and the head
+ * read. The delete waits for the packed-refs lock within `core.packedRefsTimeout`; a delete that
+ * still fails logs one warning that names the ref and its exit code, and leaves the plan outcome
+ * unchanged.
  * @returns {Promise<{ fetched: string, localHead: string | null, fastForward: boolean }>}
  */
-export async function planPrWorkTree({ repo, branch, head, number, ownWorkTree = null }) {
-  await gitOrThrow(["fetch", "origin", `refs/pull/${number}/head`], repo);
-  const fetched = await gitOrThrow(["rev-parse", "FETCH_HEAD"], repo);
+export async function planPrWorkTree({
+  repo,
+  branch,
+  head,
+  number,
+  ownWorkTree = null,
+  run = git,
+}) {
+  const ref = `refs/batch-pr-head/${process.pid}-${randomUUID()}/${number}`;
+  const runOrThrow = async (args) => {
+    const result = await run(args, repo);
+    if (result.exitCode !== 0) {
+      throw new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`);
+    }
+    return result.stdout;
+  };
+  let fetched = null;
+  let failure = null;
+  let removed;
+  try {
+    await runOrThrow([
+      "fetch",
+      "--no-tags",
+      "--refmap=",
+      "--no-recurse-submodules",
+      "--no-write-fetch-head",
+      "origin",
+      `refs/pull/${number}/head:${ref}`,
+    ]);
+    fetched = await runOrThrow(["rev-parse", ref]);
+  } catch (err) {
+    failure = err;
+  } finally {
+    removed = await run(
+      ["-c", `core.packedRefsTimeout=${PACKED_REFS_TIMEOUT_MS}`, "update-ref", "-d", ref],
+      repo,
+    );
+  }
+  if (removed.exitCode !== 0) {
+    logWarn(`The temporary ref ${ref} remains after a failed delete: exit ${removed.exitCode}`);
+  }
+  if (failure !== null) throw failure;
   if (typeof head !== "string" || head.trim() === "" || fetched !== head) {
     const error = prBranchError(
       "pr-head-moved",
