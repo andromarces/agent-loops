@@ -29,7 +29,12 @@ function gitReplies(map) {
     if (reply === undefined) {
       return { exitCode: 1, stdout: "", stderr: `unexpected git ${args.join(" ")}` };
     }
-    return { exitCode: reply[0], stdout: reply[1] ?? "", stderr: reply[2] ?? "" };
+    return {
+      exitCode: reply[0],
+      stdout: reply[1] ?? "",
+      stderr: reply[2] ?? "",
+      ...(reply[3] === undefined ? {} : { timedOut: reply[3] }),
+    };
   };
 }
 
@@ -42,6 +47,7 @@ const baseGit = (head = HEAD, extra = {}) => ({
   '["rev-parse","--abbrev-ref","HEAD"]': [0, BRANCH],
   '["rev-parse","HEAD"]': [0, head],
   '["status","--porcelain"]': [0, ""],
+  '["status","--porcelain","--untracked-files=all"]': [0, ""],
   '["fetch","origin","batch/1/7"]': [0, ""],
   '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]': [0, head],
   ...extra,
@@ -517,6 +523,88 @@ test("a failed remote read keeps an attempted loop as needs-owner", async () => 
           "",
           "network down",
         ],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a timed-out fetch keeps an attempted loop as needs-owner even when a later remote
+// read reports the branch absent. Not redundant: it covers the read that a successful reply from
+// the other command must not override.
+test("a timed-out fetch keeps an attempted loop as needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "the fetch timed out", true],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a fetch that failed without a missing-ref reply keeps an attempted loop as
+// needs-owner even when a later remote read reports the branch absent. Not redundant: it covers a
+// transient transport failure rather than a timeout.
+test("a failed fetch keeps an attempted loop as needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "fatal: unable to access the remote"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a pull request that the branch read finds keeps an attempted loop as needs-owner
+// even when its remote branch is absent and it recorded none. Not redundant: it covers a merged
+// pull request that does not close the issue, whose branch was deleted.
+test("a found pull request keeps an absent branch as needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      pulls: [{ ...openPull, state: "MERGED", mergeCommit: { oid: "c".repeat(40) } }],
+    }),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: an untracked file hidden by status.showUntrackedFiles=no keeps an attempted loop as
+// needs-owner. Not redundant: the default porcelain read alone reports this work tree clean.
+test("a hidden untracked file keeps an attempted loop as needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain","--untracked-files=all"]': [0, "?? untracked.txt"],
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
   });
