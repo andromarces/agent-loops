@@ -81,6 +81,7 @@ Andro Marces
 ## Links
 
 - [Issue #2252: Resume a batch loop whose task was replaced before its first push](https://github.com/andromarces/agent-loops/issues/2252)
+- [Pull request #2254: Resume a batch loop whose task was replaced before its first push](https://github.com/andromarces/agent-loops/pull/2254)
 - [ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - Code:
