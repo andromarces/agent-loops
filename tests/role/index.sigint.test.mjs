@@ -608,7 +608,7 @@ barrierTest("a canceled reviewer mutation halts the run and refuses a resume", a
     const reviewer = {
       async run(state) {
         state.sessionId = "rev-sess";
-        await writeFile(join(repo, "mutated.txt"), "mutated\n");
+        await writeFile(join(repo, "init.txt"), "mutated in the reviewer turn\n");
         process.emit("SIGINT");
         return REPORT;
       },
