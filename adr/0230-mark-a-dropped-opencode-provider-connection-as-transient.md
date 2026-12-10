@@ -77,6 +77,7 @@ Andro Marces
 ## Links
 
 - [Issue #2260: Mark an OpenCode provider connection reset as a transient failure](https://github.com/andromarces/agent-loops/issues/2260)
+- [Pull request #2263: Mark an OpenCode provider connection reset as a transient failure](https://github.com/andromarces/agent-loops/pull/2263)
 - [ADR 0105: Keep probe evidence in the linked issue or ADR](0105-keep-probe-evidence-in-the-linked-issue-or-adr.md)
 - Code: `flagTerminalFailure` and `isConnectionReset` in `src/agents/opencode.mjs`; `markConnectionFailure` in `src/agents/shared.mjs`
 - Docs: `docs/orchestrator-instructions.md` and `docs/reference/architecture.md`
