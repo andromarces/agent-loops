@@ -396,7 +396,8 @@ Options:
   --worker-note <text>          A statement for the first worker turn of a --continue-from
                                 continuation, such as the uncommitted state of the kept work tree.
                                 A batch resume passes it for a task replacement that stopped a
-                                dirty turn.
+                                dirty turn. Refused without --continue-from, in review-only, and
+                                for a blank value.
   --mode <mode>                 Loop policy: work-first, review-first, or review-only, the
                                 same values the role subcommand takes. review-only
                                 dispatches no worker, so it takes neither --pr, nor

@@ -488,6 +488,7 @@ test("a pushed branch with hidden untracked edits still gets the warning", async
     });
     await waitForLaunch(child, 0);
     await pushLoop(prepared, 1);
+    // The work tree root is per test, so this status config cannot leak to another case.
     await git(["config", "status.showUntrackedFiles", "no"], workTree);
     await writeFile(edited, "edit from the stopped turn\n");
     const result = await withRunsRoot(runsRoot, () =>
@@ -513,6 +514,201 @@ test("a pushed branch with hidden untracked edits still gets the warning", async
     expect(exitCode).toBe(0);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an issue loop with an open matching pull request gets the warning on a pushed
+// branch even when the only edits are untracked and the plain status read hides them. Not
+// redundant: it covers the open-pull-request resume path.
+test("an issue loop with an open pull request gets the note", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const workTree = join(prepared.workTreeRoot, "issue-1");
+  const edited = join(workTree, "open-pr-edit.txt");
+  const pulls = [];
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ pulls }),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    await waitForLaunch(child, 0);
+    const baseCommit = (await git(["rev-parse", "HEAD"], workTree)).stdout;
+    pulls.push({
+      number: 5,
+      state: "OPEN",
+      headRefOid: baseCommit,
+      isCrossRepository: false,
+      baseRefName: prepared.base,
+      mergeCommit: null,
+    });
+    await pushLoop(prepared, 1);
+    // The work tree root is per test, so this status config cannot leak to another case.
+    await git(["config", "status.showUntrackedFiles", "no"], workTree);
+    await writeFile(edited, "edit from the stopped turn\n");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Replacement after an open PR turn.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await waitForLaunch(child, 1);
+    expect(relaunch.args).toContain("--worker-note");
+    expect(relaunch.args[relaunch.args.indexOf("--worker-note") + 1]).toContain(
+      "uncommitted edits from a turn under the replaced task",
+    );
+    expect(relaunch.args[relaunch.args.indexOf("--pr") + 1]).toBe("5");
+    expect(await readFile(edited, "utf8")).toBe("edit from the stopped turn\n");
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a pull request batch item gets the note on a resume even when the only edits are
+// untracked and the plain status read hides them. Not redundant: it covers the pull request item
+// path through the shared warning.
+test("a pull request batch item gets the note on resume", async () => {
+  const repo = await batchRepo();
+  const item = {
+    kind: "pr",
+    number: 7,
+    key: "pr-7",
+    mode: "review-first",
+    task: null,
+    head: null,
+    headRefName: "feature",
+  };
+  const prepared = await preparedFor(repo, ["pr-7"], { items: [item] });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const workTree = await createLoopWorkTree({
+    repo: prepared.repo,
+    base: prepared.base,
+    workTree: join(prepared.workTreeRoot, "pr-7"),
+    branch: "feature",
+  });
+  const baseCommit = workTree.base;
+  await git(["push", "-u", "origin", "feature"], workTree.path);
+  // The work tree root is per test, so this status config cannot leak to another case.
+  await git(["config", "status.showUntrackedFiles", "no"], workTree.path);
+  await writeFile(join(workTree.path, "pr-edit.txt"), "edit from the stopped turn\n");
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: ["pr-7"],
+    items: [{ ...item, head: baseCommit }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, manifest.items[0], 10),
+    status: "queued",
+    attempts: 1,
+    taskReplacementStopped: true,
+    taskText: "Replacement PR task.",
+    task: "Replacement PR task.",
+    workTree,
+    pr: 7,
+    head: baseCommit,
+    headRefName: "feature",
+  };
+  const gh = async (args) => {
+    if (
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: "OPEN",
+          headRefOid: baseCommit,
+          headRefName: "feature",
+          isCrossRepository: false,
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return { status: 0, stdout: "[]", stderr: "" };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ state: "OPEN", closedByPullRequestsReferences: [] }),
+        stderr: "",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await acquireClaim(runsRoot, prepared.repoKey, "pr-7", {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      workTree: prepared.workTreeRoot,
+      pid: process.pid,
+    });
+    await writeFile(
+      paths.transcript(prepared.id, "pr-7"),
+      JSON.stringify({
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          { type: "result", role: "worker", stepsUsed: 1 },
+          { type: "pr-declared", pr: 7 },
+          { type: "gate" },
+        ],
+        exitCode: 130,
+      }),
+    );
+    const child = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    const launched = await waitForLaunch(child, 0);
+    expect(launched.args).toContain("--worker-note");
+    expect(launched.args[launched.args.indexOf("--worker-note") + 1]).toContain(
+      "uncommitted edits from a turn under the replaced task",
+    );
+    expect(launched.args[launched.args.indexOf("--pr") + 1]).toBe("7");
+    const { exitCode } = await resumed;
+    expect(exitCode).toBe(0);
+  } finally {
     await cleanupRepo(repo);
   }
 });

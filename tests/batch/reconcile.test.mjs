@@ -544,6 +544,7 @@ test("a replaced loop on a pushed branch resumes with uncommitted edits", async 
     deps: deps(
       baseGit(HEAD, {
         '["status","--porcelain"]': [0, " M file.txt"],
+        '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
       }),
     ),
   });
@@ -553,6 +554,25 @@ test("a replaced loop on a pushed branch resumes with uncommitted edits", async 
     pr: null,
     uncommitted: true,
   });
+});
+
+// Usefulness: an issue loop with an open matching pull request gets the uncommitted warning even
+// when the only edits are untracked and the plain status read hides them. Not redundant: it covers
+// the open-pull-request resume path.
+test("an issue loop with an open pull request gets the uncommitted warning", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [openPull] }),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, ""],
+        '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "resume", pr: 5, uncommitted: true });
 });
 
 // Usefulness: a confirmed absent branch never resumes a replaced loop whose head does not descend
@@ -763,6 +783,30 @@ const prLoop = (overrides = {}) => ({
     ...overrides.workTree,
   },
   ...overrides,
+});
+
+// Usefulness: a pull request batch item gets the uncommitted warning from the shared point even
+// when the only edits are untracked. Not redundant: it covers the pull request item path.
+test("a pull request batch item gets the uncommitted warning", async () => {
+  const result = await reconcileLoop({
+    loop: { ...prLoop(), taskReplacementStopped: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: { state: "OPEN", headRefOid: HEAD, headRefName: "feature", isCrossRepository: false },
+      },
+    }),
+    deps: deps({
+      '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+      '["rev-parse","HEAD"]': [0, HEAD],
+      '["status","--porcelain"]': [0, ""],
+      '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
+      '["fetch","origin","feature"]': [0, ""],
+      '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, HEAD],
+    }),
+  });
+  expect(result).toMatchObject({ status: "resume", pr: 5, uncommitted: true });
 });
 
 // Usefulness: a worker result's workTree head proves the loop's own push on resume.
