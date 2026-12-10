@@ -408,8 +408,10 @@ async function dispatchLocked(
     if (!canceled && !signal?.aborted && readsWorkTreePr(evidence, { roleName, gh })) {
       evidence = await addWorkTreePr(evidence, { cwd: args.cwd, gh, signal });
     }
-    // A cancel that lands during the read keeps the interrupted lifecycle and exit 130 (ADR 0122).
-    canceled = canceled || Boolean(signal?.aborted);
+    // A cancel that lands during the read keeps the interrupted lifecycle and exit 130 for a
+    // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
+    // detected reviewer mutation with a cancel still halts the run.
+    if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
     const payload = dispatchPayload(roleName, evidence, reportFormat);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);

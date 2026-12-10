@@ -578,3 +578,60 @@ barrierTest(
     }
   },
 );
+
+// Usefulness: verifies requirement "a canceled reviewer mutation keeps exit 1 and the halted
+// lifecycle, and a later resume is refused" (issue #2259): the worker PR-lookup cancel rule never
+// turns a detected reviewer mutation into an interrupted run.
+barrierTest("a canceled reviewer mutation halts the run and refuses a resume", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const stdout = spyStdoutWrite();
+  const repo = await createTempRepo();
+  const scratch = await mkdtemp(join(tmpdir(), "role-sigint-reviewer-"));
+  process.env.AGENT_LOOP_RUNS_ROOT = scratch;
+  const promptFile = join(scratch, "prompt.txt");
+  await writeFile(promptFile, "review it", "utf8");
+  const savedExitCode = process.exitCode;
+  try {
+    await main(
+      [
+        "dispatch",
+        "--role",
+        "worker",
+        "--cwd",
+        repo,
+        ...INIT_OVERRIDES,
+        "--prompt-file",
+        promptFile,
+      ],
+      { agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) } },
+    );
+    const reviewer = {
+      async run(state) {
+        state.sessionId = "rev-sess";
+        await writeFile(join(repo, "mutated.txt"), "mutated\n");
+        process.emit("SIGINT");
+        return REPORT;
+      },
+    };
+    await main(["dispatch", "--role", "reviewer", "--cwd", repo, "--prompt-file", promptFile], {
+      agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    });
+    expect(process.exitCode).toBe(1);
+    const state = await readRepoState(repo);
+    expect(state.lifecycle).toBe("halted");
+    expect(state.lastResult.error).toContain("Mutation detected");
+
+    const resume = await executeRoleCommand(
+      withRepo(dispatchArgv(["--resume-interrupted"], "reviewer"), repo),
+      { agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) }, stdin: stdinPrompt },
+    );
+    expect(resume.exitCode).toBe(1);
+    expect(resume.payload.error).toContain("halted");
+  } finally {
+    process.exitCode = savedExitCode;
+    stdout.mockRestore();
+    errorSpy.mockRestore();
+    await removePath(repo);
+    await removePath(scratch);
+  }
+});
