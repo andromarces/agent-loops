@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0229: Resume a task replacement that stopped a worker turn with uncommitted edits](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md): decision 1's clean-work-tree clause and the consequence that a dirty or untracked work tree always stops the loop. ADR 0229 lets a loop that a task replacement stopped during a running attempt keep the uncommitted edits of that turn. The other clauses stay in force.
 
 ## Supersedes
 
@@ -45,7 +47,11 @@ only this loop's local commits from a head that was reset to other work.
      the clause.
    - The work tree is clean, read with explicit untracked reporting (`git status --porcelain
      --untracked-files=all`), so a Git configuration such as `status.showUntrackedFiles=no`
-     cannot hide an untracked file.
+     cannot hide an untracked file. Superseded in part by
+     [ADR 0229](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md):
+     a loop that a task replacement stopped during a running attempt may resume with the
+     uncommitted edits of the stopped turn. The explicit untracked read still must succeed, and
+     every other loop stays clean.
    - The work tree head equals the base commit recorded at work-tree creation or descends from it.
      A checkpoint without the recorded base commit fails the clause.
 
@@ -74,8 +80,11 @@ only this loop's local commits from a head that was reset to other work.
 - A loop with an attempt and no pull request no longer stops only because its branch was never
   pushed, when the remote read confirms the absence and the local history is its own base history.
 - A timed-out or unconfirmed remote read still stops the loop. A dirty or untracked work tree,
-  another head, or an unreadable base commit does too. A nonzero fetch exit, including one for a
-  missing ref, is accepted only when the `ls-remote` confirms the branch absent.
+  another head, or an unreadable base commit does too. Superseded in part by
+  [ADR 0229](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md):
+  a loop that a task replacement stopped during a running attempt may resume with the uncommitted
+  edits of the stopped turn. A nonzero fetch exit, including one for a missing ref, is accepted
+  only when the `ls-remote` confirms the branch absent.
 - A loop record from before the work-tree record held the base commit keeps the `needs-owner`
   result, because its ancestry cannot be read.
 

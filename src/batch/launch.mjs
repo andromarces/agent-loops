@@ -18,6 +18,7 @@ import {
   setupFailureLine,
   setupFailureText,
   spawnHeadless,
+  TASK_REPLACEMENT_UNCOMMITTED_RULE,
   taskTextFor,
 } from "./worker.mjs";
 
@@ -270,7 +271,7 @@ export function createLoopLauncher({
     if (item.kind === "issue" && typeof itemTitle === "string" && itemTitle.trim() !== "") {
       title = itemTitle;
     }
-    const task = taskTextFor({
+    let task = taskTextFor({
       item,
       loop,
       prepared,
@@ -363,6 +364,10 @@ export function createLoopLauncher({
             extra: { prUndeclared: loop.prUndeclared ?? null },
           });
           return null;
+        }
+        if (decision.uncommitted === true) {
+          task = `${task}\n\n${TASK_REPLACEMENT_UNCOMMITTED_RULE}`;
+          loop = { ...loop, task };
         }
         const continueFrom = loop.attempts > 0 ? loop.transcript : null;
         freshRecovery = { continueFrom, pr: decision.pr ?? loop.pr };
@@ -529,6 +534,7 @@ export function createLoopLauncher({
       pid: null,
       startTime: null,
       decisionAnswer: null,
+      taskReplacementStopped: false,
     });
     // A stop here starts no child, so every field returns to its pre-checkpoint value.
     if (isStopped()) {
@@ -541,6 +547,7 @@ export function createLoopLauncher({
         startTime: loop.startTime ?? null,
         decisionAnswer: loop.decisionAnswer ?? null,
         report: loop.report ?? null,
+        taskReplacementStopped: loop.taskReplacementStopped === true,
         attempts: attempt - 1,
       });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });

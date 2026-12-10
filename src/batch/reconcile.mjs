@@ -141,7 +141,9 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
  * Reads the loop's local and remote state and applies the reconciliation rules.
  * `loop` holds `workTree` (`path`, `canonicalPath`, `dev`, `ino`, `branch`) and `pr` (declared).
  * `transcript` is the already-parsed transcript, or undefined to read the recorded file.
- * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null }>}
+ * A `resume` result carries `uncommitted: true` when it keeps the edits of a turn that a task
+ * replacement stopped.
+ * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true }>}
  */
 export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcript }) {
   const git = asGit(deps);
@@ -316,24 +318,45 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     return owner("the merged pull request head lacks a local commit");
   }
 
-  // The new case adds a resume only when every clause holds. Any failure returns the result that
-  // this path returned before the case existed: a failed fetch is a failed remote read
-  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  // The new case adds a resume only when every clause holds. A loop that a task replacement stopped
+  // may keep the uncommitted edits of the stopped turn; another loop must be clean
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md, and
+  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md).
   if (absenceConfirmed) {
-    let resume = pulls.length === 0 && state.clean;
+    const replacementStopped = loop.taskReplacementStopped === true;
+    let resume = pulls.length === 0;
+    let reason = null;
+    let uncommitted = false;
     if (resume) {
       const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
-      resume = status.timedOut !== true && status.exitCode === 0 && status.stdout === "";
+      if (status.timedOut === true || status.exitCode !== 0) {
+        reason = "the work tree status could not be read";
+      } else if (!state.clean || status.stdout !== "") {
+        uncommitted = true;
+        if (!replacementStopped) reason = "the work tree holds uncommitted changes";
+      }
     }
-    if (resume) {
+    if (resume && reason === null) {
       const baseCommit = workTree.base;
-      resume =
-        isCommit(baseCommit) &&
-        (state.head === baseCommit ||
-          (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
+      if (!isCommit(baseCommit)) {
+        reason = "the base commit recorded at work-tree creation is missing";
+      } else if (
+        state.head !== baseCommit &&
+        !(await isAncestor(baseCommit, state.head, workTree.path, { runner: git }))
+      ) {
+        reason =
+          "the work tree head does not descend from the base commit recorded at work-tree creation";
+      }
     }
-    if (resume) return { status: "resume", reason: null, pr: null };
-    return owner("the remote branch could not be read");
+    if (resume && reason === null) {
+      return {
+        status: "resume",
+        reason: null,
+        pr: null,
+        ...(uncommitted ? { uncommitted: true } : {}),
+      };
+    }
+    return owner(reason ?? "the remote branch could not be read");
   }
 
   if (remoteReadFailed) {

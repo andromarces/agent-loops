@@ -352,6 +352,7 @@ export async function applyTaskControl({
           skipReason: null,
           pid: null,
           startTime: null,
+          taskReplacementStopped: true,
         }
       : {}),
   };

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
@@ -394,6 +394,64 @@ test("a set-task replacement before the first push resumes the loop", async () =
     const { exitCode, summary } = await run;
     expect(exitCode).toBe(0);
     expect(summary.loops[0]).toMatchObject({ status: "succeeded", attempts: 2, pr: null });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a set-task replacement that stops a worker turn with uncommitted edits relaunches
+// the loop with the new task and keeps the edits. Not redundant: it covers the dirty work tree
+// that the clean clause refused.
+test("a set-task replacement during a dirty worker turn resumes with the edits", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const workTree = join(prepared.workTreeRoot, "issue-1");
+  const edited = join(workTree, "worker-edit.txt");
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await writeFile(edited, "edit from the stopped turn\n");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Replacement after a dirty turn.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await waitForLaunch(child, 1);
+    expect(taskOf(relaunch)).toContain("Replacement after a dirty turn.");
+    expect(taskOf(relaunch)).toContain("uncommitted edits from a turn under the replaced task");
+    expect(await readFile(edited, "utf8")).toBe("edit from the stopped turn\n");
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      attempts: 2,
+      pr: null,
+      status: "running",
+      decision: null,
+      taskReplacementStopped: false,
+    });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
