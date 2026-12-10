@@ -150,7 +150,7 @@ export async function branchCheckedOutElsewhere(
  * Reads whether the frozen pull request head can run on a named local branch without a reset. The
  * fetched `refs/pull/<n>/head` commit must equal the frozen head. The fetch writes a temporary ref
  * unique to this call instead of `FETCH_HEAD`, so a concurrent fetch in the same work tree cannot
- * change the commit that is read, and the ref is removed on every exit path within a bounded wait
+ * change the commit that is read, and deletion of the ref is attempted on every exit path within a bounded wait
  * for the packed-refs lock. A missing local branch
  * is created later; an existing branch at the head or behind it is used, with a fast-forward in the
  * second case. A branch with commits the frozen head lacks, or one checked out in another work
