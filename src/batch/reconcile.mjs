@@ -31,6 +31,7 @@ async function ghJson(gh, args, cwd, label) {
 }
 
 const owner = (reason) => ({ status: "needs-owner", reason, pr: null });
+const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
 
 // The success of a merged pull request, or null when no merged head matches the local branch.
 async function mergedOutcome(merged, workTree, git) {
@@ -183,11 +184,19 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
   // exist. A failed fetch or remote read keeps the normal error handling
   // (adr/0200-resume-a-setup-failed-loop-with-no-attempt.md).
   const retrySetup = isSetupRetry(loop);
+  // A loop that reached an attempt with no pull request can also hold no remote branch, because a
+  // replacement or another stop ended it before its first push. Its observed base commit and the
+  // remote read below decide whether the branch may resume (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  const absentAfterAttempt =
+    Number.isInteger(loop.attempts) &&
+    loop.attempts > 0 &&
+    loop.pr == null &&
+    loop.prUndeclared == null;
   const fetched = await git(["fetch", "origin", workTree.branch], repo);
   let remoteReadFailed = fetched.exitCode !== 0;
   let remoteAbsent = false;
   let remoteHead = null;
-  if (remoteReadFailed && retrySetup) {
+  if (remoteReadFailed && (retrySetup || absentAfterAttempt)) {
     const remote = await git(
       ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`],
       repo,
@@ -334,6 +343,17 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
       return { status: "resume", reason: null, pr: null };
     }
     return owner("the remote branch head differs from the local head");
+  }
+  // The setup retry keeps its accepted absent branch. Every other loop accepts one only when its
+  // clean head equals the base commit recorded at work-tree creation or descends from it
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  if (remoteAbsent && !retrySetup) {
+    const baseCommit = workTree.base;
+    const onBase =
+      isCommit(baseCommit) &&
+      (state.head === baseCommit ||
+        (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
+    if (!state.clean || !onBase) return owner("the remote branch could not be read");
   }
   return { status: "resume", reason: null, pr: null };
 }

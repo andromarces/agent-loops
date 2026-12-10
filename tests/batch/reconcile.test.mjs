@@ -33,6 +33,11 @@ function gitReplies(map) {
   };
 }
 
+const loopWithBase = (base, overrides = {}) => ({
+  ...loop(overrides),
+  workTree: { ...loop().workTree, base },
+});
+
 const baseGit = (head = HEAD, extra = {}) => ({
   '["rev-parse","--abbrev-ref","HEAD"]': [0, BRANCH],
   '["rev-parse","HEAD"]': [0, head],
@@ -411,6 +416,106 @@ test("a failed remote-ref read stops the loop", async () => {
           1,
           "",
           "reference is broken",
+        ],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a loop with an attempt and no pull request resumes when a successful remote read
+// confirms its branch absent and its clean head is its recorded base commit.
+test("an absent remote branch after an attempt with no pull request resumes", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
+// Usefulness: a loop with an attempt and no pull request resumes when its clean head descends from
+// its recorded base commit. Not redundant: it covers local commits that the branch never pushed.
+test("an absent remote branch with local commits resumes", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [0, ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
+// Usefulness: an absent remote branch never resumes a head that does not descend from the recorded
+// base commit. Not redundant: it covers the head the accepted case does not allow.
+test("an absent remote branch with another head stays needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: an absent remote branch never resumes a dirty work tree. Not redundant: the clean
+// tree requirement is independent of the head ancestry check.
+test("an absent remote branch on a dirty work tree stays needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a failed remote read keeps a loop with an attempt as needs-owner. Not redundant: it
+// covers the read the confirmed-absent case requires to succeed.
+test("a failed remote read keeps an attempted loop as needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "network down"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [
+          1,
+          "",
+          "network down",
         ],
       }),
     ),

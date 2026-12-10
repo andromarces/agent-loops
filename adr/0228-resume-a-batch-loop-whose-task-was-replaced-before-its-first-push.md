@@ -1,0 +1,91 @@
+# 0228. Resume a batch loop whose task was replaced before its first push
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR supersedes no part of another ADR. It adds a second accepted absent remote branch beside
+the setup retry of
+[ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md)
+and keeps every decision of that ADR in force.
+
+## Date
+
+2026-12-10
+
+## Context
+
+Issue #2252 observed a batch loop stopped by `batch set-task` during attempt 1, before its worker
+pushed the loop branch. The loop record held one attempt, no pull request, a clean work tree on the
+base commit, and a branch absent from `origin`. `reconcileLoop` accepted an absent remote branch
+only for a setup retry (`isSetupRetry`), so every resume read the absent branch as a failed remote
+read and stopped as `needs-owner` with "the remote branch could not be read". Only `abandon`
+ended the loop.
+
+A loop stopped before its first push is not an uncertain remote write. The branch never left the
+machine, and the loop still owns its recorded work tree and branch. The record needs the base
+commit that the work tree was created from, so a later reconciliation can tell a head that holds
+only this loop's local commits from a head that was reset to other work.
+
+## Decision
+
+1. **One new absent-branch case.** A loop resumes with no pull request when all of these hold: it
+   has at least one attempt; its recorded declared and undeclared pull request fields are both
+   empty; the fetch of its branch fails and a successful remote read confirms that the ref does
+   not exist; its work tree is clean; and its head equals the base commit recorded at work-tree
+   creation or descends from that commit.
+2. **Record the base commit.** Creating a loop's linked work tree records the commit checked out
+   from `origin/<base>` as `base` in the work-tree record. A record without a readable base
+   commit, a head that does not descend from it, or a dirty work tree keeps the current
+   `needs-owner` result with the reason "the remote branch could not be read".
+3. **One confirmation.** The new case reuses the confirmation that the setup-retry path already
+   uses. A fetch, `ls-remote`, or other remote read that fails, times out, or returns an
+   ambiguous result keeps the `needs-owner` result. No second confirmation path exists.
+4. **The setup retry is unchanged.** `isSetupRetry` keeps its condition and its result, including
+   an accepted absent branch and its no-op resume writes (ADR 0200 decision 3). Every other
+   reconciliation result keeps its current behavior.
+5. **A replacement uses the existing launch path.** A `batch set-task` replacement that requeues
+   the loop reaches this case through the existing reconciliation before its next child. No second
+   launch or reconciliation path is added.
+6. **A no-op resume writes nothing.** A resume that only re-reads this state writes no checkpoint
+   and no manifest, as ADR 0200 decision 3 and ADR 0204 require.
+
+## Consequences
+
+- A task replaced before the first push resumes on the next `batch resume` or replacement
+  relaunch with no owner decision.
+- A loop with an attempt and no pull request no longer stops only because its branch was never
+  pushed, when the remote read confirms the absence and the local history is its own base history.
+- A failed or ambiguous remote read still stops the loop. A dirty work tree, another head, or an
+  unreadable base commit does too.
+- A loop record from before the work-tree record held the base commit keeps the `needs-owner`
+  result, because its ancestry cannot be read.
+
+## Alternatives
+
+1. **Accept every absent branch after an attempt.** Not taken. A branch absent from the remote can
+   accompany a work tree reset to commits that this loop never made, and the loop would then
+   continue and push them.
+2. **Derive the base commit from the current `origin/<base>` tip.** Not taken. The base branch can
+   advance after the work tree was created, so the current tip is not the commit the loop started
+   from.
+3. **Retry the loop as a setup failure.** Not taken. It reached an attempt, so `isSetupRetry` is
+   false by design, and the loop still needs its normal reconciliation.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2252: Resume a batch loop whose task was replaced before its first push](https://github.com/andromarces/agent-loops/issues/2252)
+- [ADR 0200: Resume a setup-failed batch loop that has no attempt](0200-resume-a-setup-failed-loop-with-no-attempt.md)
+- [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
+- Code:
+  - Reconciliation: `reconcileLoop` in `src/batch/reconcile.mjs`
+  - Recorded base commit: `createLoopWorkTree` in `src/batch/git.mjs`
+- Docs: `docs/reference/batch.md` and `docs/orchestrator/batch-runs.md`
+- Tests: `tests/batch/reconcile.test.mjs` and `tests/batch/controls.test.mjs`
+- [ADR Index](README.md)
