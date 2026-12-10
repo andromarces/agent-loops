@@ -44,13 +44,17 @@ Open no issue for one of these items unless the user asks. On that request, disp
 
 ## Selecting issues for a batch
 
-A batch task that excludes issues with open PRs reads the links that GitHub has recorded before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
+A batch task that excludes issues with open PRs reads the open PRs before it selects. The list command defaults to 30 entries, so pass a limit at least as large as the open PR count. `--limit 1000` covers every open PR of a repository with 1000 or fewer:
 
 ```bash
-gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000
+gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000
 ```
 
 Exclude every issue that the list names in `closingIssuesReferences`.
+
+Read the `title` of every open PR for references, with or without a closing keyword. Exclude every issue that a title references. GitHub does not record a title closing keyword in `closingIssuesReferences`, so a closing keyword such as `Fixes #123` in a title counts here too.
+
+Read the `body` of every open PR for references without a closing keyword. Exclude every issue that a body references without one.
 
 GitHub records a closing link only when the PR base is the default branch. Read the default branch name before you compare:
 
@@ -60,12 +64,12 @@ gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
 
 For each open PR whose `baseRefName` is not that default branch, read its `body` for closing keywords. Exclude every issue that the body closes.
 
-Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text.
+Count only the GitHub closing keywords `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any case. A colon after the keyword is optional. A reference is `#123`, `owner/repo#123` of this repository, or its full issue URL. Ignore a keyword or a reference inside an inline code span, a fenced or indented code block, a block quote, or a closed HTML comment. A line that starts a comment block hides its lines. An unclosed inline comment is literal text. A reference follows the same grammar and ignored contexts, with or without a closing keyword. A reference to another repository does not count, with or without a keyword.
 
-A closing keyword in a PR commit message also closes an issue at merge. `closingIssuesReferences` shows only the links that GitHub has recorded, so read the commit messages of each open PR number from the first reply. The paginated read covers every page that the API returns:
+A PR commit message can hold a closing keyword or a reference without a closing keyword. A closing keyword in a PR commit message also closes an issue at merge. `closingIssuesReferences` shows only the links that GitHub has recorded, so read the commit messages of each open PR number from the first reply. The paginated read covers every page that the API returns:
 
 ```bash
 gh api --paginate "repos/{owner}/{repo}/pulls/<n>/commits" --jq '.[].commit.message'
 ```
 
-Exclude every issue that a commit message closes. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes before you select any issue.
+Exclude every issue that a commit message closes or references without a closing keyword. The commits endpoint returns at most 250 commits of a PR, so a read that returns 250 commits is incomplete. For that PR, stop issue selection and ask the user which issues the PR closes or references before you select any issue.
