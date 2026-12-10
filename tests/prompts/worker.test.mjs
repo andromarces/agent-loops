@@ -653,12 +653,25 @@ test("first worker turn bars a literal path to the system temporary directory", 
   );
 });
 
-// Usefulness: verifies acceptance #2255 — a worker turn sent discarded output to `/tmp/null` and
-// wrote probe files under the system temporary directory. The rule names the null device for each
-// shell and places every probe, scratch, or redirect target file under the TMPDIR directory, so the
-// literal-path bar covers both without a runtime change.
+// Usefulness: verifies acceptance #2255 — a `/tmp/null` redirect meant for `/dev/null` most
+// likely wrote that file, and probe files appeared under the system temporary directory. The rule
+// names the null device for each shell and places every probe, scratch, or redirect target file
+// under the TMPDIR directory, so the literal-path bar covers both without a runtime change.
 test("first worker turn sends discarded output to the null device and probe files under TMPDIR", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(prompt).toContain(
+    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
+  );
+  expect(prompt).toContain(
+    "Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
+  );
+});
+
+// Usefulness: verifies acceptance #2255 on a resumed worker session, which renders through its own
+// branch with no preamble. Without both shared instructions a resumed turn can send discarded output
+// to `/tmp/null` or write probe files outside the TMPDIR directory.
+test("later worker turns send discarded output to the null device and probe files under TMPDIR", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
   expect(prompt).toContain(
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
   );

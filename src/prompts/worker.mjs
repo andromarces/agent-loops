@@ -6,6 +6,7 @@ import {
   initTaskBlock,
   jsonReportBlock,
   jsonReportKeys,
+  nullDeviceAndProbePlacementRule,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
@@ -227,6 +228,8 @@ ${targetedRunRule(slotOptions)}
 ${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
+
+${nullDeviceAndProbePlacementRule}
 
 ${laterTurnTempRemovalRule}
 

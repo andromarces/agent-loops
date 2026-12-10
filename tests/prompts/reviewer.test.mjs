@@ -881,10 +881,10 @@ test("reviewer prompt bars a literal path to the system temporary directory", ()
   );
 });
 
-// Usefulness: verifies acceptance #2255 — a reviewer turn sent discarded output to `/tmp/null` and
-// wrote probe files under the system temporary directory. The rule names the null device for each
-// shell and places every probe, scratch, or redirect target file under the TMPDIR directory, so the
-// literal-path bar covers both without a runtime change.
+// Usefulness: verifies acceptance #2255 — a `/tmp/null` redirect meant for `/dev/null` most
+// likely wrote that file, and probe files appeared under the system temporary directory. The rule
+// names the null device for each shell and places every probe, scratch, or redirect target file
+// under the TMPDIR directory, so the literal-path bar covers both without a runtime change.
 test("reviewer prompt sends discarded output to the null device and probe files under TMPDIR", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" }).replace(/\s+/g, " ");
   expect(prompt).toContain(
