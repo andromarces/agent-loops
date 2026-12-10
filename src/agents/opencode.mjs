@@ -169,7 +169,9 @@ function firstSessionId(events) {
  * Marks a failed turn whose terminal failure is a provider overload or a dropped provider
  * connection. The terminal failure is the last `error` event of the stream, so an earlier overload
  * or reset followed by another error is never marked. A truncated final line is dropped by the line
- * reader, so an earlier event stays decisive.
+ * reader, so an earlier event stays decisive. A connection mark also needs exit code 1, the exit
+ * code of the captured reset: OpenCode writes the same socket-closure text when it handles a
+ * shutdown signal and exits 130, and that turn is not a reset.
  * @param {unknown} err the error the adapter throws
  * @param {object[]} events the parsed stream events, in order
  */
@@ -177,7 +179,7 @@ function flagTerminalFailure(err, events) {
   const terminal = events.findLast((event) => event?.type === "error");
   if (isCapacityError(terminal?.error)) {
     markCapacityFailure(err);
-  } else if (isConnectionReset(terminal?.error)) {
+  } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
     markConnectionFailure(err);
   }
 }

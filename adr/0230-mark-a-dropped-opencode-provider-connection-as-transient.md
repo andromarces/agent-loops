@@ -36,17 +36,22 @@ wrong cause. A new class value is needed, with the same parent action.
    object. Where the event carries no such field, only the known reset text forms are matched:
    `ECONNRESET` and `The socket connection was closed unexpectedly`. Any other error stays
    unmarked.
-4. **A timeout, a cancel, and a signal are never marked.** The mark uses the same guard as the
+4. **Only exit code 1 marks a connection reset.** The connection mark also requires that the
+   OpenCode process exited with code 1, the exit code of the captured reset. Any other exit code,
+   130 and 143 included, leaves the turn unmarked, because OpenCode writes the same socket-closure
+   text when it handles a shutdown signal and exits 130 (ADR 0105). The capacity mark keeps its own
+   conditions.
+5. **A timeout, a cancel, and a signal are never marked.** The mark uses the same guard as the
    capacity mark. A turn that failed for one of those reasons did not fail on the provider
    connection, and a retry of it can repeat the failure.
-5. **The parent action is the capacity action.** `docs/orchestrator-instructions.md` names
+6. **The parent action is the capacity action.** `docs/orchestrator-instructions.md` names
    `connection` beside `capacity` under one `transient` rule: dispatch the same turn again after a
    short wait, without reading the `error` text, and raise the budget with `extend` when no step is
    left.
-6. **The scope is the OpenCode adapter.** The Codex, Claude Code, Copilot, and Antigravity adapters
+7. **The scope is the OpenCode adapter.** The Codex, Claude Code, Copilot, and Antigravity adapters
    keep their current classification. An envelope that carries `refusal: "provider-safety"` still
    carries no `transient` field.
-7. **The runtime does not retry.** The turn charges its step and the parent chooses the wait and the
+8. **The runtime does not retry.** The turn charges its step and the parent chooses the wait and the
    retry, as for a capacity reply. A retry inside the dispatch would hide a provider outage from the
    parent.
 
@@ -60,6 +65,8 @@ wrong cause. A new class value is needed, with the same parent action.
   still needs the parent's judgment.
 - A provider connection reset whose text is neither known form stays unmarked: the adapter matches
   text only in the two sourced forms.
+- A turn that OpenCode ends on a handled shutdown signal, with exit code 130 and the socket-closure
+  text, stays unmarked, so the parent does not retry a turn that ended on a signal.
 
 ## Alternatives
 

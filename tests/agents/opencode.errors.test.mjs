@@ -897,3 +897,35 @@ test.each([
 
   expect(caught.transient).toBeUndefined();
 });
+
+// ADR 0105 observed this stream on macOS when OpenCode handled SIGTERM: one error event with type
+// `unknown`, the socket-closure text, and exit code 130 with no OS-reported signal.
+const HANDLED_SHUTDOWN_ERROR = {
+  type: "unknown",
+  message:
+    "Transport: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+};
+
+// Usefulness: verifies a handled shutdown signal stays unmarked (issue #2260, ADR 0105), because
+// OpenCode writes the socket-closure text on SIGTERM and the parent must not retry that turn.
+test("opencode does not mark a handled shutdown signal that carries the socket-closure text", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(errorEvent(HANDLED_SHUTDOWN_ERROR), { exitCode: 130 }),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});
+
+// Usefulness: verifies only exit code 1 marks a reset (issue #2260), so a reset-shaped text on
+// another exit code, 143 included, still needs the parent's judgment.
+test("opencode does not mark a connection reset on exit code 143", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(errorEvent(CONNECTION_RESET_ERROR), { exitCode: 143 }),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});
