@@ -393,8 +393,10 @@ Options:
   --task <text>                 Task description. Required, unless --task-file is given.
   --task-file <path|->          Read the task from a file, or from stdin for -. Replaces --task,
                                 and the two cannot be combined. An empty file is refused.
-  --worker-note <text>          A statement for the first worker turn of a resumed attempt, such as
-                                the uncommitted state of the kept work tree. Internal to batch resume.
+  --worker-note <text>          A statement for the first worker turn of a --continue-from
+                                continuation, such as the uncommitted state of the kept work tree.
+                                A batch resume passes it for a task replacement that stopped a
+                                dirty turn.
   --mode <mode>                 Loop policy: work-first, review-first, or review-only, the
                                 same values the role subcommand takes. review-only
                                 dispatches no worker, so it takes neither --pr, nor

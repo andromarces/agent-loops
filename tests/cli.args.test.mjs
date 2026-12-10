@@ -253,10 +253,14 @@ test("--test-cmd and --test-cmd-timeout parse and refuse bad values", () => {
   }
 });
 
-// Usefulness: the batch passes the uncommitted-edits statement to the first worker turn through
-// --worker-note on a resumed run. Not redundant: the flag is refused outside that path.
-test("--worker-note parses on a resumed run and defaults unset", () => {
+// Usefulness: the default launch has no worker note.
+test("--worker-note defaults unset", () => {
   expect(parseArgs(BASE).workerNote).toBeNull();
+});
+
+// Usefulness: a person can run a --continue-from continuation with the worker note, not only a
+// batch launch. Not redundant: the refusal tests cover the paths that do not accept it.
+test("a manual --continue-from continuation accepts --worker-note", () => {
   expect(
     parseArgs([
       ...BASE,

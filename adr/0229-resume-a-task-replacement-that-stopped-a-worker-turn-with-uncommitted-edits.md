@@ -63,8 +63,10 @@ loses it.
    them against the new task before it builds on them. The statement reaches the worker whatever
    the remote branch state, including a branch that the worker already pushed, and whether that
    turn starts a new session or resumes a retained session; it does not change the init-task
-   delivery rule. The launch clears `taskReplacementStopped`, so a later stop without another
-   task replacement needs a clean work tree again.
+   delivery rule. The batch passes the statement through the `--worker-note` input, which any
+   `--continue-from` continuation accepts, whether the batch or a person runs it. The launch
+   clears `taskReplacementStopped`, so a later stop without another task replacement needs a
+   clean work tree again.
 6. **A no-op resume writes nothing.** A resume that only re-reads this state writes no checkpoint
    and no manifest, as ADR 0200 decision 3 and ADR 0204 require.
 

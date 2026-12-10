@@ -369,8 +369,18 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
   }
 
   // A loop that a task replacement stopped keeps its edits on a branch that already exists. The
-  // resume conditions stay unchanged; the result only adds the uncommitted warning.
-  const taskReplacementDirty = loop.taskReplacementStopped === true && !state.clean;
+  // resume conditions stay unchanged; the result only adds the uncommitted warning. The explicit
+  // untracked read keeps an edit hidden by status.showUntrackedFiles=no visible here.
+  let taskReplacementDirty = false;
+  if (loop.taskReplacementStopped === true) {
+    if (!state.clean) {
+      taskReplacementDirty = true;
+    } else {
+      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      taskReplacementDirty =
+        status.timedOut !== true && status.exitCode === 0 && status.stdout !== "";
+    }
+  }
   const resumeResult = (pr = null) => ({
     status: "resume",
     reason: null,

@@ -23,7 +23,7 @@ import {
   updateLoop,
 } from "../../src/batch/store.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
-import { createLoopWorkTree } from "../../src/batch/git.mjs";
+import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
@@ -38,6 +38,7 @@ import {
   fakeGitDeps,
   noNotify,
   preparedFor,
+  pushLoop,
   waitForLaunch,
   waitForRunningChild,
   waitForStatus,
@@ -452,6 +453,61 @@ test("a set-task replacement during a dirty worker turn resumes with the edits",
       decision: null,
       taskReplacementStopped: false,
     });
+    child.pending[1].resolve({ exitCode: 0 });
+    const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a pushed branch whose only edits are untracked gets the warning even when the
+// repository hides untracked files from the plain status read. Not redundant: the absent-branch
+// case already reports untracked files.
+test("a pushed branch with hidden untracked edits still gets the warning", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const workTree = join(prepared.workTreeRoot, "issue-1");
+  const edited = join(workTree, "hidden-worker-edit.txt");
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await pushLoop(prepared, 1);
+    await git(["config", "status.showUntrackedFiles", "no"], workTree);
+    await writeFile(edited, "edit from the stopped turn\n");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Replacement after a hidden dirty turn.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    const relaunch = await waitForLaunch(child, 1);
+    expect(relaunch.args).toContain("--worker-note");
+    expect(relaunch.args[relaunch.args.indexOf("--worker-note") + 1]).toContain(
+      "uncommitted edits from a turn under the replaced task",
+    );
+    expect(await readFile(edited, "utf8")).toBe("edit from the stopped turn\n");
     child.pending[1].resolve({ exitCode: 0 });
     const { exitCode } = await run;
     expect(exitCode).toBe(0);
