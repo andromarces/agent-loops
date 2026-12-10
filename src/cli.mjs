@@ -58,6 +58,7 @@ export function parseArgs(argv) {
     mode: null,
     continueFrom: null,
     copyLocalFiles: true,
+    workerNote: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -76,6 +77,10 @@ export function parseArgs(argv) {
 
         case "--continue-from":
           options.continueFrom = resolve(readInline(arg));
+          return true;
+
+        case "--worker-note":
+          options.workerNote = readInline(arg);
           return true;
 
         case "--help":
@@ -106,6 +111,20 @@ export function parseArgs(argv) {
   });
   if (refusal) {
     throw new Error(refusal);
+  }
+
+  // The batch passes this statement only on a resumed run, and a review-only run dispatches no
+  // worker. A blank value would reach the worker as an empty statement.
+  if (options.workerNote !== null) {
+    if (options.workerNote.trim() === "") {
+      throw new Error("--worker-note must not be blank.");
+    }
+    if (options.mode === "review-only") {
+      throw new Error("--worker-note is not accepted in review-only mode.");
+    }
+    if (options.continueFrom === null) {
+      throw new Error("--worker-note requires --continue-from.");
+    }
   }
 
   // A review-only run dispatches no worker, so it gates no PR: neither
@@ -485,6 +504,7 @@ export async function main(
       const result = await withRunWarnings(transcriptData.warnings, () =>
         runLoop({
           task: options.task,
+          workerNote: options.workerNote,
           cwd: options.cwd,
           maxSteps: options.maxSteps,
           timeout: options.timeout,

@@ -119,6 +119,74 @@ test("a headless worker sees the run task on its first turn only", async () => {
   }
 });
 
+// Usefulness: the first worker turn of a resumed attempt states the uncommitted edits when the
+// worker starts a new session. Not redundant: it pins the new-session delivery of the worker note.
+test("a new worker session receives the uncommitted-edits note", async () => {
+  const repo = await cleanRepo();
+  try {
+    const note =
+      "The work tree holds uncommitted edits from a turn under the replaced task. Check them against this task before you build on them.";
+    const orchAdapter = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "start work" }),
+      JSON.stringify({
+        action: "finish",
+        summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+      }),
+    ]);
+    const workerAdapter = scripted(["worker did task"]);
+    await runLoop({
+      task: "Task replacement",
+      workerNote: note,
+      cwd: repo,
+      maxSteps: 5,
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: { orch: orchAdapter, work: workerAdapter, rev: scripted([]) },
+    });
+    expect(workerAdapter.recorded[0].prompt).toContain(note);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a retained worker session suppresses the init task, so the worker note is the only
+// place the warning can reach the first worker turn. Not redundant: it pins the retained path.
+test("a retained worker session receives the uncommitted-edits note", async () => {
+  const repo = await cleanRepo();
+  try {
+    const note =
+      "The work tree holds uncommitted edits from a turn under the replaced task. Check them against this task before you build on them.";
+    const orchAdapter = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "start work" }),
+      JSON.stringify({
+        action: "finish",
+        summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+      }),
+    ]);
+    const workerAdapter = scripted(["worker did task"]);
+    await runLoop({
+      task: "Task replacement",
+      workerNote: note,
+      cwd: repo,
+      maxSteps: 5,
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", sessionId: "retained-worker", taskSentTo: "retained-worker" },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: { orch: orchAdapter, work: workerAdapter, rev: scripted([]) },
+    });
+    const prompt = workerAdapter.recorded[0].prompt;
+    expect(prompt).toContain(note);
+    expect(prompt).not.toContain("Init task:\nTask replacement");
+  } finally {
+    await removePath(repo);
+  }
+});
+
 // Usefulness: acceptance #1494 on the headless path. The first worker turn carries the work tree
 // edit rule, so a headless worker edits its run work tree and maps a path from another checkout.
 test("a headless worker preamble limits every edit to the run work tree", async () => {

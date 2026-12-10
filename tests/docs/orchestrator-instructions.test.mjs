@@ -583,13 +583,30 @@ test("the selection section excludes issues that a non-default-base PR body clos
     await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8")
   ).replace(/\s+/g, " ");
   expect(instructions).toContain(
-    "gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000",
+    "gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000",
   );
   expect(instructions).toContain(
     "gh repo view --json defaultBranchRef --jq .defaultBranchRef.name",
   );
   expectRule(instructions, /baseRefName/, /not that default branch/i, /body/i, /closing keywords/i);
   expectRule(instructions, /exclude every issue/i, /body closes/i);
+});
+
+// Usefulness: verifies acceptance #2258 and the reviewed title and 250-commit rules: the selection section excludes every issue an open PR references, reads the title with or without a closing keyword, and asks which issues an incomplete commit read closes or references. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
+test("the selection section excludes issues that an open PR references without a closing keyword", async () => {
+  const instructions = await readSectionText("batch-runs.md");
+  expect(instructions).toContain(
+    "gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000",
+  );
+  expectRule(instructions, /exclude every issue/i, /references without a closing keyword/i);
+  expectRule(instructions, /`title`/i, /with or without a closing keyword/i);
+  expectRule(instructions, /exclude every issue/i, /title references/i);
+  expectRule(instructions, /title closing keyword/i, /closingIssuesReferences/i);
+  expectRule(instructions, /`body`/i, /references without a closing keyword/i);
+  expectRule(instructions, /250 commits/i, /incomplete/i);
+  expectRule(instructions, /stop issue selection/i, /ask the user/i, /closes or references/i);
+  expectRule(instructions, /same grammar/i, /ignored contexts/i);
+  expectRule(instructions, /another repository/i, /does not count/i);
 });
 
 // Usefulness: verifies acceptance #1926: the selection section names the body grammar, the repository limit, and the ignored contexts. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
@@ -2350,4 +2367,14 @@ test("the Completion section cancels the parent's own wake-ups before it reports
     /scheduled to drive them/i,
   );
   expectRule(completion, /checks? that none is still pending/i);
+});
+
+// Usefulness: verifies issue #2259: the instructions state that a failed or canceled worker turn
+// carries `workTree`, because the parent routes the next turn and compares the PR head from that
+// field. The core file is read on its own, so a lost sentence fails here.
+test("instructions state that a failed or canceled worker turn carries workTree", async () => {
+  const instructions = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expect(instructions).toContain("A failed or canceled worker turn carries `workTree` too.");
+  expect(instructions).toContain("A failed worker turn carries `pr` too.");
+  expect(instructions).toContain("A canceled worker turn carries no `pr`.");
 });

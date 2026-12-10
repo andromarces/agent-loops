@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +61,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 import { executeRoleCommand, main } from "../../src/role/index.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import { restoreRunsRoot } from "../env-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { cleanRepoGit, createTempRepo, gitAbortingPostTurn } from "../git-helpers.mjs";
@@ -200,6 +202,7 @@ async function dispatchInProcess(agents) {
     promptFile,
   ];
   return {
+    repo,
     run: () => main(argv, { agents }),
     cleanup: async () => {
       await removePath(repo);
@@ -523,3 +526,112 @@ barrierTest(
     expect((await readRepoState(repo)).roles.worker.conversationReplaced).toBeUndefined();
   },
 );
+
+// Usefulness: verifies requirement "a second SIGINT during the failed-turn work tree snapshot
+// interrupts the read and the run still writes its canceled result" (issue #2259, ADR 0036): a
+// forced exit before the write leaves the state `dispatched` with no `lastResult`.
+barrierTest(
+  "a second SIGINT during the failed-turn snapshot still writes the canceled result",
+  async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stdout = spyStdoutWrite();
+    const dispatch = await dispatchInProcess({
+      fake1: {
+        async run() {
+          throw new Error("adapter failed");
+        },
+      },
+      fake2: recordingAdapter([]),
+    });
+    // The state that the run holds at the moment the forced exit runs.
+    let atExit = null;
+    exit.mockImplementation(() => {
+      atExit = JSON.parse(readFileSync(statePaths({ cwd: dispatch.repo }).stateFile, "utf8"));
+    });
+    const { execa: realExeca } = await vi.importActual("execa");
+    let release;
+    let started;
+    const inRead = new Promise((resolve) => (started = resolve));
+    gitDouble.answer = (command, args, options) => {
+      if (args[0] !== "status") return realExeca(command, args, options);
+      started();
+      return new Promise((resolve, reject) => {
+        release = () => realExeca(command, args, options).then(resolve, reject);
+      });
+    };
+    try {
+      const running = dispatch.run();
+      await inRead;
+      process.emit("SIGINT");
+      process.emit("SIGINT");
+      release();
+      await running;
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(130), { timeout: 20_000 });
+      expect(atExit?.lifecycle).toBe("interrupted");
+      expect(atExit?.lastResult).toMatchObject({ role: "worker", status: "error" });
+    } finally {
+      stdout.mockRestore();
+      errorSpy.mockRestore();
+      exit.mockRestore();
+      await dispatch.cleanup();
+    }
+  },
+);
+
+// Usefulness: verifies requirement "a canceled reviewer mutation keeps exit 1 and the halted
+// lifecycle, and a later resume is refused" (issue #2259): the worker PR-lookup cancel rule never
+// turns a detected reviewer mutation into an interrupted run.
+barrierTest("a canceled reviewer mutation halts the run and refuses a resume", async () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const stdout = spyStdoutWrite();
+  const repo = await createTempRepo();
+  const scratch = await mkdtemp(join(tmpdir(), "role-sigint-reviewer-"));
+  process.env.AGENT_LOOP_RUNS_ROOT = scratch;
+  const promptFile = join(scratch, "prompt.txt");
+  await writeFile(promptFile, "review it", "utf8");
+  const savedExitCode = process.exitCode;
+  try {
+    await main(
+      [
+        "dispatch",
+        "--role",
+        "worker",
+        "--cwd",
+        repo,
+        ...INIT_OVERRIDES,
+        "--prompt-file",
+        promptFile,
+      ],
+      { agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) } },
+    );
+    const reviewer = {
+      async run(state) {
+        state.sessionId = "rev-sess";
+        await writeFile(join(repo, "init.txt"), "mutated in the reviewer turn\n");
+        process.emit("SIGINT");
+        return REPORT;
+      },
+    };
+    await main(["dispatch", "--role", "reviewer", "--cwd", repo, "--prompt-file", promptFile], {
+      agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    });
+    expect(process.exitCode).toBe(1);
+    const state = await readRepoState(repo);
+    expect(state.lifecycle).toBe("halted");
+    expect(state.lastResult.error).toContain("Mutation detected");
+
+    const resume = await executeRoleCommand(
+      withRepo(dispatchArgv(["--resume-interrupted"], "reviewer"), repo),
+      { agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) }, stdin: stdinPrompt },
+    );
+    expect(resume.exitCode).toBe(1);
+    expect(resume.payload.error).toContain("halted");
+  } finally {
+    process.exitCode = savedExitCode;
+    stdout.mockRestore();
+    errorSpy.mockRestore();
+    await removePath(repo);
+    await removePath(scratch);
+  }
+});

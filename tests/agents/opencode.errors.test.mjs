@@ -835,3 +835,97 @@ test("opencode keeps the overload mark when the final line is truncated", async 
 
   expect(caught.transient).toBe("capacity");
 });
+
+// The terminal error event that issue #2260 captured on opencode 0.0.0-dev-1427 for a dropped
+// provider connection. OpenCode wrote the error type `unknown` and the fetch error in the message,
+// as ADR 0105 also observed on a SIGTERM shutdown. The message carries the reset code.
+const CONNECTION_RESET_ERROR = {
+  type: "unknown",
+  message:
+    "Transport: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+};
+
+// Usefulness: verifies the captured transport reset marks the turn as a connection failure (issue
+// #2260), so a parent retries the turn without reading the error text.
+test("opencode marks a provider connection reset transient", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(failedTurn(errorEvent(CONNECTION_RESET_ERROR)));
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBe("connection");
+});
+
+// Usefulness: verifies a reset that OpenCode reports in a structured transport code marks the turn
+// (issue #2260), so the mark reads the code rather than trusting the message text alone.
+test("opencode marks a structured connection reset transient", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(
+      errorEvent({
+        type: "provider.transport",
+        code: "ECONNRESET",
+        message: "Unable to reach the provider.",
+      }),
+    ),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBe("connection");
+});
+
+// Usefulness: verifies a non-transport failure stays unmarked (issue #2260), because a wrong mark
+// makes a parent retry a real fault.
+test("opencode does not mark a non-transport failure transient", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(errorEvent({ type: "provider.auth", message: "Invalid API key.", status: 401 })),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});
+
+// Usefulness: verifies a reset that arrives on a timed-out or canceled turn stays unmarked (issue
+// #2260), because the turn did not fail on the provider connection.
+test.each([
+  ["a timeout", { timedOut: true }],
+  ["a cancel", { isCanceled: true }],
+])("opencode does not mark a connection reset on %s", async (_name, overrides) => {
+  vi.mocked(exec).mockRejectedValueOnce(failedTurn(errorEvent(CONNECTION_RESET_ERROR), overrides));
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});
+
+// ADR 0105 observed this stream on macOS when OpenCode handled SIGTERM: one error event with type
+// `unknown`, the socket-closure text, and exit code 130 with no OS-reported signal.
+const HANDLED_SHUTDOWN_ERROR = {
+  type: "unknown",
+  message:
+    "Transport: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+};
+
+// Usefulness: verifies a handled shutdown signal stays unmarked (issue #2260, ADR 0105), because
+// OpenCode writes the socket-closure text on SIGTERM and the parent must not retry that turn.
+test("opencode does not mark a handled shutdown signal that carries the socket-closure text", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(errorEvent(HANDLED_SHUTDOWN_ERROR), { exitCode: 130 }),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});
+
+// Usefulness: verifies only exit code 1 marks a reset (issue #2260), so a reset-shaped text on
+// another exit code, 143 included, still needs the parent's judgment.
+test("opencode does not mark a connection reset on exit code 143", async () => {
+  vi.mocked(exec).mockRejectedValueOnce(
+    failedTurn(errorEvent(CONNECTION_RESET_ERROR), { exitCode: 143 }),
+  );
+
+  const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.transient).toBeUndefined();
+});

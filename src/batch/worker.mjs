@@ -85,6 +85,13 @@ export function childArguments({
   if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
+  if (
+    mode !== "review-only" &&
+    typeof resume.workerNote === "string" &&
+    resume.workerNote.trim() !== ""
+  ) {
+    args.push("--worker-note", resume.workerNote);
+  }
   const pr = childPr({ loop, resume });
   if (mode !== "review-only" && compareHead !== null) {
     args.push("--compare-head", String(compareHead));
@@ -277,6 +284,13 @@ export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, dep
     },
   });
 }
+/**
+ * The line of a resumed attempt that keeps the uncommitted edits of a turn under the replaced
+ * task of a loop that `batch set-task` stopped.
+ */
+export const TASK_REPLACEMENT_UNCOMMITTED_RULE =
+  "The work tree holds uncommitted edits from a turn under the replaced task. Check them against this task before you build on them.";
+
 /**
  * The task text of one item. An explicit per-item task replaces the template for that item and
  * renders the same placeholders.

@@ -154,15 +154,17 @@ Example reviewer envelope:
   a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
   read the state file as the recovery section states.
 - `status: "error"` carries `error`. Treat it as not accepted.
-- An error envelope can carry `"transient": "capacity"`. It means the last failure
-  event of the turn was a provider capacity reply, a provider outage and not a reviewer
-  fault. A turn is not marked when its last failure event carries another
-  cause. Consecutive capacity failures stay marked. The runtime
-  ignores a malformed or truncated final line. The turn charged its step and gave no review result.
-  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the budget with `extend`
-    when no step is left. An error with no `transient` field is not known to be
+- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
+  the last failure event of the turn was a provider capacity reply or a dropped provider
+  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
+  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
+  A turn is not marked when its last failure event carries another cause. Consecutive transient
+  failures stay marked. The runtime ignores a malformed or truncated final line. The turn charged
+  its step and gave no review result.
+  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
+    budget with `extend` when no step is left. An error with no `transient` field is not known to be
     transient.
-  - The capacity reply that each adapter marks is in
+  - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](reference/architecture.md#supported-agents).
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last
   failure event of the turn was a provider safety refusal. The turn charged its step
@@ -241,12 +243,14 @@ Apply these parent rules:
   - When the PR base is not the default branch, skip that read. Record under `open` that the
     issue needs a manual close after the merge or a Development-panel link.
 - A worker envelope carries `workTree`, the runtime-owned `head` and `clean` state read after
-  the turn. For PR work, when `workTree` shows `clean: false`, dispatch a worker to commit or
-  discard the leftover change, not a reviewer.
+  the turn. A failed or canceled worker turn carries `workTree` too. For PR work, when
+  `workTree` shows `clean: false`, dispatch a worker to commit or discard the leftover change,
+  not a reviewer.
   - `workTree.pr` is the runtime read `{number, head, repo}` of the open PR from the branch,
     where `repo` is `host/owner/repo`. Compare `head` with `workTree.head` before you rely on
     the PR head, then read the PR number there for `declare-pr`, `wait-checks --pr`, and
-    `finish --compare-head`.
+    `finish --compare-head`. A failed worker turn carries `pr` too. A canceled worker turn
+    carries no `pr`.
 - A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside
   the work tree: `core.hooksPath`, a file in the common `hooks/` directory, or a remote. The field
   names the items, such as `core.hooksPath`, `hooks/pre-push`, and `remote.origin`, and never a

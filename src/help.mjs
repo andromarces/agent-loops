@@ -290,7 +290,9 @@ Role flags:
                                 which needs two or more; duplicate work trees merge to one
                                 entry, named by the first spelling.
   --parent-session <id>         ${wrapHelp(`Required on the init call, on extend, declare-pr, refresh-local, and set-model. The harness session id is the value that the parent-edit guard matches. Later calls reject a changed value. Extend, declare-pr, refresh-local, and set-model refuse a mismatch. The headless form (no subcommand) is the explicit unguarded path.`)}
-  --task / --task-file / --mode / --worker* / --reviewer* / --max-steps / --timeout
+  --task / --task-file / --mode / --max-steps / --timeout
+  --worker / --worker-model / --worker-effort
+  --reviewer / --reviewer-model / --reviewer-effort / --reviewer-sandbox / --reviewer-workspace-write
   --no-copy-local-files
                                 ${wrapHelp(`First (init) call only. Later calls read these from the state file and reject any attempt to change them. Only extend takes --max-steps after init, and only set-model takes a role model.`)}
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}
@@ -391,6 +393,11 @@ Options:
   --task <text>                 Task description. Required, unless --task-file is given.
   --task-file <path|->          Read the task from a file, or from stdin for -. Replaces --task,
                                 and the two cannot be combined. An empty file is refused.
+  --worker-note <text>          A statement for the first worker turn of a --continue-from
+                                continuation, such as the uncommitted state of the kept work tree.
+                                A batch resume passes it for a task replacement that stopped a
+                                dirty turn. Refused without --continue-from, in review-only, and
+                                for a blank value.
   --mode <mode>                 Loop policy: work-first, review-first, or review-only, the
                                 same values the role subcommand takes. review-only
                                 dispatches no worker, so it takes neither --pr, nor

@@ -205,6 +205,19 @@ export function markCapacityFailure(err) {
 }
 
 /**
+ * Marks a failed turn as a dropped provider connection, so a parent can retry it without reading the
+ * error text. A turn that timed out, was canceled, or ended on a signal fails for another reason,
+ * so it is never marked. The caller names the terminal event that decides.
+ * @param {unknown} err the error `exec` threw
+ */
+export function markConnectionFailure(err) {
+  if (failedForAnotherReason(err)) {
+    return;
+  }
+  err.transient = "connection";
+}
+
+/**
  * Marks a failed turn as a provider safety refusal, so a parent asks about a reworded prompt instead
  * of resending the same one. The mark is never `transient`, because a retry of the same prompt is
  * likely to be refused again. A turn that timed out, was canceled, or ended on a signal fails for

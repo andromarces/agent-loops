@@ -1,4 +1,5 @@
 import { settleInOrder } from "../map-in-batches.mjs";
+import { beginEvidenceRead } from "../sigint.mjs";
 import { reportedEntryNames } from "./entry-report.mjs";
 import { errorLine, readProp } from "../error-message.mjs";
 import { logDebug, logInfo, logWarn } from "../log.mjs";
@@ -26,6 +27,7 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @typedef {object} ChildEvidenceState
  * @property {string} cwd
  * @property {AbortSignal | undefined} signal
+ * @property {AbortSignal | undefined} forceSignal the second-SIGINT signal of `signal`
  * @property {boolean} isWorker
  * @property {string[]} localFilesCopied
  * @property {number} sharedGitReadBoundMs
@@ -39,6 +41,8 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @property {string[] | null} localSourcePaths
  * @property {string[] | null} lockfilePaths
  * @property {object | null} mainEvidence
+ * @property {{ head: string, clean: boolean } | null | undefined} workTreeEvidence the read work
+ *   tree state, `undefined` before the read and `null` when it failed
  * @property {object | null} tmpdirBefore
  * @property {string[]} tmpdirLiteralRoots
  * @property {number} tmpdirReadBoundMs the worker inherited read bound; a reviewer read has none
@@ -140,16 +144,24 @@ async function readShared(state, bound = { signal: state.signal }) {
 /**
  * Reads the work tree head and clean flag after a worker turn, so the worker field and the
  * reviewer `reviewed` field never differ in meaning. A failed read warns and returns null,
- * because the turn already ran. A cancel throws the same error.
+ * because the turn already ran. A canceled read reports no field: the tree state that it did not
+ * capture is never reported, and the turn reports the cancel itself. The result is kept, so a
+ * cancel that ends the turn never starts a second read.
  * @param {ChildEvidenceState} state
+ * @param {{ signal?: AbortSignal }} [bound]
  */
-async function readWorkTree(state) {
+async function readWorkTree(state, bound = { signal: state.signal }) {
+  if (state.workTreeEvidence !== undefined) return state.workTreeEvidence;
   try {
-    const { head, clean } = reviewedState(await snapshot(state.cwd, { signal: state.signal }));
-    return { head, clean };
+    const { head, clean } = reviewedState(await snapshot(state.cwd, bound));
+    state.workTreeEvidence = { head, clean };
+    return state.workTreeEvidence;
   } catch (err) {
-    if (readProp(err, "isCanceled")) throw err;
-    logWarn(`worker: the work tree state read failed: ${errorLine(err)}`);
+    // A canceled read reports no field, and the turn reports the cancel itself.
+    state.workTreeEvidence = null;
+    if (!readProp(err, "isCanceled")) {
+      logWarn(`worker: the work tree state read failed: ${errorLine(err)}`);
+    }
     return null;
   }
 }
@@ -306,21 +318,48 @@ async function readAdvisory(state) {
 }
 
 /**
- * Reads the shared Git change, the lockfile change, the main work tree change, the copied source
- * change, and both advisory lists together. The call serves a turn that failed. A rejected read
- * throws in the order shared Git, lockfile, main work tree, copied source, advisory.
+ * Reads the work tree head and clean flag after a failed worker turn. The read takes the force
+ * signal, so a second SIGINT ends it and the run still writes its cancel result (ADR 0036). It is
+ * marked as a running evidence read, as the other post-turn reads are. A reviewer turn reads no
+ * work tree state.
+ * @param {ChildEvidenceState} state
+ */
+async function readFailedWorkTree(state) {
+  if (!state.isWorker) return null;
+  const end = beginEvidenceRead(state.forceSignal);
+  try {
+    return await readWorkTree(state, { signal: state.forceSignal });
+  } finally {
+    end();
+  }
+}
+
+/**
+ * Reads the work tree state, the shared Git change, the lockfile change, the main work tree change,
+ * the copied source change, and both advisory lists together. The call serves a turn that failed.
+ * The work tree read takes the force signal, so a second SIGINT interrupts it and the result write
+ * still happens, and it never throws a cancel. A rejected read throws in the order work tree,
+ * shared Git, lockfile, main work tree, copied source, advisory.
  * @param {ChildEvidenceState} state
  */
 async function readFailedTurnEvidence(state) {
-  const [sharedGitChanged, lockfileChanged, mainChange, localSourceChangedInTurn, advisory] =
-    await settleInOrder([
-      () => readSharedGitChanged(state),
-      () => readLockfileChanged(state),
-      () => readMainWorkTreeChanged(state),
-      () => readLocalSourceChangedInTurn(state),
-      () => readAdvisory(state),
-    ]);
+  const [
+    workTree,
+    sharedGitChanged,
+    lockfileChanged,
+    mainChange,
+    localSourceChangedInTurn,
+    advisory,
+  ] = await settleInOrder([
+    () => readFailedWorkTree(state),
+    () => readSharedGitChanged(state),
+    () => readLockfileChanged(state),
+    () => readMainWorkTreeChanged(state),
+    () => readLocalSourceChangedInTurn(state),
+    () => readAdvisory(state),
+  ]);
   return {
+    workTree,
     sharedGitChanged,
     lockfileChanged,
     ...mainChange,
@@ -334,13 +373,15 @@ async function readFailedTurnEvidence(state) {
  * keep their result for the turn, so a later call returns the same value. `beforeTurn` runs once
  * before the CLI call and `workTree` reads the work tree once after it. `beforeTurn` also starts the
  * main work tree watch, which `mainWatch` exposes and `stop` closes; call `stop` on every outcome.
- * @param {{ cwd: string, signal?: AbortSignal, isWorker: boolean, localFilesCopied: string[],
+ * @param {{ cwd: string, signal?: AbortSignal, forceSignal?: AbortSignal, isWorker: boolean,
+ *   localFilesCopied: string[],
  *   sharedGitReadBoundMs: number, tmpdirReadBoundMs?: number, mainWatchDeadlineMs?: number | null,
  *   mainReadDeadlineMs?: number | null, tmpdirLiteralRoots?: string[] }} options
  */
 export function createTurnEvidence({
   cwd,
   signal,
+  forceSignal,
   isWorker,
   localFilesCopied,
   sharedGitReadBoundMs,
@@ -354,6 +395,7 @@ export function createTurnEvidence({
   const state = {
     cwd,
     signal,
+    forceSignal,
     isWorker,
     // The copied local paths that the turn window hashes on each side.
     localFilesCopied,
@@ -372,6 +414,8 @@ export function createTurnEvidence({
     lockfilePaths: null,
     // The post-turn main work tree evidence, kept once read so a cancel after the read reuses it.
     mainEvidence: null,
+    // The post-turn work tree state, kept once read so the success and failed paths share one read.
+    workTreeEvidence: undefined,
     tmpdirBefore: null,
     tmpdirLiteralRoots,
     tmpdirReadBoundMs,

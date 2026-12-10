@@ -131,7 +131,8 @@ export async function runProbeTurn({
  * Returns `{ role, status, response }` on success and `{ role, status: "error", error }` on a
  * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
  * Only an `ok` reviewer result carries `reviewed`, the work tree identity the runtime saw, and
- * `prChecks` when `pr` is set. An `error` result carries neither.
+ * `prChecks` when `pr` is set. An `error` result carries neither. A worker result carries
+ * `workTree` on every outcome, because a turn that fails or is canceled can still commit (ADR 0231).
  * `reviewerPr` names the PR that the prompt treats as PR work when the run declares none, and a
  * null value falls back to `pr`.
  * @param {object} options
@@ -142,7 +143,8 @@ export async function runProbeTurn({
  *     reportOutsideBlockLabels?: string[], reportCopiedTaskLabels?: string[],
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
  *   TurnEvidence |
- *   { role: string, status: "error", error: string, transient?: string, refusal?: string, refusedModel?: string } & TurnEvidence
+ *   { role: string, status: "error", error: string, transient?: string, refusal?: string,
+ *     refusedModel?: string, workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */
 export async function runChild(options) {
@@ -154,6 +156,9 @@ export async function runChild(options) {
     // The init task of the run. A first turn of the role, or a rerun as a first turn, shows it
     // under its own label. A later turn does not repeat it.
     task = null,
+    // A statement for the first worker turn of this run, independent of the init task. The batch
+    // passes the uncommitted state of a work tree that a task replacement stopped.
+    workerNote = null,
     cwd,
     timeout,
     signal,
@@ -368,7 +373,7 @@ export async function runChild(options) {
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
   const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat);
+    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote);
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
@@ -462,10 +467,14 @@ export async function runChild(options) {
   // reports what the runtime read and the work tree change it saw (ADR 0017), and so a failed
   // worker turn still compares the shared Git state it may have changed.
   let testRun = null;
+  // The signal that a second SIGINT aborts. The failed-turn work tree snapshot ends on it, so the
+  // forced exit waits for the cancel result (ADR 0036).
+  const forceSignal = forceCancelSignal(signal);
   // The pre-turn baselines and post-turn evidence reads of this turn.
   const evidence = createTurnEvidence({
     cwd,
     signal,
+    forceSignal,
     isWorker,
     localFilesCopied,
     sharedGitReadBoundMs,
@@ -484,7 +493,6 @@ export async function runChild(options) {
       "worker: GIT_TRACE2_EVENT is set in the runtime environment; the hook evidence is omitted",
     );
   }
-  const forceSignal = forceCancelSignal(signal);
   const hookRuns = [];
   const slotIntervals = [];
   let hookEvidenceFailed = false;
@@ -749,8 +757,8 @@ export async function runChild(options) {
         if (!readProp(asleepError, "isCanceled")) throw asleepError;
       }
     }
-    // The failed turn can change the shared state before it fails. The four reads take no turn
-    // signal, so a cancel never loses what they read.
+    // The failed turn can change the work tree and the shared state before it fails. These reads
+    // take no turn signal, so a cancel never loses what they read.
     const failedEvidence = {
       ...(await evidence.failed()),
       hookOutsideSlot: hookEntries(),
