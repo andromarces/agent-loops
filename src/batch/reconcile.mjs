@@ -143,7 +143,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
  * `transcript` is the already-parsed transcript, or undefined to read the recorded file.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null }>}
  */
-export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcript }) {
+async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }) {
   const git = asGit(deps);
   const canonical = deps.canonicalPath ?? canonicalPath;
   const headsOf = deps.recordedHeads ?? ((target) => readRecordedHeads(target, transcript));
@@ -316,24 +316,45 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     return owner("the merged pull request head lacks a local commit");
   }
 
-  // The new case adds a resume only when every clause holds. Any failure returns the result that
-  // this path returned before the case existed: a failed fetch is a failed remote read
-  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  // The new case adds a resume only when every clause holds. A loop that a task replacement stopped
+  // may keep the uncommitted edits of the stopped turn; another loop must be clean
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md, and
+  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md).
   if (absenceConfirmed) {
-    let resume = pulls.length === 0 && state.clean;
+    const replacementStopped = loop.taskReplacementStopped === true;
+    let resume = pulls.length === 0;
+    let reason = null;
+    if (pulls.length > 0) {
+      const numbers = pulls.map((pull) => pull.number).join(", ");
+      reason = `the remote branch is absent and the pull request read finds pull request${pulls.length === 1 ? "" : "s"} ${numbers}`;
+    }
     if (resume) {
       const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
-      resume = status.timedOut !== true && status.exitCode === 0 && status.stdout === "";
+      if (status.timedOut === true || status.exitCode !== 0) {
+        reason = "the work tree status could not be read";
+      } else if (!state.clean || status.stdout !== "") {
+        if (!replacementStopped) reason = "the work tree holds uncommitted changes";
+      }
     }
-    if (resume) {
+    if (resume && reason === null) {
       const baseCommit = workTree.base;
-      resume =
-        isCommit(baseCommit) &&
-        (state.head === baseCommit ||
-          (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
+      if (!isCommit(baseCommit)) {
+        reason = "the ancestry of the work tree head could not be read";
+      } else if (state.head !== baseCommit) {
+        const ancestry = await git(
+          ["merge-base", "--is-ancestor", baseCommit, state.head],
+          workTree.path,
+        );
+        if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+          reason = "the ancestry of the work tree head could not be read";
+        } else if (ancestry.exitCode !== 0) {
+          reason =
+            "the work tree head does not descend from the base commit recorded at work-tree creation";
+        }
+      }
     }
-    if (resume) return { status: "resume", reason: null, pr: null };
-    return owner("the remote branch could not be read");
+    if (resume && reason === null) return { status: "resume", reason: null, pr: null };
+    return owner(reason ?? "the remote branch could not be read");
   }
 
   if (remoteReadFailed) {
@@ -376,4 +397,24 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     return owner("the remote branch head differs from the local head");
   }
   return { status: "resume", reason: null, pr: null };
+}
+
+/**
+ * Reconciles one loop and adds the shared uncommitted warning. Every resume path passes here, so a
+ * task-replacement stop gets the warning on an absent branch, a pushed branch, an issue loop with
+ * an open pull request, and a pull request item. The explicit untracked read is independent of
+ * `status.showUntrackedFiles`, and no resume eligibility condition changes.
+ * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true }>}
+ */
+export async function reconcileLoop(options) {
+  const result = await reconcileLoopCore(options);
+  if (result.status !== "resume" || options.loop?.taskReplacementStopped !== true) return result;
+  const workTree = options.loop.workTree;
+  if (!workTree?.path || typeof workTree.path !== "string") return result;
+  const status = await asGit(options.deps ?? {})(
+    ["status", "--porcelain", "--untracked-files=all"],
+    workTree.path,
+  );
+  const uncommitted = status.timedOut !== true && status.exitCode === 0 && status.stdout !== "";
+  return uncommitted ? { ...result, uncommitted: true } : result;
 }

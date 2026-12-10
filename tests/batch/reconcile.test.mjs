@@ -2,7 +2,6 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { newDecisionId } from "../../src/batch/decisions.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -485,11 +484,11 @@ test("an absent remote branch with another head stays needs-owner", async () => 
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toContain("base commit");
 });
 
-// Usefulness: an absent remote branch never resumes a dirty work tree. Not redundant: the clean
-// tree requirement is independent of the head ancestry check.
+// Usefulness: an absent remote branch never resumes a dirty work tree that no task replacement
+// stopped. Not redundant: the clean tree requirement is independent of the head ancestry check.
 test("an absent remote branch on a dirty work tree stays needs-owner", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),
@@ -505,7 +504,136 @@ test("an absent remote branch on a dirty work tree stays needs-owner", async () 
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toContain("uncommitted changes");
+});
+
+// Usefulness: a loop that a task replacement stopped during a worker turn resumes with the
+// uncommitted edits of that turn. Not redundant: it covers the one dirty tree the clean clause
+// admits.
+test("a task replacement during a worker turn resumes with uncommitted edits", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({
+    status: "resume",
+    reason: null,
+    pr: null,
+    uncommitted: true,
+  });
+});
+
+// Usefulness: a replaced loop with uncommitted edits gets the warning on a branch that the worker
+// already pushed. Not redundant: the absent-branch case does not cover the pushed-branch path.
+test("a replaced loop on a pushed branch resumes with uncommitted edits", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({
+    status: "resume",
+    reason: null,
+    pr: null,
+    uncommitted: true,
+  });
+});
+
+// Usefulness: an issue loop with an open matching pull request gets the uncommitted warning even
+// when the only edits are untracked and the plain status read hides them. Not redundant: it covers
+// the open-pull-request resume path.
+test("an issue loop with an open pull request gets the uncommitted warning", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [openPull] }),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, ""],
+        '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "resume", pr: 5, uncommitted: true });
+});
+
+// Usefulness: a confirmed absent branch never resumes a replaced loop whose head does not descend
+// from the recorded base commit. Not redundant: it covers the ancestry clause beside the relaxed
+// clean clause.
+test("a replaced loop with another head names the base commit", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("base commit");
+});
+
+// Usefulness: a timed-out ancestry read names the unreadable ancestry, not a head that does not
+// descend. Not redundant: the successful exit 1 case must keep the descent reason.
+test("a timed-out ancestry read names the unreadable ancestry", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, "", "", true],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the ancestry of the work tree head could not be read");
+});
+
+// Usefulness: a failed ancestry read of the recorded base object names the unreadable ancestry.
+// Not redundant: it covers the nonzero exit that is neither an ancestor nor a non-ancestor.
+test("a failed ancestry read names the unreadable ancestry", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [128, "", "bad object"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the ancestry of the work tree head could not be read");
 });
 
 // Usefulness: a failed remote read keeps a loop with an attempt as needs-owner. Not redundant: it
@@ -528,7 +656,7 @@ test("a failed remote read keeps an attempted loop as needs-owner", async () => 
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toBe("the remote branch could not be read");
 });
 
 // Usefulness: a timed-out fetch keeps an attempted loop as needs-owner even when a later remote
@@ -593,13 +721,12 @@ test("a found pull request keeps an absent branch as needs-owner", async () => {
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toContain("pull request 5");
 });
 
-// Usefulness: a closed-unmerged pull request whose branch was deleted keeps the exact result of
-// the path before the new case, including the reason that names the decision id. Not redundant: it
-// covers the fall-through reason that the new case must not replace.
-test("a closed pull request keeps the remote-read reason", async () => {
+// Usefulness: a closed-unmerged pull request whose branch was deleted names the found pull request
+// rather than a failed remote read. Not redundant: it covers the closed state of the found-PR case.
+test("a closed pull request names the found pull request", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),
     repo: "C:\\repo",
@@ -614,10 +741,9 @@ test("a closed pull request keeps the remote-read reason", async () => {
   });
   expect(result).toEqual({
     status: "needs-owner",
-    reason: "the remote branch could not be read",
+    reason: "the remote branch is absent and the pull request read finds pull request 5",
     pr: null,
   });
-  expect(newDecisionId("b1", 7, 1, result.reason)).toBe("b1-issue-7-1-9c391057");
 });
 
 // Usefulness: an untracked file hidden by status.showUntrackedFiles=no keeps an attempted loop as
@@ -637,7 +763,7 @@ test("a hidden untracked file keeps an attempted loop as needs-owner", async () 
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toContain("uncommitted changes");
 });
 
 const NEW = "c".repeat(40);
@@ -657,6 +783,30 @@ const prLoop = (overrides = {}) => ({
     ...overrides.workTree,
   },
   ...overrides,
+});
+
+// Usefulness: a pull request batch item gets the uncommitted warning from the shared point even
+// when the only edits are untracked. Not redundant: it covers the pull request item path.
+test("a pull request batch item gets the uncommitted warning", async () => {
+  const result = await reconcileLoop({
+    loop: { ...prLoop(), taskReplacementStopped: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: { state: "OPEN", headRefOid: HEAD, headRefName: "feature", isCrossRepository: false },
+      },
+    }),
+    deps: deps({
+      '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+      '["rev-parse","HEAD"]': [0, HEAD],
+      '["status","--porcelain"]': [0, ""],
+      '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
+      '["fetch","origin","feature"]': [0, ""],
+      '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, HEAD],
+    }),
+  });
+  expect(result).toMatchObject({ status: "resume", pr: 5, uncommitted: true });
 });
 
 // Usefulness: a worker result's workTree head proves the loop's own push on resume.

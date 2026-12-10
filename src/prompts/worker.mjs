@@ -197,6 +197,7 @@ export function workerPrompt(
   task = null,
   slotOptions = {},
   reportFormat = "markdown",
+  workerNote = null,
 ) {
   const reportRules =
     reportFormat === "json"
@@ -220,7 +221,7 @@ ${reportBlock}`;
     // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
     // its first line, and the lead restates the label order before the block (issue #2156).
     return escapeLineSeparators(`${prompt}
-
+${workerNote === null ? "" : `\n${workerNote}\n`}
 ${fullSuiteRule(slotOptions)}
 
 ${targetedRunRule(slotOptions)}
@@ -281,7 +282,7 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${targetedRunRule(slotOptions)}
+${initTaskBlock(task)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 

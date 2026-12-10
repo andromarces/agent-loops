@@ -253,6 +253,55 @@ test("--test-cmd and --test-cmd-timeout parse and refuse bad values", () => {
   }
 });
 
+// Usefulness: the default launch has no worker note.
+test("--worker-note defaults unset", () => {
+  expect(parseArgs(BASE).workerNote).toBeNull();
+});
+
+// Usefulness: a person can run a --continue-from continuation with the worker note, not only a
+// batch launch. Not redundant: the refusal tests cover the paths that do not accept it.
+test("a manual --continue-from continuation accepts --worker-note", () => {
+  expect(
+    parseArgs([
+      ...BASE,
+      "--continue-from",
+      "transcript.json",
+      "--worker-note",
+      "The work tree holds uncommitted edits.",
+    ]).workerNote,
+  ).toBe("The work tree holds uncommitted edits.");
+});
+
+// Usefulness: a worker note outside the batch-launched resume path is refused before a run starts.
+// Not redundant: the flag has exactly one accepted launch path.
+test("--worker-note refuses a run without --continue-from", () => {
+  expect(() => parseArgs([...BASE, "--worker-note", "note"])).toThrow(
+    "--worker-note requires --continue-from.",
+  );
+});
+
+// Usefulness: review-only dispatches no worker, so a worker note has no receiver.
+test("--worker-note refuses review-only mode", () => {
+  expect(() =>
+    parseArgs([
+      ...BASE,
+      "--mode",
+      "review-only",
+      "--continue-from",
+      "transcript.json",
+      "--worker-note",
+      "note",
+    ]),
+  ).toThrow("--worker-note is not accepted in review-only mode.");
+});
+
+// Usefulness: a blank worker note would reach the worker as an empty statement.
+test("--worker-note refuses a blank value", () => {
+  expect(() =>
+    parseArgs([...BASE, "--continue-from", "transcript.json", "--worker-note", "   "]),
+  ).toThrow("--worker-note must not be blank.");
+});
+
 // Usefulness: verifies the headless loop takes --reviewer-sandbox with the two opt-in modes. The
 // mode is unset by default. Another value or a non-Codex reviewer is refused, so the flag never
 // silently does nothing while the prompt says it is on (ADR 0038).

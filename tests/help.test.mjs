@@ -44,6 +44,21 @@ function sectionFlags(help, header) {
   return flags;
 }
 
+// The multi-flag summary lines of the headless role-flag section.
+function roleSummaryFlags(help) {
+  const lines = help.split("\n");
+  const start = lines.indexOf("Role flags:");
+  const flags = new Set();
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i] === "") continue;
+    if (!lines[i].startsWith("  ")) break;
+    const spec = lines[i].trimEnd().slice(2).split(/ {2,}/)[0];
+    if (!spec.includes(" / ")) continue;
+    for (const flag of spec.match(/--[a-z0-9-]+/g) ?? []) flags.add(flag);
+  }
+  return flags;
+}
+
 // `--worker*` stands for every listed flag with that prefix.
 function expand(flags, known) {
   return flags.flatMap((flag) =>
@@ -96,6 +111,20 @@ test("each flag in the rendered help is accepted by its mode parser", async () =
   }
   for (const flag of new Set(expand(namedFlags, known))) {
     expect(() => parseRoleArgs([flag])).not.toThrow(`Unknown argument: ${flag}`);
+  }
+});
+
+// Usefulness: the summary lines name every worker and reviewer role flag that the detailed
+// entries list, so a missing alias such as --reviewer-workspace-write is caught.
+test("the role-flag summary names every worker and reviewer role flag", () => {
+  const headless = render(printHelp);
+  const detailed = sectionFlags(headless, "Role flags").filter(
+    (flag) => flag.startsWith("--worker") || flag.startsWith("--reviewer"),
+  );
+  const summary = roleSummaryFlags(headless);
+  expect(detailed.length).toBeGreaterThan(0);
+  for (const flag of detailed) {
+    expect(summary.has(flag), `the role-flag summary omits ${flag}`).toBe(true);
   }
 });
 
