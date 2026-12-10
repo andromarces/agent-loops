@@ -23,8 +23,9 @@ export { normalizeAgent };
  * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`).
  * - `resolvedModelSource`: the evidence that named a resolved model, `init` or `modelUsage`.
  *
- * An adapter throws an error with `transient` set to a class name, such as `capacity`, when the
- * provider is expected to clear the failure, so the envelope names the class.
+ * An adapter throws an error with `transient` set to a class name, `capacity` for a provider
+ * capacity reply or `connection` for a dropped provider connection, when the provider is expected
+ * to clear the failure, so the envelope names the class.
  * An adapter throws an error with `sessionMissing` set when a resumed session no longer
  * exists, so the runtime reruns the turn as a first turn. Only the Claude adapter awaits
  * `options.onSessionAssigned(id)` before its CLI starts. Other adapters ignore that option. Every adapter

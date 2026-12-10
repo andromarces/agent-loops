@@ -154,15 +154,17 @@ Example reviewer envelope:
   a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
   read the state file as the recovery section states.
 - `status: "error"` carries `error`. Treat it as not accepted.
-- An error envelope can carry `"transient": "capacity"`. It means the last failure
-  event of the turn was a provider capacity reply, a provider outage and not a reviewer
-  fault. A turn is not marked when its last failure event carries another
-  cause. Consecutive capacity failures stay marked. The runtime
-  ignores a malformed or truncated final line. The turn charged its step and gave no review result.
-  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the budget with `extend`
-    when no step is left. An error with no `transient` field is not known to be
+- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
+  the last failure event of the turn was a provider capacity reply or a dropped provider
+  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
+  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
+  A turn is not marked when its last failure event carries another cause. Consecutive transient
+  failures stay marked. The runtime ignores a malformed or truncated final line. The turn charged
+  its step and gave no review result.
+  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
+    budget with `extend` when no step is left. An error with no `transient` field is not known to be
     transient.
-  - The capacity reply that each adapter marks is in
+  - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](reference/architecture.md#supported-agents).
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last
   failure event of the turn was a provider safety refusal. The turn charged its step
