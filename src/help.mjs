@@ -292,7 +292,7 @@ Role flags:
   --parent-session <id>         ${wrapHelp(`Required on the init call, on extend, declare-pr, refresh-local, and set-model. The harness session id is the value that the parent-edit guard matches. Later calls reject a changed value. Extend, declare-pr, refresh-local, and set-model refuse a mismatch. The headless form (no subcommand) is the explicit unguarded path.`)}
   --task / --task-file / --mode / --max-steps / --timeout
   --worker / --worker-model / --worker-effort
-  --reviewer / --reviewer-model / --reviewer-effort / --reviewer-sandbox
+  --reviewer / --reviewer-model / --reviewer-effort / --reviewer-sandbox / --reviewer-workspace-write
   --no-copy-local-files
                                 ${wrapHelp(`First (init) call only. Later calls read these from the state file and reject any attempt to change them. Only extend takes --max-steps after init, and only set-model takes a role model.`)}
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}

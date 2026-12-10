@@ -113,6 +113,20 @@ export function parseArgs(argv) {
     throw new Error(refusal);
   }
 
+  // The batch passes this statement only on a resumed run, and a review-only run dispatches no
+  // worker. A blank value would reach the worker as an empty statement.
+  if (options.workerNote !== null) {
+    if (options.workerNote.trim() === "") {
+      throw new Error("--worker-note must not be blank.");
+    }
+    if (options.mode === "review-only") {
+      throw new Error("--worker-note is not accepted in review-only mode.");
+    }
+    if (options.continueFrom === null) {
+      throw new Error("--worker-note requires --continue-from.");
+    }
+  }
+
   // A review-only run dispatches no worker, so it gates no PR: neither
   // declaration nor gate nor the accept rule has a finish to apply to. All three
   // arrive on this one command line, so the interactive path's refusals move

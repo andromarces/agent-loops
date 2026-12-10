@@ -254,13 +254,48 @@ test("--test-cmd and --test-cmd-timeout parse and refuse bad values", () => {
 });
 
 // Usefulness: the batch passes the uncommitted-edits statement to the first worker turn through
-// --worker-note. Not redundant: the batch child arguments and the runtime input need a parsed CLI
-// value between them.
-test("--worker-note parses a statement and defaults unset", () => {
+// --worker-note on a resumed run. Not redundant: the flag is refused outside that path.
+test("--worker-note parses on a resumed run and defaults unset", () => {
   expect(parseArgs(BASE).workerNote).toBeNull();
   expect(
-    parseArgs([...BASE, "--worker-note", "The work tree holds uncommitted edits."]).workerNote,
+    parseArgs([
+      ...BASE,
+      "--continue-from",
+      "transcript.json",
+      "--worker-note",
+      "The work tree holds uncommitted edits.",
+    ]).workerNote,
   ).toBe("The work tree holds uncommitted edits.");
+});
+
+// Usefulness: a worker note outside the batch-launched resume path is refused before a run starts.
+// Not redundant: the flag has exactly one accepted launch path.
+test("--worker-note refuses a run without --continue-from", () => {
+  expect(() => parseArgs([...BASE, "--worker-note", "note"])).toThrow(
+    "--worker-note requires --continue-from.",
+  );
+});
+
+// Usefulness: review-only dispatches no worker, so a worker note has no receiver.
+test("--worker-note refuses review-only mode", () => {
+  expect(() =>
+    parseArgs([
+      ...BASE,
+      "--mode",
+      "review-only",
+      "--continue-from",
+      "transcript.json",
+      "--worker-note",
+      "note",
+    ]),
+  ).toThrow("--worker-note is not accepted in review-only mode.");
+});
+
+// Usefulness: a blank worker note would reach the worker as an empty statement.
+test("--worker-note refuses a blank value", () => {
+  expect(() =>
+    parseArgs([...BASE, "--continue-from", "transcript.json", "--worker-note", "   "]),
+  ).toThrow("--worker-note must not be blank.");
 });
 
 // Usefulness: verifies the headless loop takes --reviewer-sandbox with the two opt-in modes. The

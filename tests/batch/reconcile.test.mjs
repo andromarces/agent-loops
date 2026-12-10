@@ -533,6 +533,28 @@ test("a task replacement during a worker turn resumes with uncommitted edits", a
   });
 });
 
+// Usefulness: a replaced loop with uncommitted edits gets the warning on a branch that the worker
+// already pushed. Not redundant: the absent-branch case does not cover the pushed-branch path.
+test("a replaced loop on a pushed branch resumes with uncommitted edits", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({
+    status: "resume",
+    reason: null,
+    pr: null,
+    uncommitted: true,
+  });
+});
+
 // Usefulness: a confirmed absent branch never resumes a replaced loop whose head does not descend
 // from the recorded base commit. Not redundant: it covers the ancestry clause beside the relaxed
 // clean clause.
@@ -552,6 +574,46 @@ test("a replaced loop with another head names the base commit", async () => {
   });
   expect(result).toMatchObject({ status: "needs-owner" });
   expect(result.reason).toContain("base commit");
+});
+
+// Usefulness: a timed-out ancestry read names the unreadable ancestry, not a head that does not
+// descend. Not redundant: the successful exit 1 case must keep the descent reason.
+test("a timed-out ancestry read names the unreadable ancestry", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, "", "", true],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the ancestry of the work tree head could not be read");
+});
+
+// Usefulness: a failed ancestry read of the recorded base object names the unreadable ancestry.
+// Not redundant: it covers the nonzero exit that is neither an ancestor nor a non-ancestor.
+test("a failed ancestry read names the unreadable ancestry", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, taskReplacementStopped: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [128, "", "bad object"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the ancestry of the work tree head could not be read");
 });
 
 // Usefulness: a failed remote read keeps a loop with an attempt as needs-owner. Not redundant: it

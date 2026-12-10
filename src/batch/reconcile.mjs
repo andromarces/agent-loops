@@ -343,13 +343,18 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     if (resume && reason === null) {
       const baseCommit = workTree.base;
       if (!isCommit(baseCommit)) {
-        reason = "the base commit recorded at work-tree creation is missing";
-      } else if (
-        state.head !== baseCommit &&
-        !(await isAncestor(baseCommit, state.head, workTree.path, { runner: git }))
-      ) {
-        reason =
-          "the work tree head does not descend from the base commit recorded at work-tree creation";
+        reason = "the ancestry of the work tree head could not be read";
+      } else if (state.head !== baseCommit) {
+        const ancestry = await git(
+          ["merge-base", "--is-ancestor", baseCommit, state.head],
+          workTree.path,
+        );
+        if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+          reason = "the ancestry of the work tree head could not be read";
+        } else if (ancestry.exitCode !== 0) {
+          reason =
+            "the work tree head does not descend from the base commit recorded at work-tree creation";
+        }
       }
     }
     if (resume && reason === null) {
@@ -362,6 +367,16 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     }
     return owner(reason ?? "the remote branch could not be read");
   }
+
+  // A loop that a task replacement stopped keeps its edits on a branch that already exists. The
+  // resume conditions stay unchanged; the result only adds the uncommitted warning.
+  const taskReplacementDirty = loop.taskReplacementStopped === true && !state.clean;
+  const resumeResult = (pr = null) => ({
+    status: "resume",
+    reason: null,
+    pr,
+    ...(taskReplacementDirty ? { uncommitted: true } : {}),
+  });
 
   if (remoteReadFailed) {
     return owner("the remote branch could not be read");
@@ -398,9 +413,9 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     });
     if (ahead === null) return owner("the local commit count could not be read");
     if (ahead > 0 && remoteIsAncestor) {
-      return { status: "resume", reason: null, pr: null };
+      return resumeResult();
     }
     return owner("the remote branch head differs from the local head");
   }
-  return { status: "resume", reason: null, pr: null };
+  return resumeResult();
 }

@@ -52,14 +52,17 @@ loses it.
    cannot proceed, the `needs-owner` reason names that condition. A dirty work tree of a loop
    without `taskReplacementStopped` is "the work tree holds uncommitted changes". A head that
    does not descend from the recorded base commit is "the work tree head does not descend from
-   the base commit recorded at work-tree creation", and a missing recorded base commit names that
-   commit. A pull request that the branch read finds names its number. "The remote branch could
-   not be read" stays only for a remote read that failed.
+   the base commit recorded at work-tree creation". A missing or unreadable base commit, a failed
+   ancestry read, and an ancestry read that times out are "the ancestry of the work tree head
+   could not be read"; the descent reason stays only for an ancestry read that succeeded and found
+   no descent. A pull request that the branch read finds names its number. "The remote branch
+   could not be read" stays only for a remote read that failed.
 5. **State the kept edits in the first worker turn.** The next launch of a `taskReplacementStopped`
    loop whose work tree is not clean passes one statement to the first worker turn of the attempt:
    the work tree holds uncommitted edits from a turn under the replaced task, and the worker checks
-   them against the new task before it builds on them. The statement reaches the worker whether
-   that turn starts a new session or resumes a retained session; it does not change the init-task
+   them against the new task before it builds on them. The statement reaches the worker whatever
+   the remote branch state, including a branch that the worker already pushed, and whether that
+   turn starts a new session or resumes a retained session; it does not change the init-task
    delivery rule. The launch clears `taskReplacementStopped`, so a later stop without another
    task replacement needs a clean work tree again.
 6. **A no-op resume writes nothing.** A resume that only re-reads this state writes no checkpoint
@@ -70,7 +73,7 @@ loses it.
 - A `batch set-task` replacement during a worker turn that left uncommitted edits resumes on the
   next relaunch or `batch resume` with the new task and no repeating owner decision.
 - The resumed attempt receives the uncommitted edits and is told to check them against the new
-  task before it builds on them.
+  task before it builds on them, including on a branch that the worker already pushed.
 - A loop that no task replacement stopped keeps the clean-work-tree clause. A dirty work tree of
   such a loop stops as `needs-owner` with a reason that names the uncommitted changes.
 - A failed remote read still stops the loop with "the remote branch could not be read".
