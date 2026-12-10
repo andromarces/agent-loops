@@ -193,26 +193,34 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     loop.pr == null &&
     loop.prUndeclared == null;
   const fetched = await git(["fetch", "origin", workTree.branch], repo);
-  const fetchTimedOut = fetched.timedOut === true;
-  let remoteReadFailed = fetched.exitCode !== 0 || fetchTimedOut;
+  let remoteReadFailed = fetched.exitCode !== 0;
   let remoteAbsent = false;
   let remoteHead = null;
-  // A timed-out fetch is never a proof of absence, whatever the next read returns. The new case
-  // also needs a fetch that failed because the ref is missing, not a transport failure.
-  const mayConfirmAbsent =
-    fetched.exitCode !== 0 &&
-    !fetchTimedOut &&
-    (retrySetup ||
-      (absentAfterAttempt &&
-        /couldn't find remote ref|could not find remote ref/i.test(fetched.stderr)));
-  if (mayConfirmAbsent) {
-    const remote = await git(
-      ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`],
-      repo,
-    );
-    if (remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "") {
-      remoteReadFailed = false;
-      remoteAbsent = true;
+  const readRemoteRef = () =>
+    git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`], repo);
+  if (retrySetup) {
+    // The setup retry keeps its original read handling, including a timed-out fetch.
+    if (remoteReadFailed) {
+      const remote = await readRemoteRef();
+      if (remote.exitCode === 2 && remote.stdout === "") {
+        remoteReadFailed = false;
+        remoteAbsent = true;
+      }
+    }
+  } else if (absentAfterAttempt) {
+    // The new case refuses a timed-out fetch or a fetch that failed for another reason. It also
+    // refuses a timed-out or ambiguous ls-remote reply.
+    const fetchTimedOut = fetched.timedOut === true;
+    const fetchMissingRef =
+      !fetchTimedOut && /couldn't find remote ref|could not find remote ref/i.test(fetched.stderr);
+    if (fetchTimedOut) {
+      remoteReadFailed = true;
+    } else if (remoteReadFailed && fetchMissingRef) {
+      const remote = await readRemoteRef();
+      if (remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "") {
+        remoteReadFailed = false;
+        remoteAbsent = true;
+      }
     }
   }
   if (!remoteReadFailed && !remoteAbsent) {

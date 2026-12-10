@@ -697,6 +697,25 @@ test("a pull request head moved outside the loop is refused", async () => {
   expect(result.reason).toContain("head moved");
 });
 
+// Usefulness: a setup retry keeps its pre-change result when a timed-out fetch is followed by an
+// ls-remote reply that confirms the branch absent. Not redundant: it pins the shared path that the
+// new case must not tighten.
+test("a setup retry with a timed-out fetch and an absent branch resumes", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ status: "failed", reason: "setup-failed", attempts: 0 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "the fetch timed out", true],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
 // Usefulness: a setup retry keeps the read-error handling when the fetch fails and a remote
 // read cannot confirm that the branch is absent. Not redundant: the other retry test covers a
 // confirmed absence.

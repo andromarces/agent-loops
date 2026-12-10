@@ -49,12 +49,11 @@ only this loop's local commits from a head that was reset to other work.
 2. **Record the base commit.** Creating a loop's linked work tree records the commit checked out
    from `origin/<base>` as `base` in the work-tree record.
 3. **One confirmation.** The new case reuses the confirmation that the setup-retry path already
-   uses. No second confirmation path exists. A timed-out fetch keeps `needs-owner` on every
-   path, including the setup retry.
-4. **The setup retry keeps its acceptance rule.** `isSetupRetry` keeps its condition, its
-   accepted absent branch for a failed fetch and an absent `ls-remote`, and its no-op resume
-   writes (ADR 0200 decision 3). A timed-out fetch keeps `needs-owner` as decision 3 states.
-   Every other reconciliation result keeps its current behavior.
+   uses. No second confirmation path exists. The stricter read handling of decision 1 applies to
+   the new case only.
+4. **The setup retry is unchanged.** `isSetupRetry` keeps its condition and its result for every
+   input, including a timed-out fetch, an accepted absent branch, and its no-op resume writes
+   (ADR 0200 decision 3). Every other reconciliation result keeps its current behavior.
 5. **A replacement uses the existing launch path.** A `batch set-task` replacement that requeues
    the loop reaches this case through the existing reconciliation before its next child. No second
    launch or reconciliation path is added.
