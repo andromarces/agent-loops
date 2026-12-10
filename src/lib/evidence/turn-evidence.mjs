@@ -33,7 +33,11 @@ import { readProp } from "../error-message.mjs";
 // - testRun: the test command result the runtime ran before a reviewer turn (ADR 0017), for the
 //   comparison with the Checks line. The state file keeps it beside the response in `lastResult`,
 //   and the turn history keeps its fixed shape.
-// Each entry also names the type and the value property of the fatal-path event of its field.
+// - workTree: the `head` and `clean` state of a failed or canceled worker turn (ADR 0231). The
+//   success path carries the same field with the open PR beside it. No fatal-path event carries
+//   it, so a canceled turn adds no event to the transcript.
+// Each entry also names the type and the value property of the fatal-path event of its field, and
+// `noEvent` keeps a field out of those events.
 const localSourceCarrier = entryCarrier("localSourceChangedInTurn");
 const sharedGitCarrier = entryCarrier("sharedGitChanged");
 const mainWorkTreeCarrier = entryCarrier("mainWorkTreeChanged");
@@ -44,6 +48,7 @@ const inheritedTmpdirCarrier = entryCarrier("inheritedTmpdirEntries");
 const packageStoreCarrier = entryCarrier("packageStoreEntries");
 const hookOutsideSlotCarrier = entryCarrier("hookOutsideSlot");
 const testRunCarrier = entryCarrier("testRun");
+const workTreeCarrier = entryCarrier("workTree");
 // A canceled test command sets the result directly, which `carry` never recorded.
 const failedTestRun = (err) => testRunCarrier.failed(err) ?? readProp(err, "testRun");
 const TURN_EVIDENCE = [
@@ -62,6 +67,7 @@ const TURN_EVIDENCE = [
   ["packageStoreEntries", "package-store", "entries", packageStoreCarrier],
   ["hookOutsideSlot", "hook-outside-slot", "entries", hookOutsideSlotCarrier],
   ["testRun", "test-run", "testRun", testRunCarrier, { emitFirst: true, failed: failedTestRun }],
+  ["workTree", "work-tree", "workTree", workTreeCarrier, { noEvent: true }],
 ].map(([field, type, key, carrier, extra = {}]) => ({
   field,
   type,
@@ -74,12 +80,13 @@ const TURN_EVIDENCE = [
 export const TURN_EVIDENCE_FIELDS = TURN_EVIDENCE.map(({ field }) => field);
 
 /**
- * The event that the fatal path of `runLoop` emits for each evidence field, with the event
- * property that carries the value. The `testRun` event comes first, then the others in field order.
+ * The event that the fatal path of `runLoop` emits for each evidence field that names one, with the
+ * event property that carries the value. The `testRun` event comes first, then the others in field
+ * order.
  */
 export const TURN_EVIDENCE_EVENTS = [
   ...TURN_EVIDENCE.filter((entry) => entry.emitFirst),
-  ...TURN_EVIDENCE.filter((entry) => !entry.emitFirst),
+  ...TURN_EVIDENCE.filter((entry) => !entry.emitFirst && entry.noEvent !== true),
 ];
 
 const carriesValue = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
@@ -122,4 +129,4 @@ export function failedTurnEvidence(err) {
   return Object.fromEntries(TURN_EVIDENCE.map(({ field, failed }) => [field, failed(err)]));
 }
 
-/** @typedef {{ sharedGitChanged?: string[], mainWorkTreeChanged?: string[], mainWorkTreeChangedInTurn?: string[], mainWorkTreeFastForward?: { before: string, after: string }, localSourceChangedInTurn?: string[], lockfileChanged?: string[], inheritedTmpdirEntries?: string[], packageStoreEntries?: string[], hookOutsideSlot?: string[], testRun?: object }} TurnEvidence */
+/** @typedef {{ workTree?: { head: string, clean: boolean }, sharedGitChanged?: string[], mainWorkTreeChanged?: string[], mainWorkTreeChangedInTurn?: string[], mainWorkTreeFastForward?: { before: string, after: string }, localSourceChangedInTurn?: string[], lockfileChanged?: string[], inheritedTmpdirEntries?: string[], packageStoreEntries?: string[], hookOutsideSlot?: string[], testRun?: object }} TurnEvidence */

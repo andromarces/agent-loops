@@ -2351,3 +2351,13 @@ test("the Completion section cancels the parent's own wake-ups before it reports
   );
   expectRule(completion, /checks? that none is still pending/i);
 });
+
+// Usefulness: verifies issue #2259: the instructions state that a failed or canceled worker turn
+// carries `workTree`, because the parent routes the next turn and compares the PR head from that
+// field. The core file is read on its own, so a lost sentence fails here.
+test("instructions state that a failed or canceled worker turn carries workTree", async () => {
+  const instructions = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expect(instructions).toContain("A failed or canceled worker turn carries `workTree` too.");
+  expect(instructions).toContain("A failed worker turn carries `pr` too.");
+  expect(instructions).toContain("A canceled worker turn carries no `pr`.");
+});

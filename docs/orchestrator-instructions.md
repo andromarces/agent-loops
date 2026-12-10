@@ -241,12 +241,14 @@ Apply these parent rules:
   - When the PR base is not the default branch, skip that read. Record under `open` that the
     issue needs a manual close after the merge or a Development-panel link.
 - A worker envelope carries `workTree`, the runtime-owned `head` and `clean` state read after
-  the turn. For PR work, when `workTree` shows `clean: false`, dispatch a worker to commit or
-  discard the leftover change, not a reviewer.
+  the turn. A failed or canceled worker turn carries `workTree` too. For PR work, when
+  `workTree` shows `clean: false`, dispatch a worker to commit or discard the leftover change,
+  not a reviewer.
   - `workTree.pr` is the runtime read `{number, head, repo}` of the open PR from the branch,
     where `repo` is `host/owner/repo`. Compare `head` with `workTree.head` before you rely on
     the PR head, then read the PR number there for `declare-pr`, `wait-checks --pr`, and
-    `finish --compare-head`.
+    `finish --compare-head`. A failed worker turn carries `pr` too. A canceled worker turn
+    carries no `pr`.
 - A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside
   the work tree: `core.hooksPath`, a file in the common `hooks/` directory, or a remote. The field
   names the items, such as `core.hooksPath`, `hooks/pre-push`, and `remote.origin`, and never a

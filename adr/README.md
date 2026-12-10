@@ -97,7 +97,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0119 — [Start a batch from the frozen issue set of a finished audit](0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md) — partially-superseded — Partially superseded by [ADR 0121](0121-mix-issue-pull-request-and-task-items-in-one-batch.md).
 - 0120 — [Take an operator focus and keep every actionable finding](0120-take-an-operator-focus-and-keep-every-actionable-finding.md) — accepted
 - 0121 — [Run issue, pull request, and free-text task items in one batch](0121-mix-issue-pull-request-and-task-items-in-one-batch.md) — partially-superseded — Partially superseded by [ADR 0165](0165-render-task-placeholders-in-a-per-item-task-text.md).
-- 0122 — [Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md) — partially-superseded — Partially superseded by [ADR 0203](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md).
+- 0122 — [Report the open PR of the work tree branch in the worker envelope](0122-report-the-open-pr-of-the-work-tree-branch-in-the-worker-envelope.md) — partially-superseded — Partially superseded by [ADR 0203](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md). Partially superseded by [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md).
 - 0123 — [Shard the macOS CI test job behind a fan-in required context](0123-shard-the-macos-ci-test-job.md) — accepted
 - 0124 — [Drop Node 22 support before its end of life](0124-drop-node-22-support.md) — partially-superseded — Partially superseded by [ADR 0155](0155-run-macos-and-windows-ci-on-node-26.md).
 - 0125 — [Keep the last child turn items in a batch loop report](0125-keep-the-last-child-turn-items-in-a-batch-loop-report.md) — accepted
@@ -177,3 +177,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0226 — [Read a batch pull request head from a temporary ref](0226-read-a-batch-pull-request-head-from-a-temporary-ref.md) — accepted
 - 0227 — [Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md) — accepted
 - 0228 — [Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md) — accepted
+- 0231 — [Carry the work tree state on a failed or canceled worker turn](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md) — accepted

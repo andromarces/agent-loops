@@ -2328,3 +2328,13 @@ test("the headless prompt omits rules for fields a headless run never receives",
     expect(instructions, rule).toContain(rule);
   }
 });
+
+// Usefulness: verifies issue #2259: the headless prompt states that a failed worker turn carries
+// workTree, because the headless parent reads the result prompt of a failed turn and routes the
+// next turn from that field.
+test("initialPrompt states that a failed worker turn carries workTree", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expectRule(prompt, /workTree/, /failed worker turn/i);
+  // The headless runtime reads no PR for the envelope, so its copy names no PR field.
+  expect(prompt).not.toContain("A failed worker turn carries pr");
+});
