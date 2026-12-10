@@ -61,6 +61,19 @@ async function runQuiet(argv) {
   }
 }
 
+// Hides untracked files from the shared repository status read and returns a restore for finally.
+async function hideUntracked(workTree) {
+  const previous = await git(["config", "--get", "status.showUntrackedFiles"], workTree);
+  await git(["config", "status.showUntrackedFiles", "no"], workTree);
+  return async () => {
+    if (previous.exitCode === 0) {
+      await git(["config", "status.showUntrackedFiles", previous.stdout], workTree);
+    } else {
+      await git(["config", "--unset-all", "status.showUntrackedFiles"], workTree);
+    }
+  };
+}
+
 async function withRunsRoot(runsRoot, fn) {
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
@@ -472,6 +485,7 @@ test("a pushed branch with hidden untracked edits still gets the warning", async
   const child = childDouble({ hold: true });
   const workTree = join(prepared.workTreeRoot, "issue-1");
   const edited = join(workTree, "hidden-worker-edit.txt");
+  let restoreConfig = null;
   try {
     const run = runBatch({
       prepared,
@@ -488,8 +502,7 @@ test("a pushed branch with hidden untracked edits still gets the warning", async
     });
     await waitForLaunch(child, 0);
     await pushLoop(prepared, 1);
-    // The work tree root is per test, so this status config cannot leak to another case.
-    await git(["config", "status.showUntrackedFiles", "no"], workTree);
+    restoreConfig = await hideUntracked(workTree);
     await writeFile(edited, "edit from the stopped turn\n");
     const result = await withRunsRoot(runsRoot, () =>
       runQuiet([
@@ -513,6 +526,7 @@ test("a pushed branch with hidden untracked edits still gets the warning", async
     const { exitCode } = await run;
     expect(exitCode).toBe(0);
   } finally {
+    if (restoreConfig !== null) await restoreConfig();
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
   }
@@ -529,6 +543,7 @@ test("an issue loop with an open pull request gets the note", async () => {
   const workTree = join(prepared.workTreeRoot, "issue-1");
   const edited = join(workTree, "open-pr-edit.txt");
   const pulls = [];
+  let restoreConfig = null;
   try {
     const run = runBatch({
       prepared,
@@ -554,8 +569,7 @@ test("an issue loop with an open pull request gets the note", async () => {
       mergeCommit: null,
     });
     await pushLoop(prepared, 1);
-    // The work tree root is per test, so this status config cannot leak to another case.
-    await git(["config", "status.showUntrackedFiles", "no"], workTree);
+    restoreConfig = await hideUntracked(workTree);
     await writeFile(edited, "edit from the stopped turn\n");
     const result = await withRunsRoot(runsRoot, () =>
       runQuiet([
@@ -580,6 +594,7 @@ test("an issue loop with an open pull request gets the note", async () => {
     const { exitCode } = await run;
     expect(exitCode).toBe(0);
   } finally {
+    if (restoreConfig !== null) await restoreConfig();
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
   }
@@ -610,8 +625,7 @@ test("a pull request batch item gets the note on resume", async () => {
   });
   const baseCommit = workTree.base;
   await git(["push", "-u", "origin", "feature"], workTree.path);
-  // The work tree root is per test, so this status config cannot leak to another case.
-  await git(["config", "status.showUntrackedFiles", "no"], workTree.path);
+  const restoreConfig = await hideUntracked(workTree.path);
   await writeFile(join(workTree.path, "pr-edit.txt"), "edit from the stopped turn\n");
   const manifest = {
     id: prepared.id,
@@ -709,6 +723,129 @@ test("a pull request batch item gets the note on resume", async () => {
     const { exitCode } = await resumed;
     expect(exitCode).toBe(0);
   } finally {
+    await restoreConfig();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a review-only pull request item stopped by a task replacement resumes and launches
+// without the worker note, because review-only runs no worker turn.
+test("a review-only pull request item resumes without the note", async () => {
+  const repo = await batchRepo();
+  const item = {
+    kind: "pr",
+    number: 8,
+    key: "pr-8",
+    mode: "review-only",
+    task: null,
+    head: null,
+    headRefName: "review-feature",
+  };
+  const prepared = await preparedFor(repo, ["pr-8"], { items: [item] });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const workTree = await createLoopWorkTree({
+    repo: prepared.repo,
+    base: prepared.base,
+    workTree: join(prepared.workTreeRoot, "pr-8"),
+    branch: "review-feature",
+  });
+  const baseCommit = workTree.base;
+  const restoreConfig = await hideUntracked(workTree.path);
+  await writeFile(join(workTree.path, "review-output.txt"), "setup output\n");
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: ["pr-8"],
+    items: [{ ...item, head: baseCommit }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, manifest.items[0], 10),
+    status: "queued",
+    attempts: 1,
+    taskReplacementStopped: true,
+    taskText: "Replacement review task.",
+    task: "Replacement review task.",
+    workTree,
+    pr: 8,
+    head: baseCommit,
+    headRefName: "review-feature",
+  };
+  const gh = async (args) => {
+    if (
+      args[0] === "pr" &&
+      args[1] === "view" &&
+      args.includes("state,headRefOid,headRefName,isCrossRepository")
+    ) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: "OPEN",
+          headRefOid: baseCommit,
+          headRefName: "review-feature",
+          isCrossRepository: false,
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return { status: 0, stdout: "[]", stderr: "" };
+    }
+    if (args[0] === "issue" && args[1] === "view") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ state: "OPEN", closedByPullRequestsReferences: [] }),
+        stderr: "",
+      };
+    }
+    return { status: 1, stdout: "", stderr: `unexpected gh ${args.join(" ")}` };
+  };
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await acquireClaim(runsRoot, prepared.repoKey, "pr-8", {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      workTree: prepared.workTreeRoot,
+      pid: process.pid,
+    });
+    await writeFile(
+      paths.transcript(prepared.id, "pr-8"),
+      JSON.stringify({
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          { type: "result", role: "worker", stepsUsed: 1 },
+          { type: "gate" },
+        ],
+        exitCode: 130,
+      }),
+    );
+    const child = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh,
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    const launched = await waitForLaunch(child, 0);
+    expect(launched.args).not.toContain("--worker-note");
+    expect(launched.args[launched.args.indexOf("--mode") + 1]).toBe("review-only");
+    const { exitCode } = await resumed;
+    expect(exitCode).toBe(0);
+  } finally {
+    await restoreConfig();
     await cleanupRepo(repo);
   }
 });

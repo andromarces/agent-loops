@@ -66,8 +66,9 @@ loses it.
    delivery rule. The batch passes the statement through the `--worker-note` input, which any
    `--continue-from` continuation accepts, whether the batch or a person runs it. The flag is
    refused without `--continue-from`, in `review-only`, and for an empty or whitespace-only
-   value. The launch clears `taskReplacementStopped`, so a later stop without another task
-   replacement needs a clean work tree again.
+   value. A `review-only` launch never carries the flag, because it runs no worker turn. The launch
+   clears `taskReplacementStopped`, so a later stop without another task replacement needs a clean
+   work tree again.
 6. **A no-op resume writes nothing.** A resume that only re-reads this state writes no checkpoint
    and no manifest, as ADR 0200 decision 3 and ADR 0204 require.
 
