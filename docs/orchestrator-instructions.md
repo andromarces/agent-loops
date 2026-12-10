@@ -156,9 +156,11 @@ Example reviewer envelope:
 - `status: "error"` carries `error`. Treat it as not accepted.
 - An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
   the last failure event of the turn was a provider capacity reply or a dropped provider
-  connection, a provider outage and not a reviewer fault. A turn is not marked when its last
-  failure event carries another cause. Consecutive transient failures stay marked. The runtime
-  ignores a malformed or truncated final line. The turn charged its step and gave no review result.
+  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
+  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
+  A turn is not marked when its last failure event carries another cause. Consecutive transient
+  failures stay marked. The runtime ignores a malformed or truncated final line. The turn charged
+  its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
     transient.
