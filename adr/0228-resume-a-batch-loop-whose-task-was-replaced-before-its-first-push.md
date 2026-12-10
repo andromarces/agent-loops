@@ -32,25 +32,32 @@ only this loop's local commits from a head that was reset to other work.
 ## Decision
 
 1. **One new absent-branch case.** A loop resumes with no pull request only when every clause
-   below holds. A failed clause keeps the current `needs-owner` result with the reason "the
-   remote branch could not be read".
+   below holds.
    - The loop has at least one attempt and no recorded declared or undeclared pull request.
    - The pull request lookup that reconciliation already runs succeeded and found no pull request
      for the loop branch. A found pull request, in any state, or a failed or unreadable lookup
-     keeps `needs-owner`.
-   - Every remote read on the path succeeded. A failed, timed-out, or ambiguous fetch or
-     `ls-remote` keeps `needs-owner`, whatever the other read returned. The `ls-remote`
-     confirms that the ref does not exist.
+     fails the clause.
+   - The fetch did not time out. The check reads no Git stderr and no localized Git text; it
+     decides from exit codes, timeouts, and stdout only. A nonzero fetch exit is accepted when the
+     next clause holds.
+   - The `ls-remote` completed without a timeout and confirms absence by its exit code and output
+     alone: exit 2 with empty stdout. Any other exit code, a timeout, or a non-empty stdout fails
+     the clause.
    - The work tree is clean, read with explicit untracked reporting (`git status --porcelain
      --untracked-files=all`), so a Git configuration such as `status.showUntrackedFiles=no`
      cannot hide an untracked file.
    - The work tree head equals the base commit recorded at work-tree creation or descends from it.
-     A checkpoint without the recorded base commit keeps `needs-owner`.
+     A checkpoint without the recorded base commit fails the clause.
+
+   **Fall-through.** When any clause fails, reconciliation returns exactly the result it returned
+   before this case existed for the same input: the same status, reason, and owner-decision ID. The
+   new case only adds a resume where every clause holds; it never adds or changes a `needs-owner`
+   reason or decision.
+
 2. **Record the base commit.** Creating a loop's linked work tree records the commit checked out
    from `origin/<base>` as `base` in the work-tree record.
-3. **One confirmation.** The new case reuses the confirmation that the setup-retry path already
-   uses. No second confirmation path exists. The stricter read handling of decision 1 applies to
-   the new case only.
+3. **One confirmation command.** The new case issues the same `ls-remote` command as the
+   setup-retry path and applies the stricter clauses of decision 1 to the new case only.
 4. **The setup retry is unchanged.** `isSetupRetry` keeps its condition and its result for every
    input, including a timed-out fetch, an accepted absent branch, and its no-op resume writes
    (ADR 0200 decision 3). Every other reconciliation result keeps its current behavior.
@@ -66,8 +73,9 @@ only this loop's local commits from a head that was reset to other work.
   relaunch with no owner decision.
 - A loop with an attempt and no pull request no longer stops only because its branch was never
   pushed, when the remote read confirms the absence and the local history is its own base history.
-- A failed or ambiguous remote read still stops the loop. A dirty work tree, another head, or an
-  unreadable base commit does too.
+- A timed-out or unconfirmed remote read still stops the loop. A dirty or untracked work tree,
+  another head, or an unreadable base commit does too. A nonzero fetch exit is accepted only when
+  the `ls-remote` confirms the branch absent.
 - A loop record from before the work-tree record held the base commit keeps the `needs-owner`
   result, because its ancestry cannot be read.
 

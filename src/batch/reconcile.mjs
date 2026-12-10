@@ -194,8 +194,9 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     loop.prUndeclared == null;
   const fetched = await git(["fetch", "origin", workTree.branch], repo);
   let remoteReadFailed = fetched.exitCode !== 0;
-  let remoteAbsent = false;
+  let retryAbsent = false;
   let remoteHead = null;
+  let absenceConfirmed = false;
   const readRemoteRef = () =>
     git(["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${workTree.branch}`], repo);
   if (retrySetup) {
@@ -204,26 +205,19 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
       const remote = await readRemoteRef();
       if (remote.exitCode === 2 && remote.stdout === "") {
         remoteReadFailed = false;
-        remoteAbsent = true;
+        retryAbsent = true;
       }
     }
   } else if (absentAfterAttempt) {
-    // The new case refuses a timed-out fetch or a fetch that failed for another reason. It also
-    // refuses a timed-out or ambiguous ls-remote reply.
-    const fetchTimedOut = fetched.timedOut === true;
-    const fetchMissingRef =
-      !fetchTimedOut && /couldn't find remote ref|could not find remote ref/i.test(fetched.stderr);
-    if (fetchTimedOut) {
-      remoteReadFailed = true;
-    } else if (remoteReadFailed && fetchMissingRef) {
+    // The new case never reads Git text. A nonzero fetch exit is accepted when the ls-remote
+    // confirms absence by its exit code and empty stdout. A timed-out fetch or ls-remote fails
+    // the clause.
+    if (remoteReadFailed && fetched.timedOut !== true) {
       const remote = await readRemoteRef();
-      if (remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "") {
-        remoteReadFailed = false;
-        remoteAbsent = true;
-      }
+      absenceConfirmed = remote.timedOut !== true && remote.exitCode === 2 && remote.stdout === "";
     }
   }
-  if (!remoteReadFailed && !remoteAbsent) {
+  if (!remoteReadFailed && !retryAbsent) {
     const head = await git(
       ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${workTree.branch}`],
       repo,
@@ -322,6 +316,26 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     return owner("the merged pull request head lacks a local commit");
   }
 
+  // The new case adds a resume only when every clause holds. Any failure returns the result that
+  // this path returned before the case existed: a failed fetch is a failed remote read
+  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
+  if (absenceConfirmed) {
+    let resume = pulls.length === 0 && state.clean;
+    if (resume) {
+      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      resume = status.timedOut !== true && status.exitCode === 0 && status.stdout === "";
+    }
+    if (resume) {
+      const baseCommit = workTree.base;
+      resume =
+        isCommit(baseCommit) &&
+        (state.head === baseCommit ||
+          (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
+    }
+    if (resume) return { status: "resume", reason: null, pr: null };
+    return owner("the remote branch could not be read");
+  }
+
   if (remoteReadFailed) {
     return owner("the remote branch could not be read");
   }
@@ -360,24 +374,6 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
       return { status: "resume", reason: null, pr: null };
     }
     return owner("the remote branch head differs from the local head");
-  }
-  // The setup retry keeps its accepted absent branch. Every other loop accepts one only when the
-  // branch read found no pull request, the work tree is clean with untracked files reported, and
-  // its head equals the base commit recorded at work-tree creation or descends from it
-  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
-  if (remoteAbsent && !retrySetup) {
-    if (pulls.length > 0) return owner("the remote branch could not be read");
-    if (!state.clean) return owner("the remote branch could not be read");
-    const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
-    if (status.exitCode !== 0 || status.stdout !== "") {
-      return owner("the remote branch could not be read");
-    }
-    const baseCommit = workTree.base;
-    const onBase =
-      isCommit(baseCommit) &&
-      (state.head === baseCommit ||
-        (await isAncestor(baseCommit, state.head, workTree.path, { runner: git })));
-    if (!onBase) return owner("the remote branch could not be read");
   }
   return { status: "resume", reason: null, pr: null };
 }

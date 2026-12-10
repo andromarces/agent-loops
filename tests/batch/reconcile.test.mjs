@@ -2,6 +2,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
+import { newDecisionId } from "../../src/batch/decisions.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -550,10 +551,10 @@ test("a timed-out fetch keeps an attempted loop as needs-owner", async () => {
   expect(result.reason).toContain("remote branch");
 });
 
-// Usefulness: a fetch that failed without a missing-ref reply keeps an attempted loop as
-// needs-owner even when a later remote read reports the branch absent. Not redundant: it covers a
-// transient transport failure rather than a timeout.
-test("a failed fetch keeps an attempted loop as needs-owner", async () => {
+// Usefulness: a localized fetch failure with a confirmed absent branch resumes, because the new
+// case reads no Git text. Not redundant: it covers the French message that an English-only
+// missing-ref check would reject.
+test("a localized fetch failure with a confirmed absent branch resumes", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),
     repo: "C:\\repo",
@@ -561,13 +562,16 @@ test("a failed fetch keeps an attempted loop as needs-owner", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "fatal: unable to access the remote"],
+        '["fetch","origin","batch/1/7"]': [
+          1,
+          "",
+          "fatal: impossible de trouver la référence distante batch/1/7",
+        ],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
   });
-  expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
 });
 
 // Usefulness: a pull request that the branch read finds keeps an attempted loop as needs-owner
@@ -590,6 +594,30 @@ test("a found pull request keeps an absent branch as needs-owner", async () => {
   });
   expect(result).toMatchObject({ status: "needs-owner" });
   expect(result.reason).toContain("remote branch");
+});
+
+// Usefulness: a closed-unmerged pull request whose branch was deleted keeps the exact result of
+// the path before the new case, including the reason that names the decision id. Not redundant: it
+// covers the fall-through reason that the new case must not replace.
+test("a closed pull request keeps the remote-read reason", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1 }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [{ ...openPull, state: "CLOSED" }] }),
+    deps: deps(
+      baseGit(HEAD, {
+        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toEqual({
+    status: "needs-owner",
+    reason: "the remote branch could not be read",
+    pr: null,
+  });
+  expect(newDecisionId("b1", 7, 1, result.reason)).toBe("b1-issue-7-1-9c391057");
 });
 
 // Usefulness: an untracked file hidden by status.showUntrackedFiles=no keeps an attempted loop as
