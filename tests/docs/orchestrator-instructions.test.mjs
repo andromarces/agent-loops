@@ -583,13 +583,25 @@ test("the selection section excludes issues that a non-default-base PR body clos
     await readFile(join(referenceSectionsDir, "batch-runs.md"), "utf8")
   ).replace(/\s+/g, " ");
   expect(instructions).toContain(
-    "gh pr list --state open --json number,closingIssuesReferences,baseRefName,body --limit 1000",
+    "gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000",
   );
   expect(instructions).toContain(
     "gh repo view --json defaultBranchRef --jq .defaultBranchRef.name",
   );
   expectRule(instructions, /baseRefName/, /not that default branch/i, /body/i, /closing keywords/i);
   expectRule(instructions, /exclude every issue/i, /body closes/i);
+});
+
+// Usefulness: verifies acceptance #2258: the selection section excludes an issue that an open PR references without a closing keyword, and names the title, body, and commit-message reads that find it. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
+test("the selection section excludes issues that an open PR references without a closing keyword", async () => {
+  const instructions = await readSectionText("batch-runs.md");
+  expect(instructions).toContain(
+    "gh pr list --state open --json number,title,closingIssuesReferences,baseRefName,body --limit 1000",
+  );
+  expectRule(instructions, /exclude every issue/i, /references without a closing keyword/i);
+  expectRule(instructions, /PR `title`/i, /`body`/i, /commit message/i);
+  expectRule(instructions, /same grammar/i, /ignored contexts/i);
+  expectRule(instructions, /another repository/i, /does not count/i);
 });
 
 // Usefulness: verifies acceptance #1926: the selection section names the body grammar, the repository limit, and the ignored contexts. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).

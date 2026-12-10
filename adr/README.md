@@ -177,3 +177,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0226 — [Read a batch pull request head from a temporary ref](0226-read-a-batch-pull-request-head-from-a-temporary-ref.md) — accepted
 - 0227 — [Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md) — accepted
 - 0228 — [Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md) — accepted
+- 0232 — [Exclude an issue that an open PR references without a closing keyword](0232-exclude-an-issue-an-open-pr-references-without-a-closing-keyword.md) — accepted
