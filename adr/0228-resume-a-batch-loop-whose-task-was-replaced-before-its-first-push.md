@@ -38,8 +38,8 @@ only this loop's local commits from a head that was reset to other work.
      for the loop branch. A found pull request, in any state, or a failed or unreadable lookup
      fails the clause.
    - The fetch did not time out. The check reads no Git stderr and no localized Git text; it
-     decides from exit codes, timeouts, and stdout only. A nonzero fetch exit is accepted when the
-     next clause holds.
+     decides from exit codes, timeouts, and stdout only. A nonzero fetch exit, including one for a
+     missing ref, is accepted when the next clause holds.
    - The `ls-remote` completed without a timeout and confirms absence by its exit code and output
      alone: exit 2 with empty stdout. Any other exit code, a timeout, or a non-empty stdout fails
      the clause.
@@ -74,8 +74,8 @@ only this loop's local commits from a head that was reset to other work.
 - A loop with an attempt and no pull request no longer stops only because its branch was never
   pushed, when the remote read confirms the absence and the local history is its own base history.
 - A timed-out or unconfirmed remote read still stops the loop. A dirty or untracked work tree,
-  another head, or an unreadable base commit does too. A nonzero fetch exit is accepted only when
-  the `ls-remote` confirms the branch absent.
+  another head, or an unreadable base commit does too. A nonzero fetch exit, including one for a
+  missing ref, is accepted only when the `ls-remote` confirms the branch absent.
 - A loop record from before the work-tree record held the base commit keeps the `needs-owner`
   result, because its ancestry cannot be read.
 
