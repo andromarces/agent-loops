@@ -327,6 +327,10 @@ export async function reconcileLoop({ loop, repo, base, gh, deps = {}, transcrip
     let resume = pulls.length === 0;
     let reason = null;
     let uncommitted = false;
+    if (pulls.length > 0) {
+      const numbers = pulls.map((pull) => pull.number).join(", ");
+      reason = `the remote branch is absent and the pull request read finds pull request${pulls.length === 1 ? "" : "s"} ${numbers}`;
+    }
     if (resume) {
       const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
       if (status.timedOut === true || status.exitCode !== 0) {

@@ -253,6 +253,16 @@ test("--test-cmd and --test-cmd-timeout parse and refuse bad values", () => {
   }
 });
 
+// Usefulness: the batch passes the uncommitted-edits statement to the first worker turn through
+// --worker-note. Not redundant: the batch child arguments and the runtime input need a parsed CLI
+// value between them.
+test("--worker-note parses a statement and defaults unset", () => {
+  expect(parseArgs(BASE).workerNote).toBeNull();
+  expect(
+    parseArgs([...BASE, "--worker-note", "The work tree holds uncommitted edits."]).workerNote,
+  ).toBe("The work tree holds uncommitted edits.");
+});
+
 // Usefulness: verifies the headless loop takes --reviewer-sandbox with the two opt-in modes. The
 // mode is unset by default. Another value or a non-Codex reviewer is refused, so the flag never
 // silently does nothing while the prompt says it is on (ADR 0038).

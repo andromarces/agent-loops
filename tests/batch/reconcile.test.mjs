@@ -2,7 +2,6 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { newDecisionId } from "../../src/batch/decisions.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -640,13 +639,12 @@ test("a found pull request keeps an absent branch as needs-owner", async () => {
     ),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
-  expect(result.reason).toContain("remote branch");
+  expect(result.reason).toContain("pull request 5");
 });
 
-// Usefulness: a closed-unmerged pull request whose branch was deleted keeps the exact result of
-// the path before the new case, including the reason that names the decision id. Not redundant: it
-// covers the fall-through reason that the new case must not replace.
-test("a closed pull request keeps the remote-read reason", async () => {
+// Usefulness: a closed-unmerged pull request whose branch was deleted names the found pull request
+// rather than a failed remote read. Not redundant: it covers the closed state of the found-PR case.
+test("a closed pull request names the found pull request", async () => {
   const result = await reconcileLoop({
     loop: loopWithBase(HEAD, { attempts: 1 }),
     repo: "C:\\repo",
@@ -661,10 +659,9 @@ test("a closed pull request keeps the remote-read reason", async () => {
   });
   expect(result).toEqual({
     status: "needs-owner",
-    reason: "the remote branch could not be read",
+    reason: "the remote branch is absent and the pull request read finds pull request 5",
     pr: null,
   });
-  expect(newDecisionId("b1", 7, 1, result.reason)).toBe("b1-issue-7-1-9c391057");
 });
 
 // Usefulness: an untracked file hidden by status.showUntrackedFiles=no keeps an attempted loop as

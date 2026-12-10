@@ -103,6 +103,8 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `testCmd`: runs in `cwd` before each reviewer turn. The result is advisory
  * `testRun` evidence in the reviewer prompt and the result event. `testCmdTimeout`
  * bounds one run in seconds (ADR 0017).
+ * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
+ * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
  * `danger-full-access`), `read-only`, or `workspace-write` with network off. A
  * reviewer that is not Codex has no mode. The reviewer and orchestrator prompts
@@ -137,6 +139,9 @@ export async function runLoop(options) {
     earlierGate = null,
     earlierPr = null,
     copyLocalFiles = true,
+    // A statement for the first worker turn of this run. The batch uses it to carry the
+    // uncommitted state of a work tree that a task replacement stopped.
+    workerNote = null,
     onSessionAssigned,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
@@ -146,6 +151,7 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   // Only the Codex adapter applies a mode, so any other reviewer has none.
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
@@ -404,6 +410,7 @@ export async function runLoop(options) {
     const isWorkerDispatch = action.action === "run_worker";
     const targetRole = isWorkerDispatch ? worker : reviewer;
     const roleName = isWorkerDispatch ? "worker" : "reviewer";
+    const sendWorkerNote = isWorkerDispatch && workerNotePending;
 
     let result;
     try {
@@ -413,6 +420,7 @@ export async function runLoop(options) {
         roleName,
         prompt: action.prompt,
         task,
+        workerNote: sendWorkerNote ? workerNote : null,
         cwd,
         timeout,
         signal,
@@ -450,6 +458,7 @@ export async function runLoop(options) {
       }
       throw err;
     }
+    if (sendWorkerNote) workerNotePending = false;
     onEvent({ type: "result", role: roleName, result, stepsUsed });
 
     // Set whatever the turn returned: a reviewer turn that ended in a handled error

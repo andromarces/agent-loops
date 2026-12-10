@@ -58,6 +58,7 @@ export function parseArgs(argv) {
     mode: null,
     continueFrom: null,
     copyLocalFiles: true,
+    workerNote: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -76,6 +77,10 @@ export function parseArgs(argv) {
 
         case "--continue-from":
           options.continueFrom = resolve(readInline(arg));
+          return true;
+
+        case "--worker-note":
+          options.workerNote = readInline(arg);
           return true;
 
         case "--help":
@@ -485,6 +490,7 @@ export async function main(
       const result = await withRunWarnings(transcriptData.warnings, () =>
         runLoop({
           task: options.task,
+          workerNote: options.workerNote,
           cwd: options.cwd,
           maxSteps: options.maxSteps,
           timeout: options.timeout,

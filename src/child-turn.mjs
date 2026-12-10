@@ -154,6 +154,9 @@ export async function runChild(options) {
     // The init task of the run. A first turn of the role, or a rerun as a first turn, shows it
     // under its own label. A later turn does not repeat it.
     task = null,
+    // A statement for the first worker turn of this run, independent of the init task. The batch
+    // passes the uncommitted state of a work tree that a task replacement stopped.
+    workerNote = null,
     cwd,
     timeout,
     signal,
@@ -368,7 +371,7 @@ export async function runChild(options) {
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
   const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat);
+    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote);
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,

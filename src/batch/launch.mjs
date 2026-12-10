@@ -271,7 +271,7 @@ export function createLoopLauncher({
     if (item.kind === "issue" && typeof itemTitle === "string" && itemTitle.trim() !== "") {
       title = itemTitle;
     }
-    let task = taskTextFor({
+    const task = taskTextFor({
       item,
       loop,
       prepared,
@@ -365,12 +365,14 @@ export function createLoopLauncher({
           });
           return null;
         }
-        if (decision.uncommitted === true) {
-          task = `${task}\n\n${TASK_REPLACEMENT_UNCOMMITTED_RULE}`;
-          loop = { ...loop, task };
-        }
         const continueFrom = loop.attempts > 0 ? loop.transcript : null;
-        freshRecovery = { continueFrom, pr: decision.pr ?? loop.pr };
+        freshRecovery = {
+          continueFrom,
+          pr: decision.pr ?? loop.pr,
+          ...(decision.uncommitted === true
+            ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE }
+            : {}),
+        };
       }
     }
     await changeLoop(issue, {

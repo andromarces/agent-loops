@@ -439,8 +439,11 @@ test("a set-task replacement during a dirty worker turn resumes with the edits",
     );
     expect(result.code).toBe(0);
     const relaunch = await waitForLaunch(child, 1);
-    expect(taskOf(relaunch)).toContain("Replacement after a dirty turn.");
-    expect(taskOf(relaunch)).toContain("uncommitted edits from a turn under the replaced task");
+    expect(taskOf(relaunch)).toBe("Replacement after a dirty turn.");
+    expect(relaunch.args).toContain("--worker-note");
+    expect(relaunch.args[relaunch.args.indexOf("--worker-note") + 1]).toContain(
+      "uncommitted edits from a turn under the replaced task",
+    );
     expect(await readFile(edited, "utf8")).toBe("edit from the stopped turn\n");
     expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
       attempts: 2,
@@ -451,6 +454,82 @@ test("a set-task replacement during a dirty worker turn resumes with the edits",
     });
     child.pending[1].resolve({ exitCode: 0 });
     const { exitCode } = await run;
+    expect(exitCode).toBe(0);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a fresh batch resume after the supervisor stopped with a queued dirty replaced loop
+// keeps the edits and passes the uncommitted-edits note to the new attempt. Not redundant: the
+// original supervisor relaunch is a different path.
+test("a fresh batch resume keeps the note for a dirty replaced loop", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const workTree = join(prepared.workTreeRoot, "issue-1");
+  const edited = join(workTree, "worker-edit.txt");
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        afterTaskReplacementQueued: async () => {
+          controller.abort();
+        },
+      },
+    });
+    await waitForLaunch(child, 0);
+    await writeFile(edited, "edit from the stopped turn\n");
+    const result = await withRunsRoot(runsRoot, () =>
+      runQuiet([
+        "set-task",
+        "--batch",
+        prepared.id,
+        "--item",
+        "1",
+        "--task",
+        "Replacement after a dirty turn.",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    await run;
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("queued");
+    const resumedChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop,
+        createWorkTree: createLoopWorkTree,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    const relaunch = await waitForLaunch(resumedChild, 0);
+    expect(relaunch.args[relaunch.args.indexOf("--task") + 1]).toBe(
+      "Replacement after a dirty turn.",
+    );
+    expect(relaunch.args).toContain("--worker-note");
+    expect(relaunch.args[relaunch.args.indexOf("--worker-note") + 1]).toContain(
+      "uncommitted edits from a turn under the replaced task",
+    );
+    expect(await readFile(edited, "utf8")).toBe("edit from the stopped turn\n");
+    const { exitCode } = await resumed;
     expect(exitCode).toBe(0);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });

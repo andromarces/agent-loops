@@ -85,6 +85,9 @@ export function childArguments({
   if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
+  if (typeof resume.workerNote === "string" && resume.workerNote.trim() !== "") {
+    args.push("--worker-note", resume.workerNote);
+  }
   const pr = childPr({ loop, resume });
   if (mode !== "review-only" && compareHead !== null) {
     args.push("--compare-head", String(compareHead));

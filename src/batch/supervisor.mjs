@@ -60,6 +60,7 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
+import { TASK_REPLACEMENT_UNCOMMITTED_RULE } from "./worker.mjs";
 import {
   applyStopControl,
   applyTaskControl,
@@ -1914,6 +1915,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
+        ...(decision.uncommitted === true ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });

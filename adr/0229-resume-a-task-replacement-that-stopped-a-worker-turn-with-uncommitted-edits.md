@@ -8,10 +8,11 @@ accepted
 
 This ADR partially supersedes
 [ADR 0228: Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md).
-It replaces only that ADR's clean-work-tree clause and the consequence that a dirty work tree
-always stops the loop. Every other clause of ADR 0228 stays in force, including the fetch and
-`ls-remote` absence proof, the pull request read, the untracked reporting, and the head ancestry
-check against the base commit recorded at work-tree creation.
+It replaces only that ADR's clean-work-tree clause, the consequence that a dirty work tree
+always stops the loop, and its fall-through promise that every refusal keeps the earlier reason.
+Every other clause of ADR 0228 stays in force, including the fetch and `ls-remote` absence
+proof, the pull request read, the untracked reporting, and the head ancestry check against the
+base commit recorded at work-tree creation.
 
 ## Date
 
@@ -52,12 +53,15 @@ loses it.
    without `taskReplacementStopped` is "the work tree holds uncommitted changes". A head that
    does not descend from the recorded base commit is "the work tree head does not descend from
    the base commit recorded at work-tree creation", and a missing recorded base commit names that
-   commit. A failed remote read keeps "the remote branch could not be read".
-5. **State the kept edits in the resumed task.** The next launch of a `taskReplacementStopped`
-   loop whose work tree is not clean adds one line to its task text: the work tree holds
-   uncommitted edits from a turn under the replaced task, and the worker checks them against the
-   new task before it builds on them. The launch clears `taskReplacementStopped`, so a later stop
-   without another task replacement needs a clean work tree again.
+   commit. A pull request that the branch read finds names its number. "The remote branch could
+   not be read" stays only for a remote read that failed.
+5. **State the kept edits in the first worker turn.** The next launch of a `taskReplacementStopped`
+   loop whose work tree is not clean passes one statement to the first worker turn of the attempt:
+   the work tree holds uncommitted edits from a turn under the replaced task, and the worker checks
+   them against the new task before it builds on them. The statement reaches the worker whether
+   that turn starts a new session or resumes a retained session; it does not change the init-task
+   delivery rule. The launch clears `taskReplacementStopped`, so a later stop without another
+   task replacement needs a clean work tree again.
 6. **A no-op resume writes nothing.** A resume that only re-reads this state writes no checkpoint
    and no manifest, as ADR 0200 decision 3 and ADR 0204 require.
 
@@ -72,7 +76,9 @@ loses it.
 - A failed remote read still stops the loop with "the remote branch could not be read".
 - A replaced loop whose head does not descend from the recorded base commit still stops the loop,
   and its reason names the base commit.
-- A replaced loop whose work tree is clean adds no line to its task text.
+- A pull request found for an absent branch still stops the loop, and its reason names that pull
+  request number instead of a failed remote read.
+- A replaced loop whose work tree is clean adds no worker statement.
 
 ## Alternatives
 
@@ -98,7 +104,7 @@ Andro Marces
 - Code:
   - Reconciliation: `reconcileLoop` in `src/batch/reconcile.mjs`
   - Task replacement: `applyTaskControl` in `src/batch/controls.mjs`
-  - Resumed task text: `TASK_REPLACEMENT_UNCOMMITTED_RULE` in `src/batch/worker.mjs`
+  - Resumed worker statement: `TASK_REPLACEMENT_UNCOMMITTED_RULE` in `src/batch/worker.mjs`, delivered by `src/child-turn.mjs` and `src/runtime.mjs`
 - Docs: `docs/reference/batch.md` and `docs/orchestrator/batch-runs.md`
-- Tests: `tests/batch/reconcile.test.mjs` and `tests/batch/controls.test.mjs`
+- Tests: `tests/batch/reconcile.test.mjs`, `tests/batch/controls.test.mjs`, and `tests/runtime.test.mjs`
 - [ADR Index](README.md)
