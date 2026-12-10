@@ -92,6 +92,7 @@ Andro Marces
 ## Links
 
 - [Issue #2261: Resume a batch loop whose task was replaced during a worker turn that left uncommitted edits](https://github.com/andromarces/agent-loops/issues/2261)
+- [Pull request #2264: Resume a task replacement that stopped a dirty worker turn](https://github.com/andromarces/agent-loops/pull/2264)
 - [ADR 0228: Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - Code:
