@@ -381,18 +381,11 @@ async function dispatchLocked(
       onEvent,
     });
     // A worker envelope carries the open PR of the run branch beside the work tree state. Only a
-    // caller that injects `gh` reads it, and a failed read or no match adds no field. A cancel
+    // caller that injects `gh` reads it, and a failed read or no match adds no field. A failed
+    // turn reads it too, because the turn can commit or push before it fails (ADR 0231). A cancel
     // reaches the catch below, which records the interrupted lifecycle and exit 130.
-    if (
-      roleName === "worker" &&
-      result.status === "ok" &&
-      result.workTree &&
-      typeof gh === "function"
-    ) {
-      const pr = await readWorkTreePr({ cwd: args.cwd, gh, signal });
-      if (pr) {
-        result = { ...result, workTree: { ...result.workTree, pr } };
-      }
+    if (readsWorkTreePr(result, { roleName, gh })) {
+      result = await addWorkTreePr(result, { cwd: args.cwd, gh, signal });
       // A cancel during the read follows the cancel path at the end of the child turn. The error
       // carries the evidence that the turn already read, so the catch below reports it too.
       try {
@@ -403,18 +396,23 @@ async function dispatchLocked(
       }
     }
   } catch (err) {
-    const canceled = Boolean(readProp(err, "isCanceled"));
+    let canceled = Boolean(readProp(err, "isCanceled"));
     const refusedModel = readProp(err, "refusedModel");
-    const payload = dispatchPayload(
-      roleName,
-      {
-        status: "error",
-        error: readableErrorMessage(err),
-        ...(typeof refusedModel === "string" ? { refusedModel } : {}),
-        ...failedTurnEvidence(err),
-      },
-      reportFormat,
-    );
+    let evidence = {
+      status: "error",
+      error: readableErrorMessage(err),
+      ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...failedTurnEvidence(err),
+    };
+    // A canceled turn starts no PR read, so it never carries `workTree.pr` (ADR 0231).
+    if (!canceled && !signal?.aborted && readsWorkTreePr(evidence, { roleName, gh })) {
+      evidence = await addWorkTreePr(evidence, { cwd: args.cwd, gh, signal });
+    }
+    // A cancel that lands during the read keeps the interrupted lifecycle and exit 130 for a
+    // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
+    // detected reviewer mutation with a cancel still halts the run.
+    if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
+    const payload = dispatchPayload(roleName, evidence, reportFormat);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
@@ -846,6 +844,25 @@ function resultVerdict(state, result) {
     return result.verdict ?? null;
   }
   return parseVerdict(result.response);
+}
+
+/**
+ * True when a worker envelope with a work tree state gets the open PR of the run branch, which
+ * needs `gh`. A failed worker turn carries the field too, because the turn can commit or push
+ * before it fails (ADR 0231). A reviewer envelope carries no PR.
+ */
+function readsWorkTreePr(result, { roleName, gh }) {
+  return roleName === "worker" && Boolean(result.workTree) && typeof gh === "function";
+}
+
+/**
+ * Adds the open PR of the run branch to the work tree state of a worker result. A failed read, no
+ * match, and a canceled turn add no field. The same bounded read serves the success and the failed
+ * path.
+ */
+async function addWorkTreePr(result, { cwd, gh, signal }) {
+  const pr = await readWorkTreePr({ cwd, gh, signal });
+  return pr ? { ...result, workTree: { ...result.workTree, pr } } : result;
 }
 
 // Builds the envelope for one dispatched turn. When the closing block does not

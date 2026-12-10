@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0203: Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md): the consequence that the worker envelope read is one extra `git` read and two extra `gh` reads per worker turn is replaced. A repository with no remote now makes one `git remote` read and no GitHub read, with no warning. Every other decision stays in force.
 
+Partially superseded by [ADR 0231: Carry the work tree state on a failed or canceled worker turn](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): decision 1's rule that the dispatch reads the open PR after a worker turn that ends `ok` is replaced. The dispatch now reads it after a failed worker turn too. A canceled worker turn still reads no PR. The `head` and `clean` read, and every other decision, stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0041: Declare the run PR after init with `role declare-pr`](0041-declare-the-run-pr-after-init-with-declare-pr.md). The replaced part is decision 6's rule that the parent reads the PR number from the worker report. The parent now reads it from `workTree.pr`. Every other part of decision 6 stays in force: init with no `--pr`, dispatch the worker, run `declare-pr`, and end through `--require-ci <n>`. The unresolved compare path for a repository whose gate cannot read the rulesets stays too.
@@ -22,7 +24,7 @@ A worker can push the run branch before its report. The runtime can then read th
 
 ## Decision
 
-1. **Worker field.** After a worker turn that ends `ok`, the dispatch reads the open PR of the work tree branch. It adds `workTree.pr: {number, head}` beside `head` and `clean` in the envelope and `lastResult`. A reviewer turn reads no PR.
+1. **Worker field.** After a worker turn that ends `ok`, the dispatch reads the open PR of the work tree branch. It adds `workTree.pr: {number, head}` beside `head` and `clean` in the envelope and `lastResult`. A reviewer turn reads no PR. (Partially superseded by [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): the dispatch reads the open PR after a failed worker turn too. A canceled worker turn still reads no PR.)
 2. **Branch.** The runtime reads the branch with `git symbolic-ref --short -q HEAD`. A detached head reads no GitHub state and carries no field.
 3. **Query.** The runtime reads the work tree repository slug with `repoSlug`. It drops `GH_REPO`, so `gh` resolves the work tree remote. The read is `gh pr list --repo <slug> --head <branch> --state open --json number,headRefOid,isCrossRepository`. It reuses the `gh` dependency of dispatch and the existing bounded read helpers. No dependency is added.
 4. **Result.** Exactly one open PR in the work tree repository yields the field. A cross-repository PR is rejected. A read that cannot name the work tree repository yields no field. Zero matches, several matches, a bad number, or a bad head yields no field.
@@ -33,10 +35,10 @@ A worker can push the run branch before its report. The runtime can then read th
 
 ## Consequences
 
-- A worker turn that opens a PR gives the parent the PR number and head without free text from the child.
+- A worker turn that opens a PR gives the parent the PR number and head without free text from the child. (Partially superseded by [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): a failed worker turn reads the PR too.)
 - A run with no open PR, an ambiguous branch, a fork PR, or a failed read keeps its turn status. The parent reads no field and adds no PR source.
-- A cancel keeps the turn canceled: exit 130 and an interrupted lifecycle.
-- The worker envelope read is one extra `git` read and two extra `gh` reads per worker turn. A detached head reads no GitHub state.
+- A cancel keeps the turn canceled: exit 130 and an interrupted lifecycle. (In force after [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): a cancel of the PR read keeps this outcome, and a canceled turn starts no PR read.)
+- The worker envelope read is one extra `git` read and two extra `gh` reads per worker turn. A detached head reads no GitHub state. (Partially superseded by [ADR 0203](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) and [ADR 0231](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md): the read also runs after a failed worker turn.)
 - A PR head that moves after the worker push stays visible. The parent compares it with `workTree.head` before a completion decision.
 - The headless `agent-loop` loop keeps its own resolver and does not share this field.
 
