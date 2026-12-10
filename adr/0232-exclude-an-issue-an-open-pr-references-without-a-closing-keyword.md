@@ -38,7 +38,7 @@ A PR can do part of an issue and leave it open on purpose. Without a rule, a bat
 
 1. **Keep the issue eligible and name the PR in the worker prompt.** Not taken. The worker prompt would carry the PR number, but the worker could still duplicate or conflict with the open PR, which the exclusion exists to prevent.
 2. **Read only the body.** Not taken. A PR title or a commit message can name an issue without a closing keyword, and a body-only read misses it.
-3. **Read the title only for references without a closing keyword.** Not taken. GitHub records no title closing keyword in `closingIssuesReferences`, so an issue closed by `Fixes #123` in a title would stay eligible.
+3. **Read the title only for references without a closing keyword.** Not taken. GitHub records no title closing keyword in `closingIssuesReferences`, so an issue that a title references with `Fixes #123` would stay eligible.
 
 ## Authors
 
