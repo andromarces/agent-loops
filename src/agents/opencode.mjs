@@ -14,6 +14,7 @@ import {
   isNonEmptyString,
   keepFailedSessionId,
   markCapacityFailure,
+  markConnectionFailure,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -39,6 +40,11 @@ const UNKNOWN_ERROR = "unknown error";
 // carries another code, and a quota is a `provider.quota` event, so neither is marked.
 const OVERLOAD_STATUS = 429;
 const OVERLOAD_CODE = "overloaded";
+
+// opencode can also end a turn on a dropped provider connection (issue #2260). The fetch error
+// carries the `ECONNRESET` code, and the message of a transport failure holds the reset form:
+// `Transport: ECONNRESET: The socket connection was closed unexpectedly.`
+const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed unexpectedly"];
 
 // The built-in plan agent can launch explore and general subagents through the `subagent`
 // action. They inherit the session model, so a read-only turn spends the role model budget
@@ -120,7 +126,7 @@ export async function runOpenCode(state, prompt, options = {}) {
 
     const failure = err instanceof Error ? err : new Error(String(err));
     failure.message = failureMessage(err, events, timeout);
-    flagCapacityFailure(failure, events);
+    flagTerminalFailure(failure, events);
     throw failure;
   }
 
@@ -160,17 +166,38 @@ function firstSessionId(events) {
 }
 
 /**
- * Marks a failed turn whose terminal failure is a provider overload. The terminal failure is the
- * last `error` event of the stream, so an earlier overload followed by another error is never
- * marked. A truncated final line is dropped by the line reader, so an earlier event stays decisive.
+ * Marks a failed turn whose terminal failure is a provider overload or a dropped provider
+ * connection. The terminal failure is the last `error` event of the stream, so an earlier overload
+ * or reset followed by another error is never marked. A truncated final line is dropped by the line
+ * reader, so an earlier event stays decisive.
  * @param {unknown} err the error the adapter throws
  * @param {object[]} events the parsed stream events, in order
  */
-function flagCapacityFailure(err, events) {
+function flagTerminalFailure(err, events) {
   const terminal = events.findLast((event) => event?.type === "error");
   if (isCapacityError(terminal?.error)) {
     markCapacityFailure(err);
+  } else if (isConnectionReset(terminal?.error)) {
+    markConnectionFailure(err);
   }
+}
+
+/**
+ * True when a terminal opencode error event is a reset of the provider connection: a structured
+ * `ECONNRESET` code or name, or a message that holds the reset form `ECONNRESET` or
+ * `The socket connection was closed unexpectedly`. Any other error is a real fault or a quota,
+ * which a retry does not fix.
+ * @param {unknown} error the `error` field of the terminal event
+ */
+function isConnectionReset(error) {
+  if (!isJsonObject(error)) {
+    return false;
+  }
+  if (error.code === "ECONNRESET" || error.name === "ECONNRESET") {
+    return true;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  return CONNECTION_RESET_TEXTS.some((text) => message.includes(text));
 }
 
 /**
@@ -242,7 +269,7 @@ async function settleTurn(
 
   if (errorDetail || events.some((event) => event.type === "error")) {
     const failure = new Error(`opencode returned an error event: ${errorDetail || UNKNOWN_ERROR}`);
-    flagCapacityFailure(failure, events);
+    flagTerminalFailure(failure, events);
     throw failure;
   }
 
