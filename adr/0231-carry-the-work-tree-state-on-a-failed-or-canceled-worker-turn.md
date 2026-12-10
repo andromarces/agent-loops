@@ -52,6 +52,7 @@ Andro Marces
 ## Links
 
 - [Issue #2259: Report the work tree state on a failed or canceled worker envelope](https://github.com/andromarces/agent-loops/issues/2259)
+- [PR #2265: Report the work tree state on a failed or canceled worker turn](https://github.com/andromarces/agent-loops/pull/2265)
 - [Implementation: child turn](../src/child-turn.mjs)
 - [Implementation: turn evidence](../src/lib/evidence/turn-evidence.mjs)
 - [Implementation: turn evidence window](../src/lib/evidence/turn-evidence-window.mjs)
