@@ -211,3 +211,164 @@ test("a body lock left by a dead process is reclaimed", async () => {
   await lock.release();
   expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
 }, 30_000);
+
+// The event log sits beside the lock files under the body-lock root.
+const LOG_FILE = "body-lock-events.log";
+
+async function readEvents(root) {
+  const text = await readFile(join(root, LOG_FILE), "utf8");
+  return text
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+// Usefulness: acceptance (#2268) — a later clash is traceable only when each acquisition and
+// release leaves one line with the time, event, repository, number, pid, start time, and nonce.
+// In process: the real writer appends to the log under the temporary body-lock root.
+test("acquired and released write one JSON line each with the holder fields", async () => {
+  const ctx = await setup();
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+  });
+  await lock.release();
+  const events = await readEvents(ctx.root);
+  expect(events.map((event) => event.event)).toEqual(["acquired", "released"]);
+  const [acquired, released] = events;
+  for (const event of events) {
+    expect(event.repo).toBe("owner/repo");
+    expect(event.number).toBe(7);
+    expect(event.pid).toBe(process.pid);
+    expect(typeof event.time).toBe("string");
+    expect(Number.isNaN(Date.parse(event.time))).toBe(false);
+    expect(typeof event.startTime).toBe("string");
+  }
+  expect(typeof acquired.nonce).toBe("string");
+  expect(released.nonce).toBe(acquired.nonce);
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — a release that another owner has already taken over must say
+// so, so a later clash is not misread as a normal release.
+// In process: the lock file is replaced with another live owner's record before the release.
+test("a release refused because another owner holds the lock writes its line", async () => {
+  const ctx = await setup();
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+  });
+  await writeFile(
+    bodyLockFile("owner/repo", 7),
+    JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), nonce: "other" }),
+    "utf8",
+  );
+  await lock.release();
+  const events = await readEvents(ctx.root);
+  expect(events.map((event) => event.event)).toEqual(["acquired", "release-refused"]);
+  expect(events[1].nonce).toBe(events[0].nonce);
+  expect(JSON.parse(await readFile(bodyLockFile("owner/repo", 7), "utf8")).nonce).toBe("other");
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — a stale-owner reclaim must leave a line with the removed
+// owner's identity, so a lock that was taken over is not invisible after the run.
+// In process: the stale lock names a pid that no process can hold.
+test("a stale owner removal writes its line before the acquisition", async () => {
+  const ctx = await setup();
+  const stalePid = await deadPid();
+  await writeFile(
+    bodyLockFile("owner/repo", 7),
+    JSON.stringify({
+      pid: stalePid,
+      startedAt: new Date().toISOString(),
+      nonce: "stale-nonce",
+    }),
+    "utf8",
+  );
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+  });
+  await lock.release();
+  const events = await readEvents(ctx.root);
+  const staleIndex = events.findIndex((event) => event.event === "stale-owner-removed");
+  expect(staleIndex).toBeGreaterThanOrEqual(0);
+  expect(staleIndex).toBeLessThan(events.findIndex((event) => event.event === "acquired"));
+  expect(events[staleIndex]).toMatchObject({
+    repo: "owner/repo",
+    number: 7,
+    pid: stalePid,
+    nonce: "stale-nonce",
+  });
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — a wait that reaches its bound with no lock must leave a line,
+// so an edit that never ran is not confused with one that ran and released.
+// In process: one live holder and a short second wait.
+test("a wait bound with no lock writes its line", async () => {
+  const ctx = await setup();
+  const first = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+  });
+  expect(
+    await holdBodyLock({ repo: "owner/repo", number: 7, waitSeconds: 0.05, signal: signal() }),
+  ).toBeNull();
+  await first.release();
+  const events = await readEvents(ctx.root);
+  const bound = events.find((event) => event.event === "wait-bound-reached");
+  expect(bound).toMatchObject({ repo: "owner/repo", number: 7, nonce: null });
+  expect(typeof bound.startTime).toBe("string");
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — the log order must match the lock order, so the released line
+// is written while the lock file is still present and never after its removal.
+// In process: the recorder checks the lock file at each event instead of reading times.
+test("the released line is written before the lock file is removed", async () => {
+  await setup();
+  const seen = [];
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    recordEvent: (event) => {
+      seen.push({ event, held: existsSync(bodyLockFile("owner/repo", 7)) });
+    },
+  });
+  await lock.release();
+  expect(seen).toEqual([
+    { event: "acquired", held: true },
+    { event: "released", held: true },
+  ]);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — a failed event write must change neither the lock result nor
+// the command, so traceability never becomes a failure mode of the edit.
+// In process: the log path is a directory, so every append fails; the lock still works.
+test("a failed event log write leaves the lock result unchanged", async () => {
+  const ctx = await setup();
+  await mkdir(join(ctx.root, LOG_FILE));
+  const warnings = [];
+  vi.spyOn(console, "error").mockImplementation((line) => warnings.push(String(line)));
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+  });
+  expect(lock).not.toBeNull();
+  expect(JSON.parse(await readFile(bodyLockFile("owner/repo", 7), "utf8")).pid).toBe(process.pid);
+  await lock.release();
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+  expect(warnings.join("\n")).toMatch(/body lock event log not written/);
+}, 30_000);

@@ -60,6 +60,14 @@ shares one root. A lock whose owner process is gone is reclaimed. The directory 
 between users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory
 per user.
 
+The event log writes one JSON line per event to body-lock-events.log under that root:
+acquired, released, release refused because another owner holds the lock, stale
+owner removed, and wait bound reached. A line holds the ISO time, the event, the
+repository and number, the pid, the process start time, and the lock nonce, and
+no body text, no command text, and no environment value. At 1 MiB the file
+rotates once to body-lock-events.log.1. A failed log write warns and never
+changes the lock result, the exit code, or the command.
+
 No attempt starts at or after the bound. One attempt in progress can finish past
 it. The command never runs after a timeout, and a lock won at or after the bound
 is freed unused.
