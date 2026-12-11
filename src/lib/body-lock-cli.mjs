@@ -35,9 +35,9 @@ writes it with --body-file, re-reads it, and verifies the result. When every
 given line is already present it writes nothing. A failed, empty, or unparseable
 first read writes nothing. A failed or empty re-read restores nothing and writes
 nothing more. A valid re-read restores only the missing lines and reports each
-one. A cancel at any phase exits 130, starts no further call, and reports no
-success; the write that already ran can stay. The append form takes no command
-after --.
+one. A cancel at any phase, including the body-file preparation, exits 130,
+starts no further call, and reports no success; the write that already ran can
+stay. The append form takes no command after --.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -268,12 +268,23 @@ function bodyLineEnding(body) {
   return body.includes("\r\n") ? "\r\n" : "\n";
 }
 
+// Every gh call of the append path passes here, so a cancel that arrives during a preceding await,
+// such as the body-file write, starts no child.
+async function appendGh(gh, args, cwd, signal) {
+  if (signal?.aborted) return { canceled: true };
+  return gh(args, cwd, { signal });
+}
+
 // Reads one issue or pull request body as JSON. The reply body text never reaches a log line.
 async function readAppendBody({ repo, number, kind, gh, signal, cwd }) {
   const verb = kind === "pr" ? "pr" : "issue";
-  const result = await gh([verb, "view", String(number), "--repo", repo, "--json", "body"], cwd, {
+  const result = await appendGh(
+    gh,
+    [verb, "view", String(number), "--repo", repo, "--json", "body"],
+    cwd,
     signal,
-  });
+  );
+  if (result.canceled) return { canceled: true };
   if (result.status !== 0) {
     return { error: `${verb} view exited ${result.status}` };
   }
@@ -294,11 +305,13 @@ async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
     const file = join(dir, "body.txt");
     await writeFile(file, body, "utf8");
     const verb = kind === "pr" ? "pr" : "issue";
-    const result = await gh(
+    const result = await appendGh(
+      gh,
       [verb, "edit", String(number), "--repo", repo, "--body-file", file],
       cwd,
-      { signal },
+      signal,
     );
+    if (result.canceled) return { canceled: true };
     return { ok: result.status === 0, status: result.status };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -329,7 +342,7 @@ export async function appendSharedBody({
     return { ok: false, canceled: true, missing: [], restored: false };
   };
   const first = await readAppendBody({ repo, number, kind, gh, signal, cwd });
-  if (signal?.aborted) return canceled();
+  if (signal?.aborted || first.canceled) return canceled();
   if (first.error) {
     logError(`append read failed for ${repo}#${number}: ${first.error}; wrote nothing`);
     return { ok: false, missing: [], restored: false };
@@ -355,10 +368,11 @@ export async function appendSharedBody({
   try {
     write = await writeAppendBody({ repo, number, kind, body: next, gh, signal, cwd });
   } catch (err) {
+    if (signal?.aborted) return canceled();
     logError(`append write failed for ${repo}#${number}: ${err?.message ?? err}; wrote nothing`);
     return { ok: false, missing, restored: false };
   }
-  if (signal?.aborted) return canceled();
+  if (signal?.aborted || write.canceled) return canceled();
   if (!write.ok) {
     logError(
       `append write failed for ${repo}#${number}: edit exited ${write.status}; wrote nothing more`,
@@ -368,7 +382,7 @@ export async function appendSharedBody({
   logInfo(`body append wrote ${missing.length} line(s) to ${repo}#${number}; re-reading`);
 
   const second = await readAppendBody({ repo, number, kind, gh, signal, cwd });
-  if (signal?.aborted) return canceled();
+  if (signal?.aborted || second.canceled) return canceled();
   if (second.error) {
     logError(
       `append re-read failed for ${repo}#${number}: ${second.error}; restored nothing and wrote nothing more`,
@@ -421,7 +435,7 @@ export async function appendSharedBody({
     );
     return { ok: false, missing, restored: false };
   }
-  if (signal?.aborted) return canceled();
+  if (signal?.aborted || write.canceled) return canceled();
   if (!write.ok) {
     logError(
       `append restore write failed for ${repo}#${number}: edit exited ${write.status}; restored nothing`,

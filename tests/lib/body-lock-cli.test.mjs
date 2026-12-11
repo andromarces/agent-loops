@@ -9,6 +9,21 @@ import { bodyLockFile } from "../../src/lib/body-lock.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
 
+// Gates a body-file write so a test can land a SIGINT during that await, before the next gh call.
+const fsGate = vi.hoisted(() => ({ writeFile: null }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    writeFile: async (...args) => {
+      if (fsGate.writeFile && String(args[0]).includes("agent-loop-body-append-")) {
+        await fsGate.writeFile();
+      }
+      return real.writeFile(...args);
+    },
+  };
+});
+
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BODY_LOCK_MODULE = new URL("../../src/lib/body-lock.mjs", import.meta.url).href;
 const ENV = ["AGENT_LOOP_BODY_LOCKS_ROOT", "AGENT_LOOP_BODY_LOCK_WAIT"];
@@ -19,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  fsGate.writeFile = null;
   setLogsToStderr(false);
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
@@ -527,6 +543,74 @@ test("a line lost after the write is reported and restored from the re-read", as
   expect(errors.join(" ")).toMatch(/missing/i);
   expect(errors.join(" ")).toMatch(/first read/i);
   expect(errors.join(" ")).toMatch(/restored/i);
+});
+
+// Usefulness: acceptance #2280 — a SIGINT that lands during the append body-file preparation
+// starts no edit call, exits 130, and logs no success or finished line.
+test("a cancel during the write body file starts no edit", async () => {
+  await setup();
+  const ctx = fakeGh("kept\n");
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let started;
+  const start = new Promise((resolve) => {
+    started = resolve;
+  });
+  fsGate.writeFile = async () => {
+    started();
+    await gate;
+  };
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh: ctx.gh,
+  });
+  await start;
+  process.emit("SIGINT", "SIGINT");
+  release();
+  expect(await run).toBe(130);
+  expect(ctx.calls).toHaveLength(1);
+  expect(ctx.editCalls()).toHaveLength(0);
+  expect(logs.join(" ")).not.toMatch(/body append (?:wrote|finished)/i);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2280 — a SIGINT that lands during the restore body-file preparation
+// starts no restore edit call, exits 130, and logs no finished line.
+test("a cancel during the restore body file starts no edit", async () => {
+  await setup();
+  const ctx = fakeGh("kept\n", {
+    edits: [(text) => text.replace("kept\n", "")],
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let started;
+  const start = new Promise((resolve) => {
+    started = resolve;
+  });
+  let writes = 0;
+  fsGate.writeFile = async () => {
+    writes++;
+    if (writes === 2) {
+      started();
+      await gate;
+    }
+  };
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh: ctx.gh,
+  });
+  await start;
+  process.emit("SIGINT", "SIGINT");
+  release();
+  expect(await run).toBe(130);
+  expect(ctx.calls).toHaveLength(3);
+  expect(ctx.editCalls()).toHaveLength(1);
+  expect(logs.join(" ")).not.toMatch(/body append finished/i);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
 });
 
 // A fake gh that gates one call until the test releases it, so a SIGINT can arrive while that
