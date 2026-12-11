@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,6 +7,8 @@ import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
 import { bodyLockFile, holdBodyLock } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
+import { setLogsToStderr } from "../../src/lib/log.mjs";
+import { releaseOwnedLock } from "../../src/lib/state-lock.mjs";
 
 // Counts the acquisition passes of a call, so a test can assert that no pass starts at the bound.
 const lockAttempts = vi.hoisted(() => ({ count: 0 }));
@@ -31,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  setLogsToStderr(false);
   if (savedEnv === undefined) delete process.env[ROOT_ENV];
   else process.env[ROOT_ENV] = savedEnv;
   for (const dir of dirs.splice(0)) {
@@ -47,6 +50,19 @@ async function setup() {
 }
 
 const signal = () => new AbortController().signal;
+
+// Captures every stderr channel the library can use, so an assertion holds whichever one writes.
+function captureStderr() {
+  const lines = [];
+  const record = (chunk) => lines.push(String(chunk));
+  vi.spyOn(console, "error").mockImplementation(record);
+  vi.spyOn(console, "warn").mockImplementation(record);
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    record(chunk);
+    return true;
+  });
+  return { text: () => lines.join("") };
+}
 
 // Usefulness: acceptance (#2185) — two concurrent loops that each add a line to one shared body
 // keep both lines, because neither reads between the other's read and its write.
@@ -414,6 +430,70 @@ test("an unreadable owner record writes release-failed with owner-unreadable", a
   expect(existsSync(lockFile)).toBe(true);
 }, 30_000);
 
+// Usefulness: acceptance (#2273) — a release whose guarded re-read cannot confirm the removal
+// must warn about the unconfirmed removal and never report a release. Not redundant: the existing
+// release test reads only the event log, which stays unchanged.
+test("an unconfirmed removal warns and never reports a release", async () => {
+  await setup();
+  const lockFile = bodyLockFile("owner/repo", 7);
+  const stderr = captureStderr();
+  setLogsToStderr(true);
+  let helperResult;
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    // Changing the owner text after the nonce check makes the guarded re-read differ.
+    recordEvent: (event) => {
+      if (event === "releasing") appendFileSync(lockFile, "\n");
+    },
+    releaseLock: async (file, nonce, options) => {
+      helperResult = await releaseOwnedLock(file, nonce, options);
+      return helperResult;
+    },
+  });
+  await lock.release();
+  expect(helperResult).toBe(true);
+  expect(existsSync(lockFile)).toBe(true);
+  const text = stderr.text();
+  expect(text).toMatch(
+    /body lock for owner\/repo#7 was not released: the guarded re-read did not confirm the removal/,
+  );
+  expect(text).not.toMatch(/info: body lock for owner\/repo#7 released/);
+}, 30_000);
+
+// Usefulness: acceptance (#2273) — a release whose owner record cannot be read must warn about the
+// unreadable owner and never name another owner. Not redundant: the existing owner-unreadable test
+// reads only the event log, which stays unchanged.
+test("an unreadable owner record names the unreadable owner and not another owner", async () => {
+  await setup();
+  const lockFile = bodyLockFile("owner/repo", 7);
+  const stderr = captureStderr();
+  setLogsToStderr(true);
+  let helperResult;
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    releaseLock: async (file, nonce, options) => {
+      helperResult = await releaseOwnedLock(file, nonce, options);
+      return helperResult;
+    },
+  });
+  await rm(lockFile);
+  await mkdir(lockFile);
+  await lock.release();
+  expect(helperResult).toBe(false);
+  const text = stderr.text();
+  expect(text).toMatch(
+    /body lock for owner\/repo#7 was not released: its owner record could not be read/,
+  );
+  expect(text).not.toContain("another owner");
+  expect(text).not.toMatch(/info: body lock for owner\/repo#7 released/);
+}, 30_000);
+
 // Usefulness: acceptance (#2268) — a claim cleanup that throws after the lock was removed must
 // log released and not release-failed, so a removal is never hidden by later cleanup.
 // In process: the injected release reports the removal, then throws the cleanup error.
@@ -434,6 +514,29 @@ test("a claim cleanup failure after removal writes released", async () => {
   });
   await expect(lock.release()).rejects.toThrow(/claim cleanup EBUSY/);
   expect(events).toEqual(["acquired", "releasing", "released"]);
+}, 30_000);
+
+// Usefulness: reviewer blocker 1 (#2273) — a removal that reports removed and then throws must
+// print the released info line before the same error propagates, so stderr matches the event log.
+// Not redundant: the existing cleanup test asserts only the event log.
+test("a throw after a reported removal prints released and rethrows the same error", async () => {
+  await setup();
+  const stderr = captureStderr();
+  setLogsToStderr(true);
+  const failure = new Error("claim cleanup EBUSY");
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    releaseLock: async (_file, _nonce, { beforeRemove, onOutcome }) => {
+      await beforeRemove();
+      onOutcome({ status: "removed" });
+      throw failure;
+    },
+  });
+  await expect(lock.release()).rejects.toBe(failure);
+  expect(stderr.text()).toMatch(/info: body lock for owner\/repo#7 released/);
 }, 30_000);
 
 // Usefulness: acceptance (#2268) — when one waiter reclaims a stale lock, a second waiter's

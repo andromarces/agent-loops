@@ -48,9 +48,12 @@ function assertStateMaxSteps(state) {
   }
 }
 
-/** Refuses a PR declaration whose required-check sources the finish gate cannot read. */
+/**
+ * Refuses a PR declaration whose required-check sources the finish gate cannot read. The read
+ * retries a transient failure inside its bound, as the worker-opened declaration does (ADR 0235).
+ */
 export async function refuseUnreadableGate(label, { pr, cwd, gh, signal }) {
-  const reason = await unreadableGateReason({ pr, cwd, gh, signal });
+  const reason = await unreadableGateReason({ pr, cwd, gh, signal, retryTransient: true });
   if (reason) {
     throw new RoleError(unreadableGateRefusal(label, reason.message, ROLE_UNREADABLE_FINISH));
   }

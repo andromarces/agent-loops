@@ -39,13 +39,14 @@ import {
   withRepo,
 } from "./helpers.mjs";
 import {
+  equalsArgs,
   freePlanGh,
   PASSING_RUN,
   noRequiredCheckGh,
   pagedApiArgs,
   prChecksArgs,
   prGateGh,
-  unreachableGh,
+  REPO_VIEW_ARGS,
 } from "../gh-doubles.mjs";
 import { CLEAN_REPO_HEAD, cleanRepoGit } from "../git-helpers.mjs";
 import { SUMMARY } from "../run-fixtures.mjs";
@@ -92,6 +93,35 @@ const declare = (repo, pr, ...flags) =>
 
 const declareWith = (repo, gh, pr = 42) =>
   executeRoleCommand(withRepo(declareArgv(pr), repo), { gh });
+
+// A non-retryable read failure: it warns and proceeds, and starts no retry.
+const nonRetryableGh = async () => ({
+  status: 1,
+  stdout: "",
+  stderr: "gh: API rate limit exceeded (HTTP 403)",
+});
+
+const TRANSIENT_504 = {
+  status: 1,
+  stdout: "",
+  stderr: "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+};
+
+// A `gh` that fails its first `repo view` read with `reply` and answers `after` from then on,
+// counting that read so a test can see the retry.
+function transientThen(reply, after, reads) {
+  let failed = false;
+  return async (args, cwd, options) => {
+    if (equalsArgs(args, REPO_VIEW_ARGS)) {
+      reads.repoViews += 1;
+      if (!failed) {
+        failed = true;
+        return reply;
+      }
+    }
+    return after(args, cwd, options);
+  };
+}
 
 // Usefulness: verifies acceptance of #916 — a run that declared its PR after init supplies the
 // required-check status to the next reviewer prompt and reports it in the envelope, as a run
@@ -238,8 +268,45 @@ test("declare-pr proceeds on a readable repository and on a failed read", async 
   expect((await readRepoState(readable.repo)).pr).toBe(42);
 
   const failed = await startRun();
-  expect((await declareWith(failed.repo, unreachableGh())).exitCode).toBe(0);
+  expect((await declareWith(failed.repo, nonRetryableGh())).exitCode).toBe(0);
   expect((await readRepoState(failed.repo)).pr).toBe(42);
+});
+
+// Usefulness: verifies acceptance of #2272 — a transient failure of the declare-pr read retried
+// inside its bound, then the Free-plan 403, refuses the declaration as a first-read 403 does.
+// Not redundant: the existing unreadable-source test makes no transient read first.
+test("declare-pr retries a transient read and refuses when the rulesets then settle nothing", async () => {
+  const { repo } = await startRun();
+  const before = await readRepoState(repo);
+  const reads = { repoViews: 0 };
+  const refused = await declareWith(
+    repo,
+    transientThen(TRANSIENT_504, freePlanGh("1".repeat(40)), reads),
+  );
+
+  expect(reads.repoViews).toBe(2);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("declare-pr is refused");
+  expect(refused.payload.error).toContain("repository rulesets");
+  expect(refused.payload.error).toContain("unresolvedCompare");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
+// Usefulness: verifies acceptance of #2272 — a transient failure of the declare-pr read retried
+// inside its bound, then readable sources, declares the PR. Not redundant: the readable case in
+// the existing test makes one read only, so the retry count is the new behavior.
+test("declare-pr retries a transient read and declares when the sources are readable", async () => {
+  const { repo } = await startRun();
+  const reads = { repoViews: 0 };
+  const declared = await declareWith(
+    repo,
+    transientThen(TRANSIENT_504, prGateGh("1".repeat(40)), reads),
+  );
+
+  expect(reads.repoViews).toBe(2);
+  expect(declared.exitCode).toBe(0);
+  expect(declared.payload).toMatchObject({ status: "ok", lifecycle: "active", pr: 42 });
+  expect((await readRepoState(repo)).pr).toBe(42);
 });
 
 // The finishes below run on a repo whose `git` is answered from memory. A
