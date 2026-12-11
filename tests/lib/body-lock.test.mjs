@@ -421,6 +421,35 @@ test("a stale removal followed by another waiter keeps the stale line first", as
   ]);
 }, 30_000);
 
+// Usefulness: acceptance (#2268) — stale-owner-removing must be written before the stale lock
+// file is unlinked, so a reclaim is placed before the next acquisition.
+// In process: the recorder checks that the stale lock file still exists at the event.
+test("stale-owner-removing is written before the stale lock file is unlinked", async () => {
+  await setup();
+  const lockFile = bodyLockFile("owner/repo", 7);
+  await writeFile(
+    lockFile,
+    JSON.stringify({
+      pid: await deadPid(),
+      startedAt: new Date().toISOString(),
+      nonce: "stale-nonce",
+    }),
+    "utf8",
+  );
+  const seen = [];
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    recordEvent: (event) => {
+      if (event === "stale-owner-removing") seen.push(existsSync(lockFile));
+    },
+  });
+  await lock.release();
+  expect(seen).toEqual([true]);
+}, 30_000);
+
 // Usefulness: acceptance (#2268) — a failed event write must change neither the lock result nor
 // the command, so traceability never becomes a failure mode of the edit.
 // In process: the log path is a directory, so every append fails; the lock still works.
