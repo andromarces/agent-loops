@@ -81,6 +81,13 @@ rotates it. A failed log write warns and never changes the lock result, the exit
 code, or the command; a missing line is not evidence of a fault. A write is
 synchronous, so a slow filesystem can delay the lock by one append.
 
+A release writes one stderr line for the outcome the log records: an info line
+only after a confirmed removal; a warn that names an unconfirmed removal when
+the guarded re-read cannot confirm it; a warn that names an unreadable owner
+record when the owner cannot be read; and the another-owner warn when the owner
+record holds another nonce. A failed removal throws as before. A throw after a reported
+removal prints the released line first, then rethrows the same error.
+
 No attempt starts at or after the bound. One attempt in progress can finish past
 it. The command never runs after a timeout, and a lock won at or after the bound
 is freed unused.

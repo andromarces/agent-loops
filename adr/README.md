@@ -184,3 +184,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0233 — [Retry a transient pre-declare read inside its bound](0233-retry-a-transient-pre-declare-read-inside-its-bound.md) — partially-superseded — Partially superseded by [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md).
 - 0234 — [Trace each body-lock event in a per-body log beside its lock file](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md) — accepted
 - 0235 — [Retry a transient read before the interactive PR declaration](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md) — accepted
+- 0236 — [Name the body-lock release outcome on stderr from the outcome channel](0236-name-the-body-lock-release-outcome-on-stderr-from-the-outcome-channel.md) — accepted
