@@ -47,6 +47,7 @@ Andro Marces
 ## Links
 
 - [Issue #2268](https://github.com/andromarces/agent-loops/issues/2268)
+- [Pull request #2269](https://github.com/andromarces/agent-loops/pull/2269)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - Implementation:
