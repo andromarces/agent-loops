@@ -76,7 +76,7 @@ Andro Marces
 ## Links
 
 - [Issue #2273: Body-lock stderr misnames an unconfirmed removal and an unreadable owner at release](https://github.com/andromarces/agent-loops/issues/2273)
-- Pull request: added after the pull request opens.
+- [Pull request #2274: Name the body-lock release outcome on stderr](https://github.com/andromarces/agent-loops/pull/2274)
 - [ADR 0234: Trace each body-lock event in a per-body log beside its lock file](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - Implementation: `holdBodyLock` in `src/lib/body-lock.mjs`; documented in `docs/reference/body-lock.md` and the `body-lock` help in `src/lib/body-lock-cli.mjs`
