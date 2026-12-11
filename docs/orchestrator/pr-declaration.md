@@ -36,8 +36,9 @@ through the gate: `agent-loop role finish --require-ci <pr>`, with the same PR n
   sources of the PR base. They refuse when the rulesets read settled nothing,
   before any state file is written or child spawns.
   - Inside that read's bound, they retry a clean server error (HTTP 500, 502, 503,
-    504), the classic-protection server error whose text ends with `(HTTP 500)` to
-    `(HTTP 504)` on one line or across several lines, and a known transport failure.
+    504), the classic-protection server error whose text ends with `(HTTP 500)`,
+    `(HTTP 502)`, `(HTTP 503)`, or `(HTTP 504)` on one line or across several lines, and
+    a known transport failure.
     No retry starts at or after the bound, and the read returns at that bound plus
     the child-exit grace that one read already has. A retry that still settles nothing
     refuses as a first-read refusal does, and a retry that reads readable sources

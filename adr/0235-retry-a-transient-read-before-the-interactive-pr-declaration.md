@@ -7,10 +7,12 @@ accepted
 ## Supersedes
 
 This ADR partially supersedes [ADR 0233: Retry a transient pre-declare read inside its
-bound](0233-retry-a-transient-pre-declare-read-inside-its-bound.md), in the part of its
-decision 1 that keeps `role declare-pr` on one read and in its decision 7. It extends the
-same retry to `role declare-pr` and to an interactive `role dispatch` init with `--pr`,
-which both call `refuseUnreadableGate`. Every other part of ADR 0233 stays in force.
+bound](0233-retry-a-transient-pre-declare-read-inside-its-bound.md), in one part only: the
+single read of the required-check sources that `role declare-pr` in its decision 1 and
+decision 7, and the interactive `role dispatch` init with `--pr` in its decision 7, each
+kept. It extends the same retry to that single read for both interactive entry points, which
+call `refuseUnreadableGate`. The refusal rule of decision 7 and every other part of ADR 0233
+stay in force.
 
 ## Date
 
@@ -52,9 +54,10 @@ declaration. The interactive declaration paths kept one read by the scope decisi
    sources declares. A failure that lasts to the cap keeps the warn-and-declare outcome, and so
    does a non-retryable failure. A cancel keeps the behavior of a cancel during the first read.
 5. **ADR 0233 is partially superseded.** Its decision 1's rule that `role declare-pr` keeps its
-   one read, and its decision 7, are replaced by this ADR. The rest of ADR 0233, including the
-   classification, the bound, the outcomes, and the single read of every other caller, stays in
-   force.
+   one read, and decision 7's rule that `role declare-pr` and the interactive `role dispatch`
+   init with `--pr` each keep that read, are replaced by this ADR. Decision 7's refusal rule and
+   the rest of ADR 0233, including the classification, the bound, the outcomes, and the single
+   read of every other caller, stay in force.
 6. **Tests and docs.** In-process tests with scripted `gh` replies cover each entry point with a
    transient failure then the Free-plan 403, and with a transient failure then readable sources.
    They also cover a non-retryable failure with no retry, no retry at or after the deadline, the

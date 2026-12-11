@@ -4,11 +4,12 @@
 
 partially-superseded
 
-Superseded part: the rule of decision 1 that `role declare-pr` keeps its one read, and decision
-7, are superseded by [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md).
-Parts in force: the retry classification, the bound, the outcomes, and the single read of the
-headless start-of-run `--pr` refusal and the compare-head init read in `src/runtime.mjs` and of
-`compareHeadFallback` in `src/batch/worker.mjs`.
+Superseded part: the single read of `role declare-pr` in decision 1, and the single read of
+`role declare-pr` and of the interactive `role dispatch` init with `--pr` in decision 7,
+are superseded by [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md).
+Parts in force: the refusal rule of decision 7, the retry classification, the bound, the outcomes,
+and the single read of the headless start-of-run `--pr` refusal and the compare-head init read in
+`src/runtime.mjs` and of `compareHeadFallback` in `src/batch/worker.mjs`.
 
 This ADR supersedes no part of another ADR. It adds a retry to the read that precedes the
 worker-opened PR declaration of [ADR 0043](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md)
@@ -41,9 +42,9 @@ itself.
    `unreadableGateReason` call that `resolveWorkerPr` runs before it declares a worker-opened PR.
    Every other caller keeps its one read: the headless start-of-run `--pr` refusal, the
    compare-head init read in `runLoop`, and `compareHeadFallback` in `src/batch/worker.mjs`.
-   The earlier rule that `role declare-pr` in `src/role/` keeps its one read is superseded by
-   [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md), which also
-   covers the interactive `role dispatch` init with `--pr`.
+   The earlier single read of `role declare-pr` in `src/role/` and of the interactive
+   `role dispatch` init with `--pr` is superseded by
+   [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md).
 2. **Reuse the wait's classification, and add the classic-protection text form.** A retry happens
    only for a clean server error (HTTP 500, 502, 503, 504), a known transport failure, or a failure
    whose trimmed text ends with `(HTTP 500)`, `(HTTP 502)`, `(HTTP 503)`, or `(HTTP 504)` from
@@ -72,10 +73,10 @@ itself.
    `isCanceled` and logs nothing, and at the runtime `resolveWorkerPr` returns the same
    `the PR read failed: ...` result that the runtime logs, so the run stays undeclared. No cancel
    behavior changes.
-7. **~~The interactive declaration is out of scope.~~** Superseded by
-   [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md):
-   `role declare-pr` and the interactive init with `--pr` retry a transient read inside its
-   bound. The refusal itself stays in force.
+7. **The interactive declaration keeps its refusal.** ~~`role declare-pr` and the interactive
+   `role dispatch` init with `--pr` each keep their one read.~~ Superseded by
+   [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md), which retries
+   that single read inside its bound for both entry points. The refusal rule stays in force.
 8. **Tests.** In-process tests with scripted `gh` replies cover the 504-then-403 case that ends
    through the head compare, the multiline classic-protection 502 then Free-plan 403 case, the
    transport-then-readable case that declares and still gates, the server error that lasts to the
@@ -95,9 +96,9 @@ itself.
   outcome rather than spending the run on the read.
 - The pre-declare read can make more than one `gh` call, and at the cap it can return while a
   retry child is still exiting. The runner's kill settles that child in the background. The other
-  callers of `unreadableGateReason` still make one read, except `role declare-pr` and the
-  interactive init with `--pr`, whose retry
-  [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md) adds.
+  callers of `unreadableGateReason` still make one read, except the single read of
+  `role declare-pr` and of the interactive `role dispatch` init with `--pr`, which
+  [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md) retries.
 
 ## Alternatives
 
@@ -108,8 +109,8 @@ itself.
    refusal and the compare-head reads are operator decisions with their own prompt, and issue #2267
    covers only the worker-opened declaration.
    [ADR 0235](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md) later applied
-   the retry to `role declare-pr` and the interactive init with `--pr`, for the reason that a
-   declared run there can never finish either.
+   the retry to the single read of `role declare-pr` and of the interactive `role dispatch` init
+   with `--pr`, for the reason that a declared run there can never finish either.
 3. **Give the retry its own longer bound.** Not taken. It would grow the bound of a read that sits
    before every worker-opened declaration, and the existing bound already covers a few attempts.
 
