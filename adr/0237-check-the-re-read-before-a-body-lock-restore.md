@@ -21,9 +21,9 @@ and alternative of ADR 0208 stays in force.
 ## Context
 
 Issue #2276 reports a worker that appended one item to a shared checklist issue body inside one
-body-lock call, then wrote every existing item again four seconds later. No other writer touched
-the body for thirteen minutes around the two writes, so the lock held and no concurrent writer
-caused the loss. The prescribed shape asks for an exit-status and non-empty check on the first
+body-lock call, then wrote every existing item again four seconds later. No other edit appears in
+the body history around the two writes, and the worker reported that it edited the body under the
+lock. The prescribed shape asks for an exit-status and non-empty check on the first
 read, and none on the re-read. A failed or empty re-read therefore makes every item look missing,
 and a restore written to the letter re-adds all of them.
 
