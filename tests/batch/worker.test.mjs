@@ -45,7 +45,7 @@ function argsFor(loop, resume = { continueFrom: null, pr: null }) {
 }
 
 // Usefulness: verifies a caller other than the pre-declare read keeps its one read on a 5xx, so the
-// retry belongs only to the worker-opened PR declaration.
+// retry belongs only to the worker-opened PR declaration and the interactive declaration paths.
 test("the compare-head fallback reads the rulesets once on a 5xx", async () => {
   let repoViews = 0;
   const gh = async (args) => {
