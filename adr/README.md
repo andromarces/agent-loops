@@ -187,3 +187,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0236 — [Name the body-lock release outcome on stderr from the outcome channel](0236-name-the-body-lock-release-outcome-on-stderr-from-the-outcome-channel.md) — accepted
 - 0237 — [Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) — partially-superseded — Partially superseded by [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
 - 0238 — [Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) — accepted
+- 0239 — [End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md) — accepted

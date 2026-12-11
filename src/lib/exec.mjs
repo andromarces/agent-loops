@@ -1,6 +1,6 @@
 import { Socket } from "node:net";
 import { execa } from "execa";
-import { killTreeOnExit } from "./exec-tree.mjs";
+import { endDescendantTrees, killTreeOnExit, recordDescendants } from "./exec-tree.mjs";
 import { errorLine, readProp } from "./error-message.mjs";
 import { logDebug, logInfo, logWarn } from "./log.mjs";
 import { rootPins } from "./root-pins.mjs";
@@ -335,7 +335,13 @@ export async function exec(command, args = [], options = {}) {
   }
 
   const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : 0;
-  if (timeoutMs > 0) {
+
+  // A treeEnd child on POSIX owns the timeout and the cancel trigger. The runtime records the
+  // descendants while the child is alive. It then aborts the controller that execa holds, so no
+  // signal reaches the child before the record (ADR 0239).
+  const ownsTurnEnd = Boolean(treeEnd) && process.platform !== "win32";
+  const turnEnd = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
+  if (timeoutMs > 0 && !turnEnd) {
     execaOptions.timeout = timeoutMs;
   }
 
@@ -344,7 +350,9 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.forceKillAfterDelay = forceKillAfterDelay;
   }
 
-  if (signal) {
+  if (turnEnd) {
+    execaOptions.cancelSignal = turnEnd.signal;
+  } else if (signal) {
     execaOptions.cancelSignal = signal;
   }
 
@@ -354,6 +362,35 @@ export async function exec(command, args = [], options = {}) {
   // `treeEnd` reaches a descendant that left the child's process group.
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
+  // The timeout and the cancel record the child's descendants before the abort that execa sees.
+  const recorded = turnEnd === null ? null : { pids: null };
+  let turnEndTrigger = null;
+  let triggerTimer;
+  let onCallerAbort;
+  if (recorded !== null) {
+    const takeRecord = () => {
+      recorded.pids ??= recordDescendants(pid);
+      if (recorded.pids === null) {
+        logWarn(`${label}: the process table read failed; descendants of pid ${pid} not recorded`);
+      }
+    };
+    if (timeoutMs > 0) {
+      triggerTimer = setTimeout(() => {
+        turnEndTrigger ??= "timeout";
+        takeRecord();
+        turnEnd.abort();
+      }, timeoutMs);
+    }
+    if (signal) {
+      onCallerAbort = () => {
+        turnEndTrigger ??= "cancel";
+        takeRecord();
+        turnEnd.abort();
+      };
+      if (signal.aborted) onCallerAbort();
+      else signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
   // Settled at once, so a rejection before the child ends is never unhandled. Called once beside
   // the child, only when it has a pid, and awaited before `exec` returns or throws. A rejection
   // warns and never changes the outcome.
@@ -364,15 +401,25 @@ export async function exec(command, args = [], options = {}) {
           .catch((err) => logWarn(`${label}: the spawn hook failed: ${errorLine(err)}`))
       : undefined;
   const result = await settleWithin(subprocess, {
-    timeoutMs: execaOptions.timeout,
+    timeoutMs,
     signal,
     label,
     drainGraceMs: drainGrace,
   });
   await hook;
 
-  const timedOut = Boolean(result.timedOut);
-  const isCanceled = Boolean(result.isCanceled);
+  if (triggerTimer !== undefined) clearTimeout(triggerTimer);
+  if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
+    const ended = endDescendantTrees({
+      roots: [...recorded.pids.keys()],
+      expectedStarts: recorded.pids,
+    });
+    logDebug(`${label}: ended ${ended.length} descendant process(es) after the ${turnEndTrigger}`);
+  }
+
+  const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
+  const isCanceled = Boolean(result.isCanceled) && turnEndTrigger !== "timeout";
   const isTerminated = Boolean(result.isTerminated);
   // execa can report an overflow with exit code 0 and a cut stream.
   const isMaxBuffer = Boolean(result.isMaxBuffer);

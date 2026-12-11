@@ -251,6 +251,145 @@ test("exec terminates descendants when canceled", async () => {
   }
 });
 
+// Builds a script for a treeEnd child. It starts a grandchild in its own session. That grandchild
+// starts a great-grandchild. Both record their pid before they hang.
+function detachedTreeScript(grandchildFile, greatFile) {
+  const great = [
+    'const { spawn } = require("node:child_process");',
+    'const { writeFileSync } = require("node:fs");',
+    'const great = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+    `writeFileSync(${JSON.stringify(greatFile)}, String(great.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  return [
+    'const { spawn } = require("node:child_process");',
+    'const { writeFileSync } = require("node:fs");',
+    `const grandchild = spawn(process.execPath, ["-e", ${JSON.stringify(great)}], { stdio: "ignore", detached: true });`,
+    "grandchild.unref();",
+    `writeFileSync(${JSON.stringify(grandchildFile)}, String(grandchild.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+}
+
+async function waitForPids(files, settled, timeoutMs) {
+  const pids = files.map(() => null);
+  const deadline = performance.now() + timeoutMs;
+  while (pids.some((pid) => pid === null) && !settled() && performance.now() < deadline) {
+    for (const [index, file] of files.entries()) {
+      pids[index] ??= await readPidFile(file);
+    }
+    if (pids.some((pid) => pid === null)) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  return pids;
+}
+
+async function waitUntilGone(pids, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (pids.some((pid) => pidAlive(pid)) && performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+// Usefulness: acceptance (#2286) — a timed-out treeEnd turn ends a detached grandchild and its great-grandchild.
+// Not redundant: no other test starts a detached descendant tree and times the turn out.
+// Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
+test.skipIf(process.platform === "win32")(
+  "exec with treeEnd ends a detached descendant tree when the timeout fires",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
+    const grandchildFile = join(dir, "grandchild.pid");
+    const greatFile = join(dir, "great.pid");
+    const script = detachedTreeScript(grandchildFile, greatFile);
+    let pids = [null, null];
+    let error;
+    try {
+      const promise = exec(process.execPath, ["-e", script], { treeEnd: true, timeout: 2 }).then(
+        (value) => value,
+        (caught) => {
+          error = caught;
+          return undefined;
+        },
+      );
+      pids = await waitForPids([grandchildFile, greatFile], () => error !== undefined, 10_000);
+      await promise;
+
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.timedOut).toBe(true);
+      expect(pids[0]).not.toBeNull();
+      expect(pids[1]).not.toBeNull();
+      await waitUntilGone(pids, 5000);
+      expect(pidAlive(pids[0])).toBe(false);
+      expect(pidAlive(pids[1])).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        if (pid !== null && pidAlive(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await removePath(dir);
+    }
+  },
+  30_000,
+);
+
+// Usefulness: acceptance (#2286) — a canceled treeEnd turn ends the same detached grandchild and great-grandchild.
+// Not redundant: the timeout case runs a different trigger, and no other test cancels one.
+// Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
+test.skipIf(process.platform === "win32")(
+  "exec with treeEnd ends a detached descendant tree when the cancel fires",
+  async () => {
+    const controller = new AbortController();
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
+    const grandchildFile = join(dir, "grandchild.pid");
+    const greatFile = join(dir, "great.pid");
+    const script = detachedTreeScript(grandchildFile, greatFile);
+    let pids = [null, null];
+    let error;
+    try {
+      const promise = exec(process.execPath, ["-e", script], {
+        treeEnd: true,
+        signal: controller.signal,
+      }).then(
+        (value) => value,
+        (caught) => {
+          error = caught;
+          return undefined;
+        },
+      );
+      pids = await waitForPids([grandchildFile, greatFile], () => error !== undefined, 10_000);
+      controller.abort();
+      await promise;
+
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.isCanceled).toBe(true);
+      expect(error.timedOut).toBe(false);
+      expect(pids[0]).not.toBeNull();
+      expect(pids[1]).not.toBeNull();
+      await waitUntilGone(pids, 5000);
+      expect(pidAlive(pids[0])).toBe(false);
+      expect(pidAlive(pids[1])).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        if (pid !== null && pidAlive(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await removePath(dir);
+    }
+  },
+  30_000,
+);
+
 async function readPidFile(path) {
   try {
     const text = (await readFile(path, "utf8")).trim();

@@ -66,7 +66,9 @@ const READONLY_CONFIG =
 export async function runOpenCode(state, prompt, options = {}) {
   const { readOnly, timeout, signal, role } = options;
   const args = ["run", "--standalone", "--format", "json"];
-  const execOptions = turnExecOptions(options, prompt);
+  // The turn command can leave the group of the child. A timeout, a cancel, or a parent signal
+  // records and ends its descendants by pid (ADR 0071, ADR 0239). The export read keeps its options.
+  const execOptions = { ...turnExecOptions(options, prompt), treeEnd: true };
 
   // OpenCode opens its session in the inherited PWD when that variable is set, not in the process
   // working directory. A worker child inherits the operator shell's PWD, which names the main

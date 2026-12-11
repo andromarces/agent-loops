@@ -9,6 +9,7 @@ import {
   killLiveTrees,
   killTreeOnExit,
   processTableRows,
+  recordDescendants,
 } from "../../src/lib/exec-tree.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { processExists } from "../process-helpers.mjs";
@@ -506,6 +507,95 @@ test("each kill comes before its parent's kill, and the Codex child is killed la
     "kill 100",
   ]);
   expect(ended).toEqual([102, 101, 100]);
+});
+
+// Usefulness: acceptance (#2286) — the timeout record takes each descendant with its start stamp for the PID reuse guard.
+// Not redundant: no other test calls the record step, and the walk tests read their own table.
+// In-process: the table read is injected, so no process starts.
+test("the timeout record takes each descendant of the child with its start stamp", () => {
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "a"],
+    [102, 101, "b"],
+    [200, 1, "other"],
+    [201, 100, "c"],
+  ]);
+  const recorded = recordDescendants(100, { readTable: () => table });
+  expect(Object.fromEntries(recorded)).toEqual({ 101: "a", 102: "b", 201: "c" });
+});
+
+// Usefulness: acceptance (#2286) — a failed record read returns null, so the caller ends nothing.
+// Not redundant: only this test fails the record read.
+test("a failed record read returns null", () => {
+  expect(recordDescendants(100, { readTable: () => null })).toBeNull();
+});
+
+// Usefulness: acceptance (#2286) — a recorded pid with a changed stamp is resumed and left alive.
+// Not redundant: the walk guard checks a child stamp, while this checks a recorded root.
+test("a recorded pid whose start stamp changed is resumed and not killed", () => {
+  const table = tableOf([[101, 1, "new"]]);
+  const stopped = [];
+  const resumed = [];
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [101],
+    expectedStarts: new Map([[101, "old"]]),
+    readTable: () => table,
+    stop: (pid) => stopped.push(pid),
+    kill: (pid) => killed.push(pid),
+    resume: (pid) => resumed.push(pid),
+  });
+  expect(stopped).toEqual([101]);
+  expect(resumed).toEqual([101]);
+  expect(killed).toEqual([]);
+  expect(ended).toEqual([]);
+});
+
+// Usefulness: acceptance (#2286) — a recorded pid with a matching stamp is killed with its subtree.
+// Not redundant: the changed-stamp test kills nothing.
+test("a recorded pid with a matching start stamp is killed with its subtree", () => {
+  const table = tableOf([
+    [101, 1, "a"],
+    [102, 101, "b"],
+  ]);
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [101],
+    expectedStarts: new Map([[101, "a"]]),
+    readTable: () => table,
+    stop: () => {},
+    kill: (pid) => killed.push(pid),
+  });
+  expect(killed).toEqual([102, 101]);
+  expect(ended).toEqual([102, 101]);
+});
+
+// Usefulness: acceptance (#2286) — a failed read resumes every stopped pid and warns with the recorded pids.
+// Not redundant: the walk tests expect the stopped set to be killed on a failed read.
+test("a failed read in a recorded cleanup warns with the recorded pids and ends nothing", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const resumed = [];
+  const killed = [];
+  try {
+    const ended = endDescendantTrees({
+      roots: [101, 102],
+      expectedStarts: new Map([
+        [101, "a"],
+        [102, "b"],
+      ]),
+      readTable: () => null,
+      stop: () => {},
+      kill: (pid) => killed.push(pid),
+      resume: (pid) => resumed.push(pid),
+    });
+    expect(resumed.sort()).toEqual([101, 102]);
+    expect(killed).toEqual([]);
+    expect(ended).toEqual([]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/not ended: 101, 102/);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: the walk reads the table twice and drops a pid whose start stamp changed. A pid

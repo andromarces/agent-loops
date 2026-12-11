@@ -64,6 +64,36 @@ function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
 }
 
 /**
+ * Reads the process table once and returns every descendant of `pid` with its start stamp.
+ * The walk follows the parent links of that one table. It finds a descendant that left the child's
+ * process group while its parent chain stayed intact. Returns null when the read fails.
+ * A read is bounded at 2 s. Pid 1 and lower, and this process, are never recorded.
+ * @param {number} pid
+ * @param {{ readTable?: (options: { timeoutMs: number }) =>
+ *   Map<number, { pid: number, ppid: number, start: string }> | null }} [options]
+ * @returns {Map<number, string> | null}
+ */
+export function recordDescendants(pid, { readTable = readProcessTableSync } = {}) {
+  if (!Number.isInteger(pid) || pid <= 1) return new Map();
+  const table = readTable({ timeoutMs: TREE_READ_TIMEOUT_MS });
+  if (!table) return null;
+  const seen = new Set([pid]);
+  const recorded = new Map();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of table.values()) {
+      if (seen.has(row.pid) || row.pid <= 1 || row.pid === process.pid) continue;
+      if (!seen.has(row.ppid)) continue;
+      seen.add(row.pid);
+      recorded.set(row.pid, row.start);
+      grew = true;
+    }
+  }
+  return recorded;
+}
+
+/**
  * Ends the Codex child and its descendants with a freeze from the top. The Codex child is stopped
  * first. It is this process's own unreaped child, so its pid is safe to signal. A stopped child reaps
  * nothing. Then each round reads the table, sends `SIGSTOP` to the rows whose parent is already
@@ -77,9 +107,13 @@ function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
  * The first level also needs a second read, as a guard. A row whose start stamp changed is not
  * stopped. A row that was reparented is not found. Each read is bounded, and the walk ends at its
  * budget or its round cap.
+ * With `expectedStarts`, each root is stopped and its start stamp is read again. A root whose
+ * stamp changed is resumed and left alive. A failed read then resumes every stopped root and warns
+ * with the recorded pids. A recorded cleanup ends no pid it did not check.
  * @param {{ roots?: number[],
  *   readTable?: (options: { timeoutMs: number }) =>
  *     Map<number, { pid: number, ppid: number, start: string }> | null,
+ *   expectedStarts?: Map<number, string> | null,
  *   stop?: (pid: number) => void,
  *   kill?: (pid: number) => void,
  *   resume?: (pid: number) => void,
@@ -91,6 +125,7 @@ function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
 export function endDescendantTrees({
   roots = [],
   readTable = readProcessTableSync,
+  expectedStarts = null,
   stop,
   kill,
   resume,
@@ -123,10 +158,51 @@ export function endDescendantTrees({
       ? null
       : readTable({ timeoutMs: Math.min(TREE_READ_TIMEOUT_MS, remaining) });
   };
+  // A recorded cleanup ends no pid it did not check. It resumes the stopped set and names every
+  // recorded pid that stays alive.
+  const endUnchecked = (pids) => {
+    logWarn(`process tree end: the process table read failed; pids not ended: ${pids.join(", ")}`);
+    for (const pid of stopped.keys()) {
+      try {
+        doResume(pid);
+      } catch {
+        // A pid that ended needs no resume.
+      }
+    }
+    stopped.clear();
+    rootPids.clear();
+  };
+  if (expectedStarts) {
+    const table = read();
+    if (!table) {
+      endUnchecked([...expectedStarts.keys()]);
+      return [];
+    }
+    const rootList = [...stopped.keys()];
+    for (const pid of rootList) {
+      const row = table.get(pid);
+      if (row && row.start === expectedStarts.get(pid)) continue;
+      stopped.delete(pid);
+      rootPids.delete(pid);
+      try {
+        doResume(pid);
+      } catch {
+        // A pid that ended needs no resume.
+      }
+      logWarn(`process tree end: pid ${pid} not ended: its start stamp changed`);
+    }
+    if (rootPids.size === 0) return [];
+  }
   try {
     for (let round = 0; round < maxRounds; round += 1) {
       const table = read();
-      if (!table) break;
+      if (!table) {
+        if (expectedStarts) {
+          endUnchecked([...expectedStarts.keys()]);
+          return [];
+        }
+        break;
+      }
       const frozen = new Set(stopped.keys());
       const candidates = [];
       for (const row of table.values()) {
@@ -138,7 +214,13 @@ export function endDescendantTrees({
       if (candidates.some((row) => rootPids.has(row.ppid))) {
         // A second read drops a row whose start stamp changed before the stop.
         const again = read();
-        if (!again) break;
+        if (!again) {
+          if (expectedStarts) {
+            endUnchecked([...expectedStarts.keys()]);
+            return [];
+          }
+          break;
+        }
         accepted = candidates.filter((row) => {
           if (!rootPids.has(row.ppid)) return true;
           const seen = again.get(row.pid);
@@ -158,6 +240,10 @@ export function endDescendantTrees({
       if (!progressed) break;
     }
   } catch (error) {
+    if (expectedStarts) {
+      endUnchecked([...expectedStarts.keys()]);
+      return [];
+    }
     logWarn(`process tree end: the process table read failed: ${error?.code ?? error?.message}`);
   }
   const ended = [];
