@@ -2129,6 +2129,19 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
   expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(
+    section,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(section, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    section,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
   expectRule(section, /read-write-read rule/i, /cannot render/i);
   expectRule(
     section,
@@ -2260,6 +2273,28 @@ test("the body-lock reference states the wait bound rule", async () => {
   expectRule(text, /one attempt in progress can finish past it/i);
   expectRule(text, /command never runs after a timeout/i);
   expect(text).not.toMatch(/longest wait/i);
+});
+
+// Usefulness: issue #2276 — the body-lock reference requires the same check on the re-read as on
+// the first read, so a failed or empty re-read stops the edit instead of re-adding every item.
+test("the body-lock reference requires a valid re-read before a restore", async () => {
+  const text = (await readFile(join(docsRoot, "docs/reference/body-lock.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  expectRule(
+    text,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    text,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
 });
 
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.

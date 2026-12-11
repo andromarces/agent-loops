@@ -1,0 +1,80 @@
+# 0237. Check the re-read before a body-lock restore
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes
+[ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md).
+The replaced part is decision 8's rule that the body edit restores any item that the first read
+held and the re-read lacks, with no check on the re-read. The restore now runs only after a re-read
+that passes the same exit-status and non-empty check as the first read, and it re-adds only the
+items that the first read held and that valid re-read lacks. Every other decision, consequence,
+and alternative of ADR 0208 stays in force.
+
+## Date
+
+2026-12-11
+
+## Context
+
+Issue #2276 reports a worker that appended one item to a shared checklist issue body inside one
+body-lock call, then wrote every existing item again four seconds later. No other writer touched
+the body for thirteen minutes around the two writes, so the lock held and no concurrent writer
+caused the loss. The prescribed shape asks for an exit-status and non-empty check on the first
+read, and none on the re-read. A failed or empty re-read therefore makes every item look missing,
+and a restore written to the letter re-adds all of them.
+
+The same shape produced a duplicate that issue #2268 read as a lock fault. The failed re-read is a
+second cause, and it needs no concurrent writer.
+
+## Decision
+
+1. **Same check on both reads.** The body edit checks the re-read the same way as the first read: a
+   nonzero exit status or a 0-byte re-read file is a failed re-read. The read forms, their exit
+   status, and the byte count stay as ADR 0208 and the worker prompt state them.
+2. **A failed re-read stops the edit.** On a failed re-read, the worker restores nothing, writes
+   nothing more, and reports the failure.
+3. **A restore needs a valid re-read.** A restore runs only after a re-read that passed the check,
+   and it re-adds only the items that the first read held and that valid re-read lacks. The restore
+   stays because a human edit or a writer that takes no lock still races.
+4. **Every render path states the rule.** The first-turn and resumed worker prompts, both branches
+   of `bodyLockRule`, the headless orchestrator prompt, the interactive orchestrator section, and
+   the body-lock reference carry the rule. Each copy states the behavior itself.
+5. **No append mode.** A built-in append mode for `body-lock` stays out of scope. The referenced
+   issue asks to consider it, and this change fixes the restore rule instead.
+
+## Consequences
+
+- A failed or empty re-read stops the edit with an error and writes nothing, so it cannot re-add
+  every item of a checklist body.
+- A restore reaches only the items that a valid re-read lacks, so a partial re-read cannot make the
+  first read look complete.
+- The lock and the read forms are unchanged.
+
+## Alternatives
+
+1. **Retry the re-read when it is empty.** Not taken. A retry loop is more worker logic than one
+   check, and it still needs the stop rule when the retry fails.
+2. **Build an append mode into `body-lock`.** Out of scope. It would move the edit into the CLI,
+   which is a larger change than the restore defect needs.
+3. **Drop the restore.** Not taken. A human edit or a writer that takes no lock still races, so the
+   valid re-read remains the only way to notice a lost item.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2276: A body-lock restore step re-added every existing item of a checklist body with no other writer](https://github.com/andromarces/agent-loops/issues/2276)
+- [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
+- Implementation:
+  - Source: `bodyLockRule` in `src/prompts/rules.mjs`
+  - Source: `bodyRestoreRule` in `src/prompts/worker.mjs`
+  - Source: the shared issue-body rule in `src/prompts/orchestrator.mjs`
+  - Docs: `docs/orchestrator/shared-tracking-artifacts.md` and `docs/reference/body-lock.md`
+  - Tests: `tests/prompts/worker.test.mjs`, `tests/prompts/orchestrator.test.mjs`, and `tests/docs/orchestrator-instructions.test.mjs`
+- [ADR Index](README.md)

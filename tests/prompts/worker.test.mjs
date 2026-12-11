@@ -784,6 +784,19 @@ test("worker turns run a shared body edit inside one body lock call", () => {
     expectRule(prompt, /scratch script outside the repository/i);
     expectRule(prompt, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
+    expectRule(
+      prompt,
+      /re-read the same way as the first read/i,
+      /nonzero exit status/i,
+      /0-byte re-read file/i,
+    );
+    expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+    expectRule(
+      prompt,
+      /restore runs only after/i,
+      /re-read that passed the check/i,
+      /re-adds only the items/i,
+    );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
@@ -798,6 +811,19 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     cliPath: 'C:/bad"cli.mjs',
   }).replace(/\s+/g, " ");
   expectRule(prompt, /read-write-read/i, /right before the write/i, /restore/i);
+  expectRule(
+    prompt,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    prompt,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
   expectRule(prompt, /no lock/i, /concurrent writer/i);
   expect(prompt).not.toContain("agent-loop body-lock");
   expect(prompt).not.toMatch(/on PATH/);
