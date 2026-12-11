@@ -38,7 +38,7 @@ A stale removal is a normal reclaim after a crashed or killed holder. On macOS `
 
 - A later clash is traceable. A missing `releasing` line for an interval, or an `acquired` line before the previous `releasing`, points to a lock fault. A serialized pair of intervals with no `release-failed` or `release-refused` line at the clash time points to a read outside the lock, because the advisory rule allows that.
 - A `stale-owner-removing` line is normal after a crashed or killed holder. It becomes evidence only with its pid, start time, and nonce and the surrounding intervals.
-- The log identifies the body-lock process by pid, start time, and nonce. A batch record can map a pid to a process after the run, but the log itself makes no batch, loop, turn, or role claim.
+- The log identifies the body-lock process by pid, start time, and nonce. It makes no batch, loop, turn, or role claim.
 - The synchronous append is short on a local file. A failed write costs one warning line and one skipped event. A slow filesystem can delay the lock by one append.
 - The log is machine-wide, like the lock root. On a host where the OS temporary directory is shared between users, every user writes and reads the same body logs. The lock files already share that root, and the repository rules require a per-user root where the temporary directory is shared.
 - One rotation bounds the pair at about twice the cap and keeps the latest events.
