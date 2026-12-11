@@ -24,6 +24,7 @@ import {
   createCleanRepoDir,
 } from "./git-helpers.mjs";
 import {
+  apiArgs,
   equalsArgs,
   freePlanGh,
   gateReads,
@@ -33,7 +34,7 @@ import {
   prChecksArgs,
   prGateGh,
   prViewArgs,
-  unreachableGh,
+  REPO_VIEW_ARGS,
 } from "./gh-doubles.mjs";
 import { gateRoles, REVIEW_ACCEPT, SUMMARY } from "./run-fixtures.mjs";
 
@@ -664,13 +665,14 @@ test("a continued run keeps the marker path for a PR that the earlier run left u
   expect(result.unresolvedCompare).toBe(true);
 });
 
-// Usefulness: verifies a read that fails for another reason than an unreadable source still
-// declares the PR, as the start of a --pr run proceeds on such a failure.
+// Usefulness: verifies a non-retryable read failure still declares the PR, as the start of a --pr
+// run proceeds on such a failure.
 test("a worker-opened PR is declared when the required-check read fails for another reason", async () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
+    const notFound = async () => ({ status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
     const { events } = await runWorkerPrRun({
-      gh: declareGh([MATCH], [], [PASSING_RUN], unreachableGh()),
+      gh: declareGh([MATCH], [], [PASSING_RUN], notFound),
       orchReplies: [work, finish(), finish()],
     });
 
@@ -679,6 +681,196 @@ test("a worker-opened PR is declared when the required-check read fails for anot
     ]);
     const text = warn.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(text).not.toContain("at start");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// A gate that fails the first repo view with `reply`, then answers `after`.
+function failingRepoTimes(times, reply, after) {
+  let failed = 0;
+  return async (args, cwd, options) => {
+    if (failed < times && equalsArgs(args, REPO_VIEW_ARGS)) {
+      failed += 1;
+      return reply;
+    }
+    return after(args, cwd, options);
+  };
+}
+
+// Usefulness: verifies acceptance of #2267. A server error of the pre-declare read that is then
+// followed by the Free-plan ruleset refusal leaves the PR undeclared, so the finish passes through
+// the head compare after a reviewer accept instead of being refused by the unreadable gate.
+test("a transient 504 then an unreadable ruleset read leaves the PR undeclared and compares its head", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let repoViews = 0;
+    const gate = failingRepoTimes(
+      1,
+      {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+      },
+      freePlanGh(CLEAN_REPO_HEAD),
+    );
+    const counted = (args, cwd, options) => {
+      if (equalsArgs(args, REPO_VIEW_ARGS)) repoViews += 1;
+      return gate(args, cwd, options);
+    };
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { result, events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], counted),
+      orchReplies: [work, review, finish(), abort],
+    });
+
+    expect(repoViews).toBe(2);
+    expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+    expect(events.filter((e) => e.type === "pr-undeclared")).toEqual([
+      { type: "pr-undeclared", pr: 42, stepsUsed: 1 },
+    ]);
+    expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+    expect(events.some((e) => e.type === "unresolved-compare")).toBe(false);
+    expect(result.exitCode).toBe(0);
+    expect(result.headCompare).toBe("verified");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2267. A transport failure of the pre-declare read is retried
+// inside its bound, the readable sources declare the PR, and the --require-ci gate still refuses a
+// failing required check at finish.
+test("a transport failure then readable sources declares the PR and the gate still applies", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let repoViews = 0;
+    let repoViewsBeforeStatus = null;
+    const gate = failingRepoTimes(
+      1,
+      { status: 1, stdout: "", stderr: "gh: dial tcp: lookup api.github.com: no such host" },
+      prGateGh(CLEAN_REPO_HEAD, [], [{ ...PASSING_RUN, conclusion: "failure" }]),
+    );
+    const counted = (args, cwd, options) => {
+      if (equalsArgs(args, REPO_VIEW_ARGS)) repoViews += 1;
+      if (repoViewsBeforeStatus === null && equalsArgs(args, prChecksArgs(42))) {
+        repoViewsBeforeStatus = repoViews;
+      }
+      return gate(args, cwd, options);
+    };
+    const { result, events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [{ ...PASSING_RUN, conclusion: "failure" }], counted),
+      orchReplies: [work, review, finish(), finish()],
+    });
+
+    // The declaration retried once before the reviewer status read made its own repo view.
+    expect(repoViewsBeforeStatus).toBe(3);
+    expect(events.filter((e) => e.type === "pr-declared")).toEqual([
+      { type: "pr-declared", pr: 42, stepsUsed: 1 },
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(result.reason).toContain('required check "ci (ubuntu-latest)" failed');
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2267. A server error that lasts to the bound keeps today's
+// outcome: the runtime warns and declares the PR rather than spending the run on a refusal.
+test("a server error that lasts to the bound declares the PR and warns", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let repoViews = 0;
+    const gate = async (args) => {
+      if (equalsArgs(args, REPO_VIEW_ARGS)) repoViews += 1;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+      };
+    };
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], gate),
+      orchReplies: [work, abort],
+      extra: { readTimeoutMs: 1_200 },
+    });
+
+    expect(repoViews).toBeGreaterThan(1);
+    expect(events.filter((e) => e.type === "pr-declared")).toEqual([
+      { type: "pr-declared", pr: 42, stepsUsed: 1 },
+    ]);
+    const text = warn.mock.calls.map((call) => call.join(" ")).join("\n");
+    expect(text).toContain("could not be read before declaring it");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies acceptance of #2267. A 4xx of the pre-declare read is not retried, so the
+// runtime keeps the warn-and-declare outcome after one read.
+test("a 4xx of the pre-declare read is not retried", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let repoViews = 0;
+    const read = prGateGh(CLEAN_REPO_HEAD);
+    const gate = async (args, cwd, options) => {
+      if (equalsArgs(args, REPO_VIEW_ARGS)) {
+        repoViews += 1;
+        return { status: 1, stdout: "", stderr: "gh: API rate limit exceeded (HTTP 403)" };
+      }
+      return read(args, cwd, options);
+    };
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], gate),
+      orchReplies: [work, abort],
+    });
+
+    expect(repoViews).toBe(1);
+    expect(events.filter((e) => e.type === "pr-declared")).toEqual([
+      { type: "pr-declared", pr: 42, stepsUsed: 1 },
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies the pre-declare retry treats the classic-protection 5xx text as a server
+// error, so a 502 from that read is retried and the following Free-plan reply leaves the PR
+// undeclared through the head compare.
+test("a classic-protection 502 then its unreadable reply leaves the PR undeclared and compares its head", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let protectionReads = 0;
+    const base = freePlanGh(CLEAN_REPO_HEAD);
+    const gate = async (args, cwd, options) => {
+      if (equalsArgs(args, apiArgs("repos/owner/repo/branches/main/protection"))) {
+        protectionReads += 1;
+        if (protectionReads === 1) {
+          return {
+            status: 1,
+            stdout: "",
+            stderr: "gh: Bad Gateway\nupstream detail one\nupstream detail two (HTTP 502)",
+          };
+        }
+      }
+      return base(args, cwd, options);
+    };
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { result, events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], gate),
+      orchReplies: [work, review, finish(), abort],
+    });
+
+    expect(protectionReads).toBe(2);
+    expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+    expect(events.filter((e) => e.type === "pr-undeclared")).toEqual([
+      { type: "pr-undeclared", pr: 42, stepsUsed: 1 },
+    ]);
+    expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+    expect(result.exitCode).toBe(0);
+    expect(result.headCompare).toBe("verified");
   } finally {
     warn.mockRestore();
   }

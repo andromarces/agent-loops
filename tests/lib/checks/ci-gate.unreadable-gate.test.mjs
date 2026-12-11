@@ -126,3 +126,154 @@ it("a settled ruleset read cancels a protection read that does not answer", asyn
   expect(await unreadableGateReason({ pr: 42, cwd: ".", gh, timeoutMs: 60_000 })).toBeNull();
   expect(Date.now() - begun).toBeLessThan(5_000);
 });
+
+// Usefulness: verifies the whole pre-declare confirm read ends at its bound plus one child-exit
+// grace when a retry is still running at the deadline, so a retry gets no extra grace (issue #2267).
+it("the confirm read ends at the bound plus one child-exit grace when a retry is still running", async () => {
+  let views = 0;
+  const gh = async (args) => {
+    if (args[0] === "pr" && args[1] === "view") {
+      views += 1;
+      if (views === 1) {
+        return {
+          status: 1,
+          stdout: "",
+          stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+        };
+      }
+      return new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve({
+              status: 1,
+              stdout: "",
+              stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+            }),
+          1500,
+        );
+      });
+    }
+    if (args[0] === "repo" && args[1] === "view") {
+      return { status: 0, stdout: "andromarces/agent-loops", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unmatched" };
+  };
+
+  const started = Date.now();
+  const reason = await unreadableGateReason({
+    pr: 42,
+    cwd: ".",
+    gh,
+    timeoutMs: 800,
+    retryTransient: true,
+    childExitGraceMs: 300,
+  });
+  const elapsed = Date.now() - started;
+
+  expect(reason).toBeNull();
+  expect(views).toBe(2);
+  expect(elapsed).toBeGreaterThanOrEqual(1_000);
+  expect(elapsed).toBeLessThan(1_400);
+});
+
+// Usefulness: verifies no second read starts when the clock is past the deadline even though the
+// deadline timer has not fired, so the retry decision uses the clock rather than the timer
+// (issue #2267).
+it("starts no retry when the clock is past the deadline even though the timer has not fired", async () => {
+  let views = 0;
+  const gh = async (args) => {
+    if (args[0] === "pr" && args[1] === "view") {
+      views += 1;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+      };
+    }
+    if (args[0] === "repo" && args[1] === "view") {
+      return { status: 0, stdout: "andromarces/agent-loops", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unmatched" };
+  };
+  let entered = false;
+  const now = () => (entered ? 900 : ((entered = true), 0));
+
+  const reason = await unreadableGateReason({
+    pr: 42,
+    cwd: ".",
+    gh,
+    timeoutMs: 800,
+    retryTransient: true,
+    now,
+  });
+
+  expect(reason).toBeNull();
+  expect(views).toBe(1);
+});
+
+// Usefulness: verifies a cancel during the retry pause or during a retry keeps the cancel and the
+// log lines of a cancel during the first read, so the runtime resolver reports the same
+// `the PR read failed` result (issue #2267).
+it("a cancel during the retry pause or a retry matches a cancel during the first read", async () => {
+  const run = async (mode, abortAt) => {
+    const controller = new AbortController();
+    const errors = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((line) => errors.push(String(line)));
+    let views = 0;
+    const canceledReply = () => ({ status: 1, stdout: "", stderr: "gh: canceled" });
+    const gh = async (args, cwd, options = {}) => {
+      if (args[0] === "pr" && args[1] === "view") {
+        views += 1;
+        if (mode !== "first" && views === 1) {
+          return {
+            status: 1,
+            stdout: "",
+            stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+          };
+        }
+        return new Promise((resolve) => {
+          const end = () => resolve(canceledReply());
+          if (options.signal?.aborted) end();
+          else options.signal?.addEventListener("abort", end, { once: true });
+        });
+      }
+      if (args[0] === "repo" && args[1] === "view") {
+        return { status: 0, stdout: "andromarces/agent-loops", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "unmatched" };
+    };
+
+    const timer = setTimeout(() => controller.abort(), abortAt);
+    let rejection;
+    try {
+      await unreadableGateReason({
+        pr: 42,
+        cwd: ".",
+        gh,
+        timeoutMs: 60_000,
+        retryTransient: true,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      rejection = err;
+    } finally {
+      clearTimeout(timer);
+      spy.mockRestore();
+    }
+    return { rejection, errors, views };
+  };
+
+  const first = await run("first", 10);
+  const pause = await run("pause", 100);
+  const retry = await run("retry", 700);
+
+  expect(first.rejection).toMatchObject({ isCanceled: true });
+  expect(first.errors).toEqual([]);
+  expect(pause.rejection).toMatchObject({ isCanceled: true });
+  expect(pause.errors).toEqual(first.errors);
+  expect(retry.rejection).toMatchObject({ isCanceled: true });
+  expect(retry.errors).toEqual(first.errors);
+  expect(first.views).toBe(1);
+  expect(pause.views).toBe(1);
+  expect(retry.views).toBe(2);
+});

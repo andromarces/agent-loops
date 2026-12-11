@@ -464,8 +464,12 @@ Options:
                                 a private Free-plan repository, would refuse every finish,
                                 so the start refuses --pr there before any turn: omit it. The
                                 runtime reads the same sources before it declares a PR that a
-                                worker turn opened, and leaves the run undeclared when they are
-                                unreadable. A continuation that restored its PR reads nothing at
+                                worker turn opened. It retries a server error (HTTP 500, 502, 503,
+                                504) or transport failure inside that read's bound, and returns at
+                                that bound plus one child-exit grace; a retry child still exiting
+                                there settles in the background. It leaves the run undeclared when the
+                                sources are unreadable. A continuation that
+                                restored its PR reads nothing at
                                 start: the earlier run read at its own --pr start, or before it
                                 declared the PR.
   --require-ci <pr>             Refuse finish until the runtime resolves the PR head from
