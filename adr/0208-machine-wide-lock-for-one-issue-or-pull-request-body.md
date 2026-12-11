@@ -2,7 +2,17 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 8's rule that the body edit restores any item that the first read
+held and the re-read lacks, with no check on the re-read
+([ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md)). The restore now runs only after
+a re-read that passes the same exit-status and non-empty check as the first read. Every other
+decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) partially supersedes this ADR. The replaced part is decision 8's restore rule. Every other decision, consequence, and alternative stays in force.
 
 ## Date
 

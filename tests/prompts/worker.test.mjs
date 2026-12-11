@@ -3,7 +3,8 @@ import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
-import { workerPrompt } from "../../src/prompts/worker.mjs";
+import { bodyLockRule } from "../../src/prompts/rules.mjs";
+import { bodyRestoreRule, workerPrompt } from "../../src/prompts/worker.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
   NAMED_TARGET,
@@ -769,6 +770,45 @@ test("worker turns read and write a PR or issue body through a file", () => {
   }
 });
 
+// The re-read rule of one rendered copy: a nonzero exit status or a 0-byte re-read file stops the
+// edit, and a restore runs only from a re-read that passed the check. Asserting one copy alone
+// fails when that copy loses the rule, even when another paragraph keeps the words.
+function expectRereadRule(text) {
+  expectRule(
+    text,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+    /failed re-read/i,
+  );
+  expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    text,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
+}
+
+// Usefulness: issue #2276 — each rendered copy carries the re-read rule on its own, so reverting
+// the restore paragraph, the locked branch, or the fallback branch fails a test instead of passing
+// on another copy's wording.
+test("each shared-body rule copy states the re-read check on its own", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  expectRereadRule(bodyRestoreRule);
+  expectRereadRule(bodyLockRule(options));
+  expectRereadRule(bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }));
+  for (const first of [true, false]) {
+    const prompt = workerPrompt("do the task", first, null, options);
+    expect(prompt).toContain(bodyRestoreRule);
+    expect(prompt).toContain(bodyLockRule(options));
+  }
+});
+
 // Usefulness: acceptance #2185 — concurrent loops of one batch keep every line of one shared body
 // only when each edit runs inside the body lock, so every turn must name the lock, its rendered
 // command, the restore rule, and its limit.
@@ -784,6 +824,19 @@ test("worker turns run a shared body edit inside one body lock call", () => {
     expectRule(prompt, /scratch script outside the repository/i);
     expectRule(prompt, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
+    expectRule(
+      prompt,
+      /re-read the same way as the first read/i,
+      /nonzero exit status/i,
+      /0-byte re-read file/i,
+    );
+    expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+    expectRule(
+      prompt,
+      /restore runs only after/i,
+      /re-read that passed the check/i,
+      /re-adds only the items/i,
+    );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
@@ -798,6 +851,19 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     cliPath: 'C:/bad"cli.mjs',
   }).replace(/\s+/g, " ");
   expectRule(prompt, /read-write-read/i, /right before the write/i, /restore/i);
+  expectRule(
+    prompt,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    prompt,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
   expectRule(prompt, /no lock/i, /concurrent writer/i);
   expect(prompt).not.toContain("agent-loop body-lock");
   expect(prompt).not.toMatch(/on PATH/);

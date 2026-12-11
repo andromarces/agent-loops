@@ -43,9 +43,10 @@ const bodyEditRule =
   "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
 
 // A human or a writer that does not take the body lock can still race, so the read-back restores
-// what the first read held.
-const bodyRestoreRule =
-  "The body lock removes the race only between writers that take it. After the write, restore any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races.";
+// what the first read held. A failed or empty re-read makes every item look missing, so the restore
+// runs only after a re-read that passes the same check as the first read.
+export const bodyRestoreRule =
+  "The body lock removes the race only between writers that take it. After the write, restore any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.";
 
 // A Git diff can hide a line-ending change through attributes or conversion, so the compare
 // reads both files as bytes with Node. The output shows a carriage return as `\r` (issue #2099).

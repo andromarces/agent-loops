@@ -1544,6 +1544,19 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   );
   expectRule(rule, /machine-wide exclusive lock/i, /between the worker's read and its write/i);
   expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(
+    rule,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(rule, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    rule,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
   expectRule(rule, /worker prompt/i, /only writers on the same machine/i, /another machine/i);
   expectRule(rule, /cannot render/i, /read-write-read/i, /restore/i);
 });
