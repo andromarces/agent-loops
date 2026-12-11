@@ -63,6 +63,7 @@ Andro Marces
 ## Links
 
 - [Issue #2280: Add an append mode to body-lock that reads, appends, writes, and verifies in the CLI](https://github.com/andromarces/agent-loops/issues/2280)
+- [Pull request #2283: Add an append mode to body-lock](https://github.com/andromarces/agent-loops/pull/2283)
 - [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - Implementation:
