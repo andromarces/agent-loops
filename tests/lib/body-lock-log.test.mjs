@@ -122,6 +122,7 @@ test("one event line holds exactly the documented fields", async () => {
     "startTime",
     "nonce",
     "removerPid",
+    "reason",
   ]);
 });
 

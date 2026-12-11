@@ -245,7 +245,11 @@ function claimFileFor(rootLockFile, file, staleText) {
 // fallback leaves no marker, so its unwritten file is kept only while it is
 // younger than STALE_LOCK_GRACE_MS. A marker-less writer that stalls past the
 // window loses the file; upgrading every agent-loop process removes the case.
-async function removeStaleFile(file, staleText, { label, depth, rootLockFile, beforeUnlink }) {
+async function removeStaleFile(
+  file,
+  staleText,
+  { label, depth, rootLockFile, beforeUnlink, onRemoved },
+) {
   const claimFile = claimFileFor(rootLockFile, file, staleText);
   await acquireLock(claimFile, {
     label,
@@ -263,6 +267,11 @@ async function removeStaleFile(file, staleText, { label, depth, rootLockFile, be
       }
       await rm(file, { force: true });
       removed = true;
+      try {
+        onRemoved?.();
+      } catch {
+        // The outcome callback never changes the removal or its cleanup.
+      }
     }
   } finally {
     await rm(claimFile, { force: true });
@@ -275,14 +284,57 @@ async function removeStaleFile(file, staleText, { label, depth, rootLockFile, be
  * owner that acquired the path in between is never removed. `beforeRemove` runs after the nonce
  * check confirms this acquisition's owner record and before the removal attempt, so a caller
  * writes an ordered trace line there. Returns false when the path no longer holds this
- * acquisition's owner record.
+ * acquisition's owner record, and true otherwise, including when the guarded re-read does not
+ * confirm the removal; that is the base-commit result on that path. The optional `onOutcome`
+ * callback receives one `{ status }` result without changing any return value or error:
+ * `removed` after the lock file was removed, before claim cleanup; `remove-error` when the
+ * removal threw; `owner-unreadable` when the owner record could not be read; `refused` when it
+ * holds another nonce; and `kept` when the guarded re-read did not confirm the removal.
  */
-export async function releaseOwnedLock(lockFile, nonce, { label = "State", beforeRemove } = {}) {
+export async function releaseOwnedLock(
+  lockFile,
+  nonce,
+  { label = "State", beforeRemove, onOutcome } = {},
+) {
+  const report = (outcome) => {
+    try {
+      onOutcome?.(outcome);
+    } catch {
+      // A trace callback never changes the result or the error.
+    }
+  };
   const text = await readLockText(lockFile);
   const owner = parseLockOwner(text);
-  if (owner === null || owner.nonce !== nonce) return false;
-  await beforeRemove?.();
-  return removeStaleFile(lockFile, text, { label, depth: 0, rootLockFile: lockFile });
+  if (owner === null) {
+    report({ status: "owner-unreadable" });
+    return false;
+  }
+  if (owner.nonce !== nonce) {
+    report({ status: "refused" });
+    return false;
+  }
+  try {
+    await beforeRemove?.();
+  } catch {
+    // A trace callback never changes the result or the error.
+  }
+  let reportedRemoved = false;
+  try {
+    const removed = await removeStaleFile(lockFile, text, {
+      label,
+      depth: 0,
+      rootLockFile: lockFile,
+      onRemoved: () => {
+        reportedRemoved = true;
+        report({ status: "removed" });
+      },
+    });
+    if (!removed) report({ status: "kept" });
+  } catch (err) {
+    if (!reportedRemoved) report({ status: "remove-error" });
+    throw err;
+  }
+  return true;
 }
 // True when the file still holds the content read as stale. A parsed owner's
 // content is unique (nonce), so equal content is the same file. An unparseable

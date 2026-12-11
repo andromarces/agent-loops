@@ -265,4 +265,7 @@ test("the body-lock help names the event log location, format, and events", asyn
   expect(help).toMatch(/only on a write made while the holder holds the lock/i);
   expect(help).toMatch(/no body text, no command text/i);
   expect(help).toMatch(/delay the lock by one append/i);
+  expect(help).toMatch(/reason/i);
+  expect(help).toMatch(/missing line is not evidence/i);
+  expect(help).toMatch(/grow it past 1 MiB/i);
 });

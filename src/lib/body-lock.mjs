@@ -66,22 +66,37 @@ export async function holdBodyLock({
     return null;
   };
   // The releasing line is written after the nonce check inside the guarded release and before the
-  // removal attempt, so the log order matches the lock order. released is written only after the
-  // removal succeeded, and release-failed when the removal threw.
+  // removal attempt, so the log order matches the lock order. The outcome callback reports what
+  // happened without changing the helper's return value or error: released only after the lock
+  // file was removed, release-failed with a reason when it was not, release-refused only for
+  // another owner, and no line when the guarded re-read did not confirm the removal.
   const releaseHeld = async (identity) => {
-    let released;
+    let reported = false;
+    const onOutcome = (outcome) => {
+      reported = true;
+      if (outcome.status === "removed") {
+        record("released", identity, false);
+      } else if (outcome.status === "remove-error") {
+        record("release-failed", { ...identity, reason: "remove-error" }, false);
+      } else if (outcome.status === "owner-unreadable") {
+        record("release-failed", { ...identity, reason: "owner-unreadable" }, false);
+      } else if (outcome.status === "refused") {
+        record("release-refused", identity, false);
+      }
+      // A kept outcome writes no line: a missing line is not evidence of a fault.
+    };
     try {
-      released = await releaseLock(lockFile, identity.nonce, {
+      return await releaseLock(lockFile, identity.nonce, {
         label,
         beforeRemove: () => record("releasing", identity, true),
+        onOutcome,
       });
     } catch (err) {
-      record("release-failed", identity, false);
+      // An injected or failed helper that reported no outcome is a removal error. A throw after a
+      // reported removal keeps the released line and adds nothing.
+      if (!reported) record("release-failed", { ...identity, reason: "remove-error" }, false);
       throw err;
     }
-    if (released) record("released", identity, false);
-    else record("release-refused", identity, false);
-    return released;
   };
 
   for (;;) {

@@ -22,8 +22,9 @@ export function bodyLockLogFile(lockFile) {
 
 /**
  * Appends one body-lock event as a JSON line to the log of `lockFile`. The line holds the time,
- * event, repository, number, pid, process start time, lock nonce, and remover pid (null except for
- * a stale-owner removal), and no body text, command text, or environment value. `lockFile` selects
+ * event, repository, number, pid, process start time, lock nonce, remover pid (null except for a
+ * stale-owner removal), and reason (null except for a release-failed line), and no body text,
+ * command text, or environment value. `lockFile` selects
  * the file and is not written. `rotate` is true only for a write made while this process holds the
  * lock; at the size bound such a write rotates the file once to `<name>.1`, and every other event
  * only appends. A failed write, including a failed rotation, warns and never throws, so logging
@@ -32,7 +33,7 @@ export function bodyLockLogFile(lockFile) {
  */
 export function recordBodyLockEvent(
   event,
-  { lockFile, repo, number, pid, startTime, nonce, removerPid } = {},
+  { lockFile, repo, number, pid, startTime, nonce, removerPid, reason } = {},
   { maxBytes = BODY_LOCK_LOG_MAX_BYTES, rotate = false } = {},
 ) {
   const line = JSON.stringify({
@@ -44,6 +45,7 @@ export function recordBodyLockEvent(
     startTime: startTime ?? null,
     nonce: nonce ?? null,
     removerPid: removerPid ?? null,
+    reason: reason ?? null,
   });
   try {
     const file = bodyLockLogFile(lockFile);

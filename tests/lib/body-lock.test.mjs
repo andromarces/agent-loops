@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -245,6 +245,7 @@ test("acquired, releasing, and released write one JSON line each with the holder
     expect(Number.isNaN(Date.parse(event.time))).toBe(false);
     expect(typeof event.startTime).toBe("string");
     expect(event.removerPid).toBeNull();
+    expect(event.reason).toBeNull();
   }
   expect(typeof acquired.nonce).toBe("string");
   expect(releasing.nonce).toBe(acquired.nonce);
@@ -363,25 +364,76 @@ test("releasing is written while held and released only after removal", async ()
 test("a failed removal writes release-failed after releasing and never released", async () => {
   await setup();
   const events = [];
+  const recordEvent = (event, fields) => events.push({ event, reason: fields.reason ?? null });
   const lock = await holdBodyLock({
     repo: "owner/repo",
     number: 7,
     waitSeconds: 10,
     signal: signal(),
-    recordEvent: (event) => events.push(event),
+    recordEvent,
     releaseLock: async (_file, _nonce, { beforeRemove }) => {
       await beforeRemove();
       throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
     },
   });
   await expect(lock.release()).rejects.toThrow(/EBUSY/);
-  expect(events).toEqual(["acquired", "releasing", "release-failed"]);
+  expect(events).toEqual([
+    { event: "acquired", reason: null },
+    { event: "releasing", reason: null },
+    { event: "release-failed", reason: "remove-error" },
+  ]);
   expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(true);
   // A waiter cannot acquire while the failed removal left the lock in place.
   expect(
     await holdBodyLock({ repo: "owner/repo", number: 7, waitSeconds: 0, signal: signal() }),
   ).toBeNull();
-  expect(events.filter((event) => event === "acquired")).toHaveLength(1);
+  expect(events.filter((entry) => entry.event === "acquired")).toHaveLength(1);
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — an owner record that cannot be read must log release-failed
+// with reason owner-unreadable, never released, so a lock that stays is not reported as freed.
+// In process: the lock path becomes a directory, so the owner read fails on every platform.
+test("an unreadable owner record writes release-failed with owner-unreadable", async () => {
+  await setup();
+  const events = [];
+  const lockFile = bodyLockFile("owner/repo", 7);
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    recordEvent: (event, fields) => events.push({ event, reason: fields.reason ?? null }),
+  });
+  await rm(lockFile);
+  await mkdir(lockFile);
+  await lock.release();
+  expect(events).toEqual([
+    { event: "acquired", reason: null },
+    { event: "release-failed", reason: "owner-unreadable" },
+  ]);
+  expect(existsSync(lockFile)).toBe(true);
+}, 30_000);
+
+// Usefulness: acceptance (#2268) — a claim cleanup that throws after the lock was removed must
+// log released and not release-failed, so a removal is never hidden by later cleanup.
+// In process: the injected release reports the removal, then throws the cleanup error.
+test("a claim cleanup failure after removal writes released", async () => {
+  await setup();
+  const events = [];
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    recordEvent: (event) => events.push(event),
+    releaseLock: async (_file, _nonce, { beforeRemove, onOutcome }) => {
+      await beforeRemove();
+      onOutcome({ status: "removed" });
+      throw new Error("claim cleanup EBUSY");
+    },
+  });
+  await expect(lock.release()).rejects.toThrow(/claim cleanup EBUSY/);
+  expect(events).toEqual(["acquired", "releasing", "released"]);
 }, 30_000);
 
 // Usefulness: acceptance (#2268) — when one waiter reclaims a stale lock, a second waiter's
@@ -415,15 +467,17 @@ test("a stale removal followed by another waiter keeps the stale line first", as
   const loser = await (winner.name === "first" ? second : first);
   await loser.lock.release();
   const events = await readEvents(ctx.root, "owner/repo", 7);
-  expect(events[0].event).toBe("stale-owner-removing");
-  expect(events.slice(1).map((event) => event.event)).toEqual([
-    "acquired",
-    "releasing",
-    "released",
-    "acquired",
-    "releasing",
-    "released",
-  ]);
+  const names = events.map((event) => event.event);
+  expect(names[0]).toBe("stale-owner-removing");
+  expect(names.filter((name) => name === "acquired")).toHaveLength(2);
+  expect(names.filter((name) => name === "releasing")).toHaveLength(2);
+  expect(names.filter((name) => name === "released")).toHaveLength(2);
+  // Only the previous releasing must precede the next acquired. Its released may come later.
+  const acquiredAt = names.flatMap((name, index) => (name === "acquired" ? [index] : []));
+  const releasingAt = names.flatMap((name, index) => (name === "releasing" ? [index] : []));
+  for (let i = 1; i < acquiredAt.length; i++) {
+    expect(releasingAt[i - 1]).toBeLessThan(acquiredAt[i]);
+  }
 }, 30_000);
 
 // Usefulness: acceptance (#2268) — stale-owner-removing must be written before the stale lock
