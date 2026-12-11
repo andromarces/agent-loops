@@ -55,9 +55,10 @@ Options:
   --repo <owner>/<repo>  Repository that holds the body. Required.
   --number <n>           Issue or pull request number. Required. A positive integer.
   --append <line>        One line to append. Repeat for more lines. A value that
-                         holds a line break is refused. With --append, no command
-                         runs, and every given line that the body already holds
-                         is skipped.
+                         holds a line break, is empty, or names another option of
+                         this command is refused. With --append, no command runs,
+                         and every given line that the body already holds is
+                         skipped.
   --kind issue|pr        Body kind for --append. Defaults to issue. A pull
                          request uses gh pr view and gh pr edit.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
@@ -129,6 +130,11 @@ Exit codes:
   .trim()
   .replace("__WAIT_DEFAULT__", String(DEFAULT_BODY_LOCK_WAIT_SECONDS));
 
+// A value of --append that names another option of this command, or the empty value, is a usage
+// error before any read. A line that starts with a dash and a space, such as a checklist item,
+// stays a line.
+const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append|kind|help)(?:=.*)?|-h|--)$/;
+
 /**
  * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
  * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
@@ -179,6 +185,9 @@ export function parseBodyLockArgs(argv, env = process.env) {
         if (/[\r\n]/.test(value)) {
           throw usageError("--append takes one line with no line break.");
         }
+        if (value === "" || APPEND_FLAG_VALUE.test(value)) {
+          throw usageError(`${flag} needs one line that is not a command flag or an empty value.`);
+        }
         (append ??= []).push(value);
       } else if (flag === "--kind") {
         if (value !== "issue" && value !== "pr") {
@@ -197,14 +206,14 @@ export function parseBodyLockArgs(argv, env = process.env) {
     rest = argv.slice(afterSeparator ? i + 1 : i);
     break;
   }
-  if (repo === null) {
-    throw usageError("--repo is required.");
-  }
-  if (number === null) {
-    throw usageError("--number is required.");
-  }
   if (append !== null) {
-    if (rest.length > 0) {
+    if (repo === null) {
+      throw usageError("--repo is required.");
+    }
+    if (number === null) {
+      throw usageError("--number is required.");
+    }
+    if (rest.length > 0 || afterSeparator) {
       throw usageError("The append form takes no command after --.");
     }
     return { ...bodyLockOptions(env, wait), repo, number, append, kind: kind ?? "issue" };
@@ -216,6 +225,12 @@ export function parseBodyLockArgs(argv, env = process.env) {
     'Pass the command as one quoted argument, or as two or more arguments after "--" that run without a shell.';
   if (rest.length === 0 || rest[0].trim() === "") {
     throw usageError(commandForm);
+  }
+  if (repo === null) {
+    throw usageError("--repo is required.");
+  }
+  if (number === null) {
+    throw usageError("--number is required.");
   }
   if (afterSeparator && rest.length >= 2) {
     return { ...bodyLockOptions(env, wait), repo, number, command: rest[0], args: rest.slice(1) };
@@ -307,7 +322,12 @@ export async function appendSharedBody({
   cwd = process.cwd(),
 }) {
   logInfo(`body append started for ${repo}#${number}`);
+  const canceled = () => {
+    logInfo(`body append canceled for ${repo}#${number}; no further step`);
+    return { ok: false, canceled: true, missing: [], restored: false };
+  };
   const first = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted) return canceled();
   if (first.error) {
     logError(`append read failed for ${repo}#${number}: ${first.error}; wrote nothing`);
     return { ok: false, missing: [], restored: false };
@@ -329,6 +349,7 @@ export async function appendSharedBody({
   let next = body + (endedWithEol ? "" : eol) + missing.map((line) => `${line}${eol}`).join("");
   if (!endedWithEol) next = next.slice(0, -eol.length);
   let write;
+  if (signal?.aborted) return canceled();
   try {
     write = await writeAppendBody({ repo, number, kind, body: next, gh, signal, cwd });
   } catch (err) {
@@ -342,8 +363,10 @@ export async function appendSharedBody({
     return { ok: false, missing, restored: false };
   }
   logInfo(`body append wrote ${missing.length} line(s) to ${repo}#${number}; re-reading`);
+  if (signal?.aborted) return canceled();
 
   const second = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted) return canceled();
   if (second.error) {
     logError(
       `append re-read failed for ${repo}#${number}: ${second.error}; restored nothing and wrote nothing more`,
@@ -351,30 +374,38 @@ export async function appendSharedBody({
     return { ok: false, missing, restored: false };
   }
 
-  const reread = new Set(splitBodyLines(second.body));
-  const lostFirst = splitBodyLines(body)
-    .map((line, index) => ({ line, index }))
-    .filter(({ line }) => !reread.has(line));
+  const rereadCounts = new Map();
+  for (const line of splitBodyLines(second.body)) {
+    rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
+  }
+  const firstSeen = new Map();
+  const lostFirst = [];
+  splitBodyLines(body).forEach((line, index) => {
+    const seen = (firstSeen.get(line) ?? 0) + 1;
+    firstSeen.set(line, seen);
+    if (seen > (rereadCounts.get(line) ?? 0)) lostFirst.push({ line, index });
+  });
   for (const { index } of lostFirst) {
     logWarn(`append re-read is missing line ${index + 1} of the first read`);
   }
-  const lostAppended = missing.filter((line) => !reread.has(line));
+  const lostAppended = [];
+  const appendedSeen = new Map();
+  for (const line of missing) {
+    const seen = (appendedSeen.get(line) ?? 0) + 1;
+    appendedSeen.set(line, seen);
+    if (seen > (rereadCounts.get(line) ?? 0)) lostAppended.push(line);
+  }
   for (const line of lostAppended) {
     logWarn(`append re-read is missing the appended line: ${line}`);
   }
-  const toRestore = [];
-  for (const { line } of lostFirst) {
-    if (!toRestore.includes(line)) toRestore.push(line);
-  }
-  for (const line of lostAppended) {
-    if (!toRestore.includes(line)) toRestore.push(line);
-  }
+  const toRestore = [...lostFirst.map(({ line }) => line), ...lostAppended];
   if (toRestore.length === 0) {
     logInfo(`body append finished for ${repo}#${number}: every line is present`);
     return { ok: true, missing, restored: false };
   }
 
-  const restoreEol = bodyLineEnding(second.body);
+  if (signal?.aborted) return canceled();
+  const restoreEol = eol;
   const restoreEndedWithEol = second.body.endsWith("\n");
   let restored = second.body + (restoreEndedWithEol ? "" : restoreEol);
   restored += toRestore.map((line) => `${line}${restoreEol}`).join("");
@@ -470,7 +501,7 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
         gh,
         signal: controller.signal,
       });
-      return received ? null : result.ok ? 0 : 1;
+      return received ? signalExit(received) : result.ok ? 0 : 1;
     }
     const code = await runCommand(options, { env, ownGroup });
     return received ? signalExit(received) : code;

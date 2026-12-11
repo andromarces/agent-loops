@@ -8,7 +8,9 @@ Decision 5's rule that a built-in append mode stays out of scope, and Alternativ
 superseded by [ADR 0238](0238-add-an-append-mode-to-body-lock.md) for append-only edits. Decision
 5's rule that the referenced issue asks to consider it, and that this change fixes the restore rule
 instead, stays in force, and so does the restore rule of decisions 1 to 4 for every other edit.
-Every other decision, consequence, and alternative stays in force.
+The known-limit and unchanged-read consequences below are scoped to the command form, and their
+append-mode part is superseded by ADR 0238. Every other decision, consequence, and alternative
+stays in force.
 
 ## Supersedes
 
@@ -26,7 +28,9 @@ and alternative of ADR 0208 stays in force.
 supersedes this ADR for append-only edits. The replaced parts are decision 5's rule that a built-in
 append mode stays out of scope, and Alternative 2. Decision 5's rule that the referenced issue asks
 to consider it, and that this change fixes the restore rule instead, stays in force, and so do
-decisions 1 to 4 for every other edit. Every other consequence and alternative stays in force.
+decisions 1 to 4 for every other edit. The known-limit and unchanged-read consequences are scoped
+to the command form, and their append-mode part is superseded by ADR 0238. Every other consequence
+and alternative stays in force.
 
 ## Date
 
@@ -66,10 +70,14 @@ a lock fault. That cause is unconfirmed, and it would need no concurrent writer.
 - A failed or empty re-read stops the edit with an error and writes nothing, so it cannot re-add
   every item of a checklist body.
 - A restore reaches only the items that a valid re-read lacks.
-- **Known limit:** a non-empty partial re-read that exits 0 passes the check. A cut read that leaves
-  bytes in the file is not detected, so the restore can still re-add an item that the first read
-  held.
-- The lock and the read forms are unchanged.
+- **Known limit (command form):** a non-empty partial re-read that exits 0 passes the check. A cut
+  read that leaves bytes in the file is not detected, so the restore can still re-add an item that
+  the first read held. The append mode reads the body as JSON, so a truncated reply is unparseable
+  and fails; that part is superseded by
+  [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
+- For the command form, the lock and the read forms are unchanged. The append mode adds a JSON
+  read; that part is superseded by
+  [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
 
 ## Alternatives
 
