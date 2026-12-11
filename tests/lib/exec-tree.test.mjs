@@ -328,15 +328,17 @@ test("killLiveTrees warns when a SIGKILL is not delivered and still kills the ne
 async function startSigTermParent(execOptions = { treeEnd: true }) {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-sigterm-"));
   const treePidFile = join(dir, "tree.pid");
+  const sleepPidFile = join(dir, "sleep.pid");
   const orphanFile = join(dir, "orphan.txt");
   const child = join(dir, "child.mjs");
   const parent = join(dir, "parent.mjs");
+  const treeCommand = `sleep 60 & echo $! > ${sleepPidFile}; sleep 1; echo ORPHAN > ${orphanFile}; wait`;
   await writeFile(
     child,
     [
       'import { spawn } from "node:child_process";',
       'import { writeFileSync } from "node:fs";',
-      `const tree = spawn("/bin/sh", ["-c", "sleep 1; echo ORPHAN > " + JSON.stringify(${JSON.stringify(orphanFile)}) + "; sleep 60"], { detached: true, stdio: "ignore" });`,
+      `const tree = spawn("/bin/sh", ["-c", ${JSON.stringify(treeCommand)}], { detached: true, stdio: "ignore" });`,
       `writeFileSync(${JSON.stringify(treePidFile)}, String(tree.pid));`,
       "setInterval(() => {}, 1000);",
     ].join("\n"),
@@ -353,13 +355,14 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
     runner.once("exit", (code, signal) => resolve({ code, signal })),
   );
   await waitUntil(async () => {
-    const pid = Number(await readFile(treePidFile, "utf8").catch(() => ""));
-    return Number.isInteger(pid) && pid > 0;
+    const [tree, sleep] = await Promise.all([readPid(treePidFile), readPid(sleepPidFile)]);
+    return tree !== undefined && sleep !== undefined;
   }, 20_000);
   const treePid = Number(await readFile(treePidFile, "utf8"));
+  const sleepPid = Number(await readFile(sleepPidFile, "utf8"));
   runner.kill("SIGTERM");
   const exit = await exited;
-  return { dir, exit, treePid, orphanFile };
+  return { dir, exit, treePid, sleepPid, orphanFile };
 }
 
 // A second SIGTERM watcher ends in the first signal dispatch, so no watcher reads the re-sent
@@ -408,7 +411,7 @@ test.skipIf(IS_WINDOWS)(
 test.skipIf(IS_WINDOWS)(
   "a parent SIGTERM ends a descendant command tree that left the child process group",
   async () => {
-    const { dir, exit, treePid, orphanFile } = await startSigTermParent();
+    const { dir, exit, treePid, sleepPid, orphanFile } = await startSigTermParent();
     try {
       expect(exit.signal).toBe("SIGTERM");
       await vi.waitFor(() => expect(processExists(treePid)).toBe(false), {
@@ -420,6 +423,7 @@ test.skipIf(IS_WINDOWS)(
       expect(await readFile(orphanFile, "utf8").catch(() => null)).toBe(null);
     } finally {
       endProcess(treePid);
+      endProcess(sleepPid);
       await removePath(dir);
     }
   },
@@ -431,7 +435,7 @@ test.skipIf(IS_WINDOWS)(
 test.skipIf(IS_WINDOWS)(
   "a parent SIGTERM leaves a turnEnd-only detached tree to the group signal",
   async () => {
-    const { dir, exit, treePid } = await startSigTermParent({ turnEnd: true });
+    const { dir, exit, treePid, sleepPid } = await startSigTermParent({ turnEnd: true });
     try {
       expect(exit.signal).toBe("SIGTERM");
       // The parent-signal walk is absent, so the detached tree outlives the parent. A 1.5 s wait
@@ -440,6 +444,7 @@ test.skipIf(IS_WINDOWS)(
       expect(processExists(treePid)).toBe(true);
     } finally {
       endProcess(treePid);
+      endProcess(sleepPid);
       await removePath(dir);
     }
   },
@@ -590,7 +595,7 @@ test("a recorded pid with a matching start stamp is killed with its subtree", ()
   expect(ended).toEqual([102, 101]);
 });
 
-// Usefulness: acceptance (#2286) — a failed read resumes every stopped pid and warns with the recorded pids.
+// Usefulness: acceptance (#2286) — a failed read resumes every stopped pid and warns with every stopped or recorded pid.
 // Not redundant: the walk tests expect the stopped set to be killed on a failed read.
 test("a failed read in a recorded cleanup warns with the recorded pids and ends nothing", () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -670,9 +675,64 @@ test("a failed stop of a live recorded pid is named by PID in a warning", () => 
   }
 });
 
-// Usefulness: acceptance (#2286 review) — a pid warning lists every recorded pid, split across warnings when long.
+// Usefulness: acceptance (#2286 review) — a failed stop of a pid found after the snapshot is named by PID.
+// Not redundant: the other failed-stop test stops a snapshot root, not a walk row.
+test("a failed stop of a pid found after the snapshot is named by PID", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => table,
+      stop: (pid) => {
+        if (pid !== 101) return;
+        throw Object.assign(new Error("denied"), { code: "EPERM" });
+      },
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/pid 101 not stopped: EPERM/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a failed later read names a discovered pid that the cleanup stopped.
+// Not redundant: the other failed-read test stops only snapshot roots.
+test("a failed later read names a discovered pid that the cleanup stopped", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        return reads <= 3 ? table : null;
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a pid warning lists every stopped or recorded pid across several warnings.
 // Not redundant: the other failed-read test fits one line and never reaches the truncation bound.
-test("a failed read warns every recorded pid across several warnings", () => {
+test("a failed read warns every stopped or recorded pid across several warnings", () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   const expectedStarts = new Map();
   const roots = [];

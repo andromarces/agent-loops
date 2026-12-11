@@ -21,11 +21,11 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 ## Decision
 
 1. The OpenCode turn command sets a new `turnEnd` option and no `treeEnd`. The short `opencode session export` read keeps its options.
-2. `exec` owns the timeout and cancel trigger of a `turnEnd` child on POSIX. A runtime timer and an abort listener record the child's descendants from one bounded process-table read, with each pid and its start stamp. The record runs before the controller that execa holds is aborted.
+2. `exec` owns the timeout and cancel trigger of a `turnEnd` child on POSIX. The first trigger makes one bounded process-table read, with each pid and its start stamp, before its signal. A failed read is not retried. The record runs before the controller that execa holds is aborted.
 3. After the record, the existing signal sequence runs unchanged. Execa sends the group SIGTERM, then SIGKILL after `forceKillAfterDelay`.
 4. After the child settles, `exec` ends the recorded descendants that are still alive, and their subtrees, with the freeze design of `endDescendantTrees`. It stops from the top and kills from the leaves up. One bounded read checks the start stamp of each stopped pid again. On a changed or missing stamp it sends SIGCONT and excludes that pid from every later round.
-5. A timeout and a cancel keep the result classification, the `ExecError` fields, the messages, and the timeout window of the earlier behavior. A timeout that execa rejects is rejected with the same error before the child starts. The trigger is disarmed when the child settles, so a spawn hook past the deadline never fails an exited child.
-6. Every process-table read is bounded. A failed or timed-out read in the recorded cleanup ends nothing more, resumes every stopped pid, and warns with all recorded pids. The warnings split the pid list, so the log bound never cuts a pid. A failed SIGSTOP of a live recorded pid is named by PID. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
+5. A timeout and a cancel keep the result classification, the `ExecError` fields, the messages, and the timeout window of the earlier behavior. A timeout or a cancel signal that execa rejects is rejected with the same error before the child starts. The trigger is disarmed when the child settles, so a spawn hook past the deadline never fails an exited child.
+6. Every process-table read is bounded. A failed or timed-out read in the recorded cleanup ends nothing more, resumes every stopped pid, and warns with every stopped or recorded pid. The warnings split the pid list, so the log bound never cuts a pid. A failed SIGSTOP of a live pid is named by PID. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
 7. Codex sets both `treeEnd` and `turnEnd`. Its parent-signal walk and root signal sequence stay unchanged.
 8. The OpenCode parent-signal behavior stays as in origin/main. A parent SIGINT or SIGTERM does not run the ADR 0071 walk for a child that sets only `turnEnd`.
 9. Windows behavior is unchanged.
@@ -33,13 +33,12 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 
 ## Consequences
 
-- A timed-out or canceled OpenCode turn on POSIX ends the recorded descendants that are still alive. A descendant outside the record is not reached.
-- A timed-out or canceled Codex turn gains the same cleanup.
+- A timed-out or canceled OpenCode turn on POSIX ends every recorded pid that is still alive, plus every descendant still attached to it. Codex gets the same cleanup.
 - **Known limit:** a process that left the child's tree before the record has no parent link. The walk cannot find it.
-- **Known limit, widened:** a process that a descendant starts after the record, and that leaves the tree before the child settles, is also unreached.
+- **Known limit, widened:** a process started by a descendant after the record that loses its parent link before the child settles is unreached.
 - The issue's next-dispatch check is not built in this pull request. A survivor of either limit gets no later refusal or warning.
 - A hard kill of the parent runs no handler, as ADR 0028 states.
-- A failed or timed-out table read leaves the recorded pids alive and warns with all of them.
+- A failed or timed-out table read leaves the stopped pids alive and warns with every stopped or recorded pid.
 - The cost is one synchronous `ps` read at the record, bounded at 2 s, plus the guard read and the walk reads.
 
 ## Alternatives

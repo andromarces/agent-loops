@@ -109,6 +109,13 @@ function validateTurnEndTimeout(delay) {
   }
 }
 
+// The same check and message that execa applies to the cancelSignal option on the origin path.
+function validateTurnEndSignal(signal) {
+  if (Object.prototype.toString.call(signal) !== "[object AbortSignal]") {
+    throw new TypeError(`The \`cancelSignal\` option must be an AbortSignal: ${String(signal)}.`);
+  }
+}
+
 // The idle pipe bound. Absent keeps the default. Any other value must be a finite number of 0 or more.
 function drainGraceOf(value) {
   if (value === undefined) return STDIO_DRAIN_GRACE_MS;
@@ -283,15 +290,8 @@ export function execFailureCause(command, failure, timeout) {
  * Runs `command` and returns `{ stdout, stderr, durationMs }` after an exit with code 0.
  * Throws `ExecError` for a non-zero exit, a timeout, a cancel, a signal kill, a spawn failure, or
  * output past `maxBuffer`.
- * `options.role` labels the log lines, and the roles `worker` and `reviewer` rebuild the child
- * environment with `extendEnv: false`.
- * `options.onSpawn(pid)` runs once after the child starts and is awaited before `exec` returns or
- * throws.
- * `options.treeEnd` ends the child and its descendants at a parent SIGTERM or SIGINT (POSIX only,
- * ADR 0071).
- * `options.turnEnd` records the child's descendants at a timeout or a cancel, then ends them after
- * the child settles (POSIX only, ADR 0239). It installs no parent-signal walk.
- * `options.drainGraceMs` overrides the idle pipe bound, while production keeps the 3000 ms default.
+ * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`, and
+ * `drainGraceMs`.
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -308,6 +308,7 @@ export async function exec(command, args = [], options = {}) {
     forceKillAfterDelay,
     drainGraceMs,
   } = options;
+  // drainGraceMs overrides the idle pipe bound, while production keeps the 3000 ms default.
   const drainGrace = drainGraceOf(drainGraceMs);
 
   const label = role ? `${role}: ${command}` : command;
@@ -352,12 +353,14 @@ export async function exec(command, args = [], options = {}) {
 
   const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : 0;
 
-  // A turnEnd child on POSIX owns the timeout and the cancel trigger. The runtime records the
+  // The runtime owns the timeout and cancel trigger of a turnEnd child on POSIX. It records the
   // child's descendants while it is alive. It then aborts the controller that execa holds, so no
-  // signal reaches the child before the record (ADR 0239).
+  // signal from that trigger reaches the child before the record (ADR 0239).
+  // turnEnd installs no parent-signal walk, so the origin parent-signal behavior stays.
   const ownsTurnEnd = Boolean(turnEnd) && process.platform !== "win32";
-  // The same value that execa validates on the origin path, rejected before the child starts.
+  // The same values that execa validates on the origin path, rejected before the child starts.
   if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
+  if (ownsTurnEnd && signal) validateTurnEndSignal(signal);
   const turnEndController = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
   if (timeoutMs > 0 && !turnEndController) {
     execaOptions.timeout = timeoutMs;
@@ -377,7 +380,7 @@ export async function exec(command, args = [], options = {}) {
   // The timeout window starts at child launch, within milliseconds of the timer start. A step
   // before this call, such as a session save, stays outside the window.
   const timeoutStartedAt = timeoutMs > 0 ? Date.now() : null;
-  // `treeEnd` reaches a descendant that left the child's process group.
+  // treeEnd ends the child and its descendants at a parent SIGTERM or SIGINT (POSIX only, ADR 0071).
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
   // The timeout and the cancel record the child's descendants before the abort that execa sees.
@@ -386,8 +389,12 @@ export async function exec(command, args = [], options = {}) {
   let triggerTimer;
   let onCallerAbort;
   if (recorded !== null) {
+    let recordAttempted = false;
+    // The first trigger makes the only read, before its signal. A failed read is not retried.
     const takeRecord = () => {
-      recorded.pids ??= recordDescendants(pid);
+      if (recordAttempted) return;
+      recordAttempted = true;
+      recorded.pids = recordDescendants(pid);
       if (recorded.pids === null) {
         logWarn(`${label}: the process table read failed; descendants of pid ${pid} not recorded`);
       }
