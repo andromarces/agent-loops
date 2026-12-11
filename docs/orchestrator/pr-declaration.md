@@ -33,10 +33,17 @@ through the gate: `agent-loop role finish --require-ci <pr>`, with the same PR n
   the gate, for example a private repository on the GitHub Free plan: a declared
   run there refuses every finish and can end only through `abort`.
   Init with `--pr` and `role declare-pr` read the required-check
-  sources of the PR base once. They refuse when the rulesets read settled nothing,
+  sources of the PR base. They refuse when the rulesets read settled nothing,
   before any state file is written or child spawns.
-  - A read that fails for another
-    reason, such as a transport failure, warns and does not refuse. After a refusal, omit
+  - Inside that read's bound, they retry a clean server error (HTTP 500, 502, 503,
+    504), the classic-protection server error whose text ends with `(HTTP 500)` to
+    `(HTTP 504)` on one line or across several lines, and a known transport failure.
+    No retry starts at or after the bound, and the read returns at that bound plus
+    the child-exit grace that one read already has. A retry that still settles nothing
+    refuses as a first-read refusal does, and a retry that reads readable sources
+    declares the run.
+  - A failure that lasts to the bound, and a failure of another kind such as another
+    status, warn and do not refuse. After a refusal, omit
     `--pr` and finish with `--compare-head <pr>`, which compares the PR head with
     `reviewed.head` in the runtime and requires the PR to be open.
   - Use the `"unresolvedCompare": true` marker only
@@ -71,10 +78,12 @@ Declare the PR after the worker opens it:
   checks itself.
 - A repository whose rulesets the gate does not get refuses every finish
   of a declared run, so do not declare the PR there. `declare-pr` reads the
-  required-check sources once and refuses there, leaving the run unchanged. A read
-  that fails for another reason warns and does not refuse. The recovery and the
-  marker-only case are in the section above; the `headCompare` record is in
-  [Finish with --compare-head](finish-compare-head.md).
+  required-check sources and refuses there, leaving the run unchanged. The read
+  retries a clean server error, the classic-protection server error, and a known
+  transport failure inside its bound, as the init read above states. A failure that
+  lasts to the bound, or a failure of another kind, warns and does not refuse. The
+  recovery and the marker-only case are in the section above; the `headCompare`
+  record is in [Finish with --compare-head](finish-compare-head.md).
   - Run
     `wait-checks --all` once before each reviewer turn. [Waiting for required checks](waiting-for-checks.md) states that wait and the `noCheckSource`
     envelope that ends it at once.

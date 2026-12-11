@@ -37,13 +37,35 @@ import {
   WORKER_REPLY,
 } from "./helpers.mjs";
 import { createCleanRepoDir } from "../git-helpers.mjs";
-import { freePlanGh, unreachableGh } from "../gh-doubles.mjs";
+import { equalsArgs, freePlanGh, prGateGh, REPO_VIEW_ARGS } from "../gh-doubles.mjs";
 import { createBarrierTest } from "../barrier-helpers.mjs";
 
 // Every test body runs through a body barrier (issue #943)
 const test = createBarrierTest();
 
 const newRunRepo = () => newCleanRunRepo(gitDouble);
+
+const TRANSIENT_504 = {
+  status: 1,
+  stdout: "",
+  stderr: "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+};
+
+// A `gh` that fails its first `repo view` read with `reply` and answers `after` from then on,
+// counting that read so a test can see the retry.
+function transientThen(reply, after, reads) {
+  let failed = false;
+  return async (args, cwd, options) => {
+    if (equalsArgs(args, REPO_VIEW_ARGS)) {
+      reads.repoViews += 1;
+      if (!failed) {
+        failed = true;
+        return reply;
+      }
+    }
+    return after(args, cwd, options);
+  };
+}
 
 afterEach(async () => {
   gitDouble.answer = null;
@@ -202,14 +224,64 @@ test("init with --pr on a readable repository records the PR", async () => {
   expect((await readRepoState(repo)).pr).toBe(42);
 });
 
-// Usefulness: verifies a read that fails for another reason, such as the network, warns and lets
-// the init proceed, because the gate may still judge the checks when GitHub answers again.
+// A non-retryable read failure: it warns and proceeds, and starts no retry.
+const nonRetryableGh = async () => ({
+  status: 1,
+  stdout: "",
+  stderr: "gh: API rate limit exceeded (HTTP 403)",
+});
+
+// Usefulness: verifies a read that fails for another reason, such as another status, warns and
+// lets the init proceed, because the gate may still judge the checks when GitHub answers again.
 test("init with --pr proceeds when the source read fails for another reason", async () => {
   const repo = await newRunRepo();
   const result = await executeRoleCommand(
     withRepo(dispatchArgv([...INIT_OVERRIDES, "--pr", "42"]), repo),
-    { ...basicDeps(), gh: unreachableGh() },
+    { ...basicDeps(), gh: nonRetryableGh() },
   );
+  expect(result.exitCode).toBe(0);
+  expect((await readRepoState(repo)).pr).toBe(42);
+});
+
+// Usefulness: verifies acceptance of #2272 — a transient failure of the init read retried inside
+// its bound, then the Free-plan 403, refuses the init as a first-read 403 does. Not redundant: the
+// existing refusal test makes no transient read first.
+test("init with --pr retries a transient read and is refused when the rulesets then settle nothing", async () => {
+  const repo = await newRunRepo();
+  const paths = statePaths({ cwd: repo });
+  const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  const reads = { repoViews: 0 };
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--pr", "42"]), repo),
+    {
+      agents,
+      stdin: stdinPrompt,
+      gh: transientThen(TRANSIENT_504, freePlanGh("1".repeat(40)), reads),
+    },
+  );
+
+  expect(reads.repoViews).toBe(2);
+  expect(result.exitCode).toBe(1);
+  expect(result.payload.error).toContain("--pr 42 is refused");
+  expect(result.payload.error).toContain("repository rulesets");
+  expect(result.payload.error).toContain("omit --pr");
+  expect(await readState(paths.stateFile)).toBeNull();
+  expect(agents.fake1.recorded).toHaveLength(0);
+  expect(agents.fake2.recorded).toHaveLength(0);
+});
+
+// Usefulness: verifies acceptance of #2272 — a transient failure of the init read retried inside
+// its bound, then readable sources, records the PR. Not redundant: the readable init test makes
+// one read only, so the retry count is the new behavior.
+test("init with --pr retries a transient read and records the PR when the sources are readable", async () => {
+  const repo = await newRunRepo();
+  const reads = { repoViews: 0 };
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--pr", "42"]), repo),
+    { ...basicDeps(), gh: transientThen(TRANSIENT_504, prGateGh("1".repeat(40)), reads) },
+  );
+
+  expect(reads.repoViews).toBe(2);
   expect(result.exitCode).toBe(0);
   expect((await readRepoState(repo)).pr).toBe(42);
 });
