@@ -69,11 +69,14 @@ export async function holdBodyLock({
   // removal attempt, so the log order matches the lock order. The outcome callback reports what
   // happened without changing the helper's return value or error: released only after the lock
   // file was removed, release-failed with a reason when it was not, release-refused only for
-  // another owner, and no line when the guarded re-read did not confirm the removal.
+  // another owner, and no line when the guarded re-read did not confirm the removal. The status
+  // also names the outcome of the stderr line that the release writes.
   const releaseHeld = async (identity) => {
     let reported = false;
+    let status = null;
     const onOutcome = (outcome) => {
       reported = true;
+      status = outcome.status;
       if (outcome.status === "removed") {
         record("released", identity, false);
       } else if (outcome.status === "remove-error") {
@@ -86,11 +89,12 @@ export async function holdBodyLock({
       // A kept outcome writes no line: a missing line is not evidence of a fault.
     };
     try {
-      return await releaseLock(lockFile, identity.nonce, {
+      const released = await releaseLock(lockFile, identity.nonce, {
         label,
         beforeRemove: () => record("releasing", identity, true),
         onOutcome,
       });
+      return { released, status };
     } catch (err) {
       // An injected or failed helper that reported no outcome is a removal error. A throw after a
       // reported removal keeps the released line and adds nothing.
@@ -130,10 +134,34 @@ export async function holdBodyLock({
       return {
         release: async () => {
           // The claim removal keeps a lock that another owner retook after this holder appeared dead.
-          if (await releaseHeld(identity)) {
-            logInfo(`body lock for ${repo}#${number} released`);
-          } else {
-            logWarn(`body lock for ${repo}#${number} was not released: it holds another owner`);
+          // The stderr line names the same outcome as the event log, so a release that the log does
+          // not call released is never reported as one.
+          const { released, status } = await releaseHeld(identity);
+          switch (status) {
+            case "removed":
+              logInfo(`body lock for ${repo}#${number} released`);
+              break;
+            case "kept":
+              logWarn(
+                `body lock for ${repo}#${number} was not released: the guarded re-read did not confirm the removal`,
+              );
+              break;
+            case "owner-unreadable":
+              logWarn(
+                `body lock for ${repo}#${number} was not released: its owner record could not be read`,
+              );
+              break;
+            case "remove-error":
+              logWarn(`body lock for ${repo}#${number} was not released: the removal failed`);
+              break;
+            case "refused":
+              logWarn(`body lock for ${repo}#${number} was not released: it holds another owner`);
+              break;
+            default:
+              // A helper that reports no outcome keeps its return value as the stderr outcome.
+              if (released) logInfo(`body lock for ${repo}#${number} released`);
+              else
+                logWarn(`body lock for ${repo}#${number} was not released: it holds another owner`);
           }
         },
       };
