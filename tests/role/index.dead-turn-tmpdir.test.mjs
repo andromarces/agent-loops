@@ -272,17 +272,17 @@ async function readLiveness(promise, ms, label, settleMs = 0) {
  * The liveness of the killed turn: `lockHeld` for the state lock, and `ownerAlive` with the
  * recorded start time for each child. Each poll builds a single-use start-time cache, so it applies
  * a fresh read with no value carried from an earlier poll, as lock acquisition does. The start-time
- * probe samples the clock when it is called, after the lock file read, against the read deadline;
- * when only the settlement reserve remains it starts no query and returns the unreadable result.
+ * probe samples the clock when it is called, after the lock file read, against the shared liveness
+ * deadline; when only the settlement reserve remains it starts no query and returns the unreadable
+ * result.
  * Each read is bounded by `boundMs` and its timed-out settlement by `settleMs`.
  */
 async function readTurnLiveness(
   { lockFile, lockPid, child, fake },
   boundMs,
   settleMs,
-  { now = () => performance.now(), probe = processStartTime } = {},
+  { now = () => performance.now(), probe = processStartTime, deadline = now() + boundMs } = {},
 ) {
-  const deadline = now() + boundMs;
   const cache = startTimeCache({
     probe: (pid) => {
       const remainingMs = deadline - now();
@@ -570,7 +570,14 @@ async function waitForKilledTurn(
       if (sampledAt >= livenessDeadline) {
         throw stopped(`the wait reached its ${livenessBoundMs} ms bound before the turn was gone`);
       }
-      last = await reads(turn, livenessDeadline - sampledAt, Math.max(0, caseDeadline - sampledAt));
+      last = await reads(
+        turn,
+        livenessDeadline - sampledAt,
+        Math.max(0, caseDeadline - sampledAt),
+        {
+          deadline: livenessDeadline,
+        },
+      );
       if (lastCompletedBelow !== undefined) {
         last = { ...last, below: lastCompletedBelow };
       }
