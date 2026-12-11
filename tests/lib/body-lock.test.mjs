@@ -377,6 +377,11 @@ test("a failed removal writes release-failed after releasing and never released"
   await expect(lock.release()).rejects.toThrow(/EBUSY/);
   expect(events).toEqual(["acquired", "releasing", "release-failed"]);
   expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(true);
+  // A waiter cannot acquire while the failed removal left the lock in place.
+  expect(
+    await holdBodyLock({ repo: "owner/repo", number: 7, waitSeconds: 0, signal: signal() }),
+  ).toBeNull();
+  expect(events.filter((event) => event === "acquired")).toHaveLength(1);
 }, 30_000);
 
 // Usefulness: acceptance (#2268) — when one waiter reclaims a stale lock, a second waiter's
