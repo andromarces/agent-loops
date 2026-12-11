@@ -27,7 +27,8 @@ vi.mock("execa", async (importActual) => {
 
 // Captures the record step for the one-attempt case, so a failed read is observable. Every other
 // call reaches the real module.
-const recordCapture = vi.hoisted(() => ({ active: false, calls: 0 }));
+const recordCapture = vi.hoisted(() => ({ active: false, calls: 0, result: null }));
+const cleanupCapture = vi.hoisted(() => ({ active: false }));
 vi.mock("../../src/lib/exec-tree.mjs", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -35,7 +36,11 @@ vi.mock("../../src/lib/exec-tree.mjs", async (importOriginal) => {
     recordDescendants: (...args) => {
       if (!recordCapture.active) return actual.recordDescendants(...args);
       recordCapture.calls += 1;
-      return null;
+      return recordCapture.result;
+    },
+    endDescendantTrees: (...args) => {
+      if (cleanupCapture.active) throw new Error("cleanup failed");
+      return actual.endDescendantTrees(...args);
     },
   };
 });
@@ -126,6 +131,31 @@ test("exec sets timedOut and names the cause when execution exceeds timeout", as
     expect(err.message).not.toContain("undefined");
     expect(err.timeoutStartedAt).toBeGreaterThanOrEqual(before);
     expect(err.timeoutEndedAt - err.timeoutStartedAt).toBe(100);
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a cleanup that throws logs a warning and keeps the timeout result.
+// Process: a real child stays alive past the timeout, while the cleanup is replaced in process.
+test("a throwing cleanup does not replace the timeout result", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const child = "setInterval(() => {}, 1000);";
+  recordCapture.active = true;
+  recordCapture.result = new Map([[424242, "snapshot"]]);
+  cleanupCapture.active = true;
+  try {
+    const error = await exec(process.execPath, ["-e", child], {
+      turnEnd: true,
+      timeout: 0.05,
+    }).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ExecError);
+    expect(error.timedOut).toBe(true);
+    const warnings = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(warnings).toContain("cleanup failed");
+  } finally {
+    recordCapture.active = false;
+    recordCapture.result = null;
+    cleanupCapture.active = false;
+    warn.mockRestore();
   }
 });
 

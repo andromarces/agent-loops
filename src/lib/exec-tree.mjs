@@ -196,7 +196,13 @@ export function endDescendantTrees({
       : readTable({ timeoutMs: Math.min(TREE_READ_TIMEOUT_MS, remaining) });
   };
   if (expectedStarts) {
-    const table = read();
+    let table;
+    try {
+      table = read();
+    } catch {
+      // A first post-stop read that throws still runs the finish handler.
+      return finish();
+    }
     if (!table) return finish();
     const rootList = [...stopped.keys()];
     for (const pid of rootList) {
@@ -205,13 +211,11 @@ export function endDescendantTrees({
       stopped.delete(pid);
       rootPids.delete(pid);
       rejected.add(pid);
-      known.delete(pid);
       try {
         doResume(pid);
       } catch {
         // A pid that ended needs no resume.
       }
-      logWarn(`process tree end: pid ${pid} not ended: its start stamp changed`);
     }
     if (rootPids.size === 0) return finish();
   }
@@ -247,11 +251,6 @@ export function endDescendantTrees({
           const seen = again.get(row.pid);
           return seen?.ppid === row.ppid && seen.start === row.start;
         });
-        // A row that the stamp guard rejects is not the recorded pid, so it is not known.
-        const acceptedPids = new Set(accepted.map((row) => row.pid));
-        for (const row of candidates) {
-          if (!acceptedPids.has(row.pid)) known.delete(row.pid);
-        }
       }
       let progressed = false;
       for (const row of accepted) {

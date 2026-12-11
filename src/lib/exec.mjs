@@ -437,11 +437,18 @@ export async function exec(command, args = [], options = {}) {
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
-    const ended = endDescendantTrees({
-      roots: [...recorded.pids.keys()],
-      expectedStarts: recorded.pids,
-    });
-    logDebug(`${label}: ended ${ended.length} descendant process(es) after the ${turnEndTrigger}`);
+    try {
+      const ended = endDescendantTrees({
+        roots: [...recorded.pids.keys()],
+        expectedStarts: recorded.pids,
+      });
+      logDebug(
+        `${label}: ended ${ended.length} descendant process(es) after the ${turnEndTrigger}`,
+      );
+    } catch (error) {
+      // A failed cleanup never replaces the timeout or cancel result.
+      logWarn(`${label}: the process-tree cleanup failed: ${errorLine(error)}`);
+    }
   }
   await hook;
 

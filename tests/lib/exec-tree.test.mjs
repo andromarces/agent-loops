@@ -329,6 +329,7 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-sigterm-"));
   const treePidFile = join(dir, "tree.pid");
   const sleepPidFile = join(dir, "sleep.pid");
+  const childPidFile = join(dir, "child.pid");
   const orphanFile = join(dir, "orphan.txt");
   const child = join(dir, "child.mjs");
   const parent = join(dir, "parent.mjs");
@@ -338,6 +339,7 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
     [
       'import { spawn } from "node:child_process";',
       'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));`,
       `const tree = spawn("/bin/sh", ["-c", ${JSON.stringify(treeCommand)}], { detached: true, stdio: "ignore" });`,
       `writeFileSync(${JSON.stringify(treePidFile)}, String(tree.pid));`,
       "setInterval(() => {}, 1000);",
@@ -356,25 +358,36 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   );
   let treePid;
   let sleepPid;
+  let childPid;
   try {
     await waitUntil(async () => {
-      const [tree, sleep] = await Promise.all([readPid(treePidFile), readPid(sleepPidFile)]);
-      return tree !== undefined && sleep !== undefined;
+      const [tree, sleep, direct] = await Promise.all([
+        readPid(treePidFile),
+        readPid(sleepPidFile),
+        readPid(childPidFile),
+      ]);
+      return tree !== undefined && sleep !== undefined && direct !== undefined;
     }, 20_000);
     treePid = Number(await readFile(treePidFile, "utf8"));
     sleepPid = Number(await readFile(sleepPidFile, "utf8"));
+    childPid = Number(await readFile(childPidFile, "utf8"));
   } catch (error) {
     // A failed wait still ends every pid that the fixture recorded, and the parent.
     endProcess(runner.pid);
-    const [tree, sleep] = await Promise.all([readPid(treePidFile), readPid(sleepPidFile)]);
+    const [tree, sleep, direct] = await Promise.all([
+      readPid(treePidFile),
+      readPid(sleepPidFile),
+      readPid(childPidFile),
+    ]);
     endProcess(tree);
     endProcess(sleep);
+    endProcess(direct);
     await removePath(dir);
     throw error;
   }
   runner.kill("SIGTERM");
   const exit = await exited;
-  return { dir, exit, treePid, sleepPid, orphanFile };
+  return { dir, exit, treePid, sleepPid, childPid, orphanFile };
 }
 
 // A second SIGTERM watcher ends in the first signal dispatch, so no watcher reads the re-sent
@@ -423,7 +436,7 @@ test.skipIf(IS_WINDOWS)(
 test.skipIf(IS_WINDOWS)(
   "a parent SIGTERM ends a descendant command tree that left the child process group",
   async () => {
-    const { dir, exit, treePid, sleepPid, orphanFile } = await startSigTermParent();
+    const { dir, exit, treePid, sleepPid, childPid, orphanFile } = await startSigTermParent();
     try {
       expect(exit.signal).toBe("SIGTERM");
       await vi.waitFor(() => expect(processExists(treePid)).toBe(false), {
@@ -436,6 +449,7 @@ test.skipIf(IS_WINDOWS)(
     } finally {
       endProcess(treePid);
       endProcess(sleepPid);
+      endProcess(childPid);
       await removePath(dir);
     }
   },
@@ -447,7 +461,7 @@ test.skipIf(IS_WINDOWS)(
 test.skipIf(IS_WINDOWS)(
   "a parent SIGTERM leaves a turnEnd-only detached tree to the group signal",
   async () => {
-    const { dir, exit, treePid, sleepPid } = await startSigTermParent({ turnEnd: true });
+    const { dir, exit, treePid, sleepPid, childPid } = await startSigTermParent({ turnEnd: true });
     try {
       expect(exit.signal).toBe("SIGTERM");
       // The parent-signal walk is absent, so the detached tree outlives the parent. A 1.5 s wait
@@ -457,6 +471,7 @@ test.skipIf(IS_WINDOWS)(
     } finally {
       endProcess(treePid);
       endProcess(sleepPid);
+      endProcess(childPid);
       await removePath(dir);
     }
   },
@@ -792,6 +807,64 @@ test("a later read that throws names a discovered pid that was stopped", () => {
       kill: () => {},
       resume: () => {},
     });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a throwing first post-stop read names and resumes the stopped roots.
+// Not redundant: the other throwing-read test fails after a discovery and a stop.
+test("a throwing first post-stop read names and resumes the stopped roots", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const resumed = [];
+  try {
+    const ended = endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        throw new Error("read failed");
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: (pid) => resumed.push(pid),
+    });
+    expect(ended).toEqual([]);
+    expect(resumed).toEqual([100]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("100");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a discovered pid whose parent changed stays named and is never signaled.
+// Not redundant: the changed-stamp test drops a row before it is known, and this changes only the parent.
+test("a discovered pid whose parent changed stays named as not ended", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  const changed = tableOf([
+    [100, 1, "root"],
+    [101, 101, "child"],
+  ]);
+  const reads = [table, table, changed];
+  const stopped = [];
+  const killed = [];
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => reads.shift(),
+      stop: (pid) => stopped.push(pid),
+      kill: (pid) => killed.push(pid),
+      resume: () => {},
+    });
+    expect(stopped).toEqual([100]);
+    expect(killed).toEqual([100]);
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
     expect(logged).toContain("101");
   } finally {
