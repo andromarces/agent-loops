@@ -27,8 +27,8 @@ caused the loss. The prescribed shape asks for an exit-status and non-empty chec
 read, and none on the re-read. A failed or empty re-read therefore makes every item look missing,
 and a restore written to the letter re-adds all of them.
 
-The same shape produced a duplicate that issue #2268 read as a lock fault. The failed re-read is a
-second cause, and it needs no concurrent writer.
+A failed or empty re-read is also a possible explanation for the duplicate that issue #2268 read as
+a lock fault. That cause is unconfirmed, and it would need no concurrent writer.
 
 ## Decision
 
@@ -50,8 +50,10 @@ second cause, and it needs no concurrent writer.
 
 - A failed or empty re-read stops the edit with an error and writes nothing, so it cannot re-add
   every item of a checklist body.
-- A restore reaches only the items that a valid re-read lacks, so a partial re-read cannot make the
-  first read look complete.
+- A restore reaches only the items that a valid re-read lacks.
+- **Known limit:** a non-empty partial re-read that exits 0 passes the check. A cut read that leaves
+  bytes in the file is not detected, so the restore can still re-add an item that the first read
+  held.
 - The lock and the read forms are unchanged.
 
 ## Alternatives
