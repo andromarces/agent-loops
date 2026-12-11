@@ -38,8 +38,8 @@ itself.
    `src/batch/worker.mjs`.
 2. **Reuse the wait's classification, and add the classic-protection text form.** A retry happens
    only for a clean server error (HTTP 500, 502, 503, 504), a known transport failure, or a failure
-   whose text ends with `(HTTP 500)`, `(HTTP 502)`, `(HTTP 503)`, or `(HTTP 504)` from the
-   classic-protection read. The first two use the classifier that `wait-checks` applies: the
+   whose trimmed text ends with `(HTTP 500)`, `(HTTP 502)`, `(HTTP 503)`, or `(HTTP 504)` from
+   the classic-protection read, including a text that spans several lines. The first two use the classifier that `wait-checks` applies: the
    `transient` tag of a read, or `isCleanServerError` and `isTransportFailure` over the reply
    that a failed `gh pr view` or `gh repo view` carries. The classic-protection read runs without
    `--include`, so its server error reaches the caller as that text. The text form lives only in
@@ -57,7 +57,7 @@ itself.
    and the finish passes through the head compare of ADR 0053 and ADR 0052.
 5. **A readable retry declares.** A retry that reads readable sources declares the PR as the first
    successful read does, and the `--require-ci` gate applies to that PR at finish.
-6. **The other outcomes stay.** A failure that lasts to the bound, a non-retryable failure (any
+6. **The other outcomes stay.** A failure that lasts to the cap, a non-retryable failure (any
    other status or unknown text), and a cancel keep their current outcome: the first two warn and
    let the declaration proceed. A cancel during the retry pause or during a retry is reported
    exactly as a cancel during the first read. At `unreadableGateReason` it rejects with
@@ -67,11 +67,12 @@ itself.
 7. **The interactive declaration is out of scope.** `role declare-pr` keeps its one read and its
    refusal.
 8. **Tests.** In-process tests with scripted `gh` replies cover the 504-then-403 case that ends
-   through the head compare, the classic-protection 502 then Free-plan 403 case, the
+   through the head compare, the multiline classic-protection 502 then Free-plan 403 case, the
    transport-then-readable case that declares and still gates, the server error that lasts to the
-   bound, the 4xx that is not retried, the read that ends at the bound plus one child-exit grace
-   while a retry is still running, a cancel during the retry pause and during a retry compared with
-   a cancel during the first read, and one existing caller that still makes one read on a 5xx.
+   cap, the 4xx that is not retried, the read that returns at the bound plus one child-exit grace
+   while a retry is still running, no second read when the clock is past the deadline though the
+   timer has not fired, a cancel during the retry pause and during a retry compared with a cancel
+   during the first read, and one existing caller that still makes one read on a 5xx.
 
 ## Consequences
 
