@@ -31,7 +31,7 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
-import { ownerAlive, processStartTime } from "../../src/lib/process-identity.mjs";
+import { ownerAlive, processStartTime, startTimeCache } from "../../src/lib/process-identity.mjs";
 import { readProcessCommands, readProcessTable } from "../../src/lib/process-ancestry.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
 import { lockHeld, readLockOwner } from "../../src/lib/state-lock.mjs";
@@ -222,35 +222,62 @@ const DESCENDANT_LAUNCH_ALLOWANCE_MS = 1000;
 const DESCENDANT_MIN_READ_MS = 1000;
 // Poll interval of the descendant read race; the read itself blocks.
 const DESCENDANT_POLL_MS = 10;
+// The liveness read keeps this much of its bound to end a timed-out product query and await its
+// settlement, so the query cannot outlive the wait. It is taken from the read bound.
+const LIVENESS_SETTLE_RESERVE_MS = 1000;
 
-/** Races one liveness read against the time left in the wait, without a loose rejection. */
-function readLiveness(promise, ms, label) {
+/**
+ * Races one liveness read against the time left in the wait. A read that reaches the bound is
+ * awaited to its own close or error before the result returns, so no product query outlives the
+ * wait. The query's own timeout is shorter than the bound (see `readTurnLiveness`).
+ */
+async function readLiveness(promise, ms, label) {
+  const bound = Math.max(0, ms);
+  const settled = promise.then(
+    (value) => ({ value }),
+    (error) => ({ error: error instanceof Error ? error.message : String(error) }),
+  );
   let timer;
-  return Promise.race([
-    promise.then(
-      (value) => ({ value }),
-      (error) => ({ error: error instanceof Error ? error.message : String(error) }),
-    ),
+  const outcome = await Promise.race([
+    settled,
     new Promise((resolve) => {
-      const bound = Math.max(0, ms);
-      timer = setTimeout(
-        () => resolve({ error: `${label} did not finish within ${Math.round(bound)} ms` }),
-        bound,
-      );
+      timer = setTimeout(() => resolve({ timedOut: true }), bound);
     }),
   ]).finally(() => clearTimeout(timer));
+  if (outcome.timedOut !== true) {
+    return outcome;
+  }
+  const late = await settled;
+  return {
+    error:
+      `${label} did not finish within ${Math.round(bound)} ms` +
+      (late.error === undefined ? "" : ` (${late.error})`),
+  };
 }
 
 /**
  * The liveness of the killed turn: `lockHeld` for the state lock, and `ownerAlive` with the
- * recorded start time for each child. The reads carry no cache, so each poll applies the same
- * fresh read that lock acquisition uses. Each read is bounded by `boundMs`.
+ * recorded start time for each child. Each poll builds a single-use start-time cache, so it applies
+ * a fresh read with no value carried from an earlier poll, as lock acquisition does, and bounds the
+ * product's start-time query by the read bound. Each read is bounded by `boundMs`.
  */
 async function readTurnLiveness({ lockFile, lockPid, child, fake }, boundMs) {
+  const queryTimeoutMs = Math.max(1, Math.floor(boundMs) - LIVENESS_SETTLE_RESERVE_MS);
+  const cache = startTimeCache({
+    probe: (pid) => processStartTime(pid, { timeoutMs: queryTimeoutMs }),
+  });
   const [lock, childAlive, fakeAlive] = await Promise.all([
-    readLiveness(lockHeld(lockFile), boundMs, `the state lock read for pid ${lockPid ?? "none"}`),
-    readLiveness(ownerAlive(child), boundMs, `the child liveness read for pid ${child.pid}`),
-    readLiveness(ownerAlive(fake), boundMs, `the fake codex liveness read for pid ${fake.pid}`),
+    readLiveness(
+      lockHeld(lockFile, cache),
+      boundMs,
+      `the state lock read for pid ${lockPid ?? "none"}`,
+    ),
+    readLiveness(ownerAlive(child, cache), boundMs, `the child liveness read for pid ${child.pid}`),
+    readLiveness(
+      ownerAlive(fake, cache),
+      boundMs,
+      `the fake codex liveness read for pid ${fake.pid}`,
+    ),
   ]);
   return { lock, child: childAlive, fake: fakeAlive };
 }
@@ -450,9 +477,10 @@ function describeTurn(
  * settlement reserve and the launch allowance. The reader kills itself at that timeout, and once
  * the descendant phase has started a retry is gated only by the phase deadline. A read that does
  * not settle by the phase deadline is detached and fails the wait. When the phase finds no live
- * process, the wait reads the state lock's liveness rule once more inside that phase deadline,
- * because the phase can outlast the read that started it, and resolves only when that fresh read
- * finds the turn gone. Another platform starts no descendant read and keeps the 5 s liveness bound.
+ * process, the wait reads the state lock's liveness rule once more with a fresh copy of the same
+ * liveness bound, capped by the phase deadline, because the phase can outlast the read that started
+ * it, and resolves only when that fresh read finds the turn gone. Another platform starts no
+ * descendant read and keeps the 5 s liveness bound.
  * `reads`, `below`, `platform`, `now`, and `sleep` are injectable so a test drives the wait
  * itself. Resolves with the last reads; rejects with the pids, the reads, and the elapsed time.
  */
@@ -489,8 +517,8 @@ async function waitForKilledTurn(
   let lastCompletedBelow;
   let belowDeadline;
   // The liveness gate starts at the fixed bound. A descendant phase can outlast its last read, so
-  // after that phase the gate moves to the phase deadline, which is already inside the case budget:
-  // the lock rule is read once more before the wait resolves.
+  // after that phase the gate reads the rule again with a fresh copy of the same bound, still capped
+  // by the phase deadline and the case budget: the lock rule is read once more before it resolves.
   let livenessDeadline = deadline;
   let livenessBoundMs = effectiveBoundMs;
   let recheckLiveness = false;
@@ -500,10 +528,13 @@ async function waitForKilledTurn(
 
   for (;;) {
     if (!descendantPhase) {
-      if (now() >= livenessDeadline) {
+      // One clock sample admits the read. A second sample could reach the deadline and hand the
+      // read a zero or negative bound after the admission check passed.
+      const sampledAt = now();
+      if (sampledAt >= livenessDeadline) {
         throw stopped(`the wait reached its ${livenessBoundMs} ms bound before the turn was gone`);
       }
-      last = await reads(turn, livenessDeadline - now());
+      last = await reads(turn, livenessDeadline - sampledAt);
       if (lastCompletedBelow !== undefined) {
         last = { ...last, below: lastCompletedBelow };
       }
@@ -630,12 +661,14 @@ async function waitForKilledTurn(
     // The descendant phase may outlast the liveness read that started it. The two failure reads
     // differ only in time: the recovery read the same lock owner pid later and found it live. A pid
     // reused after the earlier read, with no readable stamp for the new process, is the inferred
-    // cause; the failed runs record no process at that pid. Read the lock rule again inside the
-    // phase deadline, so the wait resolves only on a read taken after the phase.
+    // cause; the failed runs record no process at that pid. Read the lock rule again with a fresh
+    // copy of the same liveness cap, still capped by the phase deadline, so the wait resolves only
+    // on a read taken after the phase and no bound grows.
+    const recheckAt = now();
     descendantPhase = false;
     recheckLiveness = true;
-    livenessDeadline = belowDeadline;
-    livenessBoundMs = Math.round(belowDeadline - startedAt);
+    livenessDeadline = Math.min(belowDeadline, recheckAt + effectiveBoundMs);
+    livenessBoundMs = Math.round(livenessDeadline - recheckAt);
   }
 }
 /**
@@ -1221,6 +1254,89 @@ test("the dead-turn wait re-reads the lock rule after the descendant phase", asy
   expect(belowCalls).toBe(1);
   expect(last.lock).toEqual({ value: false, seenAt: 3 });
   expect(last.below).toEqual({ value: null });
+});
+
+// Usefulness: verifies the #2279 fix keeps the lock recheck inside the existing liveness cap
+// instead of the descendant phase's remaining time. Not redundant: the #2279 case above does not
+// inspect the bound the recheck receives.
+// In-process: the descendant read advances the clock 20 s, and the recheck records its bound.
+test("the dead-turn wait caps the lock recheck at the liveness bound", async () => {
+  let clock = 0;
+  let livenessCalls = 0;
+  let recheckMs;
+  const reads = async (_turn, ms) => {
+    livenessCalls += 1;
+    if (livenessCalls === 2) recheckMs = ms;
+    return { lock: { value: false }, child: { value: false }, fake: { value: false } };
+  };
+  const below = () => {
+    clock += 20_000;
+    return completedBelow({ value: null });
+  };
+
+  const last = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    budgetMs: 60_000,
+    pollMs: 10,
+    reads,
+    below,
+    platform: "win32",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  });
+
+  expect(livenessCalls).toBe(2);
+  expect(recheckMs).toBeGreaterThan(0);
+  expect(recheckMs).toBeLessThanOrEqual(5000);
+  expect(last.below).toEqual({ value: null });
+});
+
+// Usefulness: verifies one clock sample decides a liveness read, so a second sample cannot shrink
+// its bound below zero. Not redundant: the other cases advance the clock only in sleep or reads,
+// so none exposes the second sample.
+// In-process: now advances past the bound between the admission check and the read.
+test("the dead-turn wait starts a liveness read with the bound its admission sample leaves", async () => {
+  let samples = 0;
+  let bound;
+  const reads = async (_turn, ms) => {
+    bound = ms;
+    return { lock: { value: false }, child: { value: false }, fake: { value: false } };
+  };
+  const now = () => {
+    samples += 1;
+    return samples <= 2 ? 0 : 6000;
+  };
+
+  await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 10,
+    reads,
+    now,
+    sleep: async () => {},
+  }).catch(() => {});
+
+  expect(bound).toBe(5000);
+});
+
+// Usefulness: verifies a liveness read that reaches its bound waits for the underlying read to
+// settle, so a product query cannot outlive the wait into teardown. Not redundant: no wait case
+// observes the losing side of the read race.
+// In-process: the helper settles after the race bound; no process is started.
+test("a liveness read that reaches its bound waits for the read to settle", async () => {
+  let settled = false;
+  const helper = delay(40).then(() => {
+    settled = true;
+    return { value: false };
+  });
+
+  const outcome = await readLiveness(helper, 10, "the helper read");
+
+  expect(outcome.error).toContain("did not finish within 10 ms");
+  expect(settled).toBe(true);
 });
 
 // Usefulness: verifies issue #2148, that a process which remains below the recorded child at the
