@@ -449,10 +449,12 @@ function describeTurn(
  * sample before the read's spawn gives the read its timeout: the phase time left minus the
  * settlement reserve and the launch allowance. The reader kills itself at that timeout, and once
  * the descendant phase has started a retry is gated only by the phase deadline. A read that does
- * not settle by the phase deadline is detached and fails the wait. Another platform starts no
- * descendant read and keeps the 5 s liveness bound. `reads`, `below`, `platform`, `now`, and `sleep` are
- * injectable so a test drives the wait itself. Resolves with the last reads; rejects with the pids,
- * the reads, and the elapsed time.
+ * not settle by the phase deadline is detached and fails the wait. When the phase finds no live
+ * process, the wait reads the state lock's liveness rule once more inside that phase deadline,
+ * because the phase can outlast the read that started it, and resolves only when that fresh read
+ * finds the turn gone. Another platform starts no descendant read and keeps the 5 s liveness bound.
+ * `reads`, `below`, `platform`, `now`, and `sleep` are injectable so a test drives the wait
+ * itself. Resolves with the last reads; rejects with the pids, the reads, and the elapsed time.
  */
 async function waitForKilledTurn(
   turn,
@@ -486,22 +488,29 @@ async function waitForKilledTurn(
   let last;
   let lastCompletedBelow;
   let belowDeadline;
+  // The liveness gate starts at the fixed bound. A descendant phase can outlast its last read, so
+  // after that phase the gate moves to the phase deadline, which is already inside the case budget:
+  // the lock rule is read once more before the wait resolves.
+  let livenessDeadline = deadline;
+  let livenessBoundMs = effectiveBoundMs;
+  let recheckLiveness = false;
+  let descendantPhase = false;
   const stopped = (reason) =>
     new Error(`${describeTurn(turn, last, dispatcherExited(), elapsed())}; ${reason}`);
 
   for (;;) {
-    if (belowDeadline === undefined) {
-      if (now() >= deadline) {
-        throw stopped(`the wait reached its ${effectiveBoundMs} ms bound before the turn was gone`);
+    if (!descendantPhase) {
+      if (now() >= livenessDeadline) {
+        throw stopped(`the wait reached its ${livenessBoundMs} ms bound before the turn was gone`);
       }
-      last = await reads(turn, deadline - now());
+      last = await reads(turn, livenessDeadline - now());
       if (lastCompletedBelow !== undefined) {
         last = { ...last, below: lastCompletedBelow };
       }
       const finishedAt = now();
       // The wait fails a liveness read that finishes after its bound, whether or not it read gone.
-      if (finishedAt > deadline) {
-        throw stopped(`the wait passed after its ${effectiveBoundMs} ms bound`);
+      if (finishedAt > livenessDeadline) {
+        throw stopped(`the wait passed after its ${livenessBoundMs} ms bound`);
       }
       const gone =
         dispatcherExited() &&
@@ -509,19 +518,25 @@ async function waitForKilledTurn(
         last.child.value === false &&
         (!waitForFake || last.fake.value === false);
       if (!gone) {
-        if (finishedAt >= deadline) {
+        if (finishedAt >= livenessDeadline) {
           throw stopped("the killed turn still reads as live");
         }
-        await sleep(Math.min(pollMs, Math.max(0, deadline - now())));
+        await sleep(Math.min(pollMs, Math.max(0, livenessDeadline - now())));
         continue;
       }
+      if (recheckLiveness) {
+        return last;
+      }
       if (windowsBelow === null) {
-        if (now() <= deadline) {
+        if (now() <= livenessDeadline) {
           return last;
         }
-        throw stopped(`the wait passed after its ${effectiveBoundMs} ms bound`);
+        throw stopped(`the wait passed after its ${livenessBoundMs} ms bound`);
       }
-      belowDeadline = Math.min(caseDeadline, finishedAt + descendantBoundMs);
+      if (belowDeadline === undefined) {
+        belowDeadline = Math.min(caseDeadline, finishedAt + descendantBoundMs);
+      }
+      descendantPhase = true;
     }
     // One clock sample before the read's spawn gives the read its timeout and decides whether it
     // starts at all. The phase deadline is the only gate once the phase has started.
@@ -612,7 +627,15 @@ async function waitForKilledTurn(
       await sleep(Math.min(pollMs, Math.max(0, belowDeadline - now())));
       continue;
     }
-    return last;
+    // The descendant phase may outlast the liveness read that started it. The two failure reads
+    // differ only in time: the recovery read the same lock owner pid later and found it live. A pid
+    // reused after the earlier read, with no readable stamp for the new process, is the inferred
+    // cause; the failed runs record no process at that pid. Read the lock rule again inside the
+    // phase deadline, so the wait resolves only on a read taken after the phase.
+    descendantPhase = false;
+    recheckLiveness = true;
+    livenessDeadline = belowDeadline;
+    livenessBoundMs = Math.round(belowDeadline - startedAt);
   }
 }
 /**
@@ -1157,6 +1180,47 @@ test("the dead-turn wait waits for the recorded child's last descendant", async 
 
   expect(last.below).toEqual({ value: null });
   expect(belowCalls).toBe(2);
+});
+
+// Usefulness: verifies issue #2279, that the wait reads the state lock's liveness rule again after
+// the descendant phase instead of resuming from the read taken before it. Not redundant: the other
+// descendant cases keep the lock gone, so none shows a fresh read that finds it live again.
+// In-process: the injected reads return gone, then live for the lock after the descendant read.
+test("the dead-turn wait re-reads the lock rule after the descendant phase", async () => {
+  let clock = 0;
+  let livenessCalls = 0;
+  let belowCalls = 0;
+  const reads = async () => {
+    livenessCalls += 1;
+    const live = livenessCalls === 2;
+    return {
+      lock: { value: live, seenAt: livenessCalls },
+      child: { value: false, seenAt: livenessCalls },
+      fake: { value: false, seenAt: livenessCalls },
+    };
+  };
+  const below = () => {
+    belowCalls += 1;
+    return completedBelow({ value: null });
+  };
+
+  const last = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 1000,
+    pollMs: 10,
+    reads,
+    below,
+    platform: "win32",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  });
+
+  expect(livenessCalls).toBe(3);
+  expect(belowCalls).toBe(1);
+  expect(last.lock).toEqual({ value: false, seenAt: 3 });
+  expect(last.below).toEqual({ value: null });
 });
 
 // Usefulness: verifies issue #2148, that a process which remains below the recorded child at the
