@@ -1,7 +1,7 @@
 import { readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { withStateLock } from "../../src/lib/state-lock.mjs";
+import { releaseOwnedLock, tryStateLock, withStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
 
@@ -16,6 +16,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal()),
   readFile: vi.fn(async (...args) => await realFs.readFile(...args)),
   link: vi.fn(async (...args) => await realFs.link(...args)),
+  rm: vi.fn(async (...args) => await realFs.rm(...args)),
 }));
 
 const { readFile, link } = await import("node:fs/promises");
@@ -31,6 +32,9 @@ afterEach(async () => {
   vi.mocked(link)
     .mockReset()
     .mockImplementation(async (...a) => await realFs.link(...a));
+  vi.mocked(rm)
+    .mockReset()
+    .mockImplementation(async (...a) => await realFs.rm(...a));
   for (const dir of dirs) {
     await removePath(dir);
   }
@@ -353,4 +357,57 @@ test("the claim file name for a stale lock is stable across versions", async () 
   expect(basename(claimFile)).toBe(
     "state.lock.reap.88057746166664f02d34a2d246009f3d041890d2411f13b2ed48b9a9db7a4fdc",
   );
+});
+
+/** Fails the second read of `file` with `code`; other reads pass through. */
+function failSecondRead(file, code, message) {
+  let reads = 0;
+  vi.mocked(readFile).mockImplementation(async (path, ...rest) => {
+    if (path === file) {
+      reads += 1;
+      if (reads === 2) throw Object.assign(new Error(message), { code });
+    }
+    return await realFs.readFile(path, ...rest);
+  });
+}
+
+// Usefulness: acceptance (#2268) — a transient sharing failure on the guarded re-read must keep
+// the base result of true, so batch recovery and every other shared caller see no change.
+// In process: the owner read succeeds and the second read of the lock fails with EBUSY.
+test("a guarded re-read failure keeps releaseOwnedLock at true", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const release = await tryStateLock(lockFile, { label: "State", noun: "state" });
+  expect(release).not.toBeNull();
+  failSecondRead(lockFile, "EBUSY", "sharing violation");
+
+  expect(await releaseOwnedLock(lockFile, release.nonce, { label: "State" })).toBe(true);
+  expect(await readFile(lockFile, "utf8")).toContain(release.nonce);
+});
+
+// Usefulness: acceptance (#2268) — a claim cleanup that throws after the lock file was removed
+// still reports the removal and keeps the base throw, so the release outcome is not lost.
+// In process: the second rm, the claim cleanup, fails with EBUSY.
+test("a claim cleanup failure reports the removed lock and still throws", async () => {
+  const dir = await tempDir();
+  const lockFile = join(dir, "state.lock");
+  const release = await tryStateLock(lockFile, { label: "State", noun: "state" });
+  expect(release).not.toBeNull();
+  const outcomes = [];
+  const claimFile = /\.reap\.[0-9a-f]{64}$/;
+  vi.mocked(rm).mockImplementation(async (path, ...rest) => {
+    if (typeof path === "string" && claimFile.test(path)) {
+      throw Object.assign(new Error("claim cleanup EBUSY"), { code: "EBUSY" });
+    }
+    return await realFs.rm(path, ...rest);
+  });
+
+  await expect(
+    releaseOwnedLock(lockFile, release.nonce, {
+      label: "State",
+      onOutcome: (outcome) => outcomes.push(outcome),
+    }),
+  ).rejects.toThrow(/claim cleanup EBUSY/);
+  expect(outcomes).toEqual([{ status: "removed" }]);
+  await expect(readFile(lockFile, "utf8")).rejects.toThrow();
 });

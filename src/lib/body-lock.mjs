@@ -1,11 +1,14 @@
 // Machine-wide exclusive lock for one issue or pull request body (ADR 0208). Two workers of
 // concurrent batch loops on one machine that edit one body take the same lock, so neither write
 // drops the other's lines. The lock file, its owner record, and stale-owner recovery are those of
-// `state-lock.mjs`.
+// `state-lock.mjs`. Every lock event also appends one line to the per-body event log beside the
+// lock file (ADR 0234), so a later clash can be traced to a body-lock process.
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { recordBodyLockEvent } from "./body-lock-log.mjs";
 import { sha256 } from "./hash.mjs";
 import { logInfo, logWarn } from "./log.mjs";
+import { ownStartTime } from "./process-identity.mjs";
 import { bodyLocksRoot } from "./root-pins.mjs";
 import { releaseOwnedLock, tryStateLock } from "./state-lock.mjs";
 
@@ -29,34 +32,105 @@ export function bodyLockFile(repo, number) {
  * Takes the body lock of one repository issue or pull request and returns `{ release }`. Resolves
  * null at the wait bound or on an abort of `signal`, with no lock held. Throws when the lock
  * directory cannot be used. A lock whose owner process is dead is reclaimed by `state-lock.mjs`.
- * The caller holds the lock across its whole read, edit, write, and re-read of the body.
+ * The caller holds the lock across its whole read, edit, write, and re-read of the body. Each
+ * acquisition, release attempt, release result, stale-owner removal, and wait bound appends one
+ * event line; a failed write never changes the result. `recordEvent` and `releaseLock` are
+ * injectable for a test.
  */
-export async function holdBodyLock({ repo, number, waitSeconds, signal }) {
+export async function holdBodyLock({
+  repo,
+  number,
+  waitSeconds,
+  signal,
+  recordEvent = recordBodyLockEvent,
+  releaseLock = releaseOwnedLock,
+}) {
   const lockFile = bodyLockFile(repo, number);
+  const label = `Body ${repo}#${number}`;
   const deadline = Date.now() + waitSeconds * 1000;
   let waiting = false;
+
+  // The holder fields that the log records. The start time is memoized by `ownStartTime` after the
+  // acquisition already read it, so this costs no extra query.
+  const holder = async (nonce) => ({
+    lockFile,
+    repo,
+    number,
+    pid: process.pid,
+    startTime: (await ownStartTime()) ?? null,
+    nonce,
+  });
+  const record = (event, identity, rotate = false) => recordEvent(event, identity, { rotate });
+  const waitBound = async () => {
+    if (!signal.aborted) record("wait-bound-reached", await holder(null), false);
+    return null;
+  };
+  // The releasing line is written after the nonce check inside the guarded release and before the
+  // removal attempt, so the log order matches the lock order. The outcome callback reports what
+  // happened without changing the helper's return value or error: released only after the lock
+  // file was removed, release-failed with a reason when it was not, release-refused only for
+  // another owner, and no line when the guarded re-read did not confirm the removal.
+  const releaseHeld = async (identity) => {
+    let reported = false;
+    const onOutcome = (outcome) => {
+      reported = true;
+      if (outcome.status === "removed") {
+        record("released", identity, false);
+      } else if (outcome.status === "remove-error") {
+        record("release-failed", { ...identity, reason: "remove-error" }, false);
+      } else if (outcome.status === "owner-unreadable") {
+        record("release-failed", { ...identity, reason: "owner-unreadable" }, false);
+      } else if (outcome.status === "refused") {
+        record("release-refused", identity, false);
+      }
+      // A kept outcome writes no line: a missing line is not evidence of a fault.
+    };
+    try {
+      return await releaseLock(lockFile, identity.nonce, {
+        label,
+        beforeRemove: () => record("releasing", identity, true),
+        onOutcome,
+      });
+    } catch (err) {
+      // An injected or failed helper that reported no outcome is a removal error. A throw after a
+      // reported removal keeps the released line and adds nothing.
+      if (!reported) record("release-failed", { ...identity, reason: "remove-error" }, false);
+      throw err;
+    }
+  };
+
   for (;;) {
     // No attempt starts at or after the bound. A `waitSeconds` of 0 is one attempt with no bound
     // check, as the test slot treats it.
     if (waitSeconds > 0 && Date.now() >= deadline) {
-      return null;
+      return waitBound();
     }
     const release = await tryStateLock(lockFile, {
-      label: `Body ${repo}#${number}`,
+      label,
       noun: "body",
+      onStaleRemoving: (owner) =>
+        record(
+          "stale-owner-removing",
+          { lockFile, repo, number, ...owner, removerPid: process.pid },
+          false,
+        ),
     });
-    // The bound also holds when one pass is slow: a lock won at or after it is freed unused.
+    // The bound also holds when one pass is slow: a lock won at or after it is freed unused. The
+    // acquisition is logged first, so every releasing line follows an acquired line.
     if (release && ((waitSeconds > 0 && Date.now() >= deadline) || signal.aborted)) {
-      await releaseOwnedLock(lockFile, release.nonce, { label: `Body ${repo}#${number}` });
-      return null;
+      const identity = await holder(release.nonce);
+      record("acquired", identity, true);
+      await releaseHeld(identity);
+      return signal.aborted ? null : waitBound();
     }
     if (release) {
-      const { nonce } = release;
+      const identity = await holder(release.nonce);
+      record("acquired", identity, true);
       logInfo(`body lock for ${repo}#${number} acquired`);
       return {
         release: async () => {
           // The claim removal keeps a lock that another owner retook after this holder appeared dead.
-          if (await releaseOwnedLock(lockFile, nonce, { label: `Body ${repo}#${number}` })) {
+          if (await releaseHeld(identity)) {
             logInfo(`body lock for ${repo}#${number} released`);
           } else {
             logWarn(`body lock for ${repo}#${number} was not released: it holds another owner`);
@@ -66,7 +140,7 @@ export async function holdBodyLock({ repo, number, waitSeconds, signal }) {
     }
     const left = deadline - Date.now();
     if (left <= 0 || signal.aborted) {
-      return null;
+      return signal.aborted ? null : waitBound();
     }
     if (!waiting) {
       waiting = true;

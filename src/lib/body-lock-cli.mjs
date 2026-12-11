@@ -60,6 +60,27 @@ shares one root. A lock whose owner process is gone is reclaimed. The directory 
 between users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory
 per user.
 
+Each body writes one event log beside its lock file: <lock hash>.events.log,
+with one rotation file <lock hash>.events.log.1. The log holds one JSON line per
+event. The event values are "acquired" (after the lock is won), "releasing"
+(while held, after this holder's nonce is confirmed), "released" (after the lock
+file is removed, even when a later claim cleanup throws), "release-failed" (when
+the removal throws and the lock file stays, or the owner record cannot be read),
+"release-refused" (when the owner record holds another nonce),
+"stale-owner-removing" (by the waiter that unlinks a stale file, before the
+unlink), and "wait-bound-reached" (when the wait bound ends with no lock). A
+release-failed line holds reason "remove-error" or "owner-unreadable". A line
+holds the ISO time, event, repository and number, pid, process start time, lock
+nonce, remover pid (null except for a stale-owner removal), and reason (null
+except for a release-failed line); it holds no body text, no command text, and
+no environment value, and it identifies the body-lock process by pid, start
+time, and nonce. Rotation runs only on a write made while the holder holds the
+lock; every other event only appends. At 1 MiB the file rotates once, so lines
+written outside the lock can grow it past 1 MiB until the next held write
+rotates it. A failed log write warns and never changes the lock result, the exit
+code, or the command; a missing line is not evidence of a fault. A write is
+synchronous, so a slow filesystem can delay the lock by one append.
+
 No attempt starts at or after the bound. One attempt in progress can finish past
 it. The command never runs after a timeout, and a lock won at or after the bound
 is freed unused.

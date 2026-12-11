@@ -240,3 +240,32 @@ process.exit(7);
   expect(code).toBe(7);
   expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
 }, 30_000);
+
+// Usefulness: acceptance (#2268) — an operator must find the event log and know its format from
+// the help alone, so a later clash can be traced without reading the source.
+test("the body-lock help names the event log location, format, and events", async () => {
+  const logs = [];
+  vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
+  expect(await runBodyLock(["--help"])).toBe(0);
+  const help = logs.join(" ").replace(/\s+/g, " ");
+  expect(help).toMatch(/\.events\.log/);
+  expect(help).toMatch(/one JSON line per event/i);
+  for (const event of [
+    "acquired",
+    "releasing",
+    "released",
+    "release-failed",
+    "release-refused",
+    "stale-owner-removing",
+    "wait-bound-reached",
+  ]) {
+    expect(help).toContain(`"${event}"`);
+  }
+  expect(help).toMatch(/rotates once/i);
+  expect(help).toMatch(/only on a write made while the holder holds the lock/i);
+  expect(help).toMatch(/no body text, no command text/i);
+  expect(help).toMatch(/delay the lock by one append/i);
+  expect(help).toMatch(/reason/i);
+  expect(help).toMatch(/missing line is not evidence/i);
+  expect(help).toMatch(/grow it past 1 MiB/i);
+});

@@ -181,3 +181,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0230 — [Mark a dropped OpenCode provider connection as a transient failure](0230-mark-a-dropped-opencode-provider-connection-as-transient.md) — accepted
 - 0231 — [Carry the work tree state on a failed or canceled worker turn](0231-carry-the-work-tree-state-on-a-failed-or-canceled-worker-turn.md) — accepted
 - 0232 — [Exclude an issue that an open PR references](0232-exclude-an-issue-an-open-pr-references-without-a-closing-keyword.md) — accepted
+- 0234 — [Trace each body-lock event in a per-body log beside its lock file](0234-trace-each-body-lock-event-in-a-log-under-the-lock-root.md) — accepted
