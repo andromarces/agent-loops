@@ -7,6 +7,7 @@ import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
 import { bodyLockFile, holdBodyLock } from "../../src/lib/body-lock.mjs";
 import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
+import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { releaseOwnedLock } from "../../src/lib/state-lock.mjs";
 
 // Counts the acquisition passes of a call, so a test can assert that no pass starts at the bound.
@@ -32,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  setLogsToStderr(false);
   if (savedEnv === undefined) delete process.env[ROOT_ENV];
   else process.env[ROOT_ENV] = savedEnv;
   for (const dir of dirs.splice(0)) {
@@ -435,6 +437,7 @@ test("an unconfirmed removal warns and never reports a release", async () => {
   await setup();
   const lockFile = bodyLockFile("owner/repo", 7);
   const stderr = captureStderr();
+  setLogsToStderr(true);
   let helperResult;
   const lock = await holdBodyLock({
     repo: "owner/repo",
@@ -467,6 +470,7 @@ test("an unreadable owner record names the unreadable owner and not another owne
   await setup();
   const lockFile = bodyLockFile("owner/repo", 7);
   const stderr = captureStderr();
+  setLogsToStderr(true);
   let helperResult;
   const lock = await holdBodyLock({
     repo: "owner/repo",
@@ -510,6 +514,29 @@ test("a claim cleanup failure after removal writes released", async () => {
   });
   await expect(lock.release()).rejects.toThrow(/claim cleanup EBUSY/);
   expect(events).toEqual(["acquired", "releasing", "released"]);
+}, 30_000);
+
+// Usefulness: reviewer blocker 1 (#2273) — a removal that reports removed and then throws must
+// print the released info line before the same error propagates, so stderr matches the event log.
+// Not redundant: the existing cleanup test asserts only the event log.
+test("a throw after a reported removal prints released and rethrows the same error", async () => {
+  await setup();
+  const stderr = captureStderr();
+  setLogsToStderr(true);
+  const failure = new Error("claim cleanup EBUSY");
+  const lock = await holdBodyLock({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 10,
+    signal: signal(),
+    releaseLock: async (_file, _nonce, { beforeRemove, onOutcome }) => {
+      await beforeRemove();
+      onOutcome({ status: "removed" });
+      throw failure;
+    },
+  });
+  await expect(lock.release()).rejects.toBe(failure);
+  expect(stderr.text()).toMatch(/info: body lock for owner\/repo#7 released/);
 }, 30_000);
 
 // Usefulness: acceptance (#2268) — when one waiter reclaims a stale lock, a second waiter's

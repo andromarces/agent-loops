@@ -70,8 +70,10 @@ export async function holdBodyLock({
   // happened without changing the helper's return value or error: released only after the lock
   // file was removed, release-failed with a reason when it was not, release-refused only for
   // another owner, and no line when the guarded re-read did not confirm the removal. The status
-  // also names the outcome of the stderr line that the release writes.
-  const releaseHeld = async (identity) => {
+  // also names the outcome of the stderr line that the release writes. A throw after a reported
+  // removal calls `onRemovedThenThrow` before it rethrows the same error, so the release is not
+  // hidden by the cleanup failure.
+  const releaseHeld = async (identity, onRemovedThenThrow) => {
     let reported = false;
     let status = null;
     const onOutcome = (outcome) => {
@@ -97,8 +99,10 @@ export async function holdBodyLock({
       return { released, status };
     } catch (err) {
       // An injected or failed helper that reported no outcome is a removal error. A throw after a
-      // reported removal keeps the released line and adds nothing.
+      // reported removal keeps the released line and adds nothing to the event log; the release
+      // function writes the released stderr line before this same error propagates.
       if (!reported) record("release-failed", { ...identity, reason: "remove-error" }, false);
+      if (status === "removed") onRemovedThenThrow?.();
       throw err;
     }
   };
@@ -136,7 +140,9 @@ export async function holdBodyLock({
           // The claim removal keeps a lock that another owner retook after this holder appeared dead.
           // The stderr line names the same outcome as the event log, so a release that the log does
           // not call released is never reported as one.
-          const { released, status } = await releaseHeld(identity);
+          const { released, status } = await releaseHeld(identity, () =>
+            logInfo(`body lock for ${repo}#${number} released`),
+          );
           switch (status) {
             case "removed":
               logInfo(`body lock for ${repo}#${number} released`);

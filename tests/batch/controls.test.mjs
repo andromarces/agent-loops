@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
@@ -22,7 +23,7 @@ import {
   readManifest,
   updateLoop,
 } from "../../src/batch/store.mjs";
-import { tryStateLock } from "../../src/lib/state-lock.mjs";
+import { releaseOwnedLock, tryStateLock } from "../../src/lib/state-lock.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
@@ -2353,6 +2354,136 @@ test("a fresh resume handles a retained dead lock before completing", async () =
     expect(cleared.exitCode).toBe(0);
     expect(cleared.summary.status).toBe("completed");
     await expect(stat(lockFile)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: reviewer blocker 2 (#2273) — the batch caller completes when a kept release keeps
+// the helper result true, so a guarded re-read that leaves the lock does not pause the batch.
+// Not redundant: no existing batch test drives the kept outcome through releaseOwnedLock.
+test("a fresh resume completes when a kept release returns true", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        releaseOwnedLock: (file, nonce, options) =>
+          releaseOwnedLock(file, nonce, {
+            ...options,
+            // Changing the owner text after the nonce check makes the guarded re-read differ.
+            beforeRemove: () => appendFileSync(file, "\n"),
+          }),
+      },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect((await stat(lockFile)).isFile()).toBe(true);
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: reviewer blocker 2 (#2273) — the batch caller pauses when an unreadable owner record
+// makes the helper result false, so the resume never reports completion over the stayed lock.
+// Not redundant: no existing batch test drives the owner-unreadable outcome through releaseOwnedLock.
+test("a fresh resume stays paused when the owner record is unreadable at release", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const lockFile = join(paths.batchDir(prepared.id), "loops", "issue-1.resume.lock");
+  const child = childDouble({ hold: true });
+  const busy = async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EBUSY" });
+  };
+  try {
+    const first = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+        unlinkLoopLock: busy,
+      },
+    });
+    await waitForLaunch(child, 0);
+    await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    const paused = await first;
+    expect(paused.exitCode).toBe(1);
+    expect(paused.summary.status).toBe("paused");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: 999999, startedAt: new Date().toISOString(), startTime: null }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        acquireResidualLock: async (file) => {
+          const release = await tryStateLock(file, {
+            label: "Batch loop",
+            noun: "batch loop",
+            createParent: false,
+          });
+          await rm(file, { force: true });
+          await mkdir(file);
+          return release;
+        },
+      },
+    });
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect((await stat(lockFile)).isDirectory()).toBe(true);
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);

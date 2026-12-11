@@ -41,6 +41,9 @@ values. The structured outcome already reaches the body-lock caller through the 
      record could not be read. It never names another owner.
    - `refused`: the existing `warn` line that the lock holds another owner.
    - `remove-error`: the existing thrown error path. No stderr line is added to it.
+   - `removed` followed by a throw: the `released` info line is written before the same error is
+     rethrown, so a claim-cleanup failure does not hide a confirmed release on stderr. A throw that
+     reported no `removed` outcome keeps its existing path with no `released` line.
 3. **No shared helper change.** `releaseOwnedLock` and every other `state-lock.mjs` helper keep
    their return values, thrown errors, and callback contract. The batch supervisor, batch remove,
    and every other caller see no change. The new logic lives only in `src/lib/body-lock.mjs`.
