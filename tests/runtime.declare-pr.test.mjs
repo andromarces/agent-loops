@@ -24,6 +24,7 @@ import {
   createCleanRepoDir,
 } from "./git-helpers.mjs";
 import {
+  apiArgs,
   equalsArgs,
   freePlanGh,
   gateReads,
@@ -830,6 +831,42 @@ test("a 4xx of the pre-declare read is not retried", async () => {
     expect(events.filter((e) => e.type === "pr-declared")).toEqual([
       { type: "pr-declared", pr: 42, stepsUsed: 1 },
     ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies the pre-declare retry treats the classic-protection 5xx text as a server
+// error, so a 502 from that read is retried and the following Free-plan reply leaves the PR
+// undeclared through the head compare.
+test("a classic-protection 502 then its unreadable reply leaves the PR undeclared and compares its head", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let protectionReads = 0;
+    const base = freePlanGh(CLEAN_REPO_HEAD);
+    const gate = async (args, cwd, options) => {
+      if (equalsArgs(args, apiArgs("repos/owner/repo/branches/main/protection"))) {
+        protectionReads += 1;
+        if (protectionReads === 1) {
+          return { status: 1, stdout: "", stderr: "gh: Bad Gateway (HTTP 502)" };
+        }
+      }
+      return base(args, cwd, options);
+    };
+    const abort = JSON.stringify({ action: "abort", reason: "stop" });
+    const { result, events } = await runWorkerPrRun({
+      gh: declareGh([MATCH], [], [PASSING_RUN], gate),
+      orchReplies: [work, review, finish(), abort],
+    });
+
+    expect(protectionReads).toBe(2);
+    expect(events.some((e) => e.type === "pr-declared")).toBe(false);
+    expect(events.filter((e) => e.type === "pr-undeclared")).toEqual([
+      { type: "pr-undeclared", pr: 42, stepsUsed: 1 },
+    ]);
+    expect(events.filter((e) => e.type === "head-compare")).toMatchObject([{ pr: 42 }]);
+    expect(result.exitCode).toBe(0);
+    expect(result.headCompare).toBe("verified");
   } finally {
     warn.mockRestore();
   }

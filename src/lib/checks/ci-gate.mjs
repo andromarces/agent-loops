@@ -11,6 +11,7 @@ import { oneLine, readableErrorText } from "../error-message.mjs";
 import { logWarn } from "../log.mjs";
 import { canceledError } from "../sigint.mjs";
 import { boundedCall, failureOf, ReadFailure, readTimeout, withSignal } from "./bounded-call.mjs";
+import { KILL_GRACE_MS } from "../exec.mjs";
 import {
   DEFAULT_READ_TIMEOUT_MS,
   isCleanServerError,
@@ -330,19 +331,61 @@ async function judgeCi({ pr, reviewed, cwd, gh }) {
 // retry that has no time left never starts.
 const RETRY_PAUSE_MS = 500;
 
+// The classic-protection read runs without `--include`, so a server error reaches the caller as
+// text such as `gh: Bad Gateway (HTTP 502)` instead of a status block. Only the pre-declare retry
+// reads this form, and only for that one read.
+const CLASSIC_PROTECTION_SERVER_ERROR =
+  /^gh api \S+\/protection failed: .*\(HTTP (?:500|502|503|504)\)$/;
+
 /**
  * Whether a failed pre-declare read is one the check wait retries: a clean server error or a known
  * transport failure. A read that tags itself `transient`, such as the paged rulesets read, is one.
  * A `gh pr view` or `gh repo view` failure carries the reply it read, judged by the wait's own
- * classifier.
+ * classifier. The classic-protection read reports a server error as text, so its exact ending is
+ * the third form.
  */
 function isTransientRead(err) {
   const failure = failureOf(err);
   if (failure?.transient === true) return true;
   const reply = failure?.result;
-  return reply && typeof reply.stdout === "string" && typeof reply.stderr === "string"
-    ? isCleanServerError(reply) || isTransportFailure(reply)
-    : false;
+  if (
+    reply &&
+    typeof reply.stdout === "string" &&
+    typeof reply.stderr === "string" &&
+    (isCleanServerError(reply) || isTransportFailure(reply))
+  ) {
+    return true;
+  }
+  return (
+    typeof failure?.message === "string" &&
+    CLASSIC_PROTECTION_SERVER_ERROR.test(failure.message.trim())
+  );
+}
+
+const GRACE_EXPIRED = Symbol("confirm-read grace expired");
+
+/**
+ * Runs the pre-declare confirm read, and returns no later than `timeoutMs` plus the child-exit
+ * grace one read already has. A retry that is still exiting at that point loses, and the caller
+ * reports the timeout. A cancel wins over the grace.
+ */
+async function readWithinGrace(read, timeoutMs, graceMs, signal) {
+  const controller = new AbortController();
+  const grace = delay(timeoutMs + graceMs, undefined, { signal: controller.signal }).then(
+    () => GRACE_EXPIRED,
+    () => null,
+  );
+  read.catch(() => {});
+  try {
+    const value = await Promise.race([read, grace]);
+    if (value === GRACE_EXPIRED) {
+      throwIfCanceled(signal);
+      throw readTimeout(timeoutMs);
+    }
+    return value;
+  } finally {
+    controller.abort();
+  }
 }
 
 /**
@@ -368,10 +411,12 @@ async function pauseForRetry(deadline, signal) {
  * settled nothing, such as the Free-plan 403. A read that fails otherwise, such as the network,
  * logs a warning and returns null, because the gate can read the sources at finish. `when`
  * completes that warning with "at start" for a `--pr` start, or the point where a worker-opened PR
- * declaration reads. With `retryTransient`, a clean server error or a known transport failure is
- * retried inside `timeoutMs`, and a read that still fails at the bound keeps the warning-and-null
- * outcome. A cancel ends the call.
- * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null, retryTransient?: boolean }} options
+ * declaration reads. With `retryTransient`, a clean server error, a classic-protection server
+ * error, or a known transport failure is retried inside `timeoutMs`, and the whole read ends no
+ * later than `timeoutMs` plus `childExitGraceMs`; a read that still fails at that point keeps the
+ * warning-and-null outcome. A cancel ends the call with the same outcome and log lines as a cancel
+ * during the first read.
+ * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null, retryTransient?: boolean, childExitGraceMs?: number }} options
  * @returns {Promise<{ code: string, message: string } | null>} the structured reason, or null
  */
 export async function unreadableGateReason({
@@ -382,16 +427,16 @@ export async function unreadableGateReason({
   when = "at start",
   signal = null,
   retryTransient = false,
+  childExitGraceMs = KILL_GRACE_MS,
 }) {
   // The signal ends a call that a runner does not bound itself, so a hung `gh` cannot hold the start open.
   // A canceled call rejects with `isCanceled` set instead of logging a warning and returning null.
   const call = boundedCall(gh, timeoutMs, signal);
   // A canceled read fails like any other read, so the cancel is told from the failure by the signal.
-  try {
-    let preamble;
+  const readPreamble = async () => {
     for (;;) {
       try {
-        preamble = await readCiPreamble({
+        return await readCiPreamble({
           gh: call,
           cwd,
           pr,
@@ -399,7 +444,6 @@ export async function unreadableGateReason({
           refuseUnknownRuleset: () => RULESETS_UNREADABLE,
           rulesetsOnly: true,
         });
-        break;
       } catch (err) {
         throwIfCanceled(signal);
         if (!retryTransient || !isTransientRead(err) || call.deadline.aborted) {
@@ -410,6 +454,11 @@ export async function unreadableGateReason({
         }
       }
     }
+  };
+  try {
+    const preamble = retryTransient
+      ? await readWithinGrace(readPreamble(), timeoutMs, childExitGraceMs, signal)
+      : await readPreamble();
     throwIfCanceled(signal);
     return preamble.stop == null
       ? null
