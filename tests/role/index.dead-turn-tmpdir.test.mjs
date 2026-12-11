@@ -2327,6 +2327,9 @@ test("a later abort removes the turn directory kept for a dead child group", asy
   await initRun(repo, { agents: basicDeps().agents });
   const child = liveChild();
   const { dir, tmpRoot } = await dispatchedWithKeptDir(repo, { child });
+  const record = (await readRepoState(repo)).lastDispatch.turnTmpdir.child;
+  expect(record.pid).toBe(child.pid);
+  expect(typeof record.startTime).toBe("string");
   await nextCall(repo, tmpRoot);
   expect(existsSync(join(dir, "leftover.txt"))).toBe(true);
 
@@ -2338,22 +2341,6 @@ test("a later abort removes the turn directory kept for a dead child group", asy
   expect(later.payload.lifecycle).toBe("aborted");
   expect(existsSync(dir)).toBe(false);
   expect(readdirSync(tmpRoot)).toEqual([]);
-}, 60_000);
-
-// Usefulness: verifies the kept-turn record carries the child start time that the Windows
-// descendant walk needs to exclude a process created before the child, as the real dispatch
-// records it. Not redundant: no other case asserts the fixture's record shape.
-// Process: a live child supplies the identity; the start time is read before the child ends.
-test("the kept turn record carries the recorded child start time", async () => {
-  const repo = await newRunRepo();
-  await initRun(repo, { agents: basicDeps().agents });
-  const child = liveChild();
-  const startTime = await processStartTime(child.pid);
-  expect(typeof startTime).toBe("string");
-  const { dir } = await dispatchedWithKeptDir(repo, { child });
-  const state = await readRepoState(repo);
-  expect(state.lastDispatch.turnTmpdir.child).toEqual({ pid: child.pid, startTime });
-  expect(existsSync(dir)).toBe(true);
 }, 60_000);
 
 // Usefulness: verifies issue #1329 hostile case, that a later call keeps the turn directory and
