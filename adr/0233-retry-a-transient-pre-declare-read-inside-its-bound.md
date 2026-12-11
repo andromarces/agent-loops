@@ -88,6 +88,7 @@ Andro Marces
 ## Links
 
 - [Issue #2267: A transient pre-declare read failure declares a worker-opened PR whose finish the unreadable rulesets then refuse](https://github.com/andromarces/agent-loops/issues/2267)
+- [Pull request #2270: Retry a transient pre-declare read inside its bound](https://github.com/andromarces/agent-loops/pull/2270)
 - Related: #1097, #1025, #1312
 - [ADR 0043: Let the headless runtime declare the PR that a worker opens](0043-let-the-headless-runtime-declare-the-pr-a-worker-opens.md)
 - [ADR 0053: Compare the head of a worker-opened PR that the runtime refused to declare](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)
