@@ -1,9 +1,14 @@
-// The `agent-loop body-lock` command (ADR 0208). It parses one repository and number, waits for
-// the machine-wide lock of that body, and runs one command only while it holds the lock.
-import { constants } from "node:os";
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238). It parses one repository and number,
+// waits for the machine-wide lock of that body, and either runs one command while it holds the
+// lock or appends the given lines to the body itself.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { constants, tmpdir } from "node:os";
+import { join } from "node:path";
+import { runGh } from "./checks/gh-api.mjs";
 import { killLiveTrees } from "./exec-tree.mjs";
 import { execBounded } from "./exec.mjs";
-import { logError, logInfo, setLogsToStderr } from "./log.mjs";
+import { isJsonObject, tryParseJson } from "./json.mjs";
+import { logError, logInfo, logWarn, setLogsToStderr } from "./log.mjs";
 import { DEFAULT_BODY_LOCK_WAIT_SECONDS, holdBodyLock } from "./body-lock.mjs";
 import { usageError, waitSeconds } from "./test-slot.mjs";
 
@@ -15,6 +20,7 @@ Usage:
 
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--] "<command>"
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] -- <executable> <argument> [<argument>...]
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]
 
 Runs a command only while this process holds the machine-wide exclusive lock of
 one issue or pull request body. Workers of concurrent loops on this machine
@@ -22,6 +28,16 @@ that edit the same body take the same lock, so one write cannot drop the lines
 that another added. The caller puts its whole read, edit, compare, write, and
 re-read of the body in that one command, for example a scratch script outside
 the repository.
+
+The append form does that edit in this command for an append-only change. It
+reads the body, appends every given line that the body does not already hold,
+writes it with --body-file, re-reads it, and verifies the result. When every
+given line is already present it writes nothing. A failed, empty, or unparseable
+first read writes nothing. A failed or empty re-read restores nothing and writes
+nothing more. A valid re-read restores only the missing lines and reports each
+one. A cancel at any phase, including the body-file preparation, exits 130,
+starts no further call, and reports no success; the write that already ran can
+stay. The append form takes no command after --.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -40,6 +56,13 @@ Options:
 
   --repo <owner>/<repo>  Repository that holds the body. Required.
   --number <n>           Issue or pull request number. Required. A positive integer.
+  --append <line>        One line to append. Repeat for more lines. A value that
+                         holds a line break, is empty, or names another option of
+                         this command is refused. With --append, no command runs,
+                         and every given line that the body already holds is
+                         skipped.
+  --kind issue|pr        Body kind for --append. Defaults to issue. A pull
+                         request uses gh pr view and gh pr edit.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
                          __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
                          now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
@@ -103,23 +126,32 @@ Exit codes:
   64                   Usage error. The command did not run.
   75                   No lock was won within the wait bound. The command did not run.
   130, 143             SIGINT or SIGTERM reached the wrapper.
-  1                    Any other wrapper failure, such as a lock directory that cannot be written.
+  1                    An append read, write, or re-read failed, or any other wrapper
+                       failure, such as a lock directory that cannot be written.
 `
   .trim()
   .replace("__WAIT_DEFAULT__", String(DEFAULT_BODY_LOCK_WAIT_SECONDS));
 
+// A value of --append that names another option of this command, or the empty value, is a usage
+// error before any read. A line that starts with a dash and a space, such as a checklist item,
+// stays a line.
+const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append|kind|help)(?:=.*)?|-h|--)$/;
+
 /**
  * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
  * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
- * alone. A flag wins over its environment value, which is read only when the flag is absent; an
- * empty environment value counts as unset. Throws an error with `usage: true` on an invalid value
- * that applies.
- * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] }}
+ * alone. Repeated `--append` values select the append form, returned as `append` plus `kind`.
+ * A flag wins over its environment value, which is read only when the flag is absent; an empty
+ * environment value counts as unset. Throws an error with `usage: true` on an invalid value that
+ * applies.
+ * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], kind: "issue" | "pr" }}
  */
 export function parseBodyLockArgs(argv, env = process.env) {
   let repo = null;
   let number = null;
   let wait = null;
+  let append = null;
+  let kind = null;
   let rest = [];
   let afterSeparator = false;
   for (let i = 0; i < argv.length; i++) {
@@ -129,7 +161,13 @@ export function parseBodyLockArgs(argv, env = process.env) {
     }
     const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
     const flag = eq === -1 ? arg : arg.slice(0, eq);
-    if (flag === "--repo" || flag === "--number" || flag === "--wait") {
+    if (
+      flag === "--repo" ||
+      flag === "--number" ||
+      flag === "--wait" ||
+      flag === "--append" ||
+      flag === "--kind"
+    ) {
       const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
       if (value === undefined) {
         throw usageError(`${flag} needs a value.`);
@@ -145,6 +183,19 @@ export function parseBodyLockArgs(argv, env = process.env) {
           throw usageError(`--number must be a positive integer, got "${value}".`);
         }
         number = parsed;
+      } else if (flag === "--append") {
+        if (/[\r\n]/.test(value)) {
+          throw usageError("--append takes one line with no line break.");
+        }
+        if (value === "" || APPEND_FLAG_VALUE.test(value)) {
+          throw usageError(`${flag} needs one line that is not a command flag or an empty value.`);
+        }
+        (append ??= []).push(value);
+      } else if (flag === "--kind") {
+        if (value !== "issue" && value !== "pr") {
+          throw usageError(`--kind must be issue or pr, got "${value}".`);
+        }
+        kind = value;
       } else {
         wait = waitSeconds(value, flag);
       }
@@ -156,6 +207,21 @@ export function parseBodyLockArgs(argv, env = process.env) {
     afterSeparator = arg === "--";
     rest = argv.slice(afterSeparator ? i + 1 : i);
     break;
+  }
+  if (append !== null) {
+    if (repo === null) {
+      throw usageError("--repo is required.");
+    }
+    if (number === null) {
+      throw usageError("--number is required.");
+    }
+    if (rest.length > 0 || afterSeparator) {
+      throw usageError("The append form takes no command after --.");
+    }
+    return { ...bodyLockOptions(env, wait), repo, number, append, kind: kind ?? "issue" };
+  }
+  if (kind !== null) {
+    throw usageError("--kind needs --append <line>.");
   }
   const commandForm =
     'Pass the command as one quoted argument, or as two or more arguments after "--" that run without a shell.';
@@ -187,6 +253,199 @@ export function bodyLockOptions(env = process.env, wait = null) {
     ? waitSeconds(env.AGENT_LOOP_BODY_LOCK_WAIT, "AGENT_LOOP_BODY_LOCK_WAIT")
     : DEFAULT_BODY_LOCK_WAIT_SECONDS;
   return { waitSeconds: wait };
+}
+
+// Lines as the append mode compares them: the line ending is removed, and a trailing newline leaves
+// no extra empty line.
+function splitBodyLines(body) {
+  const lines = body.split(/\r\n|\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+// The body's own line ending. A body with no carriage return keeps LF.
+function bodyLineEnding(body) {
+  return body.includes("\r\n") ? "\r\n" : "\n";
+}
+
+// Every gh call of the append path passes here, so a cancel that arrives during a preceding await,
+// such as the body-file write, starts no child.
+async function appendGh(gh, args, cwd, signal) {
+  if (signal?.aborted) return { canceled: true };
+  return gh(args, cwd, { signal });
+}
+
+// Reads one issue or pull request body as JSON. The reply body text never reaches a log line.
+async function readAppendBody({ repo, number, kind, gh, signal, cwd }) {
+  const verb = kind === "pr" ? "pr" : "issue";
+  const result = await appendGh(
+    gh,
+    [verb, "view", String(number), "--repo", repo, "--json", "body"],
+    cwd,
+    signal,
+  );
+  if (result.canceled) return { canceled: true };
+  if (result.status !== 0) {
+    return { error: `${verb} view exited ${result.status}` };
+  }
+  const parsed = tryParseJson(result.stdout ?? "");
+  if (!isJsonObject(parsed) || typeof parsed.body !== "string") {
+    return { error: "the reply did not parse as a JSON object with a body string" };
+  }
+  if (parsed.body.trim() === "") {
+    return { error: "the reply body is empty" };
+  }
+  return { body: parsed.body };
+}
+
+// Writes one body through a temporary --body-file. The file is removed before the call returns.
+async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
+  const dir = await mkdtemp(join(tmpdir(), "agent-loop-body-append-"));
+  try {
+    const file = join(dir, "body.txt");
+    await writeFile(file, body, "utf8");
+    const verb = kind === "pr" ? "pr" : "issue";
+    const result = await appendGh(
+      gh,
+      [verb, "edit", String(number), "--repo", repo, "--body-file", file],
+      cwd,
+      signal,
+    );
+    if (result.canceled) return { canceled: true };
+    return { ok: result.status === 0, status: result.status };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Appends the given lines to one issue or pull request body under the caller's body lock: read,
+ * append only the lines that the body does not already hold, write with `--body-file`, re-read,
+ * verify every line, and restore only the missing lines from a valid re-read. A no-op when every
+ * line is present writes nothing. A failed, empty, or unparseable first read writes nothing; a
+ * failed or empty re-read restores nothing and writes nothing more. The body's own line ending is
+ * kept, and a log line never holds a body byte beyond the caller's own line text.
+ * @returns {Promise<{ ok: boolean, missing: string[], restored: boolean }>}
+ */
+export async function appendSharedBody({
+  repo,
+  number,
+  kind = "issue",
+  lines,
+  gh = runGh,
+  signal = null,
+  cwd = process.cwd(),
+}) {
+  logInfo(`body append started for ${repo}#${number}`);
+  const canceled = () => {
+    logInfo(`body append canceled for ${repo}#${number}; no further step`);
+    return { ok: false, canceled: true, missing: [], restored: false };
+  };
+  const first = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted || first.canceled) return canceled();
+  if (first.error) {
+    logError(`append read failed for ${repo}#${number}: ${first.error}; wrote nothing`);
+    return { ok: false, missing: [], restored: false };
+  }
+  const body = first.body;
+  const present = new Set(splitBodyLines(body));
+  const missing = [];
+  for (const line of lines) {
+    if (present.has(line) || missing.includes(line)) continue;
+    missing.push(line);
+  }
+  if (missing.length === 0) {
+    logInfo(`body append for ${repo}#${number} found every line present; wrote nothing`);
+    return { ok: true, missing: [], restored: false };
+  }
+
+  const eol = bodyLineEnding(body);
+  const endedWithEol = body.endsWith("\n");
+  let next = body + (endedWithEol ? "" : eol) + missing.map((line) => `${line}${eol}`).join("");
+  if (!endedWithEol) next = next.slice(0, -eol.length);
+  let write;
+  if (signal?.aborted) return canceled();
+  try {
+    write = await writeAppendBody({ repo, number, kind, body: next, gh, signal, cwd });
+  } catch (err) {
+    if (signal?.aborted) return canceled();
+    logError(`append write failed for ${repo}#${number}: ${err?.message ?? err}; wrote nothing`);
+    return { ok: false, missing, restored: false };
+  }
+  if (signal?.aborted || write.canceled) return canceled();
+  if (!write.ok) {
+    logError(
+      `append write failed for ${repo}#${number}: edit exited ${write.status}; wrote nothing more`,
+    );
+    return { ok: false, missing, restored: false };
+  }
+  logInfo(`body append wrote ${missing.length} line(s) to ${repo}#${number}; re-reading`);
+
+  const second = await readAppendBody({ repo, number, kind, gh, signal, cwd });
+  if (signal?.aborted || second.canceled) return canceled();
+  if (second.error) {
+    logError(
+      `append re-read failed for ${repo}#${number}: ${second.error}; restored nothing and wrote nothing more`,
+    );
+    return { ok: false, missing, restored: false };
+  }
+
+  const rereadCounts = new Map();
+  for (const line of splitBodyLines(second.body)) {
+    rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
+  }
+  const firstSeen = new Map();
+  const lostFirst = [];
+  splitBodyLines(body).forEach((line, index) => {
+    const seen = (firstSeen.get(line) ?? 0) + 1;
+    firstSeen.set(line, seen);
+    if (seen > (rereadCounts.get(line) ?? 0)) lostFirst.push({ line, index });
+  });
+  for (const { index } of lostFirst) {
+    logWarn(`append re-read is missing line ${index + 1} of the first read`);
+  }
+  const lostAppended = [];
+  const appendedSeen = new Map();
+  for (const line of missing) {
+    const seen = (appendedSeen.get(line) ?? 0) + 1;
+    appendedSeen.set(line, seen);
+    if (seen > (rereadCounts.get(line) ?? 0)) lostAppended.push(line);
+  }
+  for (const line of lostAppended) {
+    logWarn(`append re-read is missing the appended line: ${line}`);
+  }
+  const toRestore = [...lostFirst.map(({ line }) => line), ...lostAppended];
+  if (toRestore.length === 0) {
+    logInfo(`body append finished for ${repo}#${number}: every line is present`);
+    return { ok: true, missing, restored: false };
+  }
+
+  if (signal?.aborted) return canceled();
+  const restoreEol = eol;
+  const restoreEndedWithEol = second.body.endsWith("\n");
+  let restored = second.body + (restoreEndedWithEol ? "" : restoreEol);
+  restored += toRestore.map((line) => `${line}${restoreEol}`).join("");
+  if (!restoreEndedWithEol) restored = restored.slice(0, -restoreEol.length);
+  try {
+    write = await writeAppendBody({ repo, number, kind, body: restored, gh, signal, cwd });
+  } catch (err) {
+    if (signal?.aborted) return canceled();
+    logError(
+      `append restore write failed for ${repo}#${number}: ${err?.message ?? err}; restored nothing`,
+    );
+    return { ok: false, missing, restored: false };
+  }
+  if (signal?.aborted || write.canceled) return canceled();
+  if (!write.ok) {
+    logError(
+      `append restore write failed for ${repo}#${number}: edit exited ${write.status}; restored nothing`,
+    );
+    return { ok: false, missing, restored: false };
+  }
+  logInfo(
+    `body append finished for ${repo}#${number}: restored ${toRestore.length} missing line(s)`,
+  );
+  return { ok: true, missing, restored: true };
 }
 
 const signalExit = (name) => 128 + (constants.signals[name] ?? 0);
@@ -224,8 +483,9 @@ async function runCommand({ command, args }, { env, ownGroup }) {
  * Runs `agent-loop body-lock` and returns its exit code (see `BODY_LOCK_HELP`). Side effects:
  * creates and removes a body lock file, routes every log line to stderr, and listens for SIGINT and
  * SIGTERM until it returns. A signal ends the command's process tree before the lock is freed.
+ * `gh` is injectable for a test.
  */
-export async function runBodyLock(argv) {
+export async function runBodyLock(argv, { gh = runGh } = {}) {
   setLogsToStderr(true);
   let options;
   try {
@@ -249,7 +509,19 @@ export async function runBodyLock(argv) {
     killLiveTrees();
   };
   const run = async (env, ownGroup) => {
-    const code = received ? null : await runCommand(options, { env, ownGroup });
+    if (received) return null;
+    if (options.append) {
+      const result = await appendSharedBody({
+        repo: options.repo,
+        number: options.number,
+        kind: options.kind,
+        lines: options.append,
+        gh,
+        signal: controller.signal,
+      });
+      return received ? signalExit(received) : result.ok ? 0 : 1;
+    }
+    const code = await runCommand(options, { env, ownGroup });
     return received ? signalExit(received) : code;
   };
   process.on("SIGINT", onSignal);

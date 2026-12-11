@@ -809,6 +809,59 @@ test("each shared-body rule copy states the re-read check on its own", () => {
   }
 });
 
+// The append rule of one rendered copy: an append-only edit uses the append form, which reads,
+// appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the
+// CLI. An edit that is not append-only keeps the read-write-read script.
+function expectAppendRule(text) {
+  expectRule(text, /append-only edit/i, /append form/i);
+  expectRule(text, /appends? only the lines/i, /lacks/i);
+  expectRule(text, /writes? with --body-file/i, /re-reads?/i);
+  expectRule(text, /restores? only a missing line/i, /valid re-read/i);
+  expect(text).toContain("--append <line>");
+  expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
+}
+
+// The body-lock rule slice of one worker prompt. The restore rule that follows it starts a new
+// sentence, so the slice holds the lock rule alone.
+function bodyRuleSlice(prompt) {
+  const start = prompt.indexOf("Run the whole edit of a shared issue");
+  expect(start, "the prompt renders no body-lock rule").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("For an edit that is not append-only", start);
+  expect(end, "the body-lock rule slice has no end").toBeGreaterThan(start);
+  return prompt.slice(start, end);
+}
+
+// Usefulness: acceptance #2280 — the first-turn worker prompt sends an append-only edit to the
+// append form, so a new session never hand-writes the restore for one.
+test("the first-turn worker prompt names the append form", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  expectAppendRule(bodyLockRule(options));
+  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", true, null, options)));
+});
+
+// Usefulness: acceptance #2280 — the resumed worker prompt carries the append form too, because a
+// later turn can make the same append with no preamble.
+test("the resumed worker prompt names the append form", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", false, null, options)));
+});
+
+// Usefulness: acceptance #2280 — a path that cannot be quoted still names the append-only edit and
+// keeps the read-write-read path, so the fallback never claims a lock that it does not take.
+test("the unquoted body-lock fallback covers an append-only edit", () => {
+  const rule = bodyLockRule({ cliPath: 'C:/bad"cli.mjs' });
+  expectRule(rule, /append-only edit/i, /read-write-read/i);
+  expect(rule).toMatch(/no lock is taken/i);
+});
+
 // Usefulness: acceptance #2185 — concurrent loops of one batch keep every line of one shared body
 // only when each edit runs inside the body lock, so every turn must name the lock, its rendered
 // command, the restore rule, and its limit.

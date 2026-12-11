@@ -521,3 +521,24 @@ test("each ADR index row lists the Superseded by links of its ADR file", async (
   }
   expect(problems).toEqual([]);
 });
+
+// Usefulness: acceptance #2280 — ADR 0237's raw-read consequences apply to the command form only,
+// and ADR 0238 states that the append JSON read rejects a truncated reply, so neither record claims
+// a cut read passes for an append.
+test("ADR 0237 scopes the raw-read consequences and ADR 0238 states the append JSON read", async () => {
+  const adr237 = await readRepoFile("adr/0237-check-the-re-read-before-a-body-lock-restore.md");
+  const adr238 = await readRepoFile("adr/0238-add-an-append-mode-to-body-lock.md");
+  expect(adr237).toMatch(/Known limit[\s\S]{0,160}command form/i);
+  expect(adr237).toMatch(/command form[\s\S]{0,120}read forms/i);
+  expect(adr237).toMatch(/append.mode part[\s\S]{0,120}superseded by[\s\S]{0,80}0238/i);
+  expect(adr238).toMatch(/append mode[\s\S]{0,200}(?:truncated|unparseable|JSON)/i);
+  expect(adr238).toMatch(/truncated[\s\S]{0,120}(?:fail|parse)/i);
+  expect(adr238).toMatch(/Known limit \(command form\)/i);
+  expect(adr238).not.toMatch(/Known limit:\*\* a non-empty/i);
+  expect(adr238).toMatch(/first read[\s\S]{0,160}no edit/i);
+  expect(adr238).toMatch(
+    /re-read[\s\S]{0,200}(?:append write|write that already ran)[\s\S]{0,160}further write/i,
+  );
+  expect(adr238).toMatch(/Supersedes[\s\S]{0,700}known-limit consequence/i);
+  expect(adr238).toMatch(/Supersedes[\s\S]{0,700}unchanged-read consequence/i);
+});

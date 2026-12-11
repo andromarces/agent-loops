@@ -13,7 +13,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 - When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one body-lock call for that repository and number.
 - The command holds the machine-wide exclusive lock of that body while it runs one command, so no other loop on this machine writes the body between the worker's read and its write. Every loop of a batch on this machine takes the same lock.
-- Put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the worker to pass the script to the body-lock command form that its worker prompt renders: the Node binary and CLI script of the run, never a bare `agent-loop body-lock`.
+- An append-only edit uses the append form of that call: `--append <line>`, repeatable, with `--kind issue|pr`. It reads the body, appends only the lines that the body does not already hold, writes with `--body-file`, re-reads, verifies every line, and restores a missing line in the CLI, so no scratch script holds that logic and a retry adds no duplicate.
+- For any other edit, put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the worker to pass the script to the body-lock command form that its worker prompt renders: the Node binary and CLI script of the run, never a bare `agent-loop body-lock`.
 - Read the body straight to a file with stderr discarded.
 - In bash or sh, read the body inside that command with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
 - In cmd, read it with `gh issue view <n> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`.
@@ -25,9 +26,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - Use `gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>` for a pull request.
 - Before the write, the worker compares the first read with the edited file, line endings included. It runs the `node -e` compare that the worker prompt states. It checks that only the target lines differ before the write.
 - The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.
-- The worker restores any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races.
+- For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races. The append form runs that restore in the CLI.
 - The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
-- When a worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore, and state that a concurrent writer can still drop a line.
+- When a worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore, and state that a concurrent writer can still drop a line. An append-only edit takes the same read-write-read path then.
 - State the limit in each worker prompt: the lock covers only writers on the same machine that take it and removes the race only between them, and a person editing the body or a loop on another host takes no lock and can still overwrite it. Assign the body edit to one run when a loss must not happen.
 
 ## Sequential identifiers

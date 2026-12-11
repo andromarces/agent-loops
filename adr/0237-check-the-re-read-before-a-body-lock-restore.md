@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Decision 5's rule that a built-in append mode stays out of scope, and Alternative 2, are
+superseded by [ADR 0238](0238-add-an-append-mode-to-body-lock.md) for append-only edits. Decision
+5's rule that the referenced issue asks to consider it, and that this change fixes the restore rule
+instead, stays in force, and so does the restore rule of decisions 1 to 4 for every other edit.
+The known-limit and unchanged-read consequences below are scoped to the command form, and their
+append-mode part is superseded by ADR 0238. Every other decision, consequence, and alternative
+stays in force.
 
 ## Supersedes
 
@@ -13,6 +21,16 @@ held and the re-read lacks, with no check on the re-read. The restore now runs o
 that passes the same exit-status and non-empty check as the first read, and it re-adds only the
 items that the first read held and that valid re-read lacks. Every other decision, consequence,
 and alternative of ADR 0208 stays in force.
+
+## Superseded by
+
+[ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) partially
+supersedes this ADR for append-only edits. The replaced parts are decision 5's rule that a built-in
+append mode stays out of scope, and Alternative 2. Decision 5's rule that the referenced issue asks
+to consider it, and that this change fixes the restore rule instead, stays in force, and so do
+decisions 1 to 4 for every other edit. The known-limit and unchanged-read consequences are scoped
+to the command form, and their append-mode part is superseded by ADR 0238. Every other consequence
+and alternative stays in force.
 
 ## Date
 
@@ -43,25 +61,31 @@ a lock fault. That cause is unconfirmed, and it would need no concurrent writer.
 4. **Every render path states the rule.** The first-turn and resumed worker prompts, both branches
    of `bodyLockRule`, the headless orchestrator prompt, the interactive orchestrator section, and
    the body-lock reference carry the rule. Each copy states the behavior itself.
-5. **No append mode.** A built-in append mode for `body-lock` stays out of scope. The referenced
-   issue asks to consider it, and this change fixes the restore rule instead.
+5. **No append mode.** A built-in append mode for `body-lock` stays out of scope.
+   _Superseded for append-only edits by [ADR 0238](0238-add-an-append-mode-to-body-lock.md)._ The
+   referenced issue asks to consider it, and this change fixes the restore rule instead. _In force._
 
 ## Consequences
 
 - A failed or empty re-read stops the edit with an error and writes nothing, so it cannot re-add
   every item of a checklist body.
 - A restore reaches only the items that a valid re-read lacks.
-- **Known limit:** a non-empty partial re-read that exits 0 passes the check. A cut read that leaves
-  bytes in the file is not detected, so the restore can still re-add an item that the first read
-  held.
-- The lock and the read forms are unchanged.
+- **Known limit (command form):** a non-empty partial re-read that exits 0 passes the check. A cut
+  read that leaves bytes in the file is not detected, so the restore can still re-add an item that
+  the first read held. The append mode reads the body as JSON, so a truncated reply is unparseable
+  and fails; that part is superseded by
+  [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
+- For the command form, the lock and the read forms are unchanged. The append mode adds a JSON
+  read; that part is superseded by
+  [ADR 0238](0238-add-an-append-mode-to-body-lock.md).
 
 ## Alternatives
 
 1. **Retry the re-read when it is empty.** Not taken. A retry loop is more worker logic than one
    check, and it still needs the stop rule when the retry fails.
-2. **Build an append mode into `body-lock`.** Out of scope. It would move the edit into the CLI,
-   which is a larger change than the restore defect needs.
+2. **Build an append mode into `body-lock`.** Out of scope.
+   _Superseded for append-only edits by [ADR 0238](0238-add-an-append-mode-to-body-lock.md)._ It
+   would move the edit into the CLI, which is a larger change than the restore defect needs.
 3. **Drop the restore.** Not taken. A human edit or a writer that takes no lock still races, so the
    valid re-read remains the only way to notice a lost item.
 
