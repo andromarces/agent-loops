@@ -168,8 +168,9 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   adds no refusal, because the PR was declared by the runtime.
 - Before the runtime declares the PR, it reads the required-check sources of the
   PR base, as the start of a `--pr` run does (#1092). A server error (HTTP 500, 502,
-  503, 504), including the classic-protection reply that ends in `(HTTP 500)` to
-  `(HTTP 504)` on one line or across several lines, and a known transport failure of
+  503, 504), including the classic-protection reply that ends in `(HTTP 500)`,
+  `(HTTP 502)`, `(HTTP 503)`, or `(HTTP 504)` on one line or across several lines, and a
+  known transport failure of
   that read are retried inside the
   same bound (#2267). The call returns at that bound plus the child-exit grace one
   read has. A retry child that is still exiting at that cap is left to the runner's

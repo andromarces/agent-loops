@@ -211,6 +211,97 @@ it("starts no retry when the clock is past the deadline even though the timer ha
   expect(views).toBe(1);
 });
 
+// Usefulness: verifies no retry starts when the clock reaches the deadline exactly, so the retry
+// bound is the boundary of ADR 0233 and ADR 0235. Not redundant: the test above passes the
+// deadline, this one meets it.
+it("starts no retry when the clock reaches the deadline exactly", async () => {
+  let views = 0;
+  const gh = async (args) => {
+    if (args[0] === "pr" && args[1] === "view") {
+      views += 1;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+      };
+    }
+    if (args[0] === "repo" && args[1] === "view") {
+      return { status: 0, stdout: "andromarces/agent-loops", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unmatched" };
+  };
+  let calls = 0;
+  const now = () => (calls++ === 0 ? 0 : 800);
+
+  const reason = await unreadableGateReason({
+    pr: 42,
+    cwd: ".",
+    gh,
+    timeoutMs: 800,
+    retryTransient: true,
+    now,
+  });
+
+  expect(reason).toBeNull();
+  expect(views).toBe(1);
+});
+
+// Usefulness: verifies a non-retryable failure is not retried and keeps the warn-and-null
+// outcome, so the retry covers only the ADR 0233 failure classes. Not redundant: the existing
+// retry tests cover the retryable classes only.
+it("a non-retryable failure makes one read and keeps the warn-and-null outcome", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const base = fakeGh(routes());
+    let repoViews = 0;
+    const gh = async (args, cwd, options) => {
+      if (args[0] === "repo" && args[1] === "view") {
+        repoViews += 1;
+        return { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+      }
+      return base(args, cwd, options);
+    };
+
+    expect(await unreadableGateReason({ pr: 42, cwd: ".", gh, retryTransient: true })).toBeNull();
+    expect(repoViews).toBe(1);
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies the classic-protection server-error text is retried on one line and across
+// several lines, so a 502 from that read does not end the retry early (ADR 0233, #2272). Not
+// redundant: no test in this file covers the text form.
+it("retries the classic-protection server-error text on one line and across several lines", async () => {
+  const forms = [
+    "gh: Bad Gateway (HTTP 502)",
+    "gh: Bad Gateway\nupstream detail one\nupstream detail two (HTTP 502)",
+  ];
+  for (const form of forms) {
+    const base = fakeGh([
+      [PR_VIEW, prInfo()],
+      [REPO_VIEW, "andromarces/agent-loops"],
+      [RULES_PAGE, `stderr: ${FREE_PLAN_403}`],
+      [PROTECTION, `stderr: ${FREE_PLAN_403}`],
+    ]);
+    let protectionReads = 0;
+    const gh = async (args, cwd, options) => {
+      if (args.join(" ") === PROTECTION) {
+        protectionReads += 1;
+        if (protectionReads === 1) {
+          return { status: 1, stdout: "", stderr: form };
+        }
+      }
+      return base(args, cwd, options);
+    };
+
+    const refused = await unreadableGateReason({ pr: 42, cwd: ".", gh, retryTransient: true });
+    expect(refused?.code).toBe("rulesets-unreadable");
+    expect(protectionReads).toBe(2);
+  }
+});
+
 // Usefulness: verifies a cancel during the retry pause or during a retry keeps the cancel and the
 // log lines of a cancel during the first read, so the runtime resolver reports the same
 // `the PR read failed` result (issue #2267).

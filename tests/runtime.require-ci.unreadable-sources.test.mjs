@@ -18,7 +18,7 @@ import { scripted } from "./agent-doubles.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { CLEAN_REPO_HEAD, cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
 import { hungGh } from "./lib/checks/ci-gate-helpers.mjs";
-import { freePlanGh, prGateGh, unreachableGh } from "./gh-doubles.mjs";
+import { equalsArgs, freePlanGh, prGateGh, REPO_VIEW_ARGS, unreachableGh } from "./gh-doubles.mjs";
 import { gateRoles, REVIEW_ACCEPT, SUMMARY } from "./run-fixtures.mjs";
 
 const REVIEW_THEN_FINISH = [
@@ -111,6 +111,37 @@ test("a headless --pr run does not refuse when the read fails for another reason
   ]);
   expect(error).toBeUndefined();
   expect(orch.recorded.length).toBeGreaterThan(0);
+});
+
+// Usefulness: verifies a non-role caller of `unreadableGateReason` still makes a single read on a
+// transient failure, so the retry of #2272 stays on the interactive declaration. Not redundant:
+// the batch test covers compare-head, this one the headless `--pr` start.
+test("a headless --pr start makes one read of a failing source on a 5xx", async () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let repoViews = 0;
+    const base = prGateGh(CLEAN_REPO_HEAD);
+    const gh = async (args, cwd, options) => {
+      if (equalsArgs(args, REPO_VIEW_ARGS)) {
+        repoViews += 1;
+        return {
+          status: 1,
+          stdout: "",
+          stderr: "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+        };
+      }
+      return base(args, cwd, options);
+    };
+
+    const { error, orch } = await runDeclared(gh, [
+      JSON.stringify({ action: "abort", reason: "stop" }),
+    ]);
+    expect(error).toBeUndefined();
+    expect(repoViews).toBe(1);
+    expect(orch.recorded.length).toBeGreaterThan(0);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: verifies acceptance of #1124 on the headless path — a cancel during the start read of
