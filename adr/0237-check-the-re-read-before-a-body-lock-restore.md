@@ -70,6 +70,7 @@ Andro Marces
 ## Links
 
 - [Issue #2276: A body-lock restore step re-added every existing item of a checklist body with no other writer](https://github.com/andromarces/agent-loops/issues/2276)
+- [Pull request #2278: Require a valid re-read before a shared-body restore](https://github.com/andromarces/agent-loops/pull/2278)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - Implementation:
   - Source: `bodyLockRule` in `src/prompts/rules.mjs`
