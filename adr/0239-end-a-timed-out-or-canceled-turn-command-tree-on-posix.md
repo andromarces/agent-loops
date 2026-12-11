@@ -51,6 +51,7 @@ Andro Marces
 ## Links
 
 - [Issue #2286: End a timed-out OpenCode turn tree on POSIX](https://github.com/andromarces/agent-loops/issues/2286)
+- [Pull request #2287: End a timed-out or canceled OpenCode turn tree on POSIX](https://github.com/andromarces/agent-loops/pull/2287)
 - [ADR 0071: End the Codex reviewer command tree on POSIX after a parent signal](0071-end-the-codex-reviewer-command-tree-on-posix-after-a-parent-signal.md)
 - [ADR 0028: End the Windows process tree when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - Implementation: `src/lib/exec.mjs`, `src/lib/exec-tree.mjs`, `src/agents/opencode.mjs`, and `src/agents/codex.mjs`.
