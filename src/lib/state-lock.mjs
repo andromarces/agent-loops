@@ -85,13 +85,13 @@ async function requireLockParent(lockFile) {
  * property. Any other failure, for example an unwritable directory, throws.
  * With `createParent: false` it never creates the parent directory; a missing one throws ENOENT
  * (with `lockParentMissing: true`), so the caller can tell that the locked resource is gone. Every
- * other caller keeps the default. `onStale` receives the removed owner's
- * `{ pid, startTime, nonce }`, with nulls for an owner that cannot be parsed, after a successful
- * stale removal; a throw from it is ignored so the acquisition stands.
+ * other caller keeps the default. `onStaleRemoving` receives the stale owner's
+ * `{ pid, startTime, nonce }`, with nulls for an owner that cannot be parsed, before the removal
+ * attempt; a throw from it is ignored so the acquisition stands.
  */
 export async function tryStateLock(
   lockFile,
-  { label = "State", noun = "state", createParent = true, onStale } = {},
+  { label = "State", noun = "state", createParent = true, onStaleRemoving } = {},
 ) {
   if (createParent) {
     await mkdir(dirname(lockFile), { recursive: true });
@@ -100,7 +100,7 @@ export async function tryStateLock(
   }
   let nonce;
   try {
-    nonce = await acquireLock(lockFile, { label, noun, onStale });
+    nonce = await acquireLock(lockFile, { label, noun, onStaleRemoving });
   } catch (err) {
     if (err?.lockBusy) {
       return null;
@@ -164,7 +164,7 @@ async function acquireLock(
     noun = "state",
     depth = 0,
     rootLockFile = lockFile,
-    onStale,
+    onStaleRemoving,
   } = {},
 ) {
   const nonce = await createLock(lockFile);
@@ -203,16 +203,16 @@ async function acquireLock(
     ? { pid: owner.pid, startTime: owner.startTime ?? null, nonce: owner.nonce ?? null }
     : { pid: null, startTime: null, nonce: null };
   logWarn(`removing stale ${noun} lock (dead pid ${owner?.pid ?? "unknown"})`);
-  const removed = await removeStaleFile(lockFile, lockText, { label, depth, rootLockFile });
-  if (removed) {
-    // Traceability must never fail or delay the acquisition.
-    try {
-      onStale?.(staleOwner);
-    } catch {
-      // The removal stands, and the caller reports a failed log write on its own.
-    }
-  }
-  return acquireLock(lockFile, { retry: false, label, noun, depth, rootLockFile, onStale });
+  // The event is written by the waiter that wins the removal claim, after the stale content is
+  // confirmed and before the unlink, so a loser writes no line and no acquired line precedes it.
+  // Traceability must never fail or delay the acquisition.
+  await removeStaleFile(lockFile, lockText, {
+    label,
+    depth,
+    rootLockFile,
+    beforeUnlink: () => onStaleRemoving?.(staleOwner),
+  });
+  return acquireLock(lockFile, { retry: false, label, noun, depth, rootLockFile, onStaleRemoving });
 }
 
 // Path of the claim that guards the removal of the file that holds `staleText`.
@@ -245,7 +245,7 @@ function claimFileFor(rootLockFile, file, staleText) {
 // fallback leaves no marker, so its unwritten file is kept only while it is
 // younger than STALE_LOCK_GRACE_MS. A marker-less writer that stalls past the
 // window loses the file; upgrading every agent-loop process removes the case.
-async function removeStaleFile(file, staleText, { label, depth, rootLockFile, beforeRemove }) {
+async function removeStaleFile(file, staleText, { label, depth, rootLockFile, beforeUnlink }) {
   const claimFile = claimFileFor(rootLockFile, file, staleText);
   await acquireLock(claimFile, {
     label,
@@ -256,7 +256,11 @@ async function removeStaleFile(file, staleText, { label, depth, rootLockFile, be
   let removed = false;
   try {
     if (await stillStale(file, staleText)) {
-      await beforeRemove?.();
+      try {
+        await beforeUnlink?.();
+      } catch {
+        // Traceability never fails or delays the removal.
+      }
       await rm(file, { force: true });
       removed = true;
     }
@@ -268,15 +272,17 @@ async function removeStaleFile(file, staleText, { label, depth, rootLockFile, be
 
 /**
  * Releases a lock only when it still holds `nonce`. Uses the guarded stale-file removal so a new
- * owner that acquired the path in between is never removed. `beforeRemove` runs after the content
- * is confirmed stale and before the file is removed, so a caller writes an ordered trace line
- * there. Returns false when the path no longer holds this acquisition's owner record.
+ * owner that acquired the path in between is never removed. `beforeRemove` runs after the nonce
+ * check confirms this acquisition's owner record and before the removal attempt, so a caller
+ * writes an ordered trace line there. Returns false when the path no longer holds this
+ * acquisition's owner record.
  */
 export async function releaseOwnedLock(lockFile, nonce, { label = "State", beforeRemove } = {}) {
   const text = await readLockText(lockFile);
   const owner = parseLockOwner(text);
   if (owner === null || owner.nonce !== nonce) return false;
-  return removeStaleFile(lockFile, text, { label, depth: 0, rootLockFile: lockFile, beforeRemove });
+  await beforeRemove?.();
+  return removeStaleFile(lockFile, text, { label, depth: 0, rootLockFile: lockFile });
 }
 // True when the file still holds the content read as stale. A parsed owner's
 // content is unique (nonce), so equal content is the same file. An unparseable

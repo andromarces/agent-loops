@@ -248,13 +248,21 @@ test("the body-lock help names the event log location, format, and events", asyn
   vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
   expect(await runBodyLock(["--help"])).toBe(0);
   const help = logs.join(" ").replace(/\s+/g, " ");
-  expect(help).toMatch(/body-lock-events\.log/);
+  expect(help).toMatch(/\.events\.log/);
   expect(help).toMatch(/one JSON line per event/i);
-  expect(help).toMatch(/acquired/i);
-  expect(help).toMatch(/released/i);
-  expect(help).toMatch(/release refused/i);
-  expect(help).toMatch(/stale owner removed/i);
-  expect(help).toMatch(/wait bound reached/i);
+  for (const event of [
+    "acquired",
+    "releasing",
+    "released",
+    "release-failed",
+    "release-refused",
+    "stale-owner-removing",
+    "wait-bound-reached",
+  ]) {
+    expect(help).toContain(`"${event}"`);
+  }
   expect(help).toMatch(/rotates once/i);
+  expect(help).toMatch(/only on a write made while the holder holds the lock/i);
   expect(help).toMatch(/no body text, no command text/i);
+  expect(help).toMatch(/delay the lock by one append/i);
 });

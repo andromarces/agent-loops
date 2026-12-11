@@ -60,13 +60,22 @@ shares one root. A lock whose owner process is gone is reclaimed. The directory 
 between users, as /tmp on Linux, set AGENT_LOOP_BODY_LOCKS_ROOT to a directory
 per user.
 
-The event log writes one JSON line per event to body-lock-events.log under that root:
-acquired, released, release refused because another owner holds the lock, stale
-owner removed, and wait bound reached. A line holds the ISO time, the event, the
-repository and number, the pid, the process start time, and the lock nonce, and
-no body text, no command text, and no environment value. At 1 MiB the file
-rotates once to body-lock-events.log.1. A failed log write warns and never
-changes the lock result, the exit code, or the command.
+Each body writes one event log beside its lock file: <lock hash>.events.log,
+with one rotation file <lock hash>.events.log.1. The log holds one JSON line per
+event. The event values are "acquired" (after the lock is won), "releasing"
+(while held, after this holder's nonce is confirmed), "released" (after the lock
+file is removed), "release-failed" (when the removal throws and the lock file
+stays), "release-refused" (when another owner holds the lock),
+"stale-owner-removing" (before a stale lock file is unlinked), and
+"wait-bound-reached" (when the wait bound ends with no lock). A line holds the
+ISO time, event, repository and number, pid, process start time, lock nonce, and
+the remover pid (null except for a stale-owner removal). It holds no body text,
+no command text, and no environment value, and it identifies the body-lock
+process by pid, start time, and nonce. Rotation runs only on a write made while
+the holder holds the lock; every other event only appends. At 1 MiB the file
+rotates once. A failed log write warns and never changes the lock result, the
+exit code, or the command. A write is synchronous, so a slow filesystem can
+delay the lock by one append.
 
 No attempt starts at or after the bound. One attempt in progress can finish past
 it. The command never runs after a timeout, and a lock won at or after the bound
