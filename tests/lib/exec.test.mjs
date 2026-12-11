@@ -135,29 +135,32 @@ test("exec sets timedOut and names the cause when execution exceeds timeout", as
 });
 
 // Usefulness: acceptance (#2286 review) — a cleanup that throws logs a warning and keeps the timeout result.
-// Process: a real child stays alive past the timeout, while the cleanup is replaced in process.
-test("a throwing cleanup does not replace the timeout result", async () => {
-  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  const child = "setInterval(() => {}, 1000);";
-  recordCapture.active = true;
-  recordCapture.result = new Map([[424242, "snapshot"]]);
-  cleanupCapture.active = true;
-  try {
-    const error = await exec(process.execPath, ["-e", child], {
-      turnEnd: true,
-      timeout: 0.05,
-    }).catch((caught) => caught);
-    expect(error).toBeInstanceOf(ExecError);
-    expect(error.timedOut).toBe(true);
-    const warnings = warn.mock.calls.map((call) => String(call[0])).join("\n");
-    expect(warnings).toContain("cleanup failed");
-  } finally {
-    recordCapture.active = false;
-    recordCapture.result = null;
-    cleanupCapture.active = false;
-    warn.mockRestore();
-  }
-});
+// Process: a real POSIX child stays alive past the timeout, while the cleanup is replaced in process.
+test.skipIf(process.platform === "win32")(
+  "a throwing cleanup does not replace the timeout result",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const child = "setInterval(() => {}, 1000);";
+    recordCapture.active = true;
+    recordCapture.result = new Map([[424242, "snapshot"]]);
+    cleanupCapture.active = true;
+    try {
+      const error = await exec(process.execPath, ["-e", child], {
+        turnEnd: true,
+        timeout: 0.05,
+      }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.timedOut).toBe(true);
+      const warnings = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(warnings).toContain("cleanup failed");
+    } finally {
+      recordCapture.active = false;
+      recordCapture.result = null;
+      cleanupCapture.active = false;
+      warn.mockRestore();
+    }
+  },
+);
 
 // Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0.
 // Process: the child exits on its own while the in-process hook is still running.
