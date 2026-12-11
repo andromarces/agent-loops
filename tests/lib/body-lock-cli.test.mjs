@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { bodyLockFile } from "../../src/lib/body-lock.mjs";
-import { parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
+import { setLogsToStderr } from "../../src/lib/log.mjs";
+import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BODY_LOCK_MODULE = new URL("../../src/lib/body-lock.mjs", import.meta.url).href;
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  setLogsToStderr(false);
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -268,4 +270,233 @@ test("the body-lock help names the event log location, format, and events", asyn
   expect(help).toMatch(/reason/i);
   expect(help).toMatch(/missing line is not evidence/i);
   expect(help).toMatch(/grow it past 1 MiB/i);
+});
+
+// Usefulness: acceptance #2280 — the help alone names the append form, its line and body-kind
+// arguments, and the no-command rule, so an operator can use it without reading the source.
+test("the body-lock help names the append form", async () => {
+  const logs = [];
+  vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
+  expect(await runBodyLock(["--help"])).toBe(0);
+  const help = logs.join(" ").replace(/\s+/g, " ");
+  expect(help).toContain("--append <line>");
+  expect(help).toContain("--kind issue|pr");
+  expect(help).toMatch(/append form/i);
+  expect(help).toMatch(/takes no command after --/i);
+});
+
+// A fake gh that keeps one body in memory and records every call. A view override replaces that
+// call's result; an edit override mutates the body that the body file wrote, so a test can model a
+// lost line or a concurrent writer without a process.
+function fakeGh(initialBody, { views = [], edits = [] } = {}) {
+  const calls = [];
+  let body = initialBody;
+  let viewIndex = 0;
+  let editIndex = 0;
+  const gh = async (args) => {
+    calls.push([...args]);
+    if (args[1] === "view") {
+      const override = views[viewIndex++];
+      if (override) return override;
+      return { status: 0, stdout: JSON.stringify({ body }), stderr: "" };
+    }
+    if (args[1] === "edit") {
+      const file = args[args.indexOf("--body-file") + 1];
+      body = await readFile(file, "utf8");
+      const change = edits[editIndex++];
+      if (change) body = change(body);
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  return {
+    gh,
+    calls,
+    body: () => body,
+    editCalls: () => calls.filter((call) => call[1] === "edit"),
+  };
+}
+
+function captureErrors() {
+  const lines = [];
+  const record = (chunk) => lines.push(String(chunk));
+  vi.spyOn(console, "error").mockImplementation(record);
+  vi.spyOn(console, "log").mockImplementation(record);
+  return lines;
+}
+
+const APPEND_OPTIONS = { repo: "owner/repo", number: 7, kind: "issue", lines: ["added"] };
+
+// Usefulness: acceptance #2280 — the CLI append form edits the body under the same call that holds
+// the lock, so no worker script runs between the read and the write.
+test("the append form reads, writes, and verifies under the lock", async () => {
+  await setup();
+  const { gh, body, editCalls } = fakeGh("kept\n");
+  const code = await runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh,
+  });
+  expect(code).toBe(0);
+  expect(body()).toBe("kept\nadded\n");
+  expect(editCalls()).toHaveLength(1);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2280 — a pull request body uses the pr verbs, so an append to a pull
+// request never reads or writes it through the issue endpoint.
+test("a pull request append uses the pr verbs", async () => {
+  const { gh, calls, body } = fakeGh("kept\n");
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, kind: "pr", gh });
+  expect(result.ok).toBe(true);
+  expect(calls.map((call) => call[0])).toEqual(["pr", "pr", "pr"]);
+  expect(body()).toBe("kept\nadded\n");
+});
+
+// Usefulness: acceptance #2280 — the parser names the appended lines and the body kind, so the
+// append mode never has to guess which gh verb reads the body it may write.
+test("the parser takes the append lines and the body kind", () => {
+  expect(
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--append", "one", "--append=two"],
+      {},
+    ),
+  ).toEqual({
+    repo: "owner/repo",
+    number: 7,
+    waitSeconds: 300,
+    append: ["one", "two"],
+    kind: "issue",
+  });
+  expect(
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--kind", "pr", "--append", "one"],
+      {},
+    ),
+  ).toMatchObject({ append: ["one"], kind: "pr" });
+});
+
+// Usefulness: acceptance #2280 — a bad append argument is refused before any read, so a typo
+// cannot write a body and cannot fail after a read that a concurrent writer might race.
+test("a bad append argument is a usage error before any read", async () => {
+  for (const argv of [
+    ["--repo", "owner/repo", "--number", "7", "--append"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "one", "--", "run"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "one", "--kind", "issue-body"],
+    ["--repo", "owner/repo", "--number", "7", "--kind", "pr"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "one\ntwo"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "one\rtwo"],
+  ]) {
+    expect(usageRefusal(() => parseBodyLockArgs(argv, {})).usage, argv.join(" ")).toBe(true);
+  }
+  const calls = [];
+  const code = await runBodyLock(["--repo", "owner/repo", "--number", "7", "--append"], {
+    gh: async (args) => {
+      calls.push(args);
+      return { status: 0, stdout: JSON.stringify({ body: "" }), stderr: "" };
+    },
+  });
+  expect(code).toBe(64);
+  expect(calls).toEqual([]);
+});
+
+// Usefulness: acceptance #2280 — a failed first read writes nothing, so an append never runs on a
+// body that gh could not deliver.
+test("a failed append read writes nothing", async () => {
+  const { gh, editCalls } = fakeGh("old\n", {
+    views: [{ status: 1, stdout: "", stderr: "boom" }],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(false);
+  expect(editCalls()).toHaveLength(0);
+  expect(errors.join(" ")).toMatch(/append read failed/i);
+});
+
+// Usefulness: acceptance #2280 — an empty first read writes nothing, so no append turns an empty
+// reply into a body that drops every existing line.
+test("an empty append read writes nothing", async () => {
+  const { gh, editCalls } = fakeGh("", {
+    views: [{ status: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(false);
+  expect(editCalls()).toHaveLength(0);
+  expect(errors.join(" ")).toMatch(/empty/i);
+});
+
+// Usefulness: acceptance #2280 — an unparseable first read writes nothing, so a gh diagnostic in
+// the reply never becomes a body.
+test("an unparseable append read writes nothing", async () => {
+  const { gh, editCalls } = fakeGh("", {
+    views: [{ status: 0, stdout: "not json", stderr: "" }],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(false);
+  expect(editCalls()).toHaveLength(0);
+  expect(errors.join(" ")).toMatch(/parse/i);
+});
+
+// Usefulness: acceptance #2280 — a line that the body already holds makes no edit call, so a retry
+// adds no duplicate and changes nothing.
+test("an already-present append line writes nothing", async () => {
+  const { gh, calls, editCalls } = fakeGh("kept\nadded\n");
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(true);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+});
+
+// Usefulness: acceptance #2280 — a line lost after the write is reported and restored from the
+// valid re-read, so one append keeps the existing body.
+test("a line lost after the write is reported and restored from the re-read", async () => {
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    edits: [(text) => text.replace("kept\n", "")],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(true);
+  expect(editCalls()).toHaveLength(2);
+  expect(body()).toBe("added\nkept\n");
+  expect(errors.join(" ")).toMatch(/missing/i);
+  expect(errors.join(" ")).toMatch(/first read/i);
+  expect(errors.join(" ")).toMatch(/restored/i);
+});
+
+// Usefulness: acceptance #2280 — a failed re-read restores nothing and writes nothing more, so a
+// bad re-read never re-adds an item from an unknown body.
+test("a failed append re-read writes nothing more", async () => {
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    views: [undefined, { status: 1, stdout: "", stderr: "boom" }],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(false);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("kept\nadded\n");
+  expect(errors.join(" ")).toMatch(/re-read failed/i);
+});
+
+// Usefulness: acceptance #2280 — an empty re-read restores nothing and writes nothing more, so a
+// cut re-read cannot re-add the whole first body.
+test("an empty append re-read writes nothing more", async () => {
+  const { gh, body, editCalls } = fakeGh("kept\n", {
+    views: [undefined, { status: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }],
+  });
+  const errors = captureErrors();
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(false);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("kept\nadded\n");
+  expect(errors.join(" ")).toMatch(/re-read/i);
+});
+
+// Usefulness: acceptance #2280 — a CRLF body keeps CRLF and its existing lines unchanged, so the
+// append does not rewrite the whole body with another line ending.
+test("a CRLF body keeps CRLF and appends with CRLF", async () => {
+  const { gh, body, editCalls } = fakeGh("kept\r\nsecond\r\n");
+  const result = await appendSharedBody({ ...APPEND_OPTIONS, gh });
+  expect(result.ok).toBe(true);
+  expect(editCalls()).toHaveLength(1);
+  expect(body()).toBe("kept\r\nsecond\r\nadded\r\n");
 });
