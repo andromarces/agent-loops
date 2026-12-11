@@ -848,7 +848,11 @@ test("a classic-protection 502 then its unreadable reply leaves the PR undeclare
       if (equalsArgs(args, apiArgs("repos/owner/repo/branches/main/protection"))) {
         protectionReads += 1;
         if (protectionReads === 1) {
-          return { status: 1, stdout: "", stderr: "gh: Bad Gateway (HTTP 502)" };
+          return {
+            status: 1,
+            stdout: "",
+            stderr: "gh: Bad Gateway\nupstream detail one\nupstream detail two (HTTP 502)",
+          };
         }
       }
       return base(args, cwd, options);

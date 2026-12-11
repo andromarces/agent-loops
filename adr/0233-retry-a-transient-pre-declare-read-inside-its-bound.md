@@ -46,10 +46,12 @@ itself.
    the pre-declare retry predicate. The classic-protection read itself, the `--require-ci` gate,
    `wait-checks`, and every other caller keep their behavior.
 3. **One bound.** Every retry runs inside the existing `readTimeoutMs` bound of that read. No bound
-   or timeout grows. A retry starts only before the deadline, and its pause ends on the same
-   deadline. The whole confirm read, every retry and child exit included, ends no later than the
-   bound plus the child-exit grace a single read already has. A retry gets no extra grace, and the
-   call returns at that point even when a retry child is still exiting.
+   or timeout grows. The clock decides whether a retry may start: the deadline is fixed at entry,
+   and a retry starts only while `now` is before it, never from whether a deadline timer fired. The
+   whole confirm read, every retry included, returns at the cap of the bound plus the child-exit
+   grace a single read already has. A retry gets no extra grace. A retry child that is still exiting
+   at that cap is left to the runner's kill and settles in the background; the call does not await
+   it. This is an approved known limit.
 4. **A settled refusal stays a refusal.** A retry that settles the rulesets as unreadable, such as
    the Free-plan 403, returns the structured `rulesets-unreadable` reason. The PR stays undeclared,
    and the finish passes through the head compare of ADR 0053 and ADR 0052.
@@ -57,9 +59,11 @@ itself.
    successful read does, and the `--require-ci` gate applies to that PR at finish.
 6. **The other outcomes stay.** A failure that lasts to the bound, a non-retryable failure (any
    other status or unknown text), and a cancel keep their current outcome: the first two warn and
-   let the declaration proceed, and a cancel ends the run. A cancel during the retry pause or
-   during a retry gives the same cancel and the same log lines as a cancel during the first read;
-   it is never a PR read failure or a declaration warning.
+   let the declaration proceed. A cancel during the retry pause or during a retry is reported
+   exactly as a cancel during the first read. At `unreadableGateReason` it rejects with
+   `isCanceled` and logs nothing, and at the runtime `resolveWorkerPr` returns the same
+   `the PR read failed: ...` result that the runtime logs, so the run stays undeclared. No cancel
+   behavior changes.
 7. **The interactive declaration is out of scope.** `role declare-pr` keeps its one read and its
    refusal.
 8. **Tests.** In-process tests with scripted `gh` replies cover the 504-then-403 case that ends
@@ -78,9 +82,9 @@ itself.
   the bound before the PR is declared. The declaration is otherwise unchanged.
 - A read that keeps failing to the bound still declares, so the run keeps the earlier warn-and-declare
   outcome rather than spending the run on the read.
-- The pre-declare read can make more than one `gh` call, and it can spend the child-exit grace
-  after the bound while a retry child exits. The other callers of `unreadableGateReason` still
-  make one read.
+- The pre-declare read can make more than one `gh` call, and at the cap it can return while a
+  retry child is still exiting. The runner's kill settles that child in the background. The other
+  callers of `unreadableGateReason` still make one read.
 
 ## Alternatives
 

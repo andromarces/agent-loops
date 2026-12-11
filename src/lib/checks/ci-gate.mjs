@@ -335,7 +335,7 @@ const RETRY_PAUSE_MS = 500;
 // text such as `gh: Bad Gateway (HTTP 502)` instead of a status block. Only the pre-declare retry
 // reads this form, and only for that one read.
 const CLASSIC_PROTECTION_SERVER_ERROR =
-  /^gh api \S+\/protection failed: .*\(HTTP (?:500|502|503|504)\)$/;
+  /^gh api \S+\/protection failed: [\s\S]*\(HTTP (?:500|502|503|504)\)$/;
 
 /**
  * Whether a failed pre-declare read is one the check wait retries: a clean server error or a known
@@ -365,20 +365,23 @@ function isTransientRead(err) {
 const GRACE_EXPIRED = Symbol("confirm-read grace expired");
 
 /**
- * Runs the pre-declare confirm read, and returns no later than `timeoutMs` plus the child-exit
- * grace one read already has. A retry that is still exiting at that point loses, and the caller
- * reports the timeout. A cancel wins over the grace.
+ * Runs the pre-declare confirm read, and returns no later than the deadline plus the child-exit
+ * grace one read already has. A retry that is still running at that cap loses, and the caller
+ * reports the timeout. The call does not await that child: the runner's kill reaches it, and it
+ * settles in the background. This is an approved known limit. A cancel wins over the grace.
  */
-async function readWithinGrace(read, timeoutMs, graceMs, signal) {
+async function readWithinGrace(read, { timeoutMs, deadlineAt, graceMs, now, signal }) {
+  const cap = deadlineAt + graceMs;
   const controller = new AbortController();
-  const grace = delay(timeoutMs + graceMs, undefined, { signal: controller.signal }).then(
+  const grace = delay(Math.max(0, cap - now()), undefined, { signal: controller.signal }).then(
     () => GRACE_EXPIRED,
     () => null,
   );
+  // A read still running at the cap is left to the runner's kill and settles in the background.
   read.catch(() => {});
   try {
     const value = await Promise.race([read, grace]);
-    if (value === GRACE_EXPIRED) {
+    if (value === GRACE_EXPIRED || now() >= cap) {
       throwIfCanceled(signal);
       throw readTimeout(timeoutMs);
     }
@@ -412,11 +415,12 @@ async function pauseForRetry(deadline, signal) {
  * logs a warning and returns null, because the gate can read the sources at finish. `when`
  * completes that warning with "at start" for a `--pr` start, or the point where a worker-opened PR
  * declaration reads. With `retryTransient`, a clean server error, a classic-protection server
- * error, or a known transport failure is retried inside `timeoutMs`, and the whole read ends no
- * later than `timeoutMs` plus `childExitGraceMs`; a read that still fails at that point keeps the
- * warning-and-null outcome. A cancel ends the call with the same outcome and log lines as a cancel
- * during the first read.
- * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null, retryTransient?: boolean, childExitGraceMs?: number }} options
+ * error, or a known transport failure is retried inside `timeoutMs`. The call returns no later
+ * than the entry deadline plus `childExitGraceMs`, and a retry child still running at that cap is
+ * left to the runner's kill in the background. A read that still fails at that point keeps the
+ * warning-and-null outcome. A cancel keeps the outcome and log lines of a cancel during the first
+ * read.
+ * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null, retryTransient?: boolean, childExitGraceMs?: number, now?: () => number }} options
  * @returns {Promise<{ code: string, message: string } | null>} the structured reason, or null
  */
 export async function unreadableGateReason({
@@ -428,10 +432,15 @@ export async function unreadableGateReason({
   signal = null,
   retryTransient = false,
   childExitGraceMs = KILL_GRACE_MS,
+  now = Date.now,
 }) {
   // The signal ends a call that a runner does not bound itself, so a hung `gh` cannot hold the start open.
   // A canceled call rejects with `isCanceled` set instead of logging a warning and returning null.
   const call = boundedCall(gh, timeoutMs, signal);
+  // The retry deadline is fixed at entry. The clock decides whether a retry may start, so a
+  // deadline timer that fires late never admits a second read.
+  const startedAt = now();
+  const retryDeadline = startedAt + timeoutMs;
   // A canceled read fails like any other read, so the cancel is told from the failure by the signal.
   const readPreamble = async () => {
     for (;;) {
@@ -446,10 +455,13 @@ export async function unreadableGateReason({
         });
       } catch (err) {
         throwIfCanceled(signal);
-        if (!retryTransient || !isTransientRead(err) || call.deadline.aborted) {
+        if (!retryTransient || !isTransientRead(err) || now() >= retryDeadline) {
           throw err;
         }
         if (!(await pauseForRetry(call.deadline, signal))) {
+          throw err;
+        }
+        if (now() >= retryDeadline) {
           throw err;
         }
       }
@@ -457,7 +469,13 @@ export async function unreadableGateReason({
   };
   try {
     const preamble = retryTransient
-      ? await readWithinGrace(readPreamble(), timeoutMs, childExitGraceMs, signal)
+      ? await readWithinGrace(readPreamble(), {
+          timeoutMs,
+          deadlineAt: retryDeadline,
+          graceMs: childExitGraceMs,
+          now,
+          signal,
+        })
       : await readPreamble();
     throwIfCanceled(signal);
     return preamble.stop == null

@@ -170,10 +170,11 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
   PR base, as the start of a `--pr` run does (#1092). A server error (HTTP 500, 502,
   503, 504), including the classic-protection reply that ends in `(HTTP 500)` to
   `(HTTP 504)`, and a known transport failure of that read are retried inside the
-  same bound (#2267). Every retry and child exit ends no later than that bound plus
-  the child-exit grace one read has. When the rulesets read settles nothing, such as
-  the Free-plan 403 (#301), the run stays undeclared and the runtime logs a warning
-  that names the reason. The runtime then records the PR in
+  same bound (#2267). The call returns at that bound plus the child-exit grace one
+  read has. A retry child that is still exiting at that cap is left to the runner's
+  kill and settles in the background; the call does not await it. When the rulesets
+  read settles nothing, such as the Free-plan 403 (#301), the run stays undeclared
+  and the runtime logs a warning that names the reason. The runtime then records the PR in
   a `pr-undeclared` transcript event and compares its head at finish, as
   `--compare-head` does (#1111, [ADR 0053](https://github.com/andromarces/agent-loops/blob/main/adr/0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)): see the headless compare
   below. A finish with `unresolvedCompare` is refused, because the compare resolves

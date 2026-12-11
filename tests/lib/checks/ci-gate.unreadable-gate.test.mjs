@@ -176,8 +176,44 @@ it("the confirm read ends at the bound plus one child-exit grace when a retry is
   expect(elapsed).toBeLessThan(1_400);
 });
 
+// Usefulness: verifies no second read starts when the clock is past the deadline even though the
+// deadline timer has not fired, so the retry decision uses the clock rather than the timer
+// (issue #2267).
+it("starts no retry when the clock is past the deadline even though the timer has not fired", async () => {
+  let views = 0;
+  const gh = async (args) => {
+    if (args[0] === "pr" && args[1] === "view") {
+      views += 1;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 503: 503 Service Unavailable (https://api.github.com/graphql)",
+      };
+    }
+    if (args[0] === "repo" && args[1] === "view") {
+      return { status: 0, stdout: "andromarces/agent-loops", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unmatched" };
+  };
+  let entered = false;
+  const now = () => (entered ? 900 : ((entered = true), 0));
+
+  const reason = await unreadableGateReason({
+    pr: 42,
+    cwd: ".",
+    gh,
+    timeoutMs: 800,
+    retryTransient: true,
+    now,
+  });
+
+  expect(reason).toBeNull();
+  expect(views).toBe(1);
+});
+
 // Usefulness: verifies a cancel during the retry pause or during a retry keeps the cancel and the
-// log lines of a cancel during the first read, never a PR read failure warning (issue #2267).
+// log lines of a cancel during the first read, so the runtime resolver reports the same
+// `the PR read failed` result (issue #2267).
 it("a cancel during the retry pause or a retry matches a cancel during the first read", async () => {
   const run = async (mode, abortAt) => {
     const controller = new AbortController();
