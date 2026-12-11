@@ -167,13 +167,14 @@ passed `--pr` and `--require-ci` for that PR (ADR 0043, ADR 0045).
 - A continued run applies the same gate to the restored PR. A `--pr` for that PR
   adds no refusal, because the PR was declared by the runtime.
 - Before the runtime declares the PR, it reads the required-check sources of the
-  PR base once, as the start of a `--pr` run does (#1092). When the rulesets read
-  settles nothing, such as the Free-plan 403 (#301), the run stays undeclared and the
-  runtime logs a warning that names the reason. The runtime then records the PR in
+  PR base once, as the start of a `--pr` run does (#1092). A clean server error or a
+  known transport failure of that read is retried inside the same bound (#2267).
+  When the rulesets read settles nothing, such as the Free-plan 403 (#301), the run
+  stays undeclared and the runtime logs a warning that names the reason. The runtime then records the PR in
   a `pr-undeclared` transcript event and compares its head at finish, as
   `--compare-head` does (#1111, [ADR 0053](https://github.com/andromarces/agent-loops/blob/main/adr/0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md)): see the headless compare
   below. A finish with `unresolvedCompare` is refused, because the compare resolves
-  that head. A read that fails for another reason, such as a transport failure, warns
+  that head. A read that still fails at its bound, or fails for another reason, warns
   and still declares the PR (#1097).
 - A continued run that restored its PR reads no required-check source at start,
   because the earlier run read at the start of its own `--pr` run or before it

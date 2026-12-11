@@ -5,12 +5,18 @@
 //
 // The `gh` runner is injected so a caller can run the gate against captured
 // responses. The default runner shells out to the `gh` CLI.
+import { setTimeout as delay } from "node:timers/promises";
 import { evaluateContext, contextLabel, evaluatedState } from "./commit-entries.mjs";
 import { oneLine, readableErrorText } from "../error-message.mjs";
 import { logWarn } from "../log.mjs";
 import { canceledError } from "../sigint.mjs";
 import { boundedCall, failureOf, ReadFailure, readTimeout, withSignal } from "./bounded-call.mjs";
-import { DEFAULT_READ_TIMEOUT_MS, runGh } from "./gh-api.mjs";
+import {
+  DEFAULT_READ_TIMEOUT_MS,
+  isCleanServerError,
+  isTransportFailure,
+  runGh,
+} from "./gh-api.mjs";
 import {
   UNKNOWN,
   prInfo,
@@ -320,6 +326,40 @@ async function judgeCi({ pr, reviewed, cwd, gh }) {
   return { ok: true, commit };
 }
 
+// The pause before one retry of a transient pre-declare read. It sits inside the read's bound, so a
+// retry that has no time left never starts.
+const RETRY_PAUSE_MS = 500;
+
+/**
+ * Whether a failed pre-declare read is one the check wait retries: a clean server error or a known
+ * transport failure. A read that tags itself `transient`, such as the paged rulesets read, is one.
+ * A `gh pr view` or `gh repo view` failure carries the reply it read, judged by the wait's own
+ * classifier.
+ */
+function isTransientRead(err) {
+  const failure = failureOf(err);
+  if (failure?.transient === true) return true;
+  const reply = failure?.result;
+  return reply && typeof reply.stdout === "string" && typeof reply.stderr === "string"
+    ? isCleanServerError(reply) || isTransportFailure(reply)
+    : false;
+}
+
+/**
+ * Waits before one retry, and reports false when the read's deadline or a cancel ended the wait.
+ * The wait ends on the same deadline as the read, so no retry starts after it.
+ */
+async function pauseForRetry(deadline, signal) {
+  const bound = signal ? AbortSignal.any([deadline, signal]) : deadline;
+  if (bound.aborted) return false;
+  try {
+    await delay(RETRY_PAUSE_MS, undefined, { signal: bound });
+  } catch {
+    return false;
+  }
+  return !bound.aborted;
+}
+
 /**
  * Why a run that declares `pr` can never finish through the `--require-ci` gate, or null. Reads the
  * PR base repository rulesets once, as the gate does, beside the protection source, and only an
@@ -328,8 +368,10 @@ async function judgeCi({ pr, reviewed, cwd, gh }) {
  * settled nothing, such as the Free-plan 403. A read that fails otherwise, such as the network,
  * logs a warning and returns null, because the gate can read the sources at finish. `when`
  * completes that warning with "at start" for a `--pr` start, or the point where a worker-opened PR
- * declaration reads.
- * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null }} options
+ * declaration reads. With `retryTransient`, a clean server error or a known transport failure is
+ * retried inside `timeoutMs`, and a read that still fails at the bound keeps the warning-and-null
+ * outcome. A cancel ends the call.
+ * @param {{ pr: number, cwd: string, gh?: Function, timeoutMs?: number, when?: string, signal?: AbortSignal | null, retryTransient?: boolean }} options
  * @returns {Promise<{ code: string, message: string } | null>} the structured reason, or null
  */
 export async function unreadableGateReason({
@@ -339,20 +381,35 @@ export async function unreadableGateReason({
   timeoutMs = DEFAULT_READ_TIMEOUT_MS,
   when = "at start",
   signal = null,
+  retryTransient = false,
 }) {
   // The signal ends a call that a runner does not bound itself, so a hung `gh` cannot hold the start open.
   // A canceled call rejects with `isCanceled` set instead of logging a warning and returning null.
   const call = boundedCall(gh, timeoutMs, signal);
   // A canceled read fails like any other read, so the cancel is told from the failure by the signal.
   try {
-    const preamble = await readCiPreamble({
-      gh: call,
-      cwd,
-      pr,
-      refuseInfo: () => null,
-      refuseUnknownRuleset: () => RULESETS_UNREADABLE,
-      rulesetsOnly: true,
-    });
+    let preamble;
+    for (;;) {
+      try {
+        preamble = await readCiPreamble({
+          gh: call,
+          cwd,
+          pr,
+          refuseInfo: () => null,
+          refuseUnknownRuleset: () => RULESETS_UNREADABLE,
+          rulesetsOnly: true,
+        });
+        break;
+      } catch (err) {
+        throwIfCanceled(signal);
+        if (!retryTransient || !isTransientRead(err) || call.deadline.aborted) {
+          throw err;
+        }
+        if (!(await pauseForRetry(call.deadline, signal))) {
+          throw err;
+        }
+      }
+    }
     throwIfCanceled(signal);
     return preamble.stop == null
       ? null

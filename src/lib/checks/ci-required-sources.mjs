@@ -355,7 +355,7 @@ function isProtectionMalformed(data) {
  * @throws {Error} on a non-zero exit, and stdout that is not JSON names the read
  */
 export async function prInfo(gh, pr, cwd) {
-  const { status, stdout, stderr } = await gh(
+  const reply = await gh(
     [
       "pr",
       "view",
@@ -365,20 +365,29 @@ export async function prInfo(gh, pr, cwd) {
     ],
     cwd,
   );
+  const { status, stdout, stderr } = reply;
   if (status !== 0) {
-    throw new Error(`gh pr view ${pr} failed: ${ghFailureText({ status, stderr })}`);
+    // The reply travels with the error so a caller can tell a transient server error or transport
+    // failure with the wait's classifier.
+    throw Object.assign(
+      new Error(`gh pr view ${pr} failed: ${ghFailureText({ status, stderr })}`),
+      { result: reply },
+    );
   }
   return parseGhJson(`gh pr view ${pr}`, stdout);
 }
 
 /** The repository slug. `failure` is the verb phrase of the error text that follows `gh repo view`. */
 export async function repoSlug(gh, cwd, failure = "failed") {
-  const { status, stdout, stderr } = await gh(
-    ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
-    cwd,
-  );
+  const reply = await gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd);
+  const { status, stdout, stderr } = reply;
   if (status !== 0 || stdout.trim() === "") {
-    throw new Error(`gh repo view ${failure}: ${ghFailureText({ status, stderr })}`);
+    // The reply travels with the error so a caller can tell a transient server error or transport
+    // failure with the wait's classifier.
+    throw Object.assign(
+      new Error(`gh repo view ${failure}: ${ghFailureText({ status, stderr })}`),
+      { result: reply },
+    );
   }
   return stdout.trim();
 }

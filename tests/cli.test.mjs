@@ -711,7 +711,7 @@ test("--help states where the required-check read of a restored PR happened", ()
       .join(" ")
       .replace(/\s+/g, " ");
     expect(text).toContain(
-      "before it declares a PR that a worker turn opened, and leaves the run undeclared",
+      "before it declares a PR that a worker turn opened, retries a server error or transport failure inside that read's bound, and leaves the run undeclared",
     );
     expect(text).toContain(
       "the earlier run read at its own --pr start, or before it declared the PR",

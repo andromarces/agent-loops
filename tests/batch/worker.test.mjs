@@ -9,7 +9,12 @@ import {
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
-import { childArguments, runSetup, spawnHeadless } from "../../src/batch/worker.mjs";
+import {
+  childArguments,
+  compareHeadFallback,
+  runSetup,
+  spawnHeadless,
+} from "../../src/batch/worker.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
@@ -38,6 +43,39 @@ function argsFor(loop, resume = { continueFrom: null, pr: null }) {
     resume,
   });
 }
+
+// Usefulness: verifies a caller other than the pre-declare read keeps its one read on a 5xx, so the
+// retry belongs only to the worker-opened PR declaration.
+test("the compare-head fallback reads the rulesets once on a 5xx", async () => {
+  let repoViews = 0;
+  const gh = async (args) => {
+    if (args[0] === "repo" && args[1] === "view") {
+      repoViews += 1;
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)",
+      };
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          headRefOid: "1".repeat(40),
+          baseRefName: "main",
+          mergeStateStatus: "CLEAN",
+          potentialMergeCommit: null,
+          state: "OPEN",
+        }),
+        stderr: "",
+      };
+    }
+    return { status: 1, stdout: "", stderr: "unmatched" };
+  };
+
+  expect(await compareHeadFallback({ pr: 42, mode: "work-first", cwd: ".", gh })).toBeNull();
+  expect(repoViews).toBe(1);
+});
 
 // Usefulness: a review-only item never receives the gate flags that its mode refuses.
 test("a review-only child gets no require-accept, pr, or require-ci", () => {

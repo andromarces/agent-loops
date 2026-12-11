@@ -633,6 +633,9 @@ async function declareWorkerPr({ result, cwd, gh, signal, readTimeoutMs }) {
         timeoutMs: readTimeoutMs,
         when: "before declaring it",
         signal,
+        // A transient failure of this one read can leave a declared run that no finish can pass, so
+        // the read retries inside its bound before the run stays undeclared (ADR 0233).
+        retryTransient: true,
       });
       return unreadable
         ? `PR ${pr} is not declared, because the repository rulesets cannot be read. The gate cannot tell which required checks the base branch requires, so the --require-ci gate refuses every finish of a declared run. The runtime compares the PR head with the reviewed commit at finish instead (head compare), reads no required-check source, and claims no check result.`
