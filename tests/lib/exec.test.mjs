@@ -156,49 +156,52 @@ test("exec rejects a turnEnd timeout that execa rejects and starts no child", as
 });
 
 // Usefulness: acceptance (#2286 review) — a failed first record read is not retried by a later trigger after a signal.
-// Process: a real child ignores SIGTERM, so a cancel and a timeout both fire while it runs.
-test("a failed first record read is not retried by a later trigger", async () => {
-  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  const dir = await mkdtemp(join(tmpdir(), "agent-loop-record-"));
-  const readyFile = join(dir, "ready");
-  const child = [
-    'const { writeFileSync } = require("node:fs");',
-    'process.on("SIGTERM", () => {});',
-    `writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
-    "setInterval(() => {}, 1000);",
-  ].join(" ");
-  const controller = new AbortController();
-  recordCapture.active = true;
-  recordCapture.calls = 0;
-  try {
-    const promise = exec(process.execPath, ["-e", child], {
-      turnEnd: true,
-      timeout: 0.2,
-      signal: controller.signal,
-      forceKillAfterDelay: 600,
-    }).catch((error) => error);
-    const deadline = performance.now() + 5000;
-    while (
-      (await readFile(readyFile, "utf8").catch(() => null)) === null &&
-      performance.now() < deadline
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+// Process: a real POSIX child ignores SIGTERM, so a cancel and a timeout both fire while it runs.
+test.skipIf(process.platform === "win32")(
+  "a failed first record read is not retried by a later trigger",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-record-"));
+    const readyFile = join(dir, "ready");
+    const child = [
+      'const { writeFileSync } = require("node:fs");',
+      'process.on("SIGTERM", () => {});',
+      `writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+      "setInterval(() => {}, 1000);",
+    ].join(" ");
+    const controller = new AbortController();
+    recordCapture.active = true;
+    recordCapture.calls = 0;
+    try {
+      const promise = exec(process.execPath, ["-e", child], {
+        turnEnd: true,
+        timeout: 0.2,
+        signal: controller.signal,
+        forceKillAfterDelay: 600,
+      }).catch((error) => error);
+      const deadline = performance.now() + 5000;
+      while (
+        (await readFile(readyFile, "utf8").catch(() => null)) === null &&
+        performance.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      controller.abort();
+      const error = await promise;
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.isCanceled).toBe(true);
+      expect(recordCapture.calls).toBe(1);
+      const warnings = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes("not recorded"));
+      expect(warnings).toHaveLength(1);
+    } finally {
+      recordCapture.active = false;
+      warn.mockRestore();
+      await removePath(dir);
     }
-    controller.abort();
-    const error = await promise;
-    expect(error).toBeInstanceOf(ExecError);
-    expect(error.isCanceled).toBe(true);
-    expect(recordCapture.calls).toBe(1);
-    const warnings = warn.mock.calls
-      .map((call) => String(call[0]))
-      .filter((line) => line.includes("not recorded"));
-    expect(warnings).toHaveLength(1);
-  } finally {
-    recordCapture.active = false;
-    warn.mockRestore();
-    await removePath(dir);
-  }
-});
+  },
+);
 
 // Usefulness: acceptance (#2286 review) — an invalid cancel signal is rejected with the execa message before the child starts.
 test("exec rejects a cancel signal that execa rejects", async () => {
