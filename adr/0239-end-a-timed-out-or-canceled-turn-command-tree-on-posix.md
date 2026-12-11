@@ -25,7 +25,7 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 3. After the record, the existing signal sequence runs unchanged. Execa sends the group SIGTERM, then SIGKILL after `forceKillAfterDelay`.
 4. After the child settles, `exec` ends the recorded descendants that are still alive, and their subtrees, with the freeze design of `endDescendantTrees`. It stops from the top and kills from the leaves up. One bounded read checks the start stamp of each stopped pid again. On a changed or missing stamp it sends SIGCONT and excludes that pid from every later round.
 5. A timeout and a cancel keep the result classification, the `ExecError` fields, the messages, and the timeout window of the earlier behavior. A timeout or a cancel signal that execa rejects is rejected with the same error before the child starts. The trigger is disarmed when the child settles, so a spawn hook past the deadline never fails an exited child.
-6. Every process-table read is bounded. A failed or timed-out read in the recorded cleanup ends nothing more, resumes every stopped pid, and warns with every stopped or recorded pid. The warnings split the pid list, so the log bound never cuts a pid. A failed SIGSTOP of a live pid is named by PID. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
+6. Every process-table read is bounded. One set holds every pid the cleanup knows: the snapshot pids and every pid a read discovered. On every exit path, it names each known pid it did not end and resumes each stopped pid it did not end. The warnings split the pid list, so the log bound never cuts a pid. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
 7. Codex sets both `treeEnd` and `turnEnd`. Its parent-signal walk and root signal sequence stay unchanged.
 8. The OpenCode parent-signal behavior stays as in origin/main. A parent SIGINT or SIGTERM does not run the ADR 0071 walk for a child that sets only `turnEnd`.
 9. Windows behavior is unchanged.
@@ -38,7 +38,7 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 - **Known limit, widened:** a process started by a descendant after the record that loses its parent link before the child settles is unreached.
 - The issue's next-dispatch check is not built in this pull request. A survivor of either limit gets no later refusal or warning.
 - A hard kill of the parent runs no handler, as ADR 0028 states.
-- A failed or timed-out table read leaves the stopped pids alive and warns with every stopped or recorded pid.
+- On every exit path, the recorded cleanup names each known pid it did not end and resumes each stopped pid it did not end.
 - The cost is one synchronous `ps` read at the record, bounded at 2 s, plus the guard read and the walk reads.
 
 ## Alternatives

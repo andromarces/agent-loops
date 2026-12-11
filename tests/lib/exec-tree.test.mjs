@@ -332,7 +332,7 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   const orphanFile = join(dir, "orphan.txt");
   const child = join(dir, "child.mjs");
   const parent = join(dir, "parent.mjs");
-  const treeCommand = `sleep 60 & echo $! > ${sleepPidFile}; sleep 1; echo ORPHAN > ${orphanFile}; wait`;
+  const treeCommand = `sleep 60 & echo $! > ${JSON.stringify(sleepPidFile)}; sleep 1; echo ORPHAN > ${JSON.stringify(orphanFile)}; wait`;
   await writeFile(
     child,
     [
@@ -354,12 +354,24 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
   const exited = new Promise((resolve) =>
     runner.once("exit", (code, signal) => resolve({ code, signal })),
   );
-  await waitUntil(async () => {
+  let treePid;
+  let sleepPid;
+  try {
+    await waitUntil(async () => {
+      const [tree, sleep] = await Promise.all([readPid(treePidFile), readPid(sleepPidFile)]);
+      return tree !== undefined && sleep !== undefined;
+    }, 20_000);
+    treePid = Number(await readFile(treePidFile, "utf8"));
+    sleepPid = Number(await readFile(sleepPidFile, "utf8"));
+  } catch (error) {
+    // A failed wait still ends every pid that the fixture recorded, and the parent.
+    endProcess(runner.pid);
     const [tree, sleep] = await Promise.all([readPid(treePidFile), readPid(sleepPidFile)]);
-    return tree !== undefined && sleep !== undefined;
-  }, 20_000);
-  const treePid = Number(await readFile(treePidFile, "utf8"));
-  const sleepPid = Number(await readFile(sleepPidFile, "utf8"));
+    endProcess(tree);
+    endProcess(sleep);
+    await removePath(dir);
+    throw error;
+  }
   runner.kill("SIGTERM");
   const exit = await exited;
   return { dir, exit, treePid, sleepPid, orphanFile };
@@ -439,7 +451,7 @@ test.skipIf(IS_WINDOWS)(
     try {
       expect(exit.signal).toBe("SIGTERM");
       // The parent-signal walk is absent, so the detached tree outlives the parent. A 1.5 s wait
-      // passes the tree's own 1 s write, which the finally block then ends by pid.
+      // passes the tree's own 1 s write. The finally block then ends that process by pid.
       await new Promise((resolve) => setTimeout(resolve, 1500));
       expect(processExists(treePid)).toBe(true);
     } finally {
@@ -669,7 +681,7 @@ test("a failed stop of a live recorded pid is named by PID in a warning", () => 
     });
     expect(ended).toEqual([]);
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
-    expect(logged).toMatch(/pid 101 not stopped: EPERM/);
+    expect(logged).toMatch(/not ended: 101/);
   } finally {
     warn.mockRestore();
   }
@@ -696,7 +708,7 @@ test("a failed stop of a pid found after the snapshot is named by PID", () => {
       resume: () => {},
     });
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
-    expect(logged).toMatch(/pid 101 not stopped: EPERM/);
+    expect(logged).toMatch(/not ended: 101/);
   } finally {
     warn.mockRestore();
   }
@@ -718,6 +730,63 @@ test("a failed later read names a discovered pid that the cleanup stopped", () =
       readTable: () => {
         reads += 1;
         return reads <= 3 ? table : null;
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a failed guard read names a discovered pid before its stop.
+// Not redundant: the other failed-read tests fail after the stop or discover no row.
+test("a failed guard read names a discovered pid before its stop", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        return reads <= 2 ? table : null;
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a read that throws names a discovered pid that was stopped.
+// Not redundant: the other failed-read tests use a null read, not a throwing one.
+test("a later read that throws names a discovered pid that was stopped", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        if (reads <= 3) return table;
+        throw new Error("read failed");
       },
       stop: () => {},
       kill: () => {},

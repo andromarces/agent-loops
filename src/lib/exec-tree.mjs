@@ -118,7 +118,7 @@ function warnPids(text, pids) {
 }
 
 /**
- * Ends the Codex child and its descendants with a freeze from the top.
+ * Ends a child and its descendants with a freeze from the top.
  * It stops the roots and each later level, then kills the stopped rows from the leaves up.
  * A row that a failed kill leaves stopped receives `SIGCONT`.
  * The first level also needs a second read, as a guard against a changed start stamp.
@@ -158,48 +158,46 @@ export function endDescendantTrees({
   const doStop = stop ?? ((pid) => process.kill(pid, "SIGSTOP"));
   const doKill = kill ?? ((pid) => process.kill(pid, "SIGKILL"));
   const doResume = resume ?? ((pid) => process.kill(pid, "SIGCONT"));
-  // A stopped root reaps nothing, so its children keep their parent link.
-  for (const pid of liveRoots) {
-    try {
-      doStop(pid);
-      stopped.set(pid, null);
-      rootPids.add(pid);
-    } catch (error) {
-      // A root that ended before the stop has no tree to freeze. A live root that refuses the
-      // stop is named, so the operator learns which pid the cleanup left alone.
-      if (error?.code !== "ESRCH") {
-        logWarn(`process tree end: pid ${pid} not stopped: ${error?.code ?? error?.message}`);
-      }
-    }
-  }
-  if (rootPids.size === 0) return [];
-  const read = () => {
-    const remaining = deadline - now();
-    return remaining <= 0
-      ? null
-      : readTable({ timeoutMs: Math.min(TREE_READ_TIMEOUT_MS, remaining) });
-  };
-  // A recorded cleanup ends no pid it did not check. It resumes the stopped set and names every
-  // stopped or recorded pid that stays alive.
-  const uncheckedPids = () => [...new Set([...expectedStarts.keys(), ...stopped.keys()])];
-  const endUnchecked = (pids) => {
-    warnPids("the process table read failed; pids not ended", pids);
+  // One set holds every pid the cleanup knows: the roots and every row a read discovered.
+  const known = new Set(liveRoots);
+  const ended = [];
+  // Every exit path names each known pid it did not end, and resumes every stopped pid it did not end.
+  const finish = () => {
+    const endedSet = new Set(ended);
+    warnPids(
+      "pids not ended",
+      [...known].filter((pid) => !endedSet.has(pid)),
+    );
     for (const pid of stopped.keys()) {
+      if (endedSet.has(pid)) continue;
       try {
         doResume(pid);
       } catch {
         // A pid that ended needs no resume.
       }
     }
-    stopped.clear();
-    rootPids.clear();
+    return ended;
+  };
+  // A stopped root reaps nothing, so its children keep their parent link.
+  for (const pid of liveRoots) {
+    try {
+      doStop(pid);
+      stopped.set(pid, null);
+      rootPids.add(pid);
+    } catch {
+      // A root that ended before the stop has no tree to freeze, and finish names it.
+    }
+  }
+  if (rootPids.size === 0) return finish();
+  const read = () => {
+    const remaining = deadline - now();
+    return remaining <= 0
+      ? null
+      : readTable({ timeoutMs: Math.min(TREE_READ_TIMEOUT_MS, remaining) });
   };
   if (expectedStarts) {
     const table = read();
-    if (!table) {
-      endUnchecked(uncheckedPids());
-      return [];
-    }
+    if (!table) return finish();
     const rootList = [...stopped.keys()];
     for (const pid of rootList) {
       const row = table.get(pid);
@@ -207,6 +205,7 @@ export function endDescendantTrees({
       stopped.delete(pid);
       rootPids.delete(pid);
       rejected.add(pid);
+      known.delete(pid);
       try {
         doResume(pid);
       } catch {
@@ -214,17 +213,14 @@ export function endDescendantTrees({
       }
       logWarn(`process tree end: pid ${pid} not ended: its start stamp changed`);
     }
-    if (rootPids.size === 0) return [];
+    if (rootPids.size === 0) return finish();
   }
   try {
     // Each round stops the rows whose parent is already stopped, and keeps those pids held.
     for (let round = 0; round < maxRounds; round += 1) {
       const table = read();
       if (!table) {
-        if (expectedStarts) {
-          endUnchecked(uncheckedPids());
-          return [];
-        }
+        if (expectedStarts) return finish();
         break;
       }
       // A row that was reparented is not found.
@@ -236,15 +232,14 @@ export function endDescendantTrees({
         candidates.push(row);
       }
       if (candidates.length === 0) break;
+      // Every row a read discovered is known, even if the stop below never happens.
+      for (const row of candidates) known.add(row.pid);
       let accepted = candidates;
       if (candidates.some((row) => rootPids.has(row.ppid))) {
         // A second read drops a row whose start stamp changed before the stop.
         const again = read();
         if (!again) {
-          if (expectedStarts) {
-            endUnchecked(uncheckedPids());
-            return [];
-          }
+          if (expectedStarts) return finish();
           break;
         }
         accepted = candidates.filter((row) => {
@@ -252,6 +247,11 @@ export function endDescendantTrees({
           const seen = again.get(row.pid);
           return seen?.ppid === row.ppid && seen.start === row.start;
         });
+        // A row that the stamp guard rejects is not the recorded pid, so it is not known.
+        const acceptedPids = new Set(accepted.map((row) => row.pid));
+        for (const row of candidates) {
+          if (!acceptedPids.has(row.pid)) known.delete(row.pid);
+        }
       }
       let progressed = false;
       for (const row of accepted) {
@@ -259,41 +259,26 @@ export function endDescendantTrees({
           doStop(row.pid);
           stopped.set(row.pid, row.ppid);
           progressed = true;
-        } catch (error) {
-          // A row that ended between the read and the stop needs no stop. A live row that refuses
-          // the stop is named, so the operator learns which pid the cleanup left running.
-          if (error?.code !== "ESRCH") {
-            logWarn(
-              `process tree end: pid ${row.pid} not stopped: ${error?.code ?? error?.message}`,
-            );
-          }
+        } catch {
+          // A row that a failed stop leaves unstopped is named by finish.
         }
       }
       if (!progressed) break;
     }
   } catch (error) {
-    if (expectedStarts) {
-      endUnchecked([...expectedStarts.keys()]);
-      return [];
-    }
+    if (expectedStarts) return finish();
     logWarn(`process tree end: the process table read failed: ${error?.code ?? error?.message}`);
   }
   // A parent is still stopped when its children are killed, so it releases no zombie child to init.
-  const ended = [];
   for (const pid of [...stopped.keys()].reverse()) {
     try {
       doKill(pid);
       ended.push(pid);
-    } catch (error) {
-      logWarn(`process tree end: pid ${pid} not ended: ${error?.code ?? error?.message}`);
-      try {
-        doResume(pid);
-      } catch {
-        // A pid that ended needs no resume.
-      }
+    } catch {
+      // A failed kill leaves the pid stopped, and finish resumes it and names it.
     }
   }
-  return ended;
+  return finish();
 }
 
 /**
