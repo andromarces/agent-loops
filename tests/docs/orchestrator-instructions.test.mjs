@@ -2309,6 +2309,8 @@ test("the body-lock reference names the append mode", async () => {
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
   expectRule(text, /not append-only/i, /read-write-read/i, /restore/i);
+  expectRule(text, /cancel at any phase/i, /exits 130/i);
+  expectRule(text, /write that already ran can stay/i);
 });
 
 // Usefulness: acceptance #2280 — the shared-artifact section names the append form for an

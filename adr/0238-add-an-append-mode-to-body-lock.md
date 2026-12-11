@@ -9,7 +9,8 @@ accepted
 This ADR partially supersedes
 [ADR 0237: Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md)
 for append-only edits. The replaced parts are decision 5's rule that a built-in append mode stays
-out of scope, and Alternative 2. Decision 5's rule that the referenced issue asks to consider it,
+out of scope, Alternative 2, and the append-mode part of ADR 0237's known-limit consequence and of
+its unchanged-read consequence. Decision 5's rule that the referenced issue asks to consider it,
 and that this change fixes the restore rule instead, stays in force, and so does the restore rule
 of decisions 1 to 4 for every other edit. Every other decision, consequence, and alternative of
 ADR 0237 stays in force.
@@ -26,8 +27,9 @@ same exit-status and non-empty check as the first read, so a failed or empty re-
 every item. A worker still hand-writes that logic in a scratch script: read to a file, edit, line
 compare, write, re-read, check the re-read, and restore a missing item. Each step can be written
 wrong, and ADR 0237 keeps a known limit for a non-empty partial re-read that exits 0 on the command
-form. The append mode reads the body as JSON, so a truncated reply is unparseable and fails before a
-write.
+form. The append mode reads the body as JSON for both reads. A truncated or failed first read makes
+no edit. A truncated or failed re-read follows the one append write that already ran and stops every
+further write.
 
 An append-only edit does not need the line compare or a rewritten body. The CLI can read the body,
 append the given lines, write, re-read, verify, and restore a missing line in one command, so no
@@ -37,10 +39,10 @@ worker script holds the restore logic.
 
 1. **Append form.** `agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]` selects the append form. Each `--append` takes one line, and a value with a line break, an empty value, or another body-lock option is refused. `--kind` defaults to `issue`; `pr` reads and writes a pull request body. The append form takes no command after `--`, and a bad or missing argument is refused before any read or write.
 2. **Same lock.** The append form runs inside the same machine-wide lock of that repository and number as the command form, and covers an issue body and a pull request body.
-3. **JSON read.** The body is read as JSON with `gh issue view <n> --repo <owner>/<repo> --json body`, or `gh pr view` for a pull request, and `.body` is taken from the parsed reply. A nonzero exit, an empty body, or an unparseable reply fails the command and writes nothing.
+3. **JSON read.** The body is read as JSON with `gh issue view <n> --repo <owner>/<repo> --json body`, or `gh pr view` for a pull request, and `.body` is taken from the parsed reply. A truncated or failed first read makes no edit. A truncated or failed re-read follows the one append write that already ran and stops every further write.
 4. **Append only missing lines.** Only a line that the body does not already hold is appended, so a retry adds no duplicate. When every given line is present, the command writes nothing and makes no `gh ... edit` call. Lines are compared with the line ending removed. A body that uses CRLF keeps CRLF, and each appended line uses the body's own line ending.
-5. **Write, re-read, verify, restore.** The command writes with `--body-file` and re-reads the same way as the first read. A re-read that exits nonzero, is empty, or does not parse is a failed re-read: it restores nothing, writes nothing more, and reports the failure. After a valid re-read, the command verifies that every line of the first read and every appended line is present. It restores only the missing lines from that valid re-read, and it reports each missing line and the final outcome. A missing line of the first read is reported by its line number, so no body text beyond the caller's own line text reaches a log line.
-6. **Exit codes and logs.** The exit codes and messages follow the body-lock conventions. Start, success, failure, and each unexpected state are logged at the operational boundary with the existing logger levels. No log line holds a token or a body byte beyond the line text that the caller passed.
+5. **Write, re-read, verify, restore.** The command writes with `--body-file` and re-reads the same way as the first read. A re-read that exits nonzero, is empty, or does not parse is a failed re-read: the one append write that already ran can stay, it restores nothing, writes nothing more, and reports the failure. After a valid re-read, the command verifies that every line of the first read and every appended line is present. It restores only the missing lines from that valid re-read, and it reports each missing line and the final outcome. A missing line of the first read is reported by its line number, so no body text beyond the caller's own line text reaches a log line.
+6. **Exit codes and logs.** The exit codes and messages follow the body-lock conventions. Start, success, failure, and each unexpected state are logged at the operational boundary with the existing logger levels. A cancel at any phase exits 130, starts no further call, and logs no success; a write that already ran can stay. No log line holds a token or a body byte beyond the line text that the caller passed.
 7. **Prompt and reference rule.** The worker rule points an append-only edit at the append form. An edit that is not append-only keeps the read-write-read rule with its restore. Every render path carries the rule: the first-turn and resumed worker prompts, both branches of `bodyLockRule`, the orchestrator prompt, and the body-lock reference.
 8. **The command form is unchanged.** The existing `body-lock -- <command>` form keeps its behavior. The append logic lives in the new form only.
 
@@ -49,7 +51,8 @@ worker script holds the restore logic.
 - A worker no longer writes the read, write, re-read, and restore steps of an append-only edit in a scratch script.
 - A retry of an append adds no duplicate line.
 - The existing command form and its tests are unchanged.
-- **Known limit (command form):** a non-empty partial re-read that exits 0 passes the check, as ADR 0237 states. A cut read that leaves bytes in the file is not detected, so the restore can still re-add a line that the body holds. The append mode reads the body as JSON, so a truncated reply is unparseable, fails, and writes nothing.
+- **Known limit (command form):** a non-empty partial re-read that exits 0 passes the check, as ADR 0237 states. A cut read that leaves bytes in the file is not detected, so the restore can still re-add a line that the body holds. The append mode reads the body as JSON for both reads: a truncated or failed first read makes no edit, and a truncated or failed re-read follows the one append write that already ran and stops every further write.
+- A cancel at any phase exits 130, starts no further call, and logs no success. A write that already ran can stay.
 - The lock covers only writers on this machine that take it. A human edit or an edit from another machine still races.
 
 ## Alternatives

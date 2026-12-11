@@ -35,7 +35,9 @@ writes it with --body-file, re-reads it, and verifies the result. When every
 given line is already present it writes nothing. A failed, empty, or unparseable
 first read writes nothing. A failed or empty re-read restores nothing and writes
 nothing more. A valid re-read restores only the missing lines and reports each
-one. The append form takes no command after --.
+one. A cancel at any phase exits 130, starts no further call, and reports no
+success; the write that already ran can stay. The append form takes no command
+after --.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -356,6 +358,7 @@ export async function appendSharedBody({
     logError(`append write failed for ${repo}#${number}: ${err?.message ?? err}; wrote nothing`);
     return { ok: false, missing, restored: false };
   }
+  if (signal?.aborted) return canceled();
   if (!write.ok) {
     logError(
       `append write failed for ${repo}#${number}: edit exited ${write.status}; wrote nothing more`,
@@ -363,7 +366,6 @@ export async function appendSharedBody({
     return { ok: false, missing, restored: false };
   }
   logInfo(`body append wrote ${missing.length} line(s) to ${repo}#${number}; re-reading`);
-  if (signal?.aborted) return canceled();
 
   const second = await readAppendBody({ repo, number, kind, gh, signal, cwd });
   if (signal?.aborted) return canceled();
@@ -413,11 +415,13 @@ export async function appendSharedBody({
   try {
     write = await writeAppendBody({ repo, number, kind, body: restored, gh, signal, cwd });
   } catch (err) {
+    if (signal?.aborted) return canceled();
     logError(
       `append restore write failed for ${repo}#${number}: ${err?.message ?? err}; restored nothing`,
     );
     return { ok: false, missing, restored: false };
   }
+  if (signal?.aborted) return canceled();
   if (!write.ok) {
     logError(
       `append restore write failed for ${repo}#${number}: edit exited ${write.status}; restored nothing`,

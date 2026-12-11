@@ -535,4 +535,10 @@ test("ADR 0237 scopes the raw-read consequences and ADR 0238 states the append J
   expect(adr238).toMatch(/truncated[\s\S]{0,120}(?:fail|parse)/i);
   expect(adr238).toMatch(/Known limit \(command form\)/i);
   expect(adr238).not.toMatch(/Known limit:\*\* a non-empty/i);
+  expect(adr238).toMatch(/first read[\s\S]{0,160}no edit/i);
+  expect(adr238).toMatch(
+    /re-read[\s\S]{0,200}(?:append write|write that already ran)[\s\S]{0,160}further write/i,
+  );
+  expect(adr238).toMatch(/Supersedes[\s\S]{0,700}known-limit consequence/i);
+  expect(adr238).toMatch(/Supersedes[\s\S]{0,700}unchanged-read consequence/i);
 });

@@ -283,6 +283,8 @@ test("the body-lock help names the append form", async () => {
   expect(help).toContain("--kind issue|pr");
   expect(help).toMatch(/append form/i);
   expect(help).toMatch(/takes no command after --/i);
+  expect(help).toMatch(/cancel[^.]*130/i);
+  expect(help).toMatch(/write that already ran can stay/i);
 });
 
 // A fake gh that keeps one body in memory and records every call. A view override replaces that
@@ -525,6 +527,101 @@ test("a line lost after the write is reported and restored from the re-read", as
   expect(errors.join(" ")).toMatch(/missing/i);
   expect(errors.join(" ")).toMatch(/first read/i);
   expect(errors.join(" ")).toMatch(/restored/i);
+});
+
+// A fake gh that gates one call until the test releases it, so a SIGINT can arrive while that
+// call is in flight. The body follows the same edit path as fakeGh.
+function gatedGh(initialBody, { gateCall, edits = [] } = {}) {
+  const calls = [];
+  let body = initialBody;
+  let editIndex = 0;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let started;
+  const start = new Promise((resolve) => {
+    started = resolve;
+  });
+  const gh = async (args) => {
+    calls.push([...args]);
+    if (calls.length === gateCall) {
+      started();
+      await gate;
+    }
+    if (args[1] === "view") {
+      return { status: 0, stdout: JSON.stringify({ body }), stderr: "" };
+    }
+    if (args[1] === "edit") {
+      const file = args[args.indexOf("--body-file") + 1];
+      body = await readFile(file, "utf8");
+      const change = edits[editIndex++];
+      if (change) body = change(body);
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  return { gh, calls, body: () => body, start, release };
+}
+
+// Usefulness: acceptance #2280 — a SIGINT during the append write exits 130, makes no re-read,
+// logs no success, and releases the lock. The write that already ran can stay.
+test("a canceled append write exits 130 and makes no further call", async () => {
+  await setup();
+  const ctx = gatedGh("kept\n", { gateCall: 2 });
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh: ctx.gh,
+  });
+  await ctx.start;
+  process.emit("SIGINT", "SIGINT");
+  ctx.release();
+  expect(await run).toBe(130);
+  expect(ctx.calls).toHaveLength(2);
+  expect(ctx.body()).toBe("kept\nadded\n");
+  expect(logs.join(" ")).not.toMatch(/body append (?:wrote|finished)/i);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2280 — a SIGINT during the re-read exits 130, starts no restore, logs no
+// finished line, and releases the lock. The append write that already ran can stay.
+test("a canceled append re-read exits 130 and starts no restore", async () => {
+  await setup();
+  const ctx = gatedGh("kept\n", { gateCall: 3 });
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh: ctx.gh,
+  });
+  await ctx.start;
+  process.emit("SIGINT", "SIGINT");
+  ctx.release();
+  expect(await run).toBe(130);
+  expect(ctx.calls).toHaveLength(3);
+  expect(ctx.body()).toBe("kept\nadded\n");
+  expect(logs.join(" ")).not.toMatch(/body append finished/i);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
+});
+
+// Usefulness: acceptance #2280 — a SIGINT during the restore write exits 130, logs no finished
+// line, and releases the lock. The restore write that already ran can stay.
+test("a canceled restore exits 130 and logs no finished line", async () => {
+  await setup();
+  const ctx = gatedGh("kept\n", {
+    gateCall: 4,
+    edits: [(text) => text.replace("kept\n", "")],
+  });
+  const logs = captureErrors();
+  const run = runBodyLock(["--repo", "owner/repo", "--number", "7", "--append", "added"], {
+    gh: ctx.gh,
+  });
+  await ctx.start;
+  process.emit("SIGINT", "SIGINT");
+  ctx.release();
+  expect(await run).toBe(130);
+  expect(ctx.calls).toHaveLength(4);
+  expect(ctx.body()).toBe("added\nkept\n");
+  expect(logs.join(" ")).not.toMatch(/body append finished/i);
+  expect(existsSync(bodyLockFile("owner/repo", 7))).toBe(false);
 });
 
 // Usefulness: acceptance #2280 — a repeated line is verified by occurrence, so a re-read that
