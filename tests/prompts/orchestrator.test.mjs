@@ -1561,6 +1561,23 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
   expectRule(rule, /cannot render/i, /read-write-read/i, /restore/i);
 });
 
+// Usefulness: acceptance #2280 — the headless orchestrator rule names the append form for an
+// append-only edit, so the parent tells a worker to use it instead of a scratch restore script.
+test("the headless prompt names the append form for an append-only body edit", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const endMarker = "\n- A worker envelope carries sharedGitChanged";
+  const start = prompt.indexOf(startMarker);
+  expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf(endMarker, start + startMarker.length);
+  expect(end, "the body rule slice has no closing bullet").toBeGreaterThan(start);
+  const rule = prompt.slice(start, end).replace(/\s+/g, " ");
+  expectRule(rule, /append-only edit/i, /append form/i);
+  expectRule(rule, /appends? only the lines/i, /does not already hold/i);
+  expectRule(rule, /restores? a missing line/i, /CLI/i);
+  expectRule(rule, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
+});
+
 // Usefulness: verifies a run that declares its PR is told the runtime supplies
 // the required-check status, so an orchestrator whose own turn and whose
 // reviewer both block the network is not left to expect a reviewer read that

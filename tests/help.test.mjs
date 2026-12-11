@@ -185,3 +185,12 @@ test("headless and role help show the report format default", async () => {
   expect(optionsHelp).not.toMatch(/default:? markdown/i);
   expect(roleHelp).toContain("Init option: --report-format markdown|json (default json).");
 });
+
+// Usefulness: acceptance #2280 — the top-level help names the body-lock append mode beside the
+// command form, so an operator who reads only `agent-loop --help` finds it.
+test("the top-level help mentions the body-lock append mode", () => {
+  const help = render(printHelp).replace(/\s+/g, " ");
+  expect(help).toMatch(/agent-loop body-lock/);
+  expect(help).toMatch(/--append <line>/);
+  expect(help).toMatch(/append mode/i);
+});

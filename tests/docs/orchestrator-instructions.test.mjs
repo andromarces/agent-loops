@@ -2297,6 +2297,58 @@ test("the body-lock reference requires a valid re-read before a restore", async 
   );
 });
 
+// Usefulness: acceptance #2280 — the body-lock reference names the append mode for an append-only
+// edit, so a reader finds the CLI path instead of a hand-written restore.
+test("the body-lock reference names the append mode", async () => {
+  const text = (await readFile(join(docsRoot, "docs/reference/body-lock.md"), "utf8")).replace(
+    /\s+/g,
+    " ",
+  );
+  expectRule(text, /append mode/i, /--append <line>/i);
+  expectRule(text, /appends? only the lines/i, /does not already hold/i);
+  expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
+  expectRule(text, /restores only the missing lines/i, /reports each one/i);
+  expectRule(text, /not append-only/i, /read-write-read/i, /restore/i);
+  expectRule(text, /cancel at any phase/i, /exits 130/i);
+  expectRule(text, /write that already ran can stay/i);
+});
+
+// Usefulness: acceptance #2280 — the shared-artifact section names the append form for an
+// append-only edit, so a parent gives the worker the CLI path and keeps the script for other edits.
+test("the shared-artifact rule names the append form", async () => {
+  const text = await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8");
+  const lines = text.split("\n");
+  const headings = markdownHeadings(lines);
+  const target = headings.find(
+    (heading) =>
+      heading.level === 2 &&
+      /^## Concurrent edits of one issue body[ \t]*$/.test(lines[heading.index]),
+  );
+  expect(target, "the shared tracking file has no concurrent body edit section").toBeDefined();
+  const next = headings.find(
+    (heading) => heading.index > target.index && heading.level <= target.level,
+  );
+  const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
+  expectRule(section, /append-only edit/i, /--append <line>/i, /--kind issue\|pr/i);
+  expectRule(section, /appends? only the lines/i, /does not already hold/i);
+  expectRule(section, /restores? a missing line/i, /CLI/i);
+  expectRule(section, /not append-only/i, /restore/i);
+});
+
+// Usefulness: acceptance #2280 — the core instructions keep the append form in the same-body rule,
+// so a parent that reads the core alone still sends an append-only edit to the CLI.
+test("the core instructions name the append form for a body edit", async () => {
+  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const start = text.indexOf("When two worker prompts of concurrent runs");
+  expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
+  const rule = text.slice(start, text.indexOf("## Loop policy", start));
+  expectRule(rule, /append-only edit/i, /append form/i);
+  expectRule(rule, /appends? only the missing lines/i, /restores? a missing line/i, /CLI/i);
+  expectRule(rule, /any other edit/i, /re-read/i);
+  expectRule(rule, /failed re-read/i, /restore nothing/i, /report/i);
+  expectRule(rule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
+});
+
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
 test("the shared-artifact rule checks the edited body against the first read", async () => {
   const section = (

@@ -281,27 +281,39 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - ${NO_LOAD_GENERATORS}`;
 }
 
+const BODY_LOCK_APPEND_COMMAND = () =>
+  "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
 const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
 
 /**
- * The shared-body edit rule of every worker turn (ADR 0208). The worker runs the read to a file,
- * the edit, the line compare, the write, and the re-read inside one body-lock call, which holds a
- * machine-wide exclusive lock for one repository and number. Every loop of a batch on this machine
- * takes the same lock, so no write drops another loop's lines. It names the run's Node binary and
- * CLI script, never a bare command that needs `agent-loop` on PATH. A path that cannot be quoted
- * leaves the read-write-read rule with the restore, and states that no lock is taken.
+ * The shared-body edit rule of every worker turn (ADR 0208, ADR 0238). The whole edit runs inside
+ * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
+ * append-only edit uses the append form, which reads, appends only the missing lines, writes,
+ * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a
+ * file, edit, line compare, write, and re-read in a scratch script outside the repository. It names
+ * the run's Node binary and CLI script, never a bare command that needs `agent-loop` on PATH. A
+ * path that cannot be quoted leaves the read-write-read rule with the restore, and states that no
+ * lock is taken.
  */
 export function bodyLockRule(options) {
   const lead =
-    "Run the whole edit of a shared issue or pull request body, the read to a file, the edit, the line compare, the write, and the re-read, inside one body-lock call for that repository and number, so no other loop on this machine writes the same body between your read and your write. Put those steps in a scratch script outside the repository and pass the script as the command of the lock.";
+    "Run the whole edit of a shared issue or pull request body inside one body-lock call for that repository and number, so no other loop on this machine writes the same body between your read and your write.";
+  const append =
+    "For an append-only edit, use the append form: it reads the body, appends only the lines that the body lacks, writes with --body-file, re-reads, verifies every line of the first read and every appended line, and restores only a missing line from a valid re-read. When every line is already present it writes nothing.";
+  const script =
+    "For any other edit, put the read to a file, the edit, the line compare, the write, and the re-read in a scratch script outside the repository and pass the script as the command of the one body-lock call.";
   const limit =
-    "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races, so restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.";
+    "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.";
+  const appendForms = cliCommandForms(BODY_LOCK_APPEND_COMMAND, options);
   const forms = cliCommandForms(BODY_LOCK_COMMAND, options);
-  if (forms === null) {
-    return `Run the body edit as a read-write-read: read the body to a file right before the write, compare the edited file with the first read, write it, and re-read it, then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths, so no lock is taken and a concurrent writer can still drop a line.`;
+  if (appendForms === null || forms === null) {
+    return `Run the body edit as a read-write-read: read the body to a file right before the write, compare the edited file with the first read, write it, and re-read it, then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths, so no lock is taken, an append-only edit takes the same read-write-read path, and a concurrent writer can still drop a line.`;
   }
+  const appendCommands = appendForms
+    .map(({ shell, command }) => `${shell}: ${command}`)
+    .join(" ; ");
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} The command names the Node binary and the CLI script of this run: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of this run. For an append-only edit: ${appendCommands}. Each --append takes one line, and --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command
