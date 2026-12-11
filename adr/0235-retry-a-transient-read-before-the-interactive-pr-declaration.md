@@ -95,6 +95,7 @@ Andro Marces
 ## Links
 
 - [Issue #2272: Retry a transient read before role declare-pr or an init with --pr declares a PR](https://github.com/andromarces/agent-loops/issues/2272)
+- [Pull request #2275: Retry a transient interactive PR declaration read](https://github.com/andromarces/agent-loops/pull/2275)
 - [ADR 0233: Retry a transient pre-declare read inside its bound](0233-retry-a-transient-pre-declare-read-inside-its-bound.md)
 - Related: #2267, #2270
 - [ADR 0041: Declare the run PR after init with declare-pr](0041-declare-the-run-pr-after-init-with-declare-pr.md)
