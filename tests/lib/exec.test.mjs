@@ -114,6 +114,32 @@ test("exec sets timedOut and names the cause when execution exceeds timeout", as
   }
 });
 
+// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0.
+// Process: the child exits on its own while the in-process hook is still running.
+test("a spawn hook past the timeout does not fail an exited child", async () => {
+  const hook = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const result = await exec(process.execPath, ["-e", ""], {
+    turnEnd: true,
+    timeout: 0.1,
+    onSpawn: hook,
+  });
+  expect(result.stdout).toBe("");
+  expect(hook).toHaveBeenCalledTimes(1);
+});
+
+// Usefulness: acceptance (#2286 review) — a fractional timeout is rejected with the execa message before any child starts.
+test("exec rejects a turnEnd timeout that execa rejects and starts no child", async () => {
+  const onSpawn = vi.fn();
+  await expect(
+    exec(process.execPath, ["-e", ""], { turnEnd: true, timeout: 0.0005, onSpawn }),
+  ).rejects.toThrow(
+    "Expected the `timeout` option to be a non-negative integer up to 2147483647, got `0.5` (number)",
+  );
+  expect(onSpawn).not.toHaveBeenCalled();
+});
+
 // Usefulness: verifies cancel aborts, sets isCanceled, and names the cause not an exit code (#20).
 // Process: a real child must keep running until the cancel, so the cancel path is process-level.
 test("exec sets isCanceled and names the cause when signal aborts", async () => {
@@ -251,7 +277,7 @@ test("exec terminates descendants when canceled", async () => {
   }
 });
 
-// Builds a script for a treeEnd child. It starts a grandchild in its own session. That grandchild
+// Builds a script for a turnEnd child. It starts a grandchild in its own session. That grandchild
 // starts a great-grandchild. Both record their pid before they hang.
 function detachedTreeScript(grandchildFile, greatFile) {
   const great = [
@@ -292,11 +318,11 @@ async function waitUntilGone(pids, timeoutMs) {
   }
 }
 
-// Usefulness: acceptance (#2286) — a timed-out treeEnd turn ends a detached grandchild and its great-grandchild.
+// Usefulness: acceptance (#2286) — a timed-out turnEnd turn ends a detached grandchild and its great-grandchild.
 // Not redundant: no other test starts a detached descendant tree and times the turn out.
 // Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
 test.skipIf(process.platform === "win32")(
-  "exec with treeEnd ends a detached descendant tree when the timeout fires",
+  "exec with turnEnd ends a detached descendant tree when the timeout fires",
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
     const grandchildFile = join(dir, "grandchild.pid");
@@ -305,7 +331,7 @@ test.skipIf(process.platform === "win32")(
     let pids = [null, null];
     let error;
     try {
-      const promise = exec(process.execPath, ["-e", script], { treeEnd: true, timeout: 2 }).then(
+      const promise = exec(process.execPath, ["-e", script], { turnEnd: true, timeout: 2 }).then(
         (value) => value,
         (caught) => {
           error = caught;
@@ -338,11 +364,11 @@ test.skipIf(process.platform === "win32")(
   30_000,
 );
 
-// Usefulness: acceptance (#2286) — a canceled treeEnd turn ends the same detached grandchild and great-grandchild.
+// Usefulness: acceptance (#2286) — a canceled turnEnd turn ends the same detached grandchild and great-grandchild.
 // Not redundant: the timeout case runs a different trigger, and no other test cancels one.
 // Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
 test.skipIf(process.platform === "win32")(
-  "exec with treeEnd ends a detached descendant tree when the cancel fires",
+  "exec with turnEnd ends a detached descendant tree when the cancel fires",
   async () => {
     const controller = new AbortController();
     const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
@@ -353,7 +379,7 @@ test.skipIf(process.platform === "win32")(
     let error;
     try {
       const promise = exec(process.execPath, ["-e", script], {
-        treeEnd: true,
+        turnEnd: true,
         signal: controller.signal,
       }).then(
         (value) => value,

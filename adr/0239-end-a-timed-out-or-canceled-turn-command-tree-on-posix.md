@@ -20,23 +20,27 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 
 ## Decision
 
-1. The OpenCode turn command sets `treeEnd` on its `exec` call. The short `opencode session export` read keeps its options.
-2. `exec` owns the timeout and cancel trigger of a `treeEnd` child on POSIX. A runtime timer and an abort listener record the child's descendants from one bounded process-table read, with each pid and its start stamp. The record runs before the controller that execa holds is aborted, so no signal reaches the child first.
+1. The OpenCode turn command sets a new `turnEnd` option and no `treeEnd`. The short `opencode session export` read keeps its options.
+2. `exec` owns the timeout and cancel trigger of a `turnEnd` child on POSIX. A runtime timer and an abort listener record the child's descendants from one bounded process-table read, with each pid and its start stamp. The record runs before the controller that execa holds is aborted.
 3. After the record, the existing signal sequence runs unchanged. Execa sends the group SIGTERM, then SIGKILL after `forceKillAfterDelay`.
-4. After the child settles, `exec` ends the recorded descendants that are still alive, and their subtrees, with the freeze design of `endDescendantTrees`. It stops from the top and kills from the leaves up. One bounded read checks the start stamp of each stopped pid again. On a changed or missing stamp it sends SIGCONT and leaves the pid alive.
-5. A timeout and a cancel keep the result classification, the `ExecError` fields, the messages, and the timeout window of the earlier behavior.
-6. Every process-table read is bounded. A failed or timed-out read in the recorded cleanup ends nothing more, resumes every stopped pid, and logs one warning that names the recorded pids. A pid that is not ended is named by PID in a warning. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
-7. Codex keeps `treeEnd`. It gains the same turn-end cleanup, and its root signal sequence is unchanged.
-8. Windows behavior is unchanged.
-9. A real POSIX process test runs a `treeEnd` child that starts a detached grandchild and a great-grandchild. It covers a timeout and a cancel, and checks that both pids end within a bounded wait. In-process tests inject the table reads for the record, the stamp guard, and the failed-read warning.
+4. After the child settles, `exec` ends the recorded descendants that are still alive, and their subtrees, with the freeze design of `endDescendantTrees`. It stops from the top and kills from the leaves up. One bounded read checks the start stamp of each stopped pid again. On a changed or missing stamp it sends SIGCONT and excludes that pid from every later round.
+5. A timeout and a cancel keep the result classification, the `ExecError` fields, the messages, and the timeout window of the earlier behavior. A timeout that execa rejects is rejected with the same error before the child starts. The trigger is disarmed when the child settles, so a spawn hook past the deadline never fails an exited child.
+6. Every process-table read is bounded. A failed or timed-out read in the recorded cleanup ends nothing more, resumes every stopped pid, and warns with all recorded pids. The warnings split the pid list, so the log bound never cuts a pid. A failed SIGSTOP of a live recorded pid is named by PID. No signal reaches pid 1 or lower, the runtime's own pid, or a pid outside the recorded tree. No process is matched by name or command line.
+7. Codex sets both `treeEnd` and `turnEnd`. Its parent-signal walk and root signal sequence stay unchanged.
+8. The OpenCode parent-signal behavior stays as in origin/main. A parent SIGINT or SIGTERM does not run the ADR 0071 walk for a child that sets only `turnEnd`.
+9. Windows behavior is unchanged.
+10. A real POSIX process test runs a `turnEnd` child that starts a detached grandchild and a great-grandchild. It covers a timeout and a cancel. In-process tests inject the table reads for the record, the stamp guard, the failed-read warning, and the failed stop. One test sends a parent SIGTERM to a `turnEnd`-only child and checks that no walk runs.
 
 ## Consequences
 
-- A timed-out or canceled OpenCode turn on POSIX ends the descendants that left its process group. No `opencode serve` process then outlives the turn.
+- A timed-out or canceled OpenCode turn on POSIX ends the recorded descendants that are still alive. A descendant outside the record is not reached.
 - A timed-out or canceled Codex turn gains the same cleanup.
-- **Known limit:** a process that left the child's tree before the record has no parent link. The walk cannot find it. A hard kill of the parent runs no handler, as ADR 0028 states.
-- A failed or timed-out table read leaves the recorded pids alive and warns with their pids.
-- The cost is one synchronous `ps` read per recorded cleanup, bounded at 2 s, plus one read per walk round.
+- **Known limit:** a process that left the child's tree before the record has no parent link. The walk cannot find it.
+- **Known limit, widened:** a process that a descendant starts after the record, and that leaves the tree before the child settles, is also unreached.
+- The issue's next-dispatch check is not built in this pull request. A survivor of either limit gets no later refusal or warning.
+- A hard kill of the parent runs no handler, as ADR 0028 states.
+- A failed or timed-out table read leaves the recorded pids alive and warns with all of them.
+- The cost is one synchronous `ps` read at the record, bounded at 2 s, plus the guard read and the walk reads.
 
 ## Alternatives
 
@@ -54,6 +58,6 @@ Andro Marces
 - [Pull request #2287: End a timed-out or canceled OpenCode turn tree on POSIX](https://github.com/andromarces/agent-loops/pull/2287)
 - [ADR 0071: End the Codex reviewer command tree on POSIX after a parent signal](0071-end-the-codex-reviewer-command-tree-on-posix-after-a-parent-signal.md)
 - [ADR 0028: End the Windows process tree when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
-- Implementation: `src/lib/exec.mjs`, `src/lib/exec-tree.mjs`, `src/agents/opencode.mjs`, and `src/agents/codex.mjs`.
-- Tests: `tests/lib/exec.test.mjs` and `tests/lib/exec-tree.test.mjs`.
+- Implementation: [`src/lib/exec.mjs`](../src/lib/exec.mjs), [`src/lib/exec-tree.mjs`](../src/lib/exec-tree.mjs), [`src/agents/opencode.mjs`](../src/agents/opencode.mjs), and [`src/agents/codex.mjs`](../src/agents/codex.mjs).
+- Tests: [`tests/lib/exec.test.mjs`](../tests/lib/exec.test.mjs) and [`tests/lib/exec-tree.test.mjs`](../tests/lib/exec-tree.test.mjs).
 - [ADR Index](README.md)

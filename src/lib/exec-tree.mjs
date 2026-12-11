@@ -93,6 +93,30 @@ export function recordDescendants(pid, { readTable = readProcessTableSync } = {}
   return recorded;
 }
 
+// The log bound is 300 characters, so one pid warning keeps its text short enough that no pid is cut.
+const PID_WARNING_LIMIT = 240;
+
+/**
+ * Logs a warning that names every pid in `pids`, split across lines so no list is truncated.
+ * @param {string} text
+ * @param {number[]} pids
+ */
+function warnPids(text, pids) {
+  if (pids.length === 0) return;
+  const prefix = `process tree end: ${text}: `;
+  let line = prefix;
+  for (const pid of pids) {
+    const part = `${line === prefix ? "" : ", "}${pid}`;
+    if (line.length + part.length > PID_WARNING_LIMIT) {
+      logWarn(line);
+      line = prefix + String(pid);
+    } else {
+      line += part;
+    }
+  }
+  logWarn(line);
+}
+
 /**
  * Ends the Codex child and its descendants with a freeze from the top. The Codex child is stopped
  * first. It is this process's own unreaped child, so its pid is safe to signal. A stopped child reaps
@@ -138,6 +162,8 @@ export function endDescendantTrees({
   const rootPids = new Set();
   // Freeze order: the roots first, then one level per round. The reverse order kills the leaves first.
   const stopped = new Map();
+  // A pid whose recorded start stamp changed is never stopped or killed again under any root.
+  const rejected = new Set();
   const deadline = now() + budgetMs;
   const doStop = stop ?? ((pid) => process.kill(pid, "SIGSTOP"));
   const doKill = kill ?? ((pid) => process.kill(pid, "SIGKILL"));
@@ -147,8 +173,12 @@ export function endDescendantTrees({
       doStop(pid);
       stopped.set(pid, null);
       rootPids.add(pid);
-    } catch {
-      // A root that ended before the stop has no tree to freeze.
+    } catch (error) {
+      // A root that ended before the stop has no tree to freeze. A stop that fails for a live
+      // recorded pid is named, so the operator learns which pid the cleanup left alone.
+      if (expectedStarts && error?.code !== "ESRCH") {
+        logWarn(`process tree end: pid ${pid} not stopped: ${error?.code ?? error?.message}`);
+      }
     }
   }
   if (rootPids.size === 0) return [];
@@ -161,7 +191,7 @@ export function endDescendantTrees({
   // A recorded cleanup ends no pid it did not check. It resumes the stopped set and names every
   // recorded pid that stays alive.
   const endUnchecked = (pids) => {
-    logWarn(`process tree end: the process table read failed; pids not ended: ${pids.join(", ")}`);
+    warnPids("the process table read failed; pids not ended", pids);
     for (const pid of stopped.keys()) {
       try {
         doResume(pid);
@@ -184,6 +214,7 @@ export function endDescendantTrees({
       if (row && row.start === expectedStarts.get(pid)) continue;
       stopped.delete(pid);
       rootPids.delete(pid);
+      rejected.add(pid);
       try {
         doResume(pid);
       } catch {
@@ -206,7 +237,8 @@ export function endDescendantTrees({
       const frozen = new Set(stopped.keys());
       const candidates = [];
       for (const row of table.values()) {
-        if (row.pid <= 1 || frozen.has(row.pid) || !frozen.has(row.ppid)) continue;
+        if (row.pid <= 1 || frozen.has(row.pid) || rejected.has(row.pid)) continue;
+        if (!frozen.has(row.ppid)) continue;
         candidates.push(row);
       }
       if (candidates.length === 0) break;

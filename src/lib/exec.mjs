@@ -96,6 +96,19 @@ const STDIO_DRAIN_GRACE_MS = 3000;
 // one stuck in a kernel I/O request, never emits `exit`.
 export const KILL_GRACE_MS = 10_000;
 
+// The longest delay that a Node timer accepts. A turnEnd child validates its timeout the same way,
+// because execa does not see that value on its own timeout option.
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+function validateTurnEndTimeout(delay) {
+  if (!Number.isInteger(delay) || delay < 0 || delay > MAX_TIMEOUT_MS) {
+    const type = delay === null ? "null" : typeof delay;
+    throw new TypeError(
+      `Expected the \`timeout\` option to be a non-negative integer up to ${MAX_TIMEOUT_MS}, got \`${delay}\` (${type})`,
+    );
+  }
+}
+
 // The idle pipe bound. Absent keeps the default. Any other value must be a finite number of 0 or more.
 function drainGraceOf(value) {
   if (value === undefined) return STDIO_DRAIN_GRACE_MS;
@@ -276,6 +289,8 @@ export function execFailureCause(command, failure, timeout) {
  * throws.
  * `options.treeEnd` ends the child and its descendants at a parent SIGTERM or SIGINT (POSIX only,
  * ADR 0071).
+ * `options.turnEnd` records the child's descendants at a timeout or a cancel, then ends them after
+ * the child settles (POSIX only, ADR 0239). It installs no parent-signal walk.
  * `options.drainGraceMs` overrides the idle pipe bound, while production keeps the 3000 ms default.
  */
 export async function exec(command, args = [], options = {}) {
@@ -289,6 +304,7 @@ export async function exec(command, args = [], options = {}) {
     maxBuffer,
     onSpawn,
     treeEnd,
+    turnEnd,
     forceKillAfterDelay,
     drainGraceMs,
   } = options;
@@ -336,12 +352,14 @@ export async function exec(command, args = [], options = {}) {
 
   const timeoutMs = typeof timeout === "number" && timeout > 0 ? timeout * 1000 : 0;
 
-  // A treeEnd child on POSIX owns the timeout and the cancel trigger. The runtime records the
-  // descendants while the child is alive. It then aborts the controller that execa holds, so no
+  // A turnEnd child on POSIX owns the timeout and the cancel trigger. The runtime records the
+  // child's descendants while it is alive. It then aborts the controller that execa holds, so no
   // signal reaches the child before the record (ADR 0239).
-  const ownsTurnEnd = Boolean(treeEnd) && process.platform !== "win32";
-  const turnEnd = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
-  if (timeoutMs > 0 && !turnEnd) {
+  const ownsTurnEnd = Boolean(turnEnd) && process.platform !== "win32";
+  // The same value that execa validates on the origin path, rejected before the child starts.
+  if (ownsTurnEnd && timeoutMs > 0) validateTurnEndTimeout(timeoutMs);
+  const turnEndController = ownsTurnEnd && (timeoutMs > 0 || signal) ? new AbortController() : null;
+  if (timeoutMs > 0 && !turnEndController) {
     execaOptions.timeout = timeoutMs;
   }
 
@@ -350,8 +368,8 @@ export async function exec(command, args = [], options = {}) {
     execaOptions.forceKillAfterDelay = forceKillAfterDelay;
   }
 
-  if (turnEnd) {
-    execaOptions.cancelSignal = turnEnd.signal;
+  if (turnEndController) {
+    execaOptions.cancelSignal = turnEndController.signal;
   } else if (signal) {
     execaOptions.cancelSignal = signal;
   }
@@ -363,7 +381,7 @@ export async function exec(command, args = [], options = {}) {
   const subprocess = killTreeOnExit(execa(command, args, execaOptions), { treeEnd });
   const { pid } = subprocess;
   // The timeout and the cancel record the child's descendants before the abort that execa sees.
-  const recorded = turnEnd === null ? null : { pids: null };
+  const recorded = turnEndController === null ? null : { pids: null };
   let turnEndTrigger = null;
   let triggerTimer;
   let onCallerAbort;
@@ -378,14 +396,14 @@ export async function exec(command, args = [], options = {}) {
       triggerTimer = setTimeout(() => {
         turnEndTrigger ??= "timeout";
         takeRecord();
-        turnEnd.abort();
+        turnEndController.abort();
       }, timeoutMs);
     }
     if (signal) {
       onCallerAbort = () => {
         turnEndTrigger ??= "cancel";
         takeRecord();
-        turnEnd.abort();
+        turnEndController.abort();
       };
       if (signal.aborted) onCallerAbort();
       else signal.addEventListener("abort", onCallerAbort, { once: true });
@@ -406,8 +424,9 @@ export async function exec(command, args = [], options = {}) {
     label,
     drainGraceMs: drainGrace,
   });
-  await hook;
 
+  // The trigger is disarmed at the child's own end. A spawn hook that outlives the deadline never
+  // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
@@ -417,6 +436,7 @@ export async function exec(command, args = [], options = {}) {
     });
     logDebug(`${label}: ended ${ended.length} descendant process(es) after the ${turnEndTrigger}`);
   }
+  await hook;
 
   const timedOut = Boolean(result.timedOut) || turnEndTrigger === "timeout";
   const isCanceled = Boolean(result.isCanceled) && turnEndTrigger !== "timeout";

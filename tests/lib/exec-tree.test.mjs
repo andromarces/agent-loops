@@ -320,12 +320,12 @@ test("killLiveTrees warns when a SIGKILL is not delivered and still kills the ne
 });
 
 /**
- * Starts a parent that runs one child with the tree end on. It waits until the child's detached
+ * Starts a parent that runs one child with `execOptions`. It waits until the child's detached
  * command tree records its pid. Then it sends `SIGTERM` to the parent, and returns the parent exit
- * and the tree pid. The child is the stand-in for a Codex child. Its command runs in its own
- * session, so the process-group signal of the parent cannot reach it.
+ * and the tree pid. The child stands in for a Codex child. Its command runs in its own session, so
+ * the process-group signal of the parent cannot reach it.
  */
-async function startSigTermParent() {
+async function startSigTermParent(execOptions = { treeEnd: true }) {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-sigterm-"));
   const treePidFile = join(dir, "tree.pid");
   const orphanFile = join(dir, "orphan.txt");
@@ -345,7 +345,7 @@ async function startSigTermParent() {
     parent,
     [
       `import { exec } from ${JSON.stringify(new URL("../../src/lib/exec.mjs", import.meta.url).href)};`,
-      `exec(process.execPath, [${JSON.stringify(child)}], { treeEnd: true }).catch(() => {});`,
+      `exec(process.execPath, [${JSON.stringify(child)}], ${JSON.stringify(execOptions)}).catch(() => {});`,
     ].join("\n"),
   );
   const runner = spawn(process.execPath, [parent], { stdio: "ignore" });
@@ -418,6 +418,26 @@ test.skipIf(IS_WINDOWS)(
       // The tree writes the orphan file 1 s after its start if it survives the parent. The pid
       // check above proves the shell is gone, so no write can land.
       expect(await readFile(orphanFile, "utf8").catch(() => null)).toBe(null);
+    } finally {
+      endProcess(treePid);
+      await removePath(dir);
+    }
+  },
+  60_000,
+);
+
+// Usefulness: acceptance (#2286 review) — a parent SIGTERM does not run the tree walk for a child that sets only turnEnd.
+// Process: only a real parent signal runs the registered signal handler.
+test.skipIf(IS_WINDOWS)(
+  "a parent SIGTERM leaves a turnEnd-only detached tree to the group signal",
+  async () => {
+    const { dir, exit, treePid } = await startSigTermParent({ turnEnd: true });
+    try {
+      expect(exit.signal).toBe("SIGTERM");
+      // The parent-signal walk is absent, so the detached tree outlives the parent. A 1.5 s wait
+      // passes the tree's own 1 s write, which the finally block then ends by pid.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(processExists(treePid)).toBe(true);
     } finally {
       endProcess(treePid);
       await removePath(dir);
@@ -524,7 +544,7 @@ test("the timeout record takes each descendant of the child with its start stamp
   expect(Object.fromEntries(recorded)).toEqual({ 101: "a", 102: "b", 201: "c" });
 });
 
-// Usefulness: acceptance (#2286) — a failed record read returns null, so the caller ends nothing.
+// Usefulness: acceptance (#2286) — a failed record read returns null, so no recorded tree is ended.
 // Not redundant: only this test fails the record read.
 test("a failed record read returns null", () => {
   expect(recordDescendants(100, { readTable: () => null })).toBeNull();
@@ -593,6 +613,87 @@ test("a failed read in a recorded cleanup warns with the recorded pids and ends 
     expect(ended).toEqual([]);
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
     expect(logged).toMatch(/not ended: 101, 102/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a rejected stamp is never stopped or killed again under another root.
+// Not redundant: the changed-stamp test has no second frozen root over the replacement pid.
+test("a recorded pid rejected by its stamp is not stopped or killed under another root", () => {
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "new"],
+    [102, 101, "child"],
+  ]);
+  const stopped = [];
+  const resumed = [];
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [100, 101],
+    expectedStarts: new Map([
+      [100, "root"],
+      [101, "old"],
+    ]),
+    readTable: () => table,
+    stop: (pid) => stopped.push(pid),
+    kill: (pid) => killed.push(pid),
+    resume: (pid) => resumed.push(pid),
+  });
+  expect(stopped).toEqual([100, 101]);
+  expect(resumed).toEqual([101]);
+  expect(killed).toEqual([100]);
+  expect(ended).toEqual([100]);
+});
+
+// Usefulness: acceptance (#2286 review) — a failed stop of a live recorded pid is named by PID in a warning.
+// Not redundant: no other test fails the stop of a recorded root.
+test("a failed stop of a live recorded pid is named by PID in a warning", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([[101, 1, "a"]]);
+  try {
+    const ended = endDescendantTrees({
+      roots: [101],
+      expectedStarts: new Map([[101, "a"]]),
+      readTable: () => table,
+      stop: () => {
+        throw Object.assign(new Error("denied"), { code: "EPERM" });
+      },
+      kill: () => {},
+      resume: () => {},
+    });
+    expect(ended).toEqual([]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/pid 101 not stopped: EPERM/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a pid warning lists every recorded pid, split across warnings when long.
+// Not redundant: the other failed-read test fits one line and never reaches the truncation bound.
+test("a failed read warns every recorded pid across several warnings", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const expectedStarts = new Map();
+  const roots = [];
+  for (let index = 1; index <= 80; index += 1) {
+    const pid = 1000 + index;
+    expectedStarts.set(pid, "s");
+    roots.push(pid);
+  }
+  try {
+    endDescendantTrees({
+      roots,
+      expectedStarts,
+      readTable: () => null,
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    const logged = lines.join("\n");
+    for (const pid of roots) expect(logged).toContain(String(pid));
+    expect(lines.length).toBeGreaterThan(1);
   } finally {
     warn.mockRestore();
   }

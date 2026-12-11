@@ -41,7 +41,7 @@ test("opencode sends an explicit model#effort", async () => {
       timeout: undefined,
       signal: undefined,
       role: undefined,
-      treeEnd: true,
+      turnEnd: true,
       env: { PWD: "/dir" },
     },
   );
@@ -75,7 +75,7 @@ test("opencode maps a read-only turn to the plan agent", async () => {
       timeout: undefined,
       signal: undefined,
       role: undefined,
-      treeEnd: true,
+      turnEnd: true,
       env: expect.any(Object),
     },
   );
@@ -142,7 +142,7 @@ test("opencode with no model or effort passes no --model and logs the CLI defaul
       timeout: undefined,
       signal: undefined,
       role: undefined,
-      treeEnd: true,
+      turnEnd: true,
       env: { PWD: "/dir" },
     },
   );
@@ -171,7 +171,7 @@ test("opencode with a model and no effort passes the model unchanged", async () 
       timeout: undefined,
       signal: undefined,
       role: undefined,
-      treeEnd: true,
+      turnEnd: true,
       env: { PWD: "/dir" },
     },
   );
