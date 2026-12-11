@@ -1,0 +1,71 @@
+# 0234. Trace each body-lock event in a per-body log beside its lock file
+
+## Status
+
+accepted
+
+## Date
+
+2026-12-11
+
+## Context
+
+A batch run on macOS had three loops edit one issue body within 90 seconds. Each loop reported that its whole read, edit, compare, write, and re-read ran inside one `agent-loop body-lock` call. Even so, one write was based on a body read made before another writer's write, and a later re-read found a duplicate of an old line and needed a repair. Under a lock that covers the read and the write, that outcome needs either a writer outside the lock or a lock that did not exclude a second holder. The run left no record that could tell which. Issue #2268 asks for a trace of each acquisition and release.
+
+The lock is one file per repository and number under the body-lock root, and its owner record holds a pid, a start time, and a nonce (ADR 0208). `state-lock.mjs` already writes a `warn` line for a stale removal, and `body-lock.mjs` writes an `info` line for an acquisition, a release, and a wait. Those lines name no repository, number, or nonce, so a line from one writer cannot be correlated with the body edits of another writer after the run.
+
+A stale removal is a normal reclaim after a crashed or killed holder. On macOS `ownerAlive` compares a `darwin-lstart` stamp and differs only when both stamps parse and `Math.abs(a.seconds - b.seconds) > 2` seconds; a failed, empty, or unparsable current read keeps the owner alive. A stale-removal line alone therefore does not show a lock fault.
+
+## Decision
+
+1. **One log per body, beside its lock file.** `body-lock` appends to `<lock hash>.events.log` in the same directory as the body's `<lock hash>.lock` file, with one rotation file `<lock hash>.events.log.1`. The name differs from the lock, temp, and claim names, so the temp and orphan-claim cleanup of `state-lock.mjs` cannot match or remove it.
+2. **Events and when each line is written.**
+   - `acquired`: after the lock is won, while it is held.
+   - `releasing`: while the lock is still held, after the nonce check confirms this holder owns it, and before the removal attempt.
+   - `released`: after the lock file was removed, even when a later claim cleanup throws.
+   - `release-failed`: when the removal attempt throws, for example `EBUSY` on Windows, and the lock file stays, or when the owner record cannot be read. One extra field, `reason`, holds `remove-error` or `owner-unreadable` for the two cases. The log never holds `released` for a removal that did not happen.
+   - `release-refused`: only when the owner record was read and holds another nonce.
+   - `stale-owner-removing`: by the waiter that wins the stale-removal claim, after the stale content is confirmed and before the stale lock file is unlinked. It names the stale owner's pid, start time, and nonce as recorded in the lock, plus the remover's pid.
+   - `wait-bound-reached`: when the wait bound ends with no lock.
+3. **Fields.** Each line holds the ISO time, event, repository, number, pid, process start time, lock nonce, remover pid (null except for `stale-owner-removing`), and reason (null except for `release-failed`). A line holds no body text, no command text, and no environment value. The holder fields stay pid, start time, and nonce; there is no batch, loop, turn, or role field, and the log does not map a holder to a loop or turn.
+4. **Order.** An `acquired` line of a new holder never precedes the previous holder's `releasing` line, or the `stale-owner-removing` line that ended a dead holder's interval. `released` is written after the lock file is removed, so a new holder's `acquired` line can appear before the previous holder's `released` line; the order rule is the one above. A line for a stale removal is written only by the waiter that unlinks the file.
+5. **Best effort, with a known delay.** A failed log write warns and never fails or refuses the lock or its command. A missing line is not evidence of a lock fault, because a failed write leaves it out and logs a warning. The append is synchronous. A slow filesystem can delay the lock by the duration of one append; that is the approved limit of this decision.
+6. **Size bound.** The file rotates once to `<lock hash>.events.log.1` when it reaches 1 MiB. Rotation runs only on an `acquired` or `releasing` write, which is made while the writer holds that body's lock. A line written outside the lock (`stale-owner-removing`, `wait-bound-reached`, `release-refused`, `release-failed`, `released`) only appends and never rotates. A failed rotation is a failed write, which warns and skips that line.
+7. **No other lock behavior change.** The lock file, owner record, stale recovery, wait bound, exit codes, and command execution are unchanged. `releaseOwnedLock` and every other `state-lock.mjs` helper return the same value and throw the same errors on every path as before this change, including a transient sharing failure on the guarded re-read, which returned true. Batch recovery, remove-state, test slots, and every other caller see no change. `tryStateLock` gains an optional stale-removal callback. `releaseOwnedLock` gains an optional pre-removal callback and an optional `onOutcome` callback that receives the structured release outcome only for the body-lock caller; its return value and errors are unchanged.
+8. **Docs.** The `body-lock` help and `docs/reference/body-lock.md` state the per-body log location, literal event values, when each is written, the fields, the order rule, the rotation rule, the best-effort rule, and the append delay.
+
+## Consequences
+
+- A later clash is traceable. An `acquired` line before the previous `releasing` points to a lock fault. A missing line is not evidence, because a failed best-effort write leaves it out and logs a warning. A serialized pair of intervals with no `release-failed` or `release-refused` line at the clash time points to a read outside the lock, because the advisory rule allows that.
+- A `stale-owner-removing` line is normal after a crashed or killed holder. It becomes evidence only with its pid, start time, and nonce and the surrounding intervals.
+- The log identifies the body-lock process by pid, start time, and nonce. It makes no batch, loop, turn, or role claim.
+- The synchronous append is short on a local file. A failed write costs one warning line and one skipped event. A slow filesystem can delay the lock by one append.
+- The log is machine-wide, like the lock root. On a host where the OS temporary directory is shared between users, every user writes and reads the same body logs. The lock files already share that root, and the repository rules require a per-user root where the temporary directory is shared.
+- One rotation bounds the pair at about twice the cap and keeps the latest events; between held writes, append-only lines can grow a log past the cap until the next held write rotates it.
+- Shared helper callers keep their base result and errors, so batch recovery, remove-state, and test slots are unaffected.
+- The log holds no body or command text, so a trace can be shared without the content of a private body.
+
+## Alternatives
+
+1. **Write the event to the batch loop transcript.** Not taken. The transcript of a loop holds the events of that loop only, so correlating two loops needs a join after the run, and a body-lock call started by hand has no transcript.
+2. **Keep the existing log lines only.** Not taken. They name no repository, number, or nonce, so a clash cannot be attributed.
+3. **Trace the whole command line.** Not taken. It can hold body text and secrets, and the event identity does not need it.
+4. **Leave the log unbounded.** Not taken. A machine-wide file that every body edit appends to grows without limit.
+5. **Rotate on every event.** Not taken. Rotation would move a line that the writer does not hold the lock for, so it runs only on a write made under the lock.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2268](https://github.com/andromarces/agent-loops/issues/2268)
+- [Pull request #2269](https://github.com/andromarces/agent-loops/pull/2269)
+- [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
+- [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
+- Implementation:
+  - Source: `holdBodyLock` in `src/lib/body-lock.mjs`
+  - Source: `recordBodyLockEvent` in `src/lib/body-lock-log.mjs`
+  - Source: `releaseOwnedLock` and `tryStateLock` in `src/lib/state-lock.mjs`
+  - Reference: `docs/reference/body-lock.md`
+- [ADR Index](README.md)
