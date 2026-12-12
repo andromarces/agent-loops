@@ -32,15 +32,21 @@ one-run-per-session rule existed only as a prompt rule in
    removes an entry that an init published or a directory that an init is
    publishing into. Init writes the entry before the active state, so the guard,
    which reads without this lock, never sees an active state before its entry.
-   The lock never covers a turn or a later state update.
+   When the first state save fails and leaves no active state, init rolls back
+   the entry it published under the same lock: it restores a pre-existing entry
+   and prunes only a session directory it emptied. A committed active state
+   keeps its registration. The lock never covers a turn or a later state update.
 2. The reader unions the new directory with the legacy single-path
    `<root>/sessions/<parent-session>` file. Init never writes the legacy file: a
    legacy entry whose run is active still denies, and one whose run is terminal
    allows. The `<root>/session-runs` directory name avoids a file-versus-directory
    conflict at the legacy path.
-3. No pruning at init. Entries stay until `role remove-state` removes the run
-   or the runs root is removed. Pruning at init can race a concurrent init in
-   another work tree and delete a live entry, which opens a fail-open gap.
+3. No pruning of another run's entry at init. Entries stay until
+   `role remove-state` removes the run or the runs root is removed. Pruning at
+   init can race a concurrent init in another work tree and delete a live entry,
+   which opens a fail-open gap. The failed-save rollback in decision 1 removes
+   only the entry that this init newly published, and only when no active state
+   was committed.
    `remove-state` removes only its own entry, after the state directory is
    gone, and removes the session directory only when that entry was its last.
    A failed cleanup keeps the tombstone, and a later call retries the cleanup
