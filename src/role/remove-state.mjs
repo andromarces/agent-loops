@@ -6,7 +6,7 @@
 // distinct from their long and `/private/var` spellings, so the caller passes the init spelling.
 // known-limit: a caller that names another spelling of the same work tree finds no state directory.
 import { randomBytes } from "node:crypto";
-import { lstat, readdir, rename, rm } from "node:fs/promises";
+import { lstat, readdir, rename, rm, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { canonicalPath, fileIdentity, samePath } from "../lib/canonical-path.mjs";
 import { refuseHeldIds } from "../lib/command-line.mjs";
@@ -18,6 +18,7 @@ import {
   readClaudeSessions,
   readState,
   statePaths,
+  writeSessionEntry,
 } from "../lib/runstate.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 
@@ -49,9 +50,9 @@ const tombstoneNameFor = (key) =>
 
 /**
  * Removes the state directory of the run at `args.cwd` when its lifecycle is terminal.
- * `deps.paths` injects the state paths, and `deps.lstat`, `deps.readdir`, `deps.rename`, and
- * `deps.remove` inject filesystem failures for a test. `deps.readProcessCommands` injects the
- * process table of the Claude session holder check.
+ * `deps.paths` injects the state paths, and `deps.lstat`, `deps.readdir`, `deps.rename`,
+ * `deps.remove`, `deps.unlink`, and `deps.rmdir` inject filesystem failures for a test.
+ * `deps.readProcessCommands` injects the process table of the Claude session holder check.
  * @returns {Promise<{ exitCode: number, payload: object }>}
  */
 export async function removeState(args, deps = {}) {
@@ -61,6 +62,8 @@ export async function removeState(args, deps = {}) {
     readdir: listDir = readdir,
     rename: renamePath = rename,
     remove: removePath = rm,
+    unlink: unlinkFile = unlink,
+    rmdir: removeDir = rmdir,
     readProcessCommands,
     signal,
   } = deps;
@@ -117,6 +120,8 @@ export async function removeState(args, deps = {}) {
       statPath,
       renamePath,
       removePath,
+      unlinkFile,
+      removeDir,
       readProcessCommands,
       signal,
       onLockConsumed: () => {
@@ -135,7 +140,17 @@ export async function removeState(args, deps = {}) {
 // The lifecycle read and the delete run under the state lock that this call holds.
 async function removeLocked(
   paths,
-  { listDir, statPath, renamePath, removePath, readProcessCommands, signal, onLockConsumed },
+  {
+    listDir,
+    statPath,
+    renamePath,
+    removePath,
+    unlinkFile,
+    removeDir,
+    readProcessCommands,
+    signal,
+    onLockConsumed,
+  },
 ) {
   const leftovers = await removeLeftovers(paths, { listDir, removePath, statPath });
   if (!leftovers.ok) {
@@ -230,11 +245,89 @@ async function removeLocked(
       tombstone: tombstoneName,
     });
   }
+  await removeSessionEntry(paths, state, { statPath, unlinkFile, removeDir });
   logInfo(`state directory removed (run ${lifecycle}): ${paths.stateDir}`);
   return {
     exitCode: 0,
     payload: { status: "ok", removed: true, lifecycle, ...tombstoneExtras(leftovers.removed) },
   };
+}
+
+// Removes the session entry that init wrote for this run, after its state directory is gone, then
+// the entry directory when no other run keeps an entry there. A missing entry or directory is
+// already clean. A failure leaves the rest of the session intact and never fails the removal.
+async function removeSessionEntry(paths, state, { statPath, unlinkFile, removeDir }) {
+  const parentSession = state?.parentSession;
+  if (typeof parentSession !== "string") {
+    return;
+  }
+  try {
+    statePaths({ parentSession });
+  } catch {
+    // Init refuses an invalid session id before it writes an entry, so no entry names this run.
+    return;
+  }
+  const sessionDir = join(paths.root, "session-runs", parentSession);
+  const entryFile = join(sessionDir, basename(paths.stateDir));
+  let entry;
+  try {
+    entry = await statPath(entryFile, { bigint: true });
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `session entry kept: it cannot be read (${err?.code ?? "unknown error"}): ${entryFile}`,
+      );
+    }
+    return;
+  }
+  if (entry.isSymbolicLink() || !entry.isFile()) {
+    logWarn(`session entry kept: it is not a regular file: ${entryFile}`);
+    return;
+  }
+  try {
+    await unlinkFile(entryFile);
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logWarn(
+        `session entry kept: it was not removed (${err?.code ?? "unknown error"}): ${entryFile}`,
+      );
+      return;
+    }
+  }
+  // A new init in the same work tree can start once the state directory is gone. It recreates the
+  // state directory before it writes its entry, so an existing directory means that a newer run
+  // owns this entry name now. Restore the entry so the newer run stays guarded.
+  if (await stateDirPresent(paths.stateDir, statPath)) {
+    try {
+      await writeSessionEntry(entryFile, paths.stateFile);
+    } catch (err) {
+      logWarn(
+        `session entry not restored for a newer run (${err?.code ?? "unknown error"}): ${entryFile}`,
+      );
+    }
+    return;
+  }
+  try {
+    await removeDir(sessionDir);
+  } catch (err) {
+    // A concurrent init can add an entry before this call removes the directory.
+    if (err?.code !== "ENOENT" && err?.code !== "ENOTEMPTY" && err?.code !== "EEXIST") {
+      logWarn(
+        `session directory kept: it was not removed (${err?.code ?? "unknown error"}): ${sessionDir}`,
+      );
+    }
+  }
+}
+
+// True when the path exists or cannot be read. Only a proven absence lets the entry cleanup remove
+// the session directory: an unreadable path may hide a newer run.
+async function stateDirPresent(stateDir, statPath) {
+  try {
+    await statPath(stateDir, { bigint: true });
+    return true;
+  } catch (err) {
+    return err?.code !== "ENOENT";
+  }
 }
 
 // A --cwd whose state directory is gone can still leave a tombstone when an earlier delete failed.

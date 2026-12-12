@@ -32,9 +32,11 @@ one-run-per-session rule existed only as a prompt rule in
    legacy entry whose run is active still denies, and one whose run is terminal
    allows. The `<root>/session-runs` directory name avoids a file-versus-directory
    conflict at the legacy path.
-3. No pruning. Entries stay until the runs root is removed. Pruning at init can
-   race a concurrent init in another work tree and delete a live entry, which
-   opens a fail-open gap.
+3. No pruning at init. Entries stay until `role remove-state` removes the run
+   or the runs root is removed. Pruning at init can race a concurrent init in
+   another work tree and delete a live entry, which opens a fail-open gap.
+   `remove-state` removes only its own entry, after the state directory is
+   gone, and removes the session directory only when that entry was its last.
 4. The guard denies when any readable entry resolves to a state with
    `parentSession` equal to the hook session id and a non-terminal lifecycle;
    otherwise it allows. A missing, unreadable, or corrupt entry or state file is
@@ -56,6 +58,8 @@ one-run-per-session rule existed only as a prompt rule in
   Runs started after the upgrade register their own entry and are unaffected.
 - A run's entry stays valid across archives because the state file path per work
   tree is constant.
+- A run whose `role remove-state` succeeds leaves no entry behind, so the
+  runs root does not grow one stale entry per run.
 - The one-run-per-session prompt rule is replaced by a per-work-tree rule.
 - This amends [ADR 0006](0006-require-parent-session-for-interactive-runs.md)
   only in the index shape it implies; the requirement to pass `--parent-session`

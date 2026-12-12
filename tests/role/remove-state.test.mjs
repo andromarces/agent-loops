@@ -7,11 +7,12 @@ import {
   readdir,
   rename,
   rm,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
@@ -47,6 +48,14 @@ async function writeRunState(cwd, lifecycle, extra = {}) {
 const removeState = (cwd, deps) =>
   executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", cwd]), deps);
 
+/** Writes the session entry that init writes for `cwd` under `parentSession`. */
+async function writeSessionEntry(cwd, parentSession) {
+  const paths = statePaths({ cwd, parentSession });
+  await mkdir(dirname(paths.sessionEntryFile), { recursive: true });
+  await writeFile(paths.sessionEntryFile, `${paths.stateFile}\n`);
+  return paths;
+}
+
 /** Writes claim lock content that names `pid` as its owner and returns that content. */
 async function writeClaim(file, pid) {
   const text = JSON.stringify({ pid, startedAt: new Date().toISOString() });
@@ -75,6 +84,86 @@ test("a finished, aborted, or halted run removes its state directory", async () 
     expect(result.payload).toMatchObject({ status: "ok", removed: true, lifecycle });
     expect(await exists(paths.stateDir), lifecycle).toBe(false);
   }
+});
+
+// Usefulness: another run in the same session keeps its own entry, so removing one run must leave
+// that entry and the session directory in place.
+test("a removed run drops its session entry and keeps another run's entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-1";
+  await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const otherCwd = join(entry.root, "other-work-tree");
+  const otherPaths = await writeRunState(otherCwd, "active", { parentSession });
+  const otherEntry = await writeSessionEntry(otherCwd, parentSession);
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect((await readFile(otherEntry.sessionEntryFile, "utf8")).trim()).toBe(otherPaths.stateFile);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(true);
+});
+
+// Usefulness: an entry directory with no other entry serves no run, so the command must remove it
+// instead of leaving one folder per run.
+test("a removed run drops the session directory when it holds no other entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-2";
+  await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const sessionDir = dirname(entry.sessionEntryFile);
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(sessionDir)).toBe(false);
+});
+
+// Usefulness: a run with no entry is already clean, so the command must succeed and must not
+// create the session directory.
+test("a run with no session entry removes its state and writes no entry", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(join(paths.root, "session-runs"))).toBe(false);
+});
+
+// Usefulness: a new run can start once the old state directory is gone, so the cleanup must leave
+// the entry that init writes for it.
+test("a new init during the entry cleanup keeps its session entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-3";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  await writeSessionEntry(cwd, parentSession);
+  // The new init recreates the state directory and writes its own entry before this unlink runs.
+  const unlinkAfterNewInit = async (file) => {
+    await mkdir(paths.stateDir, { recursive: true });
+    await writeFile(
+      paths.stateFile,
+      `${JSON.stringify({ cwd, lifecycle: "active", parentSession })}\n`,
+    );
+    await writeFile(file, `${paths.stateFile}\n`);
+    return unlink(file);
+  };
+
+  const result = await removeState(cwd, { unlink: unlinkAfterNewInit });
+
+  expect(result.exitCode).toBe(0);
+  expect(
+    (
+      await readFile(
+        join(paths.root, "session-runs", parentSession, basename(paths.stateDir)),
+        "utf8",
+      )
+    ).trim(),
+  ).toBe(paths.stateFile);
 });
 
 // Usefulness: the acceptance keeps every non-terminal lifecycle and requires the envelope to name
