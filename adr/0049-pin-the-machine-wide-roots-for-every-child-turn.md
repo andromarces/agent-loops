@@ -68,6 +68,15 @@ A second run on 2026-11-02 used source head `330a87bf`, which is after `8f14f78`
 - The saved fields are `child_runs`, `child_slots`, `child_records`, `child_slot_marker`, `child_TMP`, `child_TEMP`, `child_TMPDIR`, `slot_lock`, `slot_dir`, `slot_nonce`, `slot_owner`, `shell_ppid`, `slot_files`, and `test_slot_exit`.
 - No result contradicts this ADR, so no bug was opened.
 
+A third run on 2026-12-12 checked decision 5 at source head `5eb851d5ce3c3916028eb5d69309ec0f5746682c`, on macOS 27.3 (26C60) with Node v27.0.0-alpha.0.3.0 and npm 12.2.3.
+
+- Each probe ran a fixture `npm run` script through `exec` with the worker role, with its own npm cache, user and global config files, and no npm log setting inherited by the probe process.
+- Default settings: exit 0, and the cache `_logs` directory held 0 files.
+- `npm_config_logs_dir` set: exit 0, the chosen directory held 1 file and the cache `_logs` directory held 0.
+- An empty `NPM_CONFIG_LOGS_MAX` beside `npm_config_logs_max=5`: exit 0, and the cache `_logs` directory held 1 file.
+- The script wrote its fixture file in all three runs.
+- No result contradicts this ADR, so no bug was opened.
+
 ## Alternatives
 
 1. **Render the wrapper command with an explicit `AGENT_LOOP_TEST_SLOTS_ROOT`.** Not taken. It covers the slot directory only, not the runs root or the session-record directory.
