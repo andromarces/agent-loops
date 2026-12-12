@@ -50,11 +50,17 @@ export function processTableRows(text) {
 
 /**
  * Reads the process table with each pid's parent and start stamp, or null when the read fails.
+ * The stamp is the text that one `ps` read printed, so a later read of the same process compares
+ * equal to it. The read is bounded at 2 s.
  * @param {{ timeoutMs?: number }} [options]
+ * @returns {Map<number, { pid: number, ppid: number, start: string }> | null}
  */
-function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
+export function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
   const result = spawnSync("ps", ["-eo", "pid=,ppid=,lstart="], {
     encoding: "utf8",
+    // The stamp text depends on the time zone and the locale. This fixed pair lets reads in two
+    // processes compare equal (ADR 0240).
+    env: { ...process.env, TZ: "UTC0", LC_ALL: "C" },
     timeout: Math.max(1, Math.min(TREE_READ_TIMEOUT_MS, timeoutMs)),
     maxBuffer: TREE_READ_MAX_BUFFER,
     killSignal: "SIGKILL",
@@ -121,13 +127,14 @@ function warnPids(text, pids) {
  * Ends a child and its descendants with a freeze from the top.
  * It stops the roots and each later level, then kills the stopped rows from the leaves up.
  * A row that a failed kill leaves stopped receives `SIGCONT`.
- * The first level also needs a second read, as a guard against a changed start stamp.
  * With `expectedStarts`, one bounded read checks the stamp of each stopped root.
+ * With `onSurvivors`, the cleanup hands over each pid it did not end with its read stamp.
  * Each read is bounded, and the walk ends at its budget or its round cap.
  * @param {{ roots?: number[],
  *   readTable?: (options: { timeoutMs: number }) =>
  *     Map<number, { pid: number, ppid: number, start: string }> | null,
  *   expectedStarts?: Map<number, string> | null,
+ *   onSurvivors?: (survivors: { pid: number, start: string }[]) => void,
  *   stop?: (pid: number) => void,
  *   kill?: (pid: number) => void,
  *   resume?: (pid: number) => void,
@@ -140,6 +147,7 @@ export function endDescendantTrees({
   roots = [],
   readTable = readProcessTableSync,
   expectedStarts = null,
+  onSurvivors,
   stop,
   kill,
   resume,
@@ -160,14 +168,29 @@ export function endDescendantTrees({
   const doResume = resume ?? ((pid) => process.kill(pid, "SIGCONT"));
   // One set holds every pid the cleanup knows: the roots and every row a read discovered.
   const known = new Set(liveRoots);
+  // The start stamp of each known pid that a cleanup read recorded. A pid without one is not kept.
+  const knownStarts = new Map();
+  for (const [pid, start] of expectedStarts ?? []) {
+    if (typeof start === "string") knownStarts.set(pid, start);
+  }
   const ended = [];
   // Every exit path names each known pid it did not end, and resumes every stopped pid it did not end.
   const finish = () => {
     const endedSet = new Set(ended);
-    warnPids(
-      "pids not ended",
-      [...known].filter((pid) => !endedSet.has(pid)),
-    );
+    const notEnded = [...known].filter((pid) => !endedSet.has(pid));
+    warnPids("pids not ended", notEnded);
+    if (onSurvivors) {
+      try {
+        onSurvivors(
+          notEnded
+            .filter((pid) => knownStarts.has(pid))
+            .map((pid) => ({ pid, start: knownStarts.get(pid) })),
+        );
+      } catch (error) {
+        // A failed callback never changes the cleanup result.
+        logWarn(`process tree end: the survivor record failed: ${error?.code ?? error?.message}`);
+      }
+    }
     for (const pid of stopped.keys()) {
       if (endedSet.has(pid)) continue;
       try {
@@ -237,7 +260,10 @@ export function endDescendantTrees({
       }
       if (candidates.length === 0) break;
       // Every row a read discovered is known, even if the stop below never happens.
-      for (const row of candidates) known.add(row.pid);
+      for (const row of candidates) {
+        known.add(row.pid);
+        knownStarts.set(row.pid, row.start);
+      }
       let accepted = candidates;
       if (candidates.some((row) => rootPids.has(row.ppid))) {
         // A second read drops a row whose start stamp changed before the stop.

@@ -34,6 +34,7 @@ import {
   readHookEvidence,
 } from "./lib/evidence/hook-outside-slot.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
+import { addKeptPids, checkKeptPids } from "./lib/turn-end-kept.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
 import { closingBlockRepairPrompt } from "./prompts/rules.mjs";
 import { workerPrompt } from "./prompts/worker.mjs";
@@ -206,6 +207,11 @@ export async function runChild(options) {
     onEvent = () => {},
   } = options;
 
+  // A turn-end cleanup of an earlier turn can leave a pid alive. POSIX only: Windows records
+  // nothing and reads nothing (ADR 0240).
+  const keepsTurnEndPids = process.platform !== "win32";
+  if (keepsTurnEndPids) checkKeptPids(role, { roleName });
+
   // The guards are role prompt wrapping, a read-only reviewer, timeout, and cancel propagation.
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
@@ -249,6 +255,9 @@ export async function runChild(options) {
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
         ...(onTurnChild ? { onTurnChild } : {}),
         ...(onTurnEvidence ? { onTurnEvidence } : {}),
+        ...(keepsTurnEndPids
+          ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
+          : {}),
         timeout,
         signal,
       },

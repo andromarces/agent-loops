@@ -23,10 +23,14 @@ export function isModelId(value) {
 const SESSION_HEAD_BYTES = 256 * 1024;
 
 /**
- * Builds the `exec` options of one adapter turn from the turn `options`. An absent `env` or
- * `onTurnChild` is omitted, so `exec` sees no key; `onTurnChild` becomes `onSpawn`.
+ * Builds the `exec` options of one adapter turn from the turn `options`. An absent `env`,
+ * `onTurnChild`, or `onTurnEndSurvivors` is omitted, so `exec` sees no key. `onTurnChild`
+ * becomes `onSpawn`.
  */
-export function turnExecOptions({ cwd, timeout, signal, role, env, onTurnChild }, prompt) {
+export function turnExecOptions(
+  { cwd, timeout, signal, role, env, onTurnChild, onTurnEndSurvivors },
+  prompt,
+) {
   return {
     cwd,
     input: prompt,
@@ -35,6 +39,7 @@ export function turnExecOptions({ cwd, timeout, signal, role, env, onTurnChild }
     role,
     ...(env && { env }),
     ...(onTurnChild && { onSpawn: onTurnChild }),
+    ...(onTurnEndSurvivors && { onTurnEndSurvivors }),
   };
 }
 
