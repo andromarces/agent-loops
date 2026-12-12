@@ -52,6 +52,7 @@ Andro Marces
 ## Links
 
 - [Issue #2288: Warn at the next dispatch for a turn-end survivor](https://github.com/andromarces/agent-loops/issues/2288)
+- [Pull request #2289: Warn at the next turn for a kept turn-end pid](https://github.com/andromarces/agent-loops/pull/2289)
 - [ADR 0239: End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md)
 - [ADR 0007: Concurrent role runs from one parent session](0007-concurrent-session-runs.md)
 - [ADR 0032: Detect a live session holder on interactive init, keep the headless gap](0032-detect-a-live-session-holder-on-interactive-init.md)
