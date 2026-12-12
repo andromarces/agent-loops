@@ -27,6 +27,7 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
+import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
@@ -176,6 +177,24 @@ test("session entry resolves a run dispatched into a different --cwd", async () 
   expect(stateFile).toBe(paths.stateFile);
   const state = JSON.parse(await readFile(stateFile, "utf8"));
   expect(state).toMatchObject({ task: "Fix the flaky test.", cwd: repo });
+});
+
+// Usefulness: entry cleanup holds the session entry lock, so init must refuse before saving an
+// active state that a re-init would then reject.
+test("an init refused by the session entry lock writes no state", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const paths = statePaths({ cwd: repo, parentSession: "parent-sess-1" });
+  const release = await tryStateLock(paths.sessionEntryLockFile, { createParent: false });
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      ...basicDeps(),
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.payload.error).toContain("Session entry is locked");
+  } finally {
+    await release();
+  }
+  expect(await readState(paths.stateFile)).toBeNull();
 });
 
 // Usefulness: verifies acceptance — a worker dispatch under mode review-only
