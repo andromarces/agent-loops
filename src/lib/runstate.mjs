@@ -67,8 +67,8 @@ export const stateRoot = () => rootPath("runs");
 /**
  * The lock file that serializes one parent session's entry publication with its cleanup. It sits
  * beside the entry directories, so it is never read as an entry and never blocks their removal.
- * known-limit: one lock covers every work tree of a parent session for the entry write only; run
- * state writes stay on their per-work-tree lock.
+ * known-limit: one lock covers every work tree of a parent session for the entry write and the
+ * initial state write; a turn and later state updates stay on the per-work-tree lock.
  */
 export function sessionEntryLockFile(root, parentSession) {
   assertSessionId(parentSession);
@@ -82,8 +82,8 @@ const SESSION_ENTRY_LOCK_POLL_MS = 10;
 /**
  * Runs `fn` under one parent session's entry lock. A short wait lets simultaneous inits in
  * different work trees take turns instead of refusing, and lets cleanup finish before a later
- * init takes over. A busy lock past the bound throws before the caller writes a state that the
- * entry would have to name.
+ * init takes over. Init writes the entry before the active state under this lock. A busy lock
+ * past the bound throws before the caller writes a state that the entry would have to name.
  */
 export async function withSessionEntryLock(
   lockFile,
@@ -266,9 +266,10 @@ export async function writeState(stateFile, state) {
  * name is the state directory name, so a re-init in the same work tree
  * overwrites its own entry while a concurrent init in another work tree writes
  * a different file. The callers hold the per-cwd state lock and
- * `sessionEntryLockFile` around this write, so an entry removal cannot take the
- * entry between the state write and this publication, and the atomic rename
- * keeps a concurrent guard from reading a partial entry.
+ * `sessionEntryLockFile` around this write and the state write that follows it,
+ * so an entry removal cannot take the entry between publication and the active
+ * state. The atomic rename keeps a concurrent guard from reading a partial
+ * entry.
  */
 export async function writeSessionEntry(entryFile, stateFile) {
   await mkdir(dirname(entryFile), { recursive: true });

@@ -8,7 +8,9 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, readdir, rename, rm, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { canonicalPath, fileIdentity, samePath } from "../lib/canonical-path.mjs";
+import { isJsonObject } from "../lib/json.mjs";
 import { refuseHeldIds } from "../lib/command-line.mjs";
 import { logInfo, logWarn } from "../lib/log.mjs";
 import { ProcessReadError } from "../lib/process-ancestry.mjs";
@@ -32,6 +34,9 @@ const TOMBSTONE_SUFFIX = /^[0-9a-f]{16}$/;
 const TOMBSTONE_RANDOM_BYTES = 8;
 // The suffix of the claim lock that guards one tombstone of this key.
 const CLAIM_SUFFIX = ".claim";
+// A marker inside a tombstone that records a matched entry removal whose empty-directory removal
+// is still pending, so a later call can finish it after the entry is gone.
+const PENDING_ENTRY_MARKER = "session-entry-removed.json";
 
 const keep = (reason, lifecycle, extra = {}) => ({
   exitCode: KEPT_EXIT,
@@ -277,6 +282,8 @@ async function removeLocked(
     removeDir,
     acquireLock,
     sessionEntryWaitMs,
+    pendingFile: join(tombstone, PENDING_ENTRY_MARKER),
+    pending: false,
   });
   if (!entry.ok) {
     const reason = `the state directory was moved aside and left at ${tombstoneName}: ${entry.reason}; a retry removes it`;
@@ -330,16 +337,16 @@ async function removeSessionEntry(paths, state, deps) {
   const sessionDir = join(paths.root, "session-runs", parentSession);
   const entryFile = join(sessionDir, basename(paths.stateDir));
 
-  // A missing entry is clean, and no lock or directory write is needed to see that.
+  // A missing entry is clean unless a previous call recorded a pending directory removal.
   const initial = await inspectSessionEntry(entryFile, {
     statPath,
     readText,
     stateFile: paths.stateFile,
   });
-  if (initial.kind !== "entry") {
-    if (initial.kind === "error") {
-      return { ok: false, reason: initial.reason };
-    }
+  if (initial.kind === "error") {
+    return { ok: false, reason: initial.reason };
+  }
+  if (initial.kind !== "entry" && !(deps.pending && initial.kind === "missing")) {
     return { ok: true, removed: false };
   }
 
@@ -364,22 +371,26 @@ async function removeSessionEntry(paths, state, deps) {
 async function removeSessionEntryLocked(
   paths,
   { parentSession, sessionDir, entryFile },
-  { statPath, readText, unlinkFile, removeDir },
+  { statPath, readText, unlinkFile, removeDir, pending, pendingFile },
 ) {
   const current = await inspectSessionEntry(entryFile, {
     statPath,
     readText,
     stateFile: paths.stateFile,
   });
-  if (current.kind !== "entry") {
-    if (current.kind === "error") {
-      return { ok: false, reason: current.reason };
-    }
+  if (current.kind === "error") {
+    return { ok: false, reason: current.reason };
+  }
+  if (current.kind === "missing") {
+    // A recorded pending removal finishes the directory cleanup after the entry is gone.
+    return pending ? removeSessionDir(sessionDir, removeDir) : { ok: true, removed: false };
+  }
+  if (current.kind === "foreign") {
     return { ok: true, removed: false };
   }
 
-  // A newer run of the same parent publishes the same entry name. Init writes its state and its
-  // entry under the session entry lock, so a readable state here is complete and owns the entry.
+  // A newer run of the same parent publishes the same entry name. Init writes its entry before its
+  // state under the session entry lock, so a readable state here is complete and owns the entry.
   let state;
   try {
     state = await readState(paths.stateFile);
@@ -397,6 +408,19 @@ async function removeSessionEntryLocked(
     return { ok: true, removed: false };
   }
 
+  // Only a matched entry records a pending directory removal. The marker stays in the tombstone
+  // if the unlink or the directory removal then fails, so a later call finishes the cleanup.
+  if (pendingFile !== undefined && pending !== true) {
+    try {
+      await writeFileAtomic(pendingFile, `${JSON.stringify({ parentSession })}\n`);
+    } catch (err) {
+      return {
+        ok: false,
+        reason: `the pending removal marker was not recorded (${err?.code ?? "unknown error"})`,
+      };
+    }
+  }
+
   try {
     await unlinkFile(entryFile);
   } catch (err) {
@@ -407,10 +431,14 @@ async function removeSessionEntryLocked(
       };
     }
   }
+  return removeSessionDir(sessionDir, removeDir);
+}
+
+// Removes the entry directory only when it is empty. A leftover entry of another run keeps it.
+async function removeSessionDir(sessionDir, removeDir) {
   try {
     await removeDir(sessionDir);
   } catch (err) {
-    // Another run of this parent can hold its own entry, which keeps the directory.
     if (err?.code !== "ENOENT" && err?.code !== "ENOTEMPTY" && err?.code !== "EEXIST") {
       return {
         ok: false,
@@ -452,11 +480,52 @@ async function inspectSessionEntry(entryFile, { statPath, readText, stateFile })
       reason: `the session entry cannot be read (${err?.code ?? "unknown error"})`,
     };
   }
-  if (content.trim() !== stateFile) {
+  if (!(await sameStatePath(content.trim(), stateFile))) {
     logWarn(`session entry kept: it names another state file: ${entryFile}`);
     return { kind: "foreign" };
   }
   return { kind: "entry" };
+}
+
+// True when the entry names this run's state file. A runs root reached through another spelling
+// (/var and /private/var on macOS) canonicalizes to one directory, so the text need not match.
+async function sameStatePath(left, right) {
+  if (samePath(left, right)) {
+    return true;
+  }
+  if (basename(left) !== "state.json" || basename(right) !== "state.json") {
+    return false;
+  }
+  if (basename(dirname(left)) !== basename(dirname(right))) {
+    return false;
+  }
+  const leftRoot = await canonicalPath(dirname(dirname(left)));
+  const rightRoot = await canonicalPath(dirname(dirname(right)));
+  return samePath(leftRoot, rightRoot);
+}
+
+// Reads the tombstone marker of a pending entry-directory removal. A missing marker is clean; a
+// malformed or unreadable one is an error for the retry.
+async function readPendingMarker(file, readText) {
+  let text;
+  try {
+    text = await readText(file, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return { present: false };
+    }
+    return { present: true, error: `cannot be read (${err?.code ?? "unknown error"})` };
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { present: true, error: "is not valid JSON" };
+  }
+  if (!isJsonObject(value) || typeof value.parentSession !== "string") {
+    return { present: true, error: "does not name a parent session" };
+  }
+  return { present: true, parentSession: value.parentSession };
 }
 
 // A --cwd whose state directory is gone can still leave a tombstone when an earlier delete failed.
@@ -581,8 +650,17 @@ async function removeLeftovers(paths, deps) {
       if (current.isSymbolicLink() || !current.isDirectory()) {
         continue;
       }
-      // The tombstone holds the state of the run whose entry it still owns, so the entry cleanup
-      // can run from the retry path. A failure keeps this tombstone for the next retry.
+      // The tombstone's state or its pending marker names the parent session whose entry cleanup
+      // the retry must finish. A failure keeps this tombstone for the next retry.
+      const markerFile = join(source, PENDING_ENTRY_MARKER);
+      const marker = await readPendingMarker(markerFile, deps.readText);
+      if (marker.error) {
+        return {
+          ok: false,
+          reason: `the leftover ${name} holds a pending marker that ${marker.error}; a retry removes it`,
+          removed,
+        };
+      }
       let tombstoneState;
       try {
         tombstoneState = await readState(join(source, "state.json"));
@@ -593,8 +671,37 @@ async function removeLeftovers(paths, deps) {
           removed,
         };
       }
-      if (tombstoneState !== null) {
-        const cleanup = await removeSessionEntry(paths, tombstoneState, deps);
+      const stateParent =
+        typeof tombstoneState?.parentSession === "string"
+          ? tombstoneState.parentSession
+          : undefined;
+      if (marker.present && stateParent !== undefined && marker.parentSession !== stateParent) {
+        return {
+          ok: false,
+          reason: `the leftover ${name} names two parent sessions; a retry removes it`,
+          removed,
+        };
+      }
+      const parentSession = marker.present ? marker.parentSession : stateParent;
+      if (parentSession !== undefined) {
+        try {
+          sessionEntryLockFile(paths.root, parentSession);
+        } catch {
+          return {
+            ok: false,
+            reason: `the leftover ${name} names an invalid parent session; a retry removes it`,
+            removed,
+          };
+        }
+        const cleanup = await removeSessionEntry(
+          paths,
+          { parentSession },
+          {
+            ...deps,
+            pendingFile: markerFile,
+            pending: marker.present,
+          },
+        );
         if (!cleanup.ok) {
           return {
             ok: false,

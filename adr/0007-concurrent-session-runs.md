@@ -26,11 +26,13 @@ one-run-per-session rule existed only as a prompt rule in
    directory, with the state file path as content. Simultaneous inits in
    different work trees write different files, so no entry is lost. Re-init in
    the same work tree overwrites its own entry, serialized by the per-cwd
-   `state.lock`. The state write and its entry write are also serialized per
-   parent session by `<root>/.session-entry-<parent-session>.lock`, so
-   `role remove-state` never removes an entry that an init published or a
-   directory that an init is publishing into. That lock covers the entry write
-   only, never the run state.
+   `state.lock`. The archive of the previous state file, the new entry, and
+   the new state write are serialized per parent session by
+   `<root>/.session-entry-<parent-session>.lock`, so `role remove-state` never
+   removes an entry that an init published or a directory that an init is
+   publishing into. Init writes the entry before the active state, so the guard,
+   which reads without this lock, never sees an active state before its entry.
+   The lock never covers a turn or a later state update.
 2. The reader unions the new directory with the legacy single-path
    `<root>/sessions/<parent-session>` file. Init never writes the legacy file: a
    legacy entry whose run is active still denies, and one whose run is terminal
@@ -41,8 +43,13 @@ one-run-per-session rule existed only as a prompt rule in
    another work tree and delete a live entry, which opens a fail-open gap.
    `remove-state` removes only its own entry, after the state directory is
    gone, and removes the session directory only when that entry was its last.
-   A failed cleanup keeps the tombstone and the entry, and a later call retries
-   the cleanup from that tombstone.
+   A failed cleanup keeps the tombstone, and a later call retries the cleanup
+   from it. A matched entry removal writes a pending marker into the tombstone
+   before the unlink, so a retry finishes an empty-directory removal that failed
+   after the entry was already gone. A never-present entry with no pending
+   marker is a no-write no-op. A state path under an equivalent spelling of the
+   same runs root (`/var` and `/private/var` on macOS) is the same entry, matched
+   by the canonical runs root rather than by the path text.
 4. The guard denies when any readable entry resolves to a state with
    `parentSession` equal to the hook session id and a non-terminal lifecycle;
    otherwise it allows. A missing, unreadable, or corrupt entry or state file is
@@ -66,7 +73,7 @@ one-run-per-session rule existed only as a prompt rule in
   tree is constant.
 - A run whose `role remove-state` succeeds leaves no entry behind, so the
   runs root does not grow one stale entry per run; a failed cleanup leaves the
-  tombstone for a retry.
+  tombstone, with a pending marker when the entry is already gone, for a retry.
 - The one-run-per-session prompt rule is replaced by a per-work-tree rule.
 - This amends [ADR 0006](0006-require-parent-session-for-interactive-runs.md)
   only in the index shape it implies; the requirement to pass `--parent-session`

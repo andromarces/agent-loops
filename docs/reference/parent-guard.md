@@ -38,7 +38,9 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
   the session-run entries written by the init call — one entry per run under
   `<runs root>/session-runs/<parent-session>/`, named after the work tree's
   state directory — never through the hook `cwd`, so a parent whose run targets
-  a different `--cwd` stays guarded wherever it edits. The reader unions that
+  a different `--cwd` stays guarded wherever it edits. Init publishes the entry
+  before the active state under the session entry lock, so the guard, which reads
+  without that lock, never sees an active state before its entry. The reader unions that
   directory with the legacy single-path `<runs root>/sessions/<parent-session>`
   file; init writes only the per-run entries. A later init call from the same
   session in the same work tree overwrites only its own entry, so simultaneous

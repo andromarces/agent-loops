@@ -257,6 +257,76 @@ test("a newer run's entry survives a tombstone retry", async () => {
   expect(await exists(paths.stateDir)).toBe(true);
 });
 
+// Usefulness: when the entry is gone but the empty directory removal failed, a later call must
+// finish that removal from the tombstone.
+test("a failed directory removal is retried from the tombstone", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-rmdir";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const failingRmdir = async () => {
+    throw Object.assign(new Error("denied"), { code: "EACCES" });
+  };
+
+  const first = await removeState(cwd, { rmdir: failingRmdir });
+
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload).toMatchObject({ status: "kept", removed: false });
+  expect(first.payload.tombstone).toMatch(/^\.removing-/);
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(true);
+
+  const retry = await removeState(cwd);
+  expect(retry.exitCode).toBe(0);
+  expect(retry.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(false);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: /var and /private/var name one runs root, so cleanup must match an entry written
+// through the other spelling.
+test("an equivalent runs root spelling still matches the entry", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-root";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  if (!paths.root.startsWith("/var/")) {
+    ctx.skip();
+    return;
+  }
+  process.env.AGENT_LOOP_RUNS_ROOT = `/private${paths.root}`;
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(false);
+});
+
+// Usefulness: a tombstone with no entry and no pending cleanup is clean, so the retry must remove
+// only the tombstone and create nothing.
+test("a retried tombstone with no entry removes only itself", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-retry-empty";
+  const paths = statePaths({ cwd, parentSession });
+  const tombstoneName = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const tombstone = join(paths.root, tombstoneName);
+  await mkdir(tombstone);
+  await writeFile(
+    join(tombstone, "state.json"),
+    `${JSON.stringify({ cwd, lifecycle: "finished", parentSession })}\n`,
+  );
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.tombstones).toEqual([tombstoneName]);
+  expect(await exists(tombstone)).toBe(false);
+  expect(await exists(paths.sessionRunsDir)).toBe(false);
+});
+
 // Usefulness: the acceptance keeps every non-terminal lifecycle and requires the envelope to name
 // the reason, so a run that a later command can continue never loses its state.
 test("an active, dispatched, or interrupted run keeps its state directory and names the reason", async () => {

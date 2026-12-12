@@ -864,13 +864,15 @@ test("resume-interrupted from dispatched marks interrupted first and runs no chi
   expect(resumedState.resumeDecision).toBeTruthy();
 });
 
-// Usefulness: verifies an init whose session entry write fails leaves a run that `--resume-interrupted` can still dispatch under `--max-steps 1`, which no other test covers because the other init failures write no state.
-test("init whose session entry write fails keeps the step budget for a resume", async () => {
+// Usefulness: an init whose session entry write fails leaves no state, so a later init starts
+// cleanly and spends its own step budget.
+test("an init whose session entry write fails leaves no state for a retry", async () => {
   const repo = await newCleanRunRepo(gitDouble);
   const runsRoot = process.env.AGENT_LOOP_RUNS_ROOT;
   const paths = statePaths({ cwd: repo });
-  // A file where the session entry directory belongs makes the entry write fail after the state write.
-  await writeFile(join(runsRoot, "session-runs"), "not a directory", "utf8");
+  // A file where the session entry directory belongs makes the entry write fail before the state.
+  const blocker = join(runsRoot, "session-runs");
+  await writeFile(blocker, "not a directory", "utf8");
 
   const init = await executeRoleCommand(
     withRepo(dispatchArgv([...INIT_OVERRIDES, "--max-steps", "1"]), repo),
@@ -878,13 +880,15 @@ test("init whose session entry write fails keeps the step budget for a resume", 
   );
   expect(init.exitCode).toBe(1);
   expect(init.payload.status).toBe("error");
+  expect(await readState(paths.stateFile)).toBeNull();
 
+  await rm(blocker);
   const worker = recordingAdapter([]);
-  const resumed = await executeRoleCommand(withRepo(dispatchArgv(["--resume-interrupted"]), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(resumed.exitCode).toBe(0);
+  const retry = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--max-steps", "1"]), repo),
+    { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt },
+  );
+  expect(retry.exitCode).toBe(0);
   expect(worker.recorded.length).toBe(1);
   expect(await readState(paths.stateFile)).toMatchObject({ stepsUsed: 1, maxSteps: 1 });
 });

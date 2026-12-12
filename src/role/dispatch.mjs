@@ -654,14 +654,15 @@ async function applyInitSideEffects(
       onEvent({ type: "local-files", ...localFiles });
     }
   }
-  // Now archive the old terminal state file, if any, and write the new one. The session entry lock
-  // covers the state and its entry, so a cleanup in another work tree never removes the entry
-  // directory while this init publishes into it, and a refused lock leaves no active state behind.
+  // Now archive the old terminal state file, if any, then publish the entry before the active
+  // state. The guard reads without the session lock, so this order keeps an active state from
+  // being visible before its entry. The lock covers the archive and both writes, so cleanup in
+  // another work tree never removes the entry directory while this init publishes into it.
   if (args.parentSession) {
     await withSessionEntryLock(paths.sessionEntryLockFile, async () => {
       await archiveState(paths, existing);
-      await writeState(paths.stateFile, state);
       await writeSessionEntry(paths.sessionEntryFile, paths.stateFile);
+      await writeState(paths.stateFile, state);
     });
   } else {
     await archiveState(paths, existing);
