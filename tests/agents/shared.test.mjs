@@ -142,6 +142,16 @@ test("turnExecOptions maps turn options to exec options and omits an absent env 
   expect(bare.input).toBe("prompt");
 });
 
+// Usefulness: acceptance (#2288) — a cleanup survivor reaches the turn-end callback of exec.
+test("turnExecOptions passes the turn-end survivor callback to exec", () => {
+  const onTurnEndSurvivors = () => {};
+  expect(turnExecOptions({ cwd: "/dir", onTurnEndSurvivors }, "prompt")).toEqual({
+    cwd: "/dir",
+    input: "prompt",
+    onTurnEndSurvivors,
+  });
+});
+
 // Usefulness: one valid id repeated across values resolves, so the three adapters keep their shared rule.
 test("singleSessionId returns the one id every value names", () => {
   expect(singleSessionId(["sess-1", "sess-1"])).toBe("sess-1");

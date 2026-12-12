@@ -546,6 +546,12 @@ async function recordResult(
   state.lastResult = { ...result, at };
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
+  // The kept pid set of the turn-end cleanup rides the existing save (ADR 0240).
+  if (Array.isArray(role.keptTurnEndPids) && role.keptTurnEndPids.length > 0) {
+    state.roles[roleName].keptTurnEndPids = role.keptTurnEndPids;
+  } else {
+    delete state.roles[roleName].keptTurnEndPids;
+  }
   await writeState(stateFile, state);
   rememberSavedBudget(savedBudget, state);
   onEvent({ type: "result", role: roleName, result, stepsUsed: state.stepsUsed });

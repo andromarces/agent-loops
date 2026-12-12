@@ -290,8 +290,8 @@ export function execFailureCause(command, failure, timeout) {
  * Runs `command` and returns `{ stdout, stderr, durationMs }` after an exit with code 0.
  * Throws `ExecError` for a non-zero exit, a timeout, a cancel, a signal kill, a spawn failure, or
  * output past `maxBuffer`.
- * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`, and
- * `drainGraceMs`.
+ * The option comments below state the contracts of `role`, `onSpawn`, `treeEnd`, `turnEnd`,
+ * `onTurnEndSurvivors`, and `drainGraceMs`.
  */
 export async function exec(command, args = [], options = {}) {
   const {
@@ -305,6 +305,7 @@ export async function exec(command, args = [], options = {}) {
     onSpawn,
     treeEnd,
     turnEnd,
+    onTurnEndSurvivors,
     forceKillAfterDelay,
     drainGraceMs,
   } = options;
@@ -436,11 +437,14 @@ export async function exec(command, args = [], options = {}) {
   // turns an exited child into a timeout.
   if (triggerTimer !== undefined) clearTimeout(triggerTimer);
   if (onCallerAbort) signal?.removeEventListener("abort", onCallerAbort);
+  // The cleanup hands over each pid it did not end, with the stamp of its read, for the next turn.
+  const survivors = [];
   if (turnEndTrigger !== null && recorded?.pids && recorded.pids.size > 0) {
     try {
       const ended = endDescendantTrees({
         roots: [...recorded.pids.keys()],
         expectedStarts: recorded.pids,
+        onSurvivors: (kept) => survivors.push(...kept),
       });
       logDebug(
         `${label}: ended ${ended.length} descendant process(es) after the ${turnEndTrigger}`,
@@ -448,6 +452,14 @@ export async function exec(command, args = [], options = {}) {
     } catch (error) {
       // A failed cleanup never replaces the timeout or cancel result.
       logWarn(`${label}: the process-tree cleanup failed: ${errorLine(error)}`);
+    }
+  }
+  if (survivors.length > 0) {
+    try {
+      onTurnEndSurvivors?.(survivors);
+    } catch (error) {
+      // A failed record never replaces the timeout or cancel result.
+      logWarn(`${label}: the kept pid record failed: ${errorLine(error)}`);
     }
   }
   await hook;

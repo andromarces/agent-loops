@@ -650,6 +650,75 @@ test("a failed read in a recorded cleanup warns with the recorded pids and ends 
   }
 });
 
+// Usefulness: acceptance (#2288) — the cleanup hands each pid it did not end, with its read stamp.
+test("a cleanup names each pid it did not end with its recorded start stamp", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const survivors = [];
+  try {
+    const table = tableOf([
+      [101, 1, "a"],
+      [102, 101, "b"],
+    ]);
+    endDescendantTrees({
+      roots: [101],
+      expectedStarts: new Map([[101, "a"]]),
+      readTable: () => table,
+      stop: () => {},
+      kill: (pid) => {
+        if (pid === 102) throw new Error("denied");
+      },
+      resume: () => {},
+      onSurvivors: (kept) => survivors.push(...kept),
+    });
+    expect(survivors).toEqual([{ pid: 102, start: "b" }]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2288) — a pid with no recorded stamp is never kept for a later warning.
+test("a pid with no recorded start stamp is not kept", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const survivors = [];
+  try {
+    endDescendantTrees({
+      roots: [101],
+      readTable: () => tableOf([[101, 1, "a"]]),
+      stop: () => {},
+      kill: () => {
+        throw new Error("denied");
+      },
+      resume: () => {},
+      onSurvivors: (kept) => survivors.push(...kept),
+    });
+    expect(survivors).toEqual([]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2288) — a throwing survivor callback logs and leaves the result unchanged.
+test("a throwing survivor callback logs and leaves the cleanup result unchanged", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const ended = endDescendantTrees({
+      roots: [101],
+      expectedStarts: new Map([[101, "a"]]),
+      readTable: () => tableOf([[101, 1, "a"]]),
+      stop: () => {},
+      kill: () => {},
+      onSurvivors: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(ended).toEqual([101]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("survivor record failed");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 // Usefulness: acceptance (#2286 review) — a rejected stamp is never stopped or killed again under another root.
 // Not redundant: the changed-stamp test has no second frozen root over the replacement pid.
 test("a recorded pid rejected by its stamp is not stopped or killed under another root", () => {
