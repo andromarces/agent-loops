@@ -138,14 +138,31 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /watch, read, or bound failure/i, /no field/i),
   (text) => expectRule(text, /created and removed before an in-window read/i, /unseen/i),
   (text) => expectRule(text, /closes first/i, /1000 ms/i, /deadline/i),
-  // Issue #1485: a clean fast-forward to the remote default branch goes under open with no stop,
-  // and every other change keeps the stop rule.
+  // Issue #1485: a fast-forward to the remote default branch goes under open with no stop, and
+  // every other change keeps the stop rule.
   (text) => expectRule(text, /mainWorkTreeFastForward/, /old and new head/i),
-  (text) => expectRule(text, /clean fast-forward/i, /open/i, /no stop/i),
+  (text) => expectRule(text, /fast-forward to the remote default branch/i, /open/i, /no stop/i),
   (text) => expectRule(text, /new head/i, /remote-tracking ref/i, /default branch/i),
   (text) => expectRule(text, /dirty/i, /untracked/i, /fast-forward/i, /mainWorkTreeChanged/),
   (text) => expectRule(text, /git pull/i, /does not prove/i, /head/i),
   (text) => expectRule(text, /detached head/i, /branch switch/i, /non-fast-forward/i, /field/i),
+  // Issue #2292: a fast-forward with identical dirty entries still reports the heads, and an entry
+  // that changes or lies on a commit path keeps the path report.
+  (text) =>
+    expectRule(
+      text,
+      /fast-forward/i,
+      /same status, content hash, staged blob, and owner execute mode/i,
+      /path touched by the fast-forward commit range/i,
+    ),
+  (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
+  (text) =>
+    expectRule(text, /path touched by the fast-forward commit range/i, /mainWorkTreeChanged/),
+  (text) => expectRule(text, /unavailable hash/i, /accounted-for deletion/i),
+  (text) => expectRule(text, /dirty submodule/i, /mainWorkTreeChanged/, /name that path/i),
+  (text) => expectRule(text, /range covers every commit/i, /first parent/i),
+  (text) => expectRule(text, /range read/i, /endpoint path report/i, /no fast-forward/i),
+  (text) => expectRule(text, /range includes/i, /reverts/i, /rename/i, /first parent/i),
   // Issue #984: a change to shared Git state from a linked work tree is reported by item name, and
   // the parent reports it.
   (text) =>

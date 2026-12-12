@@ -346,6 +346,48 @@ test("diffSnapshots detects when renamed dirty file is modified", async () => {
   }
 });
 
+// Usefulness: verifies snapshot keeps the source path of a staged rename, so an overlap check can
+// name both sides of the local rename (issue #2292).
+test("snapshot keeps the source path of a staged rename", async () => {
+  const repo = await createTempRepo();
+  try {
+    await execa("git", ["mv", "init.txt", "renamed.txt"], { cwd: repo });
+    const s = await snapshot(repo);
+    expect(s.workTree).toEqual([
+      {
+        path: "renamed.txt",
+        status: "R ",
+        hash: expect.any(String),
+        mode: "100644",
+        from: "init.txt",
+      },
+    ]);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies the file mode follows Git's owner execute bit, so a group-only execute bit
+// does not become a material change (issue #2292).
+test.skipIf(process.platform === "win32")(
+  "snapshot reads the owner execute bit like Git",
+  async () => {
+    const repo = await createTempRepo();
+    const file = join(repo, "init.txt");
+    try {
+      await writeFile(file, "dirty\n");
+      await chmod(file, 0o700);
+      const owner = await snapshot(repo);
+      expect(owner.workTree[0].mode).toBe("100755");
+      await chmod(file, 0o610);
+      const group = await snapshot(repo);
+      expect(group.workTree[0].mode).toBe("100644");
+    } finally {
+      await removePath(repo);
+    }
+  },
+);
+
 // Usefulness: verifies diffSnapshots detects untracked file addition.
 test("diffSnapshots detects untracked file addition", async () => {
   const repo = await createTempRepo();
@@ -599,7 +641,7 @@ test("snapshot reports a staged gitlink as an entry with no hash, so it is inexa
     });
     const after = await snapshot(repo);
 
-    expect(after.workTree).toEqual([{ path: "sub", status: "A ", hash: null }]);
+    expect(after.workTree).toEqual([{ path: "sub", status: "A ", hash: null, mode: null }]);
     expect(reviewedState(after).exact).toBe(false);
   } finally {
     await removePath(repo);

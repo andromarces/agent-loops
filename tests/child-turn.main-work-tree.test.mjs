@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { mkdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
@@ -139,6 +139,26 @@ const fastForwardMain = async (content) => {
   const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
   await execa("git", ["update-ref", await remoteHeadRef(), after], { cwd: tree.main });
   return after;
+};
+
+/** Commits only init.txt, so another local edit of the main work tree stays dirty. */
+const fastForwardInitOnly = async (content) => {
+  await writeFile(join(tree.main, "init.txt"), content);
+  await execa("git", ["add", "init.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", content.trim(), "--", "init.txt"], { cwd: tree.main });
+  const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  await execa("git", ["update-ref", await remoteHeadRef(), after], { cwd: tree.main });
+  return after;
+};
+
+/** Writes one staged blob for a path, leaving the work tree file as it is. */
+const stageBlob = async (path, content, mode = "100644") => {
+  const blob = (
+    await execa("git", ["hash-object", "-w", "--stdin"], { cwd: tree.main, input: content })
+  ).stdout;
+  await execa("git", ["update-index", "--cacheinfo", `${mode},${blob},${path}`], {
+    cwd: tree.main,
+  });
 };
 
 // Usefulness: verifies requirement "a worker turn that writes a tracked file of the main work tree
@@ -302,6 +322,190 @@ test("a clean fast-forward of the main work tree reports the old and new head", 
   const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
   expect(result.mainWorkTreeFastForward).toEqual({ before, after });
   expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies a fast-forward with unrelated dirty and untracked entries keeps the old and
+// new head when those entries stay identical (issue #2292). A clean-tree-only rule reports the
+// entries as a change.
+test("a fast-forward that keeps identical dirty entries reports the old and new head", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  await writeFile(join(tree.main, "notes.txt"), "notes\n");
+  const before = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+  });
+  const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  expect(result.mainWorkTreeFastForward).toEqual({ before, after });
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies an unchanged tracked deletion stays a fast-forward (issue #2292). Its
+// absent content hash is accounted for by the deletion status.
+test("a fast-forward that keeps a tracked deletion reports the old and new head", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await rm(join(tree.main, "keep.txt"));
+  const before = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+  });
+  const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  expect(result.mainWorkTreeFastForward).toEqual({ before, after });
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies a dirty entry that changes during a fast-forward keeps the full report
+// (issue #2292). The entry is not a commit path, so only its changed state makes the difference.
+test("a fast-forward that changes a dirty entry keeps the full report", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+    await writeFile(join(tree.main, "keep.txt"), "changed\n");
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "keep.txt"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies a dirty entry that is also a commit path keeps the full report (issue
+// #2292). Its state is identical before and after, so only the commit path can report it.
+test("a fast-forward over a dirty entry on a commit path keeps the full report", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  const result = await turn(async () => {
+    await writeFile(join(tree.main, "init.txt"), "forwarded\n");
+    await writeFile(join(tree.main, "keep.txt"), "committed\n");
+    await execa("git", ["add", "init.txt", "keep.txt"], { cwd: tree.main });
+    await execa("git", ["commit", "-m", "forwarded"], { cwd: tree.main });
+    const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+    await execa("git", ["update-ref", await remoteHeadRef(), head], { cwd: tree.main });
+    await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "keep.txt"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies a staged blob change keeps the full report when the porcelain status and
+// working bytes stay equal (issue #2292). Only the index state separates the two reads.
+test("a fast-forward that changes a staged blob keeps the full report", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "working\n");
+  await stageBlob("keep.txt", "staged one\n");
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+    await stageBlob("keep.txt", "staged two\n");
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "keep.txt"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies a staged file mode change keeps the full report when the status and working
+// bytes stay equal (issue #2292). The index mode is the only signal that differs.
+test("a fast-forward that changes a staged file mode keeps the full report", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "one\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+    await execa("git", ["update-index", "--chmod=+x", "keep.txt"], { cwd: tree.main });
+    await chmod(join(tree.main, "keep.txt"), 0o755);
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "keep.txt"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies a commit path that the range reverts still blocks the fast-forward report
+// (issue #2292). The endpoint diff is empty, so only the full commit range names the path.
+test("a fast-forward over a reverted commit path keeps the full report", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "base\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  const result = await turn(async () => {
+    await writeFile(join(tree.main, "keep.txt"), "changed\n");
+    await execa("git", ["commit", "-am", "change"], { cwd: tree.main });
+    await execa("git", ["revert", "--no-edit", "HEAD"], { cwd: tree.main });
+    await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+    const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+    await execa("git", ["update-ref", await remoteHeadRef(), head], { cwd: tree.main });
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["keep.txt"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies an entry with no comparable content hash, such as a staged gitlink, keeps
+// the full report (issue #2292). A status-and-hash compare treats the two null hashes as equal, and
+// the path itself must appear in the report.
+test("a fast-forward with an uncomparable dirty gitlink keeps the full report", async () => {
+  await seedUpstream();
+  const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  await mkdir(join(tree.main, "sub"));
+  await execa("git", ["update-index", "--add", "--cacheinfo", `160000,${head},sub`], {
+    cwd: tree.main,
+  });
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "sub"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies an unrelated changed entry does not hide an uncomparable dirty path from the
+// stop report (issue #2292).
+test("an unrelated changed entry does not hide an uncomparable dirty path", async () => {
+  await writeFile(join(tree.main, "keep.txt"), "keep\n");
+  await execa("git", ["add", "keep.txt"], { cwd: tree.main });
+  await execa("git", ["commit", "-m", "keep"], { cwd: tree.main });
+  await seedUpstream();
+  const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  await mkdir(join(tree.main, "sub"));
+  await execa("git", ["update-index", "--add", "--cacheinfo", `160000,${head},sub`], {
+    cwd: tree.main,
+  });
+  await writeFile(join(tree.main, "keep.txt"), "dirty\n");
+  const result = await turn(async () => {
+    await fastForwardInitOnly("forwarded\n");
+    await writeFile(join(tree.main, "keep.txt"), "changed\n");
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["init.txt", "keep.txt", "sub"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
+});
+
+// Usefulness: verifies an uncomparable dirty entry names its path even when the commit range has no
+// file changes (issue #2292).
+test("an empty fast-forward with an uncomparable dirty entry reports its path", async () => {
+  await seedUpstream();
+  const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  await mkdir(join(tree.main, "sub"));
+  await execa("git", ["update-index", "--add", "--cacheinfo", `160000,${head},sub`], {
+    cwd: tree.main,
+  });
+  const result = await turn(async () => {
+    await execa("git", ["commit", "--allow-empty", "--only", "-m", "empty"], { cwd: tree.main });
+    const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+    await execa("git", ["update-ref", await remoteHeadRef(), after], { cwd: tree.main });
+  });
+  expect(result.mainWorkTreeChanged).toEqual(["sub"]);
+  expect(result).not.toHaveProperty("mainWorkTreeFastForward");
 });
 
 // Usefulness: verifies a fast-forward with an untracked file keeps the path report (issue #1485).
@@ -509,6 +713,44 @@ test("a worker turn that restores a tracked main work tree file reports it in th
   const result = await hold.run;
   expect(result.mainWorkTreeChangedInTurn).toEqual(["init.txt"]);
   expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies an upstream edit and revert does not mask a restored local edit that the
+// watch observed (issue #2292). The watch filter stays on the endpoint diff.
+test("an upstream edit and revert does not mask a restored local edit in the turn", async () => {
+  await seedUpstream();
+  let watchHandle;
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  let observed;
+  const seen = new Promise((resolve) => {
+    observed = resolve;
+  });
+  const run = turn(
+    async () => {
+      await writeFile(join(tree.main, "init.txt"), "upstream\n");
+      await execa("git", ["commit", "-am", "upstream"], { cwd: tree.main });
+      await execa("git", ["revert", "--no-edit", "HEAD"], { cwd: tree.main });
+      const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+      await execa("git", ["update-ref", await remoteHeadRef(), head], { cwd: tree.main });
+      await writeUntilSeen(watchHandle, join(tree.main, "init.txt"), "local\n");
+      observed();
+      await held;
+      await writeFile(join(tree.main, "init.txt"), "hello\n");
+    },
+    tree.linked,
+    (handle) => {
+      watchHandle = handle;
+    },
+  );
+  await seen;
+  await vi.waitFor(() => expect(watchHandle.seenFileCount()).toBeGreaterThan(0));
+  release();
+  const result = await run;
+  expect(result.mainWorkTreeChangedInTurn).toEqual(["init.txt"]);
+  expect(result.mainWorkTreeFastForward).toMatchObject({ before: expect.any(String) });
 });
 
 // Usefulness: acceptance #1583: a write and its restore that both land before the watch reads the
