@@ -1,6 +1,6 @@
 // `agent-loop role dispatch`: initializes the run on the first call. It then charges one step and
 // runs one child turn under the state lock, recording the result in the state file.
-import { appendFile, readFile, rename } from "node:fs/promises";
+import { appendFile, readFile, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { normalizeAgent } from "../agents/index.mjs";
 import { throwIfCanceled } from "../agents/shared.mjs";
@@ -10,6 +10,7 @@ import { MAX_ENTRIES, reportedPathNames } from "../lib/evidence/entry-report.mjs
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { findLocalFileChanges, hashCopiedLocalFiles } from "../lib/local-file-changes.mjs";
+import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
@@ -20,6 +21,7 @@ import {
   readClaudeSessions,
   readState,
   statePaths,
+  withSessionEntryLock,
   writeSessionEntry,
   writeState,
 } from "../lib/runstate.mjs";
@@ -605,6 +607,80 @@ async function recoverLifecycle(state, args, { paths, signal, readProcessCommand
 }
 
 /**
+ * Captures the session entry that this init is about to replace, so a failed first state save can
+ * restore it. A missing entry is the normal case.
+ * @returns {Promise<{ present: false } | { present: true, text: string }>}
+ */
+async function readSessionEntryBeforePublish(entryFile) {
+  try {
+    return { present: true, text: await readFile(entryFile, "utf8") };
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return { present: false };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Undoes the session registration of a failed first state save. A pre-existing entry is restored;
+ * a newly published entry is removed and its session directory is pruned when empty. Returns a
+ * failure reason, or null when the rollback completed.
+ */
+async function rollbackInitSessionEntry(paths, prior) {
+  if (prior.present) {
+    let current = null;
+    try {
+      current = await readFile(paths.sessionEntryFile, "utf8");
+    } catch (err) {
+      if (err?.code !== "ENOENT") {
+        return `the session entry could not be read (${err?.code ?? "unknown error"})`;
+      }
+    }
+    if (current === prior.text) {
+      return null;
+    }
+    try {
+      await writeFileAtomic(paths.sessionEntryFile, prior.text);
+    } catch (err) {
+      return `the pre-existing session entry was not restored (${err?.code ?? "unknown error"})`;
+    }
+    return null;
+  }
+  try {
+    await unlink(paths.sessionEntryFile);
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      return `the new session entry was not removed (${err?.code ?? "unknown error"})`;
+    }
+  }
+  try {
+    await rmdir(paths.sessionRunsDir);
+  } catch (err) {
+    if (err?.code !== "ENOENT" && err?.code !== "ENOTEMPTY" && err?.code !== "EEXIST") {
+      return `the session directory was not removed (${err?.code ?? "unknown error"})`;
+    }
+  }
+  return null;
+}
+
+/**
+ * "active" when a committed first state is readable at the path, "none" when it is absent, and
+ * "unknown" when it cannot be read. A failed atomic save leaves either the new state or none.
+ */
+async function committedFirstState(stateFile, parentSession) {
+  let state;
+  try {
+    state = await readState(stateFile);
+  } catch {
+    return "unknown";
+  }
+  return state !== null && state.lifecycle === "active" && state.parentSession === parentSession
+    ? "active"
+    : "none";
+}
+
+/**
  * Runs the side effects of an init dispatch after every check and the prompt read passed. The steps
  * are the session holder check, the local file copy, the archive of the old state, and the first
  * state write. Returns the local file copy result, or null when none ran.
@@ -653,11 +729,42 @@ async function applyInitSideEffects(
       onEvent({ type: "local-files", ...localFiles });
     }
   }
-  // Now archive the old terminal state file, if any, and write the new one.
-  await archiveState(paths, existing);
-  await writeState(paths.stateFile, state);
+  // Now archive the old terminal state file, if any, then publish the entry before the active
+  // state. The guard reads without the session lock, so this order keeps an active state from
+  // being visible before its entry. The lock covers the archive and both writes, so cleanup in
+  // another work tree never removes the entry directory while this init publishes into it.
   if (args.parentSession) {
-    await writeSessionEntry(paths.sessionEntryFile, paths.stateFile);
+    await withSessionEntryLock(paths.sessionEntryLockFile, async () => {
+      await archiveState(paths, existing);
+      const prior = await readSessionEntryBeforePublish(paths.sessionEntryFile);
+      await writeSessionEntry(paths.sessionEntryFile, paths.stateFile);
+      try {
+        await writeState(paths.stateFile, state);
+      } catch (err) {
+        // Entry-first visibility leaves the new registration behind when the first save fails. A
+        // committed active state needs it; otherwise only this init's registration is rolled back.
+        const committed = await committedFirstState(paths.stateFile, state.parentSession);
+        if (committed === "unknown") {
+          logWarn(
+            `init rollback skipped: the state file could not be read after the failed save: ${paths.stateFile}`,
+          );
+          throw err;
+        }
+        if (committed === "active") {
+          throw err;
+        }
+        const rollback = await rollbackInitSessionEntry(paths, prior);
+        if (rollback !== null) {
+          logWarn(
+            `init rollback failed: ${rollback}; the session entry may remain: ${paths.sessionEntryFile}`,
+          );
+        }
+        throw err;
+      }
+    });
+  } else {
+    await archiveState(paths, existing);
+    await writeState(paths.stateFile, state);
   }
   // The state file now names an active run, so the work tree holds its lock from here on.
   await acquireWorkTreeLock(args.cwd, { signal });

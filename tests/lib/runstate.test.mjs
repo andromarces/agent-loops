@@ -338,6 +338,11 @@ test("statePaths names each session entry after its work tree", async () => {
   expect(statePaths({ cwd: repoA, parentSession }).sessionEntryFile).toBe(a.sessionEntryFile);
   // The legacy index path is a file, not the new directory, so the two coexist.
   expect(a.legacyIndexFile).not.toBe(a.sessionRunsDir);
+  // One entry lock covers every work tree of a parent session and sits outside the entry directory,
+  // so cleanup and publication can serialize without the lock file counting as an entry.
+  expect(a.sessionEntryLockFile).toBe(join(a.root, ".session-entry-ses_multi.lock"));
+  expect(a.sessionEntryLockFile).toBe(b.sessionEntryLockFile);
+  expect(a.sessionEntryLockFile.startsWith(a.sessionRunsDir)).toBe(false);
 });
 
 // Usefulness: verifies a temp file left by an interrupted atomic entry write is

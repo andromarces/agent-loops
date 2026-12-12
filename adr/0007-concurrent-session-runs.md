@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the no-session-lock rule in decision 1 and the entry-retention rule in decision 3, replaced by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md). In force: the entry layout and per-work-tree state lock in decision 1, and decisions 2 and 4–6.
 
 ## Date
 
@@ -78,4 +80,5 @@ Andro Marces
 - [Issue #212: Support concurrent role runs from one parent session](https://github.com/andromarces/agent-loops/issues/212)
 - [PR #226: feat: support concurrent role runs from one parent session (#212)](https://github.com/andromarces/agent-loops/pull/226)
 - [ADR 0006: Require a parent session id for interactive runs](0006-require-parent-session-for-interactive-runs.md)
+- Superseded in part by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md).
 - [ADR Index](README.md)

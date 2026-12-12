@@ -18,6 +18,9 @@ import { sha256 } from "./hash.mjs";
 import { rootPath } from "./root-pins.mjs";
 import { isJsonObject } from "./json.mjs";
 import { writeFileAtomic } from "./atomic-write.mjs";
+import { tryStateLock } from "./state-lock.mjs";
+import { logWarn } from "./log.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 
 export const TERMINAL_LIFECYCLES = new Set(["halted", "finished", "aborted"]);
 
@@ -26,9 +29,9 @@ export const TERMINAL_LIFECYCLES = new Set(["halted", "finished", "aborted"]);
  * directory; `parentSession` derives the session-run entry directory and the
  * legacy index file that the hook reads back. Both are optional so a caller
  * with only one of them still resolves the half it needs. `sessionEntryFile` is
- * present only when both are given.
+ * present only when both are given, and `sessionEntryLockFile` only with a parent session.
  * @param {{ cwd?: string, parentSession?: string }} args
- * @returns {{ root: string, stateDir?: string, stateFile?: string, lockFile?: string, sessionEntryFile?: string, sessionRunsDir?: string, legacyIndexFile?: string }}
+ * @returns {{ root: string, stateDir?: string, stateFile?: string, lockFile?: string, sessionEntryFile?: string, sessionRunsDir?: string, legacyIndexFile?: string, sessionEntryLockFile?: string }}
  */
 export function statePaths({ cwd, parentSession } = {}) {
   const root = stateRoot();
@@ -52,6 +55,7 @@ export function statePaths({ cwd, parentSession } = {}) {
   if (parentSession !== undefined) {
     paths.sessionRunsDir = join(root, "session-runs", parentSession);
     paths.legacyIndexFile = join(root, "sessions", parentSession);
+    paths.sessionEntryLockFile = sessionEntryLockFile(root, parentSession);
   }
 
   return paths;
@@ -59,6 +63,61 @@ export function statePaths({ cwd, parentSession } = {}) {
 
 /** The directory of all run state: `AGENT_LOOP_RUNS_ROOT`, else `<os tmpdir>/agent-loops/runs`. */
 export const stateRoot = () => rootPath("runs");
+
+/**
+ * The lock file that serializes one parent session's entry publication with its cleanup. It sits
+ * beside the entry directories, so it is never read as an entry and never blocks their removal.
+ * known-limit: one lock covers every work tree of a parent session for the entry write and the
+ * initial state write; a turn and later state updates stay on the per-work-tree lock.
+ */
+export function sessionEntryLockFile(root, parentSession) {
+  assertSessionId(parentSession);
+  return join(root, `.session-entry-${parentSession}.lock`);
+}
+
+// The wait covers one cleanup or one init publication, both a few filesystem calls.
+const SESSION_ENTRY_LOCK_WAIT_MS = 1000;
+const SESSION_ENTRY_LOCK_POLL_MS = 10;
+
+/**
+ * Runs `fn` under one parent session's entry lock. A short wait lets simultaneous inits in
+ * different work trees take turns instead of refusing, and lets cleanup finish before a later
+ * init takes over. Init writes the entry before the active state under this lock. A busy lock
+ * past the bound throws before the caller writes a state that the entry would have to name.
+ */
+export async function withSessionEntryLock(
+  lockFile,
+  fn,
+  { waitMs = SESSION_ENTRY_LOCK_WAIT_MS, tryLock = tryStateLock } = {},
+) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const release = await tryLock(lockFile, {
+      label: "Session entry",
+      noun: "session entry",
+      createParent: false,
+    });
+    if (release) {
+      try {
+        return await fn();
+      } finally {
+        // The lock file is internal: a failed release leaves it for the stale-owner reaper and
+        // never fails the publication or cleanup that already finished.
+        await release().catch((err) => {
+          logWarn(
+            `session entry lock kept: it was not released (${err?.code ?? "unknown error"}): ${lockFile}`,
+          );
+        });
+      }
+    }
+    if (Date.now() >= deadline) {
+      throw Object.assign(new Error("Session entry is locked by a live process; retry shortly."), {
+        sessionEntryLockBusy: true,
+      });
+    }
+    await delay(SESSION_ENTRY_LOCK_POLL_MS);
+  }
+}
 
 /**
  * The name of the state directory of the run in one work tree, which is also the key that binds
@@ -206,8 +265,11 @@ export async function writeState(stateFile, state) {
  * Writes one run's entry under the parent session's entry directory. The entry
  * name is the state directory name, so a re-init in the same work tree
  * overwrites its own entry while a concurrent init in another work tree writes
- * a different file. The per-cwd state lock serializes the same-work-tree case,
- * and the atomic rename keeps a concurrent guard from reading a partial entry.
+ * a different file. The callers hold the per-cwd state lock and
+ * `sessionEntryLockFile` around this write and the state write that follows it,
+ * so an entry removal cannot take the entry between publication and the active
+ * state. The atomic rename keeps a concurrent guard from reading a partial
+ * entry.
  */
 export async function writeSessionEntry(entryFile, stateFile) {
   await mkdir(dirname(entryFile), { recursive: true });

@@ -7,11 +7,12 @@ import {
   readdir,
   rename,
   rm,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cwdHash, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
@@ -47,6 +48,14 @@ async function writeRunState(cwd, lifecycle, extra = {}) {
 const removeState = (cwd, deps) =>
   executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", cwd]), deps);
 
+/** Writes the session entry that init writes for `cwd` under `parentSession`. */
+async function writeSessionEntry(cwd, parentSession) {
+  const paths = statePaths({ cwd, parentSession });
+  await mkdir(dirname(paths.sessionEntryFile), { recursive: true });
+  await writeFile(paths.sessionEntryFile, `${paths.stateFile}\n`);
+  return paths;
+}
+
 /** Writes claim lock content that names `pid` as its owner and returns that content. */
 async function writeClaim(file, pid) {
   const text = JSON.stringify({ pid, startedAt: new Date().toISOString() });
@@ -75,6 +84,247 @@ test("a finished, aborted, or halted run removes its state directory", async () 
     expect(result.payload).toMatchObject({ status: "ok", removed: true, lifecycle });
     expect(await exists(paths.stateDir), lifecycle).toBe(false);
   }
+});
+
+// Usefulness: another run in the same session keeps its own entry, so removing one run must leave
+// that entry and the session directory in place.
+test("a removed run drops its session entry and keeps another run's entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-1";
+  await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const otherCwd = join(entry.root, "other-work-tree");
+  const otherPaths = await writeRunState(otherCwd, "active", { parentSession });
+  const otherEntry = await writeSessionEntry(otherCwd, parentSession);
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect((await readFile(otherEntry.sessionEntryFile, "utf8")).trim()).toBe(otherPaths.stateFile);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(true);
+});
+
+// Usefulness: an entry directory with no other entry serves no run, so the command must remove it
+// instead of leaving one folder per run.
+test("a removed run drops the session directory when it holds no other entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-2";
+  await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const sessionDir = dirname(entry.sessionEntryFile);
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(sessionDir)).toBe(false);
+});
+
+// Usefulness: a headless run has no entry, so the command must succeed and must not create the
+// session directory.
+test("a run with no session entry removes its state and writes no entry", async () => {
+  const cwd = await newRunsRoot();
+  const paths = await writeRunState(cwd, "finished");
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(join(paths.root, "session-runs"))).toBe(false);
+});
+
+// Usefulness: a registered parent with no entry is clean, so the command must remove the state and
+// create nothing.
+test("a registered parent with no entry succeeds without creating one", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-missing";
+  const paths = statePaths({ cwd, parentSession });
+  await writeRunState(cwd, "finished", { parentSession });
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(join(paths.root, "session-runs"))).toBe(false);
+  expect(await exists(paths.sessionEntryLockFile)).toBe(false);
+});
+
+// Usefulness: an entry deletion that fails must keep the tombstone, so a later call retries the
+// cleanup instead of leaving the entry behind.
+test("a failed entry removal keeps the tombstone for a retry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-error";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const failingUnlink = async (file) => {
+    if (file === entry.sessionEntryFile) {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    return unlink(file);
+  };
+
+  const first = await removeState(cwd, { unlink: failingUnlink });
+
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload).toMatchObject({ status: "kept", removed: false });
+  expect(first.payload.tombstone).toMatch(/^\.removing-/);
+  expect(await exists(paths.stateDir)).toBe(false);
+  expect(await exists(entry.sessionEntryFile)).toBe(true);
+
+  const retry = await removeState(cwd);
+  expect(retry.exitCode).toBe(0);
+  expect(retry.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(join(paths.root, first.payload.tombstone))).toBe(false);
+});
+
+// Usefulness: a busy session entry lock must keep the tombstone and the entry for a later retry.
+test("a busy session entry lock keeps the tombstone and the entry for a retry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-lock";
+  await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+
+  const first = await removeState(cwd, {
+    tryLock: async () => null,
+    sessionEntryWaitMs: 0,
+  });
+
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload).toMatchObject({ status: "kept", removed: false });
+  expect(first.payload.tombstone).toMatch(/^\.removing-/);
+  expect(await exists(entry.sessionEntryFile)).toBe(true);
+
+  const retry = await removeState(cwd);
+  expect(retry.exitCode).toBe(0);
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+});
+
+// Usefulness: a tombstone left by an earlier failed delete still owns its entry, so the retry path
+// must remove that entry and the empty session directory too.
+test("a retried tombstone removes the session entry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-retry";
+  const paths = statePaths({ cwd, parentSession });
+  await mkdir(dirname(paths.sessionEntryFile), { recursive: true });
+  await writeFile(paths.sessionEntryFile, `${paths.stateFile}\n`);
+  const tombstoneName = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const tombstone = join(paths.root, tombstoneName);
+  await mkdir(tombstone);
+  await writeFile(
+    join(tombstone, "state.json"),
+    `${JSON.stringify({ cwd, lifecycle: "finished", parentSession })}\n`,
+  );
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.tombstones).toEqual([tombstoneName]);
+  expect(await exists(paths.sessionEntryFile)).toBe(false);
+  expect(await exists(paths.sessionRunsDir)).toBe(false);
+  expect(await exists(tombstone)).toBe(false);
+});
+
+// Usefulness: a newer run of the same parent owns the entry name, so a tombstone retry must keep
+// that live entry for the parent guard.
+test("a newer run's entry survives a tombstone retry", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-retry-live";
+  const paths = statePaths({ cwd, parentSession });
+  const tombstoneName = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const tombstone = join(paths.root, tombstoneName);
+  await mkdir(tombstone);
+  await writeFile(
+    join(tombstone, "state.json"),
+    `${JSON.stringify({ cwd, lifecycle: "finished", parentSession })}\n`,
+  );
+  await mkdir(paths.stateDir, { recursive: true });
+  await writeFile(
+    paths.stateFile,
+    `${JSON.stringify({ cwd, lifecycle: "active", parentSession })}\n`,
+  );
+  await mkdir(dirname(paths.sessionEntryFile), { recursive: true });
+  await writeFile(paths.sessionEntryFile, `${paths.stateFile}\n`);
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).not.toBe(0);
+  expect(result.payload.reason).toMatch(/active/i);
+  expect(await exists(paths.sessionEntryFile)).toBe(true);
+  expect(await exists(tombstone)).toBe(false);
+  expect(await exists(paths.stateDir)).toBe(true);
+});
+
+// Usefulness: when the entry is gone but the empty directory removal failed, a later call must
+// finish that removal from the tombstone.
+test("a failed directory removal is retried from the tombstone", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-rmdir";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  const failingRmdir = async () => {
+    throw Object.assign(new Error("denied"), { code: "EACCES" });
+  };
+
+  const first = await removeState(cwd, { rmdir: failingRmdir });
+
+  expect(first.exitCode).not.toBe(0);
+  expect(first.payload).toMatchObject({ status: "kept", removed: false });
+  expect(first.payload.tombstone).toMatch(/^\.removing-/);
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(true);
+
+  const retry = await removeState(cwd);
+  expect(retry.exitCode).toBe(0);
+  expect(retry.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(false);
+  expect(await exists(paths.stateDir)).toBe(false);
+});
+
+// Usefulness: /var and /private/var name one runs root, so cleanup must match an entry written
+// through the other spelling.
+test("an equivalent runs root spelling still matches the entry", async (ctx) => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-root";
+  const paths = await writeRunState(cwd, "finished", { parentSession });
+  const entry = await writeSessionEntry(cwd, parentSession);
+  if (!paths.root.startsWith("/var/")) {
+    ctx.skip();
+    return;
+  }
+  process.env.AGENT_LOOP_RUNS_ROOT = `/private${paths.root}`;
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload).toMatchObject({ status: "ok", removed: true });
+  expect(await exists(entry.sessionEntryFile)).toBe(false);
+  expect(await exists(dirname(entry.sessionEntryFile))).toBe(false);
+});
+
+// Usefulness: a tombstone with no entry and no pending cleanup is clean, so the retry must remove
+// only the tombstone and create nothing.
+test("a retried tombstone with no entry removes only itself", async () => {
+  const cwd = await newRunsRoot();
+  const parentSession = "parent-session-retry-empty";
+  const paths = statePaths({ cwd, parentSession });
+  const tombstoneName = `.removing-${basename(paths.stateDir)}-0123456789abcdef`;
+  const tombstone = join(paths.root, tombstoneName);
+  await mkdir(tombstone);
+  await writeFile(
+    join(tombstone, "state.json"),
+    `${JSON.stringify({ cwd, lifecycle: "finished", parentSession })}\n`,
+  );
+
+  const result = await removeState(cwd);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.tombstones).toEqual([tombstoneName]);
+  expect(await exists(tombstone)).toBe(false);
+  expect(await exists(paths.sessionRunsDir)).toBe(false);
 });
 
 // Usefulness: the acceptance keeps every non-terminal lifecycle and requires the envelope to name
