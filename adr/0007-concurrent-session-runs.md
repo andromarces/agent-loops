@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: the no-session-lock rule in decision 1 and the entry-retention rule in decision 3, replaced by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md). In force: the entry layout and per-work-tree state lock in decision 1, and decisions 2 and 4–6.
 
 ## Date
 
@@ -24,38 +26,17 @@ one-run-per-session rule existed only as a prompt rule in
 1. Init writes one entry per run at
    `<root>/session-runs/<parent-session>/<cwd hash>`, named after the state
    directory, with the state file path as content. Simultaneous inits in
-   different work trees write different files, so no entry is lost. Re-init in
-   the same work tree overwrites its own entry, serialized by the per-cwd
-   `state.lock`. The archive of the previous state file, the new entry, and
-   the new state write are serialized per parent session by
-   `<root>/.session-entry-<parent-session>.lock`, so `role remove-state` never
-   removes an entry that an init published or a directory that an init is
-   publishing into. Init writes the entry before the active state, so the guard,
-   which reads without this lock, never sees an active state before its entry.
-   When the first state save fails and leaves no active state, init rolls back
-   the entry it published under the same lock: it restores a pre-existing entry
-   and prunes only a session directory it emptied. A committed active state
-   keeps its registration. The lock never covers a turn or a later state update.
+   different work trees write different files, so no entry is lost and no
+   session-level lock is needed. Re-init in the same work tree overwrites its
+   own entry, serialized by the per-cwd `state.lock`.
 2. The reader unions the new directory with the legacy single-path
    `<root>/sessions/<parent-session>` file. Init never writes the legacy file: a
    legacy entry whose run is active still denies, and one whose run is terminal
    allows. The `<root>/session-runs` directory name avoids a file-versus-directory
    conflict at the legacy path.
-3. No pruning of another run's entry at init. Entries stay until
-   `role remove-state` removes the run or the runs root is removed. Pruning at
-   init can race a concurrent init in another work tree and delete a live entry,
-   which opens a fail-open gap. The failed-save rollback in decision 1 removes
-   only the entry that this init newly published, and only when no active state
-   was committed.
-   `remove-state` removes only its own entry, after the state directory is
-   gone, and removes the session directory only when that entry was its last.
-   A failed cleanup keeps the tombstone, and a later call retries the cleanup
-   from it. A matched entry removal writes a pending marker into the tombstone
-   before the unlink, so a retry finishes an empty-directory removal that failed
-   after the entry was already gone. A never-present entry with no pending
-   marker is a no-write no-op. A state path under an equivalent spelling of the
-   same runs root (`/var` and `/private/var` on macOS) is the same entry, matched
-   by the canonical runs root rather than by the path text.
+3. No pruning. Entries stay until the runs root is removed. Pruning at init can
+   race a concurrent init in another work tree and delete a live entry, which
+   opens a fail-open gap.
 4. The guard denies when any readable entry resolves to a state with
    `parentSession` equal to the hook session id and a non-terminal lifecycle;
    otherwise it allows. A missing, unreadable, or corrupt entry or state file is
@@ -77,9 +58,6 @@ one-run-per-session rule existed only as a prompt rule in
   Runs started after the upgrade register their own entry and are unaffected.
 - A run's entry stays valid across archives because the state file path per work
   tree is constant.
-- A run whose `role remove-state` succeeds leaves no entry behind, so the
-  runs root does not grow one stale entry per run; a failed cleanup leaves the
-  tombstone, with a pending marker when the entry is already gone, for a retry.
 - The one-run-per-session prompt rule is replaced by a per-work-tree rule.
 - This amends [ADR 0006](0006-require-parent-session-for-interactive-runs.md)
   only in the index shape it implies; the requirement to pass `--parent-session`
@@ -102,4 +80,5 @@ Andro Marces
 - [Issue #212: Support concurrent role runs from one parent session](https://github.com/andromarces/agent-loops/issues/212)
 - [PR #226: feat: support concurrent role runs from one parent session (#212)](https://github.com/andromarces/agent-loops/pull/226)
 - [ADR 0006: Require a parent session id for interactive runs](0006-require-parent-session-for-interactive-runs.md)
+- Superseded in part by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md).
 - [ADR Index](README.md)

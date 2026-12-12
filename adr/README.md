@@ -8,7 +8,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0004 — [Distribute the CLI as a scoped public npm package](0004-scoped-npm-distribution.md) — superseded — Superseded by [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md).
 - 0005 — [User-scope harness integrations only](0005-user-scope-integrations.md) — accepted
 - 0006 — [Require a parent session id for interactive runs](0006-require-parent-session-for-interactive-runs.md) — accepted
-- 0007 — [Concurrent role runs from one parent session](0007-concurrent-session-runs.md) — accepted
+- 0007 — [Concurrent role runs from one parent session](0007-concurrent-session-runs.md) — partially-superseded — Partially superseded by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md).
 - 0008 — [Keep the turn history in the state file](0008-state-file-turn-history.md) — partially-superseded — Partially superseded by [ADR 0084](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md). Partially superseded by [ADR 0180](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md).
 - 0009 — [Declare a PR input on every run that is PR work](0009-declare-a-pr-input-on-every-run.md) — partially-superseded — Partially superseded by [ADR 0041](0041-declare-the-run-pr-after-init-with-declare-pr.md).
 - 0010 — [A runtime-owned bound on the interactive required-check wait](0010-runtime-owned-required-check-wait-bound.md) — partially-superseded — Partially superseded by [ADR 0048](0048-bind-the-wait-checks-states-to-the-pr-head-commit.md).
@@ -189,3 +189,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0238 — [Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) — accepted
 - 0239 — [End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md) — accepted
 - 0240 — [Warn for a kept pid of an earlier turn end on POSIX](0240-warn-for-a-kept-pid-of-an-earlier-turn-end-on-posix.md) — accepted
+- 0241 — [Serialize session entry publication and removal](0241-serialize-session-entry-publication-and-removal.md) — accepted
