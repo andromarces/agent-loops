@@ -71,30 +71,29 @@ function abortError(signal) {
 }
 
 /**
- * Returns null only for an absent or non-regular, non-symlink entry, and a read error other than
- * ENOENT propagates. A symlink hashes its tagged link target text, not the file it points to, so no
- * regular file of those bytes collides. A different target never shares the hash,
- * and a dangling or directory link still has a content identity. A file streams through the hash
- * in chunks, so it is never held whole in memory, and only bytes up to the size at open. An
- * aborted `signal` rejects with its reason before the `lstat`. The `lstat` and `readlink` calls take
- * no signal.
+ * Reads one entry's identity. A regular file returns a SHA-256 of its bytes and its Git-visible
+ * mode. A symlink returns a tagged hash of its link target text and mode 120000. An absent or
+ * non-regular, non-symlink entry returns null fields. A read error other than ENOENT propagates. A
+ * file streams through the hash in chunks, so it is never held whole in memory, and only bytes up
+ * to the size at open. An aborted `signal` rejects with its reason before the `lstat`. The `lstat`
+ * and `readlink` calls take no signal.
  */
-export async function sha256File(path, { signal } = {}) {
+async function fileState(path, { signal } = {}) {
   signal?.throwIfAborted();
   let s;
   try {
     s = await lstat(path);
   } catch (err) {
     if (err.code === "ENOENT") {
-      return null;
+      return { hash: null, mode: null };
     }
     throw err;
   }
   if (s.isSymbolicLink()) {
-    return sha256(`symlink\0${await readlink(path)}`);
+    return { hash: sha256(`symlink\0${await readlink(path)}`), mode: "120000" };
   }
   if (!s.isFile()) {
-    return null;
+    return { hash: null, mode: null };
   }
   try {
     if (signal?.aborted) {
@@ -120,7 +119,7 @@ export async function sha256File(path, { signal } = {}) {
     for await (const chunk of stream) {
       hash.update(chunk);
     }
-    return hash.digest("hex");
+    return { hash: hash.digest("hex"), mode: s.mode & 0o100 ? "100755" : "100644" };
   } catch (err) {
     // A cancel wins over a read error that follows it.
     if (signal?.aborted && err.code !== "ABORT_ERR") {
@@ -128,7 +127,7 @@ export async function sha256File(path, { signal } = {}) {
     }
     if (err.code === "ENOENT") {
       // Raced with deletion between lstat and read; treat as absent.
-      return null;
+      return { hash: null, mode: null };
     }
     if (err.syscall && err.path === undefined) {
       // A stream read error omits the path that the whole-file read error named.
@@ -137,6 +136,16 @@ export async function sha256File(path, { signal } = {}) {
     }
     throw err;
   }
+}
+
+/**
+ * Returns the content hash of one file, or null for an absent or non-regular, non-symlink entry.
+ * A symlink hashes its tagged link target text, not the file it points to, so no regular file of
+ * those bytes collides. A read error other than ENOENT propagates. The bounds are those of
+ * `fileState`.
+ */
+export async function sha256File(path, options) {
+  return (await fileState(path, options)).hash;
 }
 
 const gitIn = (cwd, args, bound) => gitRead(cwd, args, { ...bound, allowExit: [0] });
@@ -155,7 +164,7 @@ export async function workTreeRoot(cwd, { fresh = false, ...bound } = {}) {
 
 /**
  * Parses the `status --porcelain=v1 -z` output into entries without a hash. A rename or copy also
- * emits its old path, which is consumed and not listed.
+ * emits its source path, which the entry keeps as `from`.
  */
 function statusEntries(stdout) {
   const tokens = stdout.split("\0");
@@ -167,9 +176,31 @@ function statusEntries(stdout) {
     // If rename/copy (status 'R' or 'C'), -z outputs <new-path>\0<old-path>\0.
     // The path is already <new-path>; consume <old-path> so it is not processed as a file.
     if (status.includes("R") || status.includes("C")) {
-      i++;
+      const from = tokens[++i];
+      entries.push({ path: token.slice(3), status, ...(from ? { from } : {}) });
+      continue;
     }
     entries.push({ path: token.slice(3), status });
+  }
+  return entries;
+}
+
+/**
+ * Parses the `ls-files --stage -z` output into a map of path to its index records. An unmerged
+ * path holds one record per stage, in Git's order. A path that the index does not track is absent.
+ * @returns {Map<string, string[]>}
+ */
+function indexEntries(stdout) {
+  const entries = new Map();
+  for (const token of stdout.split("\0")) {
+    if (!token) continue;
+    const tab = token.indexOf("\t");
+    if (tab < 0) continue;
+    const path = token.slice(tab + 1);
+    const record = token.slice(0, tab);
+    const records = entries.get(path);
+    if (records) records.push(record);
+    else entries.set(path, [record]);
   }
   return entries;
 }
@@ -182,7 +213,7 @@ function statusEntries(stdout) {
 const hashEntries = (root, entries, signal) =>
   mapInBatches(entries, DEFAULT_BATCH_SIZE, async (entry) => {
     try {
-      return { ...entry, hash: await sha256File(join(root, entry.path), { signal }) };
+      return { ...entry, ...(await fileState(join(root, entry.path), { signal })) };
     } catch (err) {
       // An abort keeps the cancel identity, so the caller ends the turn as canceled.
       throw new SnapshotError(`failed to hash ${entry.path}: ${readableErrorText(err)}`, {
@@ -193,7 +224,8 @@ const hashEntries = (root, entries, signal) =>
   });
 
 /**
- * Reads the Git-visible state of the work tree. Every `git` read has a time bound, `timeoutMs`
+ * Reads the Git-visible state of the work tree. The result holds the work tree entries, the index
+ * records by path, the index hash, and the HEAD. Every `git` read has a time bound, `timeoutMs`
  * (default 120 s), and ends on `signal`. A timeout or a cancel throws a `SnapshotError`, and a cancel
  * sets its `isCanceled`. The status, index, and HEAD reads run together with the file hashes. The
  * first failure in the order status, hashes, index, HEAD throws, and the other reads end first.
@@ -206,12 +238,12 @@ export async function snapshot(cwd, bound) {
   const signal = bound?.signal ? AbortSignal.any([bound.signal, group.signal]) : group.signal;
   const scoped = { ...bound, signal };
   const status = gitIn(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], scoped);
-  // Index hash (whole repository, not just cwd).
-  const index = gitIn(root, ["ls-files", "--stage", "-z"], scoped);
+  // Index records (whole repository, not just cwd), by path.
+  const indexRead = gitIn(root, ["ls-files", "--stage", "-z"], scoped);
   // HEAD; exit 1 here means a repository without commits, so "unborn" is correct.
   const headRead = gitRead(root, ["rev-parse", "--verify", "-q", "HEAD"], scoped);
   const hashes = status.then((result) => hashEntries(root, statusEntries(result.stdout), signal));
-  const reads = [status, hashes, index, headRead];
+  const reads = [status, hashes, indexRead, headRead];
   for (const read of reads) {
     read.catch(() => {});
   }
@@ -219,11 +251,12 @@ export async function snapshot(cwd, bound) {
     await status;
     const entries = await hashes;
     entries.sort((a, b) => a.path.localeCompare(b.path));
-    const indexHash = sha256((await index).stdout);
+    const indexText = (await indexRead).stdout;
     const headResult = await headRead;
     return {
       workTree: entries,
-      indexHash,
+      index: indexEntries(indexText),
+      indexHash: sha256(indexText),
       head: headResult.exitCode === 0 ? headResult.stdout.trim() : "unborn",
     };
   } catch (err) {

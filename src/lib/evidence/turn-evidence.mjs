@@ -8,8 +8,8 @@ import { readProp } from "../error-message.mjs";
 // - mainWorkTreeChanged: paths of the main work tree that a worker turn in a linked work tree changed.
 // - mainWorkTreeChangedInTurn: paths of the main work tree that changed and were restored inside a
 //   worker turn window.
-// - mainWorkTreeFastForward: the old and new head of a clean fast-forward to the remote default
-//   branch.
+// - mainWorkTreeFastForward: the old and new head of a fast-forward to the remote default branch
+//   that keeps each dirty, untracked, and unignored entry identical.
 // - localSourceChangedInTurn: paths of the copied local sources that changed inside a worker or
 //   reviewer turn window.
 // - lockfileChanged: paths of the dependency files the worker turn changed. Before the next

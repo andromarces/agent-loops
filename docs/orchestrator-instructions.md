@@ -300,16 +300,25 @@ Apply these parent rules:
     bound failure reports no field, so the absent field proves nothing.
   - At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms
     deadline. A missed deadline reports no field and logs a warning.
-  - For a clean fast-forward, report `mainWorkTreeFastForward` under open in the finish summary with
-    no stop. The `mainWorkTreeFastForward` field names the old and new head SHAs, and never content.
-  - The field holds only when the main work tree had no dirty, untracked, or unignored change before
-    and after the turn. It also requires the same checked-out branch and an ancestor old head. The
-    new head must equal the remote-tracking ref of the default branch read after the turn.
+  - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
+    the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
+    SHAs, and never content.
+  - The field holds when every dirty, untracked, or unignored entry before the turn is still present
+    after the turn with the same status, content hash, staged blob, and owner execute mode, and no
+    such entry is a path touched by the fast-forward commit range. The range covers every commit and
+    each merge against its first parent. An unavailable hash is comparable only for an
+    accounted-for deletion. A dirty submodule and any other entry with no content hash keep
+    `mainWorkTreeChanged` and name that path. The field also requires the same checked-out branch
+    and an ancestor old head. The new head must equal the remote-tracking ref of the default branch
+    read after the turn. A failed or timed-out range read keeps the endpoint path report and reports
+    no fast-forward.
   - The user, a `git pull`, or another process can cause the fast-forward, and the report does not
     prove who moved the head.
-  - A dirty or untracked change with a fast-forward keeps the full `mainWorkTreeChanged` report. A
-    detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the
-    field.
+  - A dirty or untracked entry that appears, disappears, or changes during the turn, or an entry
+    that is a path touched by the fast-forward commit range, keeps the full `mainWorkTreeChanged`
+    report. The range includes a change that a later commit reverts, both sides of a local or commit
+    rename, and each merge's change against its first parent. A detached head, a branch switch, a
+    reset to an older commit, and a non-fast-forward move keep the field.
 - A worker or reviewer envelope carries `localSourceChangedInTurn` when a copied source of a linked
   run changed inside that turn window. The turn hashes each copied source in the main work tree
   before and after its child call. The field names the paths, at most 20, and never content. The
