@@ -720,7 +720,6 @@ test("a worker turn that restores a tracked main work tree file reports it in th
 test("an upstream edit and revert does not mask a restored local edit in the turn", async () => {
   await seedUpstream();
   const file = join(tree.main, "init.txt");
-  const original = await readFile(file);
   const remote = await remoteHeadRef();
   const before = (await execa("git", ["rev-parse", remote], { cwd: tree.main })).stdout;
   // Build the net-zero history before arming the watch so an upstream event cannot stand in for
@@ -730,7 +729,8 @@ test("an upstream edit and revert does not mask a restored local edit in the tur
   await execa("git", ["revert", "--no-edit", "HEAD"], { cwd: tree.main });
   const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
   await execa("git", ["update-ref", "HEAD", before, after], { cwd: tree.main });
-  await writeFile(file, original);
+  // Git's revert can check out CRLF bytes even when the fixture originally wrote LF.
+  const original = await readFile(file);
   const hold = heldWrite({ written: "local\n", restore: original });
   try {
     await Promise.race([hold.seen, hold.run]);
