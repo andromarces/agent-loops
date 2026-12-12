@@ -719,38 +719,29 @@ test("a worker turn that restores a tracked main work tree file reports it in th
 // watch observed (issue #2292). The watch filter stays on the endpoint diff.
 test("an upstream edit and revert does not mask a restored local edit in the turn", async () => {
   await seedUpstream();
-  let watchHandle;
-  let release;
-  const held = new Promise((resolve) => {
-    release = resolve;
-  });
-  let observed;
-  const seen = new Promise((resolve) => {
-    observed = resolve;
-  });
-  const run = turn(
-    async () => {
-      await writeFile(join(tree.main, "init.txt"), "upstream\n");
-      await execa("git", ["commit", "-am", "upstream"], { cwd: tree.main });
-      await execa("git", ["revert", "--no-edit", "HEAD"], { cwd: tree.main });
-      const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
-      await execa("git", ["update-ref", await remoteHeadRef(), head], { cwd: tree.main });
-      await writeUntilSeen(watchHandle, join(tree.main, "init.txt"), "local\n");
-      observed();
-      await held;
-      await writeFile(join(tree.main, "init.txt"), "hello\n");
-    },
-    tree.linked,
-    (handle) => {
-      watchHandle = handle;
-    },
-  );
-  await seen;
-  await vi.waitFor(() => expect(watchHandle.seenFileCount()).toBeGreaterThan(0));
-  release();
-  const result = await run;
+  const file = join(tree.main, "init.txt");
+  const original = await readFile(file);
+  const remote = await remoteHeadRef();
+  const before = (await execa("git", ["rev-parse", remote], { cwd: tree.main })).stdout;
+  // Build the net-zero history before arming the watch so an upstream event cannot stand in for
+  // the pending local write. Moving these refs leaves the identical endpoint file alone.
+  await writeFile(file, "upstream\n");
+  await execa("git", ["commit", "-am", "upstream"], { cwd: tree.main });
+  await execa("git", ["revert", "--no-edit", "HEAD"], { cwd: tree.main });
+  const after = (await execa("git", ["rev-parse", "HEAD"], { cwd: tree.main })).stdout;
+  await execa("git", ["update-ref", "HEAD", before, after], { cwd: tree.main });
+  await writeFile(file, original);
+  const hold = heldWrite({ written: "local\n", restore: original });
+  try {
+    await Promise.race([hold.seen, hold.run]);
+    await execa("git", ["update-ref", "HEAD", after, before], { cwd: tree.main });
+    await execa("git", ["update-ref", remote, after, before], { cwd: tree.main });
+  } finally {
+    hold.release();
+  }
+  const result = await hold.run;
   expect(result.mainWorkTreeChangedInTurn).toEqual(["init.txt"]);
-  expect(result.mainWorkTreeFastForward).toMatchObject({ before: expect.any(String) });
+  expect(result.mainWorkTreeFastForward).toEqual({ before, after });
 });
 
 // Usefulness: acceptance #1583: a write and its restore that both land before the watch reads the
