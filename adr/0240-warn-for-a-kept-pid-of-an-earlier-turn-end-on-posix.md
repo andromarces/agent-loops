@@ -23,7 +23,7 @@ Issue #2288 reports a turn-end cleanup that named a pid it did not end. No later
 3. The kept set is collected inside the cleanup and never throws out of it. A failure there logs a warning and keeps every ADR 0239 behavior.
 4. The kept set is stored in the run state of that role, under `keptTurnEndPids`. The existing state save of the turn writes it, so no extra write happens.
 5. The set holds at most 20 entries. The cap is checked before every insert, and one warning names the dropped count on overflow.
-6. Before the child of the next dispatch of that role spawns, one bounded process-table read checks the set. A live pid with an equal stamp gets one warning that names the pid.
+6. Before the child of the next dispatch of that role spawns, one bounded process-table read checks the set. A live pid with an equal stamp gets one warning that names the pid. Every compared stamp read runs `ps` under `TZ=UTC0` and `LC_ALL=C`, so two processes agree.
 7. A missing pid, or a different stamp, counts as ended and leaves the set. A failed or timed-out read logs one warning and keeps the set unchanged. The check sends no signal.
 8. After the turn, the kept set is the earlier pids still alive at the check plus the new pids of that turn. A state with no field reads as empty. Any other malformed value reads as empty and logs a warning.
 9. The check runs in the one turn path that both `role dispatch` and the headless loop use. Windows records nothing and makes no read, as ADR 0239 decision 9 keeps Windows unchanged.

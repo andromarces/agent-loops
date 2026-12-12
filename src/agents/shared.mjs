@@ -24,7 +24,7 @@ const SESSION_HEAD_BYTES = 256 * 1024;
 
 /**
  * Builds the `exec` options of one adapter turn from the turn `options`. An absent `env`,
- * `onTurnChild`, or `onTurnEndSurvivors` is omitted, so `exec` sees no key; `onTurnChild`
+ * `onTurnChild`, or `onTurnEndSurvivors` is omitted, so `exec` sees no key. `onTurnChild`
  * becomes `onSpawn`.
  */
 export function turnExecOptions(

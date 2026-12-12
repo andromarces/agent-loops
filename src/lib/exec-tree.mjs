@@ -58,6 +58,9 @@ export function processTableRows(text) {
 export function readProcessTableSync({ timeoutMs = TREE_READ_TIMEOUT_MS } = {}) {
   const result = spawnSync("ps", ["-eo", "pid=,ppid=,lstart="], {
     encoding: "utf8",
+    // The stamp text depends on the time zone and the locale. This fixed pair lets reads in two
+    // processes compare equal (ADR 0240).
+    env: { ...process.env, TZ: "UTC0", LC_ALL: "C" },
     timeout: Math.max(1, Math.min(TREE_READ_TIMEOUT_MS, timeoutMs)),
     maxBuffer: TREE_READ_MAX_BUFFER,
     killSignal: "SIGKILL",
@@ -124,10 +127,8 @@ function warnPids(text, pids) {
  * Ends a child and its descendants with a freeze from the top.
  * It stops the roots and each later level, then kills the stopped rows from the leaves up.
  * A row that a failed kill leaves stopped receives `SIGCONT`.
- * The first level also needs a second read, as a guard against a changed start stamp.
  * With `expectedStarts`, one bounded read checks the stamp of each stopped root.
- * With `onSurvivors`, the cleanup hands it each pid it did not end that a read recorded a stamp
- * for, as `{ pid, start }`. A failed callback logs and never changes the result.
+ * With `onSurvivors`, the cleanup hands over each pid it did not end with its read stamp.
  * Each read is bounded, and the walk ends at its budget or its round cap.
  * @param {{ roots?: number[],
  *   readTable?: (options: { timeoutMs: number }) =>
@@ -186,6 +187,7 @@ export function endDescendantTrees({
             .map((pid) => ({ pid, start: knownStarts.get(pid) })),
         );
       } catch (error) {
+        // A failed callback never changes the cleanup result.
         logWarn(`process tree end: the survivor record failed: ${error?.code ?? error?.message}`);
       }
     }

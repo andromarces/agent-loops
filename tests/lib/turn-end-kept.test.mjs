@@ -1,12 +1,7 @@
 import { spawn } from "node:child_process";
 import { expect, test, vi } from "vite-plus/test";
 import { readProcessTableSync } from "../../src/lib/exec-tree.mjs";
-import {
-  addKeptPids,
-  checkKeptPids,
-  KEPT_PID_LIMIT,
-  keptPidsOf,
-} from "../../src/lib/turn-end-kept.mjs";
+import { addKeptPids, checkKeptPids, keptPidsOf } from "../../src/lib/turn-end-kept.mjs";
 import { processExists } from "../process-helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -53,6 +48,35 @@ test.skipIf(IS_WINDOWS)(
       expect(String(warn.mock.calls[0][0])).toContain("pid " + child.pid);
     } finally {
       warn.mockRestore();
+      child.kill("SIGKILL");
+      await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
+    }
+  },
+);
+
+// Usefulness: acceptance (#2288) — a stamp from another parent time zone still matches at the check.
+// Process: the kept pid and its stamp come from one real child and the real process table.
+test.skipIf(IS_WINDOWS)(
+  "a kept live pid still warns when the parent time zone changes",
+  async () => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+    });
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubEnv("TZ", "UTC0");
+      await vi.waitFor(() => expect(readProcessTableSync().get(child.pid)?.start).toBeDefined(), {
+        timeout: 5000,
+      });
+      const start = readProcessTableSync().get(child.pid).start;
+      vi.stubEnv("TZ", "Asia/Tokyo");
+      const role = { keptTurnEndPids: [{ pid: child.pid, start }] };
+      expect(checkKeptPids(role, { roleName: "worker" })).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain("pid " + child.pid);
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllEnvs();
       child.kill("SIGKILL");
       await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
     }
@@ -112,7 +136,7 @@ test("an unchanged kept set makes no state write", () => {
 test("an insert past the cap logs a warning that names the dropped count", () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const kept = Array.from({ length: KEPT_PID_LIMIT }, (_, index) => ({
+    const kept = Array.from({ length: 20 }, (_, index) => ({
       pid: 1000 + index,
       start: "s" + index,
     }));
@@ -126,11 +150,11 @@ test("an insert past the cap logs a warning that names the dropped count", () =>
       { roleName: "worker" },
     );
     expect(dropped).toBe(2);
-    expect(role.keptTurnEndPids).toHaveLength(KEPT_PID_LIMIT);
+    expect(role.keptTurnEndPids).toHaveLength(20);
     expect(role.keptTurnEndPids).toEqual(kept);
     const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
     expect(logged).toContain("dropped 2");
-    expect(logged).toContain(String(KEPT_PID_LIMIT));
+    expect(logged).toContain("20-entry cap");
   } finally {
     warn.mockRestore();
   }
@@ -150,11 +174,21 @@ test("a new survivor joins the earlier pids that are still alive", () => {
 test("a malformed kept set reads as empty and logs a warning", () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    for (const value of ["nope", [{}], [{ pid: 0, start: "x" }], [{ pid: 42 }]]) {
+    for (const value of [
+      "nope",
+      [{}],
+      [{ pid: 0, start: "x" }],
+      [{ pid: 42 }],
+      [
+        { pid: 42, start: "a" },
+        { pid: 42, start: "b" },
+      ],
+      Array.from({ length: 21 }, (_, index) => ({ pid: 100 + index, start: "s" + index })),
+    ]) {
       const role = { keptTurnEndPids: value };
       expect(keptPidsOf(role, { roleName: "worker" })).toEqual([]);
     }
-    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(6);
   } finally {
     warn.mockRestore();
   }

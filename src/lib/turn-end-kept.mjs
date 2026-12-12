@@ -17,8 +17,9 @@ function pidEntry(value) {
 }
 
 /**
- * The kept pid set of `role`, or an empty array. An absent field reads as empty. Any other
- * malformed value reads as empty and logs one warning (ADR 0240, decision 8).
+ * The kept pid set of `role`, or an empty array. An absent field reads as empty. A malformed value
+ * reads as empty and logs one warning (ADR 0240, decision 8). A duplicate pid or an entry past the
+ * cap is malformed too.
  * @param {{ keptTurnEndPids?: unknown }} role
  * @param {{ roleName?: string }} [options]
  * @returns {{ pid: number, start: string }[]}
@@ -26,12 +27,23 @@ function pidEntry(value) {
 export function keptPidsOf(role, { roleName = "role" } = {}) {
   const stored = role.keptTurnEndPids;
   if (stored === undefined) return [];
-  const entries = Array.isArray(stored) ? stored.map(pidEntry) : null;
-  if (entries === null || entries.some((entry) => entry === null)) {
-    logWarn(`turn end survivors: ${roleName}: the kept pid set is malformed; reading it as empty`);
-    return [];
+  if (!Array.isArray(stored)) return malformedSet(roleName);
+  const entries = stored.map(pidEntry);
+  const pids = new Set(entries.map((entry) => entry?.pid));
+  if (
+    entries.some((entry) => entry === null) ||
+    pids.size !== entries.length ||
+    entries.length > KEPT_PID_LIMIT
+  ) {
+    return malformedSet(roleName);
   }
   return entries;
+}
+
+// Logs the one malformed-set warning, and returns the empty set that the caller reads.
+function malformedSet(roleName) {
+  logWarn(`turn end survivors: ${roleName}: the kept pid set is malformed; reading it as empty`);
+  return [];
 }
 
 // Stores `next` in the role, and removes the field when the set is empty.
@@ -44,7 +56,7 @@ function setKept(role, next) {
 }
 
 /**
- * Checks the kept set of `role` before the next turn of the role spawns (ADR 0240, decision 5).
+ * Checks the kept set of `role` before the next turn of the role spawns (ADR 0240, decision 6).
  * One bounded process-table read serves the whole set. A live pid with an equal stamp keeps its
  * entry and logs one warning. A missing pid, or another stamp, counts as ended and leaves the set.
  * A failed read logs one warning and keeps the set unchanged. The check sends a pid no signal.
@@ -85,7 +97,7 @@ export function checkKeptPids(role, { roleName = "role", readTable = readProcess
 /**
  * Adds the pids that a turn-end cleanup did not end to the kept set of `role`. A pid already in
  * the set replaces its entry, and no duplicate is kept. The cap is checked before every insert
- * (ADR 0240, decision 4). One insert over the cap is dropped, and one warning names the count.
+ * (ADR 0240, decision 5). One insert over the cap is dropped, and one warning names the count.
  * @param {{ keptTurnEndPids?: unknown }} role
  * @param {{ pid: number, start: string }[]} survivors
  * @param {{ roleName?: string, limit?: number }} [options]
