@@ -9,6 +9,7 @@ import {
   killLiveTrees,
   killTreeOnExit,
   processTableRows,
+  recordDescendants,
 } from "../../src/lib/exec-tree.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { processExists } from "../process-helpers.mjs";
@@ -319,23 +320,27 @@ test("killLiveTrees warns when a SIGKILL is not delivered and still kills the ne
 });
 
 /**
- * Starts a parent that runs one child with the tree end on. It waits until the child's detached
+ * Starts a parent that runs one child with `execOptions`. It waits until the child's detached
  * command tree records its pid. Then it sends `SIGTERM` to the parent, and returns the parent exit
- * and the tree pid. The child is the stand-in for a Codex child. Its command runs in its own
- * session, so the process-group signal of the parent cannot reach it.
+ * and the tree pid. The child stands in for a Codex child. Its command runs in its own session, so
+ * the process-group signal of the parent cannot reach it.
  */
-async function startSigTermParent() {
+async function startSigTermParent(execOptions = { treeEnd: true }) {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-sigterm-"));
   const treePidFile = join(dir, "tree.pid");
+  const sleepPidFile = join(dir, "sleep.pid");
+  const childPidFile = join(dir, "child.pid");
   const orphanFile = join(dir, "orphan.txt");
   const child = join(dir, "child.mjs");
   const parent = join(dir, "parent.mjs");
+  const treeCommand = `sleep 60 & echo $! > ${JSON.stringify(sleepPidFile)}; sleep 1; echo ORPHAN > ${JSON.stringify(orphanFile)}; wait`;
   await writeFile(
     child,
     [
       'import { spawn } from "node:child_process";',
       'import { writeFileSync } from "node:fs";',
-      `const tree = spawn("/bin/sh", ["-c", "sleep 1; echo ORPHAN > " + JSON.stringify(${JSON.stringify(orphanFile)}) + "; sleep 60"], { detached: true, stdio: "ignore" });`,
+      `writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));`,
+      `const tree = spawn("/bin/sh", ["-c", ${JSON.stringify(treeCommand)}], { detached: true, stdio: "ignore" });`,
       `writeFileSync(${JSON.stringify(treePidFile)}, String(tree.pid));`,
       "setInterval(() => {}, 1000);",
     ].join("\n"),
@@ -344,21 +349,45 @@ async function startSigTermParent() {
     parent,
     [
       `import { exec } from ${JSON.stringify(new URL("../../src/lib/exec.mjs", import.meta.url).href)};`,
-      `exec(process.execPath, [${JSON.stringify(child)}], { treeEnd: true }).catch(() => {});`,
+      `exec(process.execPath, [${JSON.stringify(child)}], ${JSON.stringify(execOptions)}).catch(() => {});`,
     ].join("\n"),
   );
   const runner = spawn(process.execPath, [parent], { stdio: "ignore" });
   const exited = new Promise((resolve) =>
     runner.once("exit", (code, signal) => resolve({ code, signal })),
   );
-  await waitUntil(async () => {
-    const pid = Number(await readFile(treePidFile, "utf8").catch(() => ""));
-    return Number.isInteger(pid) && pid > 0;
-  }, 20_000);
-  const treePid = Number(await readFile(treePidFile, "utf8"));
+  let treePid;
+  let sleepPid;
+  let childPid;
+  try {
+    await waitUntil(async () => {
+      const [tree, sleep, direct] = await Promise.all([
+        readPid(treePidFile),
+        readPid(sleepPidFile),
+        readPid(childPidFile),
+      ]);
+      return tree !== undefined && sleep !== undefined && direct !== undefined;
+    }, 20_000);
+    treePid = Number(await readFile(treePidFile, "utf8"));
+    sleepPid = Number(await readFile(sleepPidFile, "utf8"));
+    childPid = Number(await readFile(childPidFile, "utf8"));
+  } catch (error) {
+    // A failed wait still ends every pid that the fixture recorded, and the parent.
+    endProcess(runner.pid);
+    const [tree, sleep, direct] = await Promise.all([
+      readPid(treePidFile),
+      readPid(sleepPidFile),
+      readPid(childPidFile),
+    ]);
+    endProcess(tree);
+    endProcess(sleep);
+    endProcess(direct);
+    await removePath(dir);
+    throw error;
+  }
   runner.kill("SIGTERM");
   const exit = await exited;
-  return { dir, exit, treePid, orphanFile };
+  return { dir, exit, treePid, sleepPid, childPid, orphanFile };
 }
 
 // A second SIGTERM watcher ends in the first signal dispatch, so no watcher reads the re-sent
@@ -407,7 +436,7 @@ test.skipIf(IS_WINDOWS)(
 test.skipIf(IS_WINDOWS)(
   "a parent SIGTERM ends a descendant command tree that left the child process group",
   async () => {
-    const { dir, exit, treePid, orphanFile } = await startSigTermParent();
+    const { dir, exit, treePid, sleepPid, childPid, orphanFile } = await startSigTermParent();
     try {
       expect(exit.signal).toBe("SIGTERM");
       await vi.waitFor(() => expect(processExists(treePid)).toBe(false), {
@@ -419,6 +448,30 @@ test.skipIf(IS_WINDOWS)(
       expect(await readFile(orphanFile, "utf8").catch(() => null)).toBe(null);
     } finally {
       endProcess(treePid);
+      endProcess(sleepPid);
+      endProcess(childPid);
+      await removePath(dir);
+    }
+  },
+  60_000,
+);
+
+// Usefulness: acceptance (#2286 review) — a parent SIGTERM does not run the tree walk for a child that sets only turnEnd.
+// Process: only a real parent signal runs the registered signal handler.
+test.skipIf(IS_WINDOWS)(
+  "a parent SIGTERM leaves a turnEnd-only detached tree to the group signal",
+  async () => {
+    const { dir, exit, treePid, sleepPid, childPid } = await startSigTermParent({ turnEnd: true });
+    try {
+      expect(exit.signal).toBe("SIGTERM");
+      // The parent-signal walk is absent, so the detached tree outlives the parent. A 1.5 s wait
+      // passes the tree's own 1 s write. The finally block then ends that process by pid.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(processExists(treePid)).toBe(true);
+    } finally {
+      endProcess(treePid);
+      endProcess(sleepPid);
+      endProcess(childPid);
       await removePath(dir);
     }
   },
@@ -506,6 +559,346 @@ test("each kill comes before its parent's kill, and the Codex child is killed la
     "kill 100",
   ]);
   expect(ended).toEqual([102, 101, 100]);
+});
+
+// Usefulness: acceptance (#2286) — the timeout record takes each descendant with its start stamp for the PID reuse guard.
+// Not redundant: no other test calls the record step, and the walk tests read their own table.
+// In-process: the table read is injected, so no process starts.
+test("the timeout record takes each descendant of the child with its start stamp", () => {
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "a"],
+    [102, 101, "b"],
+    [200, 1, "other"],
+    [201, 100, "c"],
+  ]);
+  const recorded = recordDescendants(100, { readTable: () => table });
+  expect(Object.fromEntries(recorded)).toEqual({ 101: "a", 102: "b", 201: "c" });
+});
+
+// Usefulness: acceptance (#2286) — a failed record read returns null, so no recorded tree is ended.
+// Not redundant: only this test fails the record read.
+test("a failed record read returns null", () => {
+  expect(recordDescendants(100, { readTable: () => null })).toBeNull();
+});
+
+// Usefulness: acceptance (#2286) — a recorded pid with a changed stamp is resumed and left alive.
+// Not redundant: the walk guard checks a child stamp, while this checks a recorded root.
+test("a recorded pid whose start stamp changed is resumed and not killed", () => {
+  const table = tableOf([[101, 1, "new"]]);
+  const stopped = [];
+  const resumed = [];
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [101],
+    expectedStarts: new Map([[101, "old"]]),
+    readTable: () => table,
+    stop: (pid) => stopped.push(pid),
+    kill: (pid) => killed.push(pid),
+    resume: (pid) => resumed.push(pid),
+  });
+  expect(stopped).toEqual([101]);
+  expect(resumed).toEqual([101]);
+  expect(killed).toEqual([]);
+  expect(ended).toEqual([]);
+});
+
+// Usefulness: acceptance (#2286) — a recorded pid with a matching stamp is killed with its subtree.
+// Not redundant: the changed-stamp test kills nothing.
+test("a recorded pid with a matching start stamp is killed with its subtree", () => {
+  const table = tableOf([
+    [101, 1, "a"],
+    [102, 101, "b"],
+  ]);
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [101],
+    expectedStarts: new Map([[101, "a"]]),
+    readTable: () => table,
+    stop: () => {},
+    kill: (pid) => killed.push(pid),
+  });
+  expect(killed).toEqual([102, 101]);
+  expect(ended).toEqual([102, 101]);
+});
+
+// Usefulness: acceptance (#2286) — a failed read resumes every stopped pid and warns with every stopped or recorded pid.
+// Not redundant: the walk tests expect the stopped set to be killed on a failed read.
+test("a failed read in a recorded cleanup warns with the recorded pids and ends nothing", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const resumed = [];
+  const killed = [];
+  try {
+    const ended = endDescendantTrees({
+      roots: [101, 102],
+      expectedStarts: new Map([
+        [101, "a"],
+        [102, "b"],
+      ]),
+      readTable: () => null,
+      stop: () => {},
+      kill: (pid) => killed.push(pid),
+      resume: (pid) => resumed.push(pid),
+    });
+    expect(resumed.sort()).toEqual([101, 102]);
+    expect(killed).toEqual([]);
+    expect(ended).toEqual([]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/not ended: 101, 102/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a rejected stamp is never stopped or killed again under another root.
+// Not redundant: the changed-stamp test has no second frozen root over the replacement pid.
+test("a recorded pid rejected by its stamp is not stopped or killed under another root", () => {
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "new"],
+    [102, 101, "child"],
+  ]);
+  const stopped = [];
+  const resumed = [];
+  const killed = [];
+  const ended = endDescendantTrees({
+    roots: [100, 101],
+    expectedStarts: new Map([
+      [100, "root"],
+      [101, "old"],
+    ]),
+    readTable: () => table,
+    stop: (pid) => stopped.push(pid),
+    kill: (pid) => killed.push(pid),
+    resume: (pid) => resumed.push(pid),
+  });
+  expect(stopped).toEqual([100, 101]);
+  expect(resumed).toEqual([101]);
+  expect(killed).toEqual([100]);
+  expect(ended).toEqual([100]);
+});
+
+// Usefulness: acceptance (#2286 review) — a failed stop of a live recorded pid is named by PID in a warning.
+// Not redundant: no other test fails the stop of a recorded root.
+test("a failed stop of a live recorded pid is named by PID in a warning", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([[101, 1, "a"]]);
+  try {
+    const ended = endDescendantTrees({
+      roots: [101],
+      expectedStarts: new Map([[101, "a"]]),
+      readTable: () => table,
+      stop: () => {
+        throw Object.assign(new Error("denied"), { code: "EPERM" });
+      },
+      kill: () => {},
+      resume: () => {},
+    });
+    expect(ended).toEqual([]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/not ended: 101/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a failed stop of a pid found after the snapshot is named by PID.
+// Not redundant: the other failed-stop test stops a snapshot root, not a walk row.
+test("a failed stop of a pid found after the snapshot is named by PID", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => table,
+      stop: (pid) => {
+        if (pid !== 101) return;
+        throw Object.assign(new Error("denied"), { code: "EPERM" });
+      },
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toMatch(/not ended: 101/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a failed later read names a discovered pid that the cleanup stopped.
+// Not redundant: the other failed-read test stops only snapshot roots.
+test("a failed later read names a discovered pid that the cleanup stopped", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        return reads <= 3 ? table : null;
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a failed guard read names a discovered pid before its stop.
+// Not redundant: the other failed-read tests fail after the stop or discover no row.
+test("a failed guard read names a discovered pid before its stop", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        return reads <= 2 ? table : null;
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a read that throws names a discovered pid that was stopped.
+// Not redundant: the other failed-read tests use a null read, not a throwing one.
+test("a later read that throws names a discovered pid that was stopped", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  let reads = 0;
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        reads += 1;
+        if (reads <= 3) return table;
+        throw new Error("read failed");
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a throwing first post-stop read names and resumes the stopped roots.
+// Not redundant: the other throwing-read test fails after a discovery and a stop.
+test("a throwing first post-stop read names and resumes the stopped roots", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const resumed = [];
+  try {
+    const ended = endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => {
+        throw new Error("read failed");
+      },
+      stop: () => {},
+      kill: () => {},
+      resume: (pid) => resumed.push(pid),
+    });
+    expect(ended).toEqual([]);
+    expect(resumed).toEqual([100]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("100");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a discovered pid whose parent changed stays named and is never signaled.
+// Not redundant: the changed-stamp test drops a row before it is known, and this changes only the parent.
+test("a discovered pid whose parent changed stays named as not ended", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const table = tableOf([
+    [100, 1, "root"],
+    [101, 100, "child"],
+  ]);
+  const changed = tableOf([
+    [100, 1, "root"],
+    [101, 101, "child"],
+  ]);
+  const reads = [table, table, changed];
+  const stopped = [];
+  const killed = [];
+  try {
+    endDescendantTrees({
+      roots: [100],
+      expectedStarts: new Map([[100, "root"]]),
+      readTable: () => reads.shift(),
+      stop: (pid) => stopped.push(pid),
+      kill: (pid) => killed.push(pid),
+      resume: () => {},
+    });
+    expect(stopped).toEqual([100]);
+    expect(killed).toEqual([100]);
+    const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(logged).toContain("101");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: acceptance (#2286 review) — a pid warning lists every stopped or recorded pid across several warnings.
+// Not redundant: the other failed-read test fits one line and never reaches the truncation bound.
+test("a failed read warns every stopped or recorded pid across several warnings", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  const expectedStarts = new Map();
+  const roots = [];
+  for (let index = 1; index <= 80; index += 1) {
+    const pid = 1000 + index;
+    expectedStarts.set(pid, "s");
+    roots.push(pid);
+  }
+  try {
+    endDescendantTrees({
+      roots,
+      expectedStarts,
+      readTable: () => null,
+      stop: () => {},
+      kill: () => {},
+      resume: () => {},
+    });
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    const logged = lines.join("\n");
+    for (const pid of roots) expect(logged).toContain(String(pid));
+    expect(lines.length).toBeGreaterThan(1);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: the walk reads the table twice and drops a pid whose start stamp changed. A pid

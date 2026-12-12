@@ -161,11 +161,12 @@ export async function runCodex(state, prompt, options = {}) {
     // fails.
     ({ stdout } = await withTurnTmpdir(
       // A command of the turn can leave the group of the child. A parent signal walks the child's
-      // descendants by pid (ADR 0071).
+      // descendants by pid (ADR 0071), and a timeout or a cancel ends the recorded tree (ADR 0239).
       (env) =>
         exec("codex", args, {
           ...turnExecOptions({ ...options, env }, prompt),
           treeEnd: true,
+          turnEnd: true,
         }),
       { onCreated: onTurnTmpdir, onTurnEvidence: options.onTurnEvidence },
     ));

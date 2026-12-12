@@ -25,6 +25,26 @@ vi.mock("execa", async (importActual) => {
   };
 });
 
+// Captures the record step for the one-attempt case, so a failed read is observable. Every other
+// call reaches the real module.
+const recordCapture = vi.hoisted(() => ({ active: false, calls: 0, result: null }));
+const cleanupCapture = vi.hoisted(() => ({ active: false }));
+vi.mock("../../src/lib/exec-tree.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    recordDescendants: (...args) => {
+      if (!recordCapture.active) return actual.recordDescendants(...args);
+      recordCapture.calls += 1;
+      return recordCapture.result;
+    },
+    endDescendantTrees: (...args) => {
+      if (cleanupCapture.active) throw new Error("cleanup failed");
+      return actual.endDescendantTrees(...args);
+    },
+  };
+});
+
 afterEach(() => {
   setVerbose(false);
   vi.restoreAllMocks();
@@ -112,6 +132,117 @@ test("exec sets timedOut and names the cause when execution exceeds timeout", as
     expect(err.timeoutStartedAt).toBeGreaterThanOrEqual(before);
     expect(err.timeoutEndedAt - err.timeoutStartedAt).toBe(100);
   }
+});
+
+// Usefulness: acceptance (#2286 review) — a cleanup that throws logs a warning and keeps the timeout result.
+// Process: a real POSIX child stays alive past the timeout, while the cleanup is replaced in process.
+test.skipIf(process.platform === "win32")(
+  "a throwing cleanup does not replace the timeout result",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const child = "setInterval(() => {}, 1000);";
+    recordCapture.active = true;
+    recordCapture.result = new Map([[424242, "snapshot"]]);
+    cleanupCapture.active = true;
+    try {
+      const error = await exec(process.execPath, ["-e", child], {
+        turnEnd: true,
+        timeout: 0.05,
+      }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.timedOut).toBe(true);
+      const warnings = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(warnings).toContain("cleanup failed");
+    } finally {
+      recordCapture.active = false;
+      recordCapture.result = null;
+      cleanupCapture.active = false;
+      warn.mockRestore();
+    }
+  },
+);
+
+// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0.
+// Process: the child exits on its own while the in-process hook is still running.
+test("a spawn hook past the timeout does not fail an exited child", async () => {
+  const hook = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const result = await exec(process.execPath, ["-e", ""], {
+    turnEnd: true,
+    timeout: 0.1,
+    onSpawn: hook,
+  });
+  expect(result.stdout).toBe("");
+  expect(hook).toHaveBeenCalledTimes(1);
+});
+
+// Usefulness: acceptance (#2286 review) — a fractional timeout is rejected with the execa message before any child starts.
+test("exec rejects a turnEnd timeout that execa rejects and starts no child", async () => {
+  const onSpawn = vi.fn();
+  await expect(
+    exec(process.execPath, ["-e", ""], { turnEnd: true, timeout: 0.0005, onSpawn }),
+  ).rejects.toThrow(
+    "Expected the `timeout` option to be a non-negative integer up to 2147483647, got `0.5` (number)",
+  );
+  expect(onSpawn).not.toHaveBeenCalled();
+});
+
+// Usefulness: acceptance (#2286 review) — a failed first record read is not retried by a later trigger after a signal.
+// Process: a real POSIX child ignores SIGTERM, so a cancel and a timeout both fire while it runs.
+test.skipIf(process.platform === "win32")(
+  "a failed first record read is not retried by a later trigger",
+  async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-record-"));
+    const readyFile = join(dir, "ready");
+    const child = [
+      'const { writeFileSync } = require("node:fs");',
+      'process.on("SIGTERM", () => {});',
+      `writeFileSync(${JSON.stringify(readyFile)}, "ready");`,
+      "setInterval(() => {}, 1000);",
+    ].join(" ");
+    const controller = new AbortController();
+    recordCapture.active = true;
+    recordCapture.calls = 0;
+    try {
+      const promise = exec(process.execPath, ["-e", child], {
+        turnEnd: true,
+        timeout: 0.2,
+        signal: controller.signal,
+        forceKillAfterDelay: 600,
+      }).catch((error) => error);
+      const deadline = performance.now() + 5000;
+      while (
+        (await readFile(readyFile, "utf8").catch(() => null)) === null &&
+        performance.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      controller.abort();
+      const error = await promise;
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.isCanceled).toBe(true);
+      expect(recordCapture.calls).toBe(1);
+      const warnings = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes("not recorded"));
+      expect(warnings).toHaveLength(1);
+    } finally {
+      recordCapture.active = false;
+      warn.mockRestore();
+      await removePath(dir);
+    }
+  },
+);
+
+// Usefulness: acceptance (#2286 review) — an invalid cancel signal is rejected with the execa message before the child starts.
+test("exec rejects a cancel signal that execa rejects", async () => {
+  const onSpawn = vi.fn();
+  await expect(
+    exec(process.execPath, ["-e", ""], { turnEnd: true, signal: {}, onSpawn }),
+  ).rejects.toThrow("The `cancelSignal` option must be an AbortSignal: [object Object].");
+  expect(onSpawn).not.toHaveBeenCalled();
 });
 
 // Usefulness: verifies cancel aborts, sets isCanceled, and names the cause not an exit code (#20).
@@ -250,6 +381,145 @@ test("exec terminates descendants when canceled", async () => {
     await removePath(dir);
   }
 });
+
+// Builds a script for a turnEnd child. It starts a grandchild in its own session. That grandchild
+// starts a great-grandchild. Both record their pid before they hang.
+function detachedTreeScript(grandchildFile, greatFile) {
+  const great = [
+    'const { spawn } = require("node:child_process");',
+    'const { writeFileSync } = require("node:fs");',
+    'const great = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+    `writeFileSync(${JSON.stringify(greatFile)}, String(great.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  return [
+    'const { spawn } = require("node:child_process");',
+    'const { writeFileSync } = require("node:fs");',
+    `const grandchild = spawn(process.execPath, ["-e", ${JSON.stringify(great)}], { stdio: "ignore", detached: true });`,
+    "grandchild.unref();",
+    `writeFileSync(${JSON.stringify(grandchildFile)}, String(grandchild.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+}
+
+async function waitForPids(files, settled, timeoutMs) {
+  const pids = files.map(() => null);
+  const deadline = performance.now() + timeoutMs;
+  while (pids.some((pid) => pid === null) && !settled() && performance.now() < deadline) {
+    for (const [index, file] of files.entries()) {
+      pids[index] ??= await readPidFile(file);
+    }
+    if (pids.some((pid) => pid === null)) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  return pids;
+}
+
+async function waitUntilGone(pids, timeoutMs) {
+  const deadline = performance.now() + timeoutMs;
+  while (pids.some((pid) => pidAlive(pid)) && performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+// Usefulness: acceptance (#2286) — a timed-out turnEnd turn ends a detached grandchild and its great-grandchild.
+// Not redundant: no other test starts a detached descendant tree and times the turn out.
+// Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
+test.skipIf(process.platform === "win32")(
+  "exec with turnEnd ends a detached descendant tree when the timeout fires",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
+    const grandchildFile = join(dir, "grandchild.pid");
+    const greatFile = join(dir, "great.pid");
+    const script = detachedTreeScript(grandchildFile, greatFile);
+    let pids = [null, null];
+    let error;
+    try {
+      const promise = exec(process.execPath, ["-e", script], { turnEnd: true, timeout: 2 }).then(
+        (value) => value,
+        (caught) => {
+          error = caught;
+          return undefined;
+        },
+      );
+      pids = await waitForPids([grandchildFile, greatFile], () => error !== undefined, 10_000);
+      await promise;
+
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.timedOut).toBe(true);
+      expect(pids[0]).not.toBeNull();
+      expect(pids[1]).not.toBeNull();
+      await waitUntilGone(pids, 5000);
+      expect(pidAlive(pids[0])).toBe(false);
+      expect(pidAlive(pids[1])).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        if (pid !== null && pidAlive(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await removePath(dir);
+    }
+  },
+  30_000,
+);
+
+// Usefulness: acceptance (#2286) — a canceled turnEnd turn ends the same detached grandchild and great-grandchild.
+// Not redundant: the timeout case runs a different trigger, and no other test cancels one.
+// Process: the grandchild and great-grandchild must be real processes that outlive the group signal.
+test.skipIf(process.platform === "win32")(
+  "exec with turnEnd ends a detached descendant tree when the cancel fires",
+  async () => {
+    const controller = new AbortController();
+    const dir = await mkdtemp(join(tmpdir(), "agent-loop-exec-tree-"));
+    const grandchildFile = join(dir, "grandchild.pid");
+    const greatFile = join(dir, "great.pid");
+    const script = detachedTreeScript(grandchildFile, greatFile);
+    let pids = [null, null];
+    let error;
+    try {
+      const promise = exec(process.execPath, ["-e", script], {
+        turnEnd: true,
+        signal: controller.signal,
+      }).then(
+        (value) => value,
+        (caught) => {
+          error = caught;
+          return undefined;
+        },
+      );
+      pids = await waitForPids([grandchildFile, greatFile], () => error !== undefined, 10_000);
+      controller.abort();
+      await promise;
+
+      expect(error).toBeInstanceOf(ExecError);
+      expect(error.isCanceled).toBe(true);
+      expect(error.timedOut).toBe(false);
+      expect(pids[0]).not.toBeNull();
+      expect(pids[1]).not.toBeNull();
+      await waitUntilGone(pids, 5000);
+      expect(pidAlive(pids[0])).toBe(false);
+      expect(pidAlive(pids[1])).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        if (pid !== null && pidAlive(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await removePath(dir);
+    }
+  },
+  30_000,
+);
 
 async function readPidFile(path) {
   try {
