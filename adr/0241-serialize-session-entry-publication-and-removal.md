@@ -31,6 +31,7 @@ A terminal run's state directory can be removed with `role remove-state`. Its en
 ## Links
 
 - [Issue #2290](https://github.com/andromarces/agent-loops/issues/2290)
+- [PR #2294](https://github.com/andromarces/agent-loops/pull/2294)
 - [ADR 0007](0007-concurrent-session-runs.md)
 - Code: [session entries](../src/lib/runstate.mjs), [init](../src/role/dispatch.mjs), and [removal](../src/role/remove-state.mjs).
 - [ADR Index](README.md)
