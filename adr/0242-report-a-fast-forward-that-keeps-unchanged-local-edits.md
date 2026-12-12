@@ -33,6 +33,7 @@ Issue #1485 and its pull request #1490 added `mainWorkTreeFastForward` for a fas
 ## Links
 
 - [Issue #2292](https://github.com/andromarces/agent-loops/issues/2292)
+- [PR #2297](https://github.com/andromarces/agent-loops/pull/2297)
 - [Issue #1485](https://github.com/andromarces/agent-loops/issues/1485)
 - [Pull request #1490](https://github.com/andromarces/agent-loops/pull/1490)
 - [ADR 0080](0080-report-a-main-work-tree-change-inside-a-turn-window.md)
