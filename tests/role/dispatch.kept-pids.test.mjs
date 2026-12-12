@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { afterEach, expect, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, vi } from "vite-plus/test";
 import { readProcessTableSync } from "../../src/lib/exec-tree.mjs";
 import { statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
@@ -46,6 +46,27 @@ vi.mock("../../src/lib/atomic-write.mjs", async (importOriginal) => {
 const test = createBarrierTest();
 const IS_WINDOWS = process.platform === "win32";
 
+// One real child serves both cases: each case only needs a live pid and its table stamp, and each
+// builds its own kept set in its own repo. The child starts once here and ends by its handle after
+// the last case.
+let child;
+let start;
+beforeAll(async () => {
+  if (IS_WINDOWS) return;
+  child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  await vi.waitFor(() => expect(readProcessTableSync().get(child.pid)?.start).toBeDefined(), {
+    timeout: 5000,
+  });
+  start = readProcessTableSync().get(child.pid).start;
+});
+afterAll(async () => {
+  if (IS_WINDOWS) return;
+  child.kill("SIGKILL");
+  await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
+});
+
 afterEach(async () => {
   gitDouble.answer = null;
   stateWrites.files.length = 0;
@@ -53,12 +74,10 @@ afterEach(async () => {
 });
 
 // Usefulness: acceptance (#2288) — the next dispatch warns for a kept pid that is still alive.
-// Process: the kept pid and its stamp come from one real child and the real process table.
+// Process: the kept pid and its stamp come from the one real child this file starts, and the real
+// process table.
 test.skipIf(IS_WINDOWS)("the next dispatch warns for a kept pid that is still alive", async () => {
   const repo = await newCleanRunRepo(gitDouble);
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-    stdio: "ignore",
-  });
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     const init = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
@@ -66,10 +85,6 @@ test.skipIf(IS_WINDOWS)("the next dispatch warns for a kept pid that is still al
       stdin: stdinPrompt,
     });
     expect(init.exitCode).toBe(0);
-    await vi.waitFor(() => expect(readProcessTableSync().get(child.pid)?.start).toBeDefined(), {
-      timeout: 5000,
-    });
-    const start = readProcessTableSync().get(child.pid).start;
     const paths = statePaths({ cwd: repo });
     const state = await readRepoState(repo);
     state.roles.worker.keptTurnEndPids = [{ pid: child.pid, start }];
@@ -87,20 +102,16 @@ test.skipIf(IS_WINDOWS)("the next dispatch warns for a kept pid that is still al
     expect(after.roles.worker.keptTurnEndPids).toEqual([{ pid: child.pid, start }]);
   } finally {
     warn.mockRestore();
-    child.kill("SIGKILL");
-    await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
   }
 });
 
 // Usefulness: acceptance (#2288) — an unchanged live kept set adds no state save of its own.
-// Process: the kept pid and its stamp come from one real child and the real process table.
+// Process: the kept pid and its stamp come from the one real child this file starts, and the real
+// process table.
 test.skipIf(IS_WINDOWS)(
   "an unchanged live kept set adds no state save at the dispatch boundary",
   async () => {
     const repo = await newCleanRunRepo(gitDouble);
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-      stdio: "ignore",
-    });
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const init = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
@@ -108,10 +119,6 @@ test.skipIf(IS_WINDOWS)(
         stdin: stdinPrompt,
       });
       expect(init.exitCode).toBe(0);
-      await vi.waitFor(() => expect(readProcessTableSync().get(child.pid)?.start).toBeDefined(), {
-        timeout: 5000,
-      });
-      const start = readProcessTableSync().get(child.pid).start;
       const paths = statePaths({ cwd: repo });
       const state = await readRepoState(repo);
       state.roles.worker.keptTurnEndPids = [{ pid: child.pid, start }];
@@ -129,8 +136,6 @@ test.skipIf(IS_WINDOWS)(
       expect(after.roles.worker.keptTurnEndPids).toEqual([{ pid: child.pid, start }]);
     } finally {
       warn.mockRestore();
-      child.kill("SIGKILL");
-      await vi.waitFor(() => expect(processExists(child.pid)).toBe(false), { timeout: 5000 });
     }
   },
 );
