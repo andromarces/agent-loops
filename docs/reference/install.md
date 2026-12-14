@@ -104,6 +104,10 @@ without these characters, then run `install` again. A backslash in a POSIX
 directory name is preserved: a run of two or more backslashes is doubled in the
 shell commands, and the plugin string escapes each backslash.
 
+A backslash root runs the generated hook commands through a CommonJS bootstrap, and the
+OpenCode plugin loads the package through a backslash-free root alias. See
+[ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md).
+
 The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix and Linux are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
 Linux (#707) and a `%TEMP%` that is an 8.3 short path or a junction (#709) are

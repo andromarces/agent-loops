@@ -202,3 +202,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0251 — [Keep the stored batch loop report attached to the attempt that produced it](0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md) — partially-superseded — Partially superseded by [ADR 0253](0253-close-three-batch-loop-checkpoint-gaps.md).
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
+- 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
