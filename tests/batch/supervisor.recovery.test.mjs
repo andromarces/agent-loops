@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
 import { git } from "../../src/batch/git.mjs";
-import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
+import {
+  answerDecision,
+  createDecision,
+  newDecisionId,
+  readDecision,
+} from "../../src/batch/decisions.mjs";
 import {
   acquireClaim,
   batchPaths,
@@ -2377,10 +2382,10 @@ test("an issue loop with an open pull request resumes after a main work tree cha
   }
 });
 
-// Usefulness: a pull request batch item and a review-only launch pass through the same stop and
-// continue on the same transcript, so the stop is not limited to an issue loop in work-first.
-// Not redundant: no other case covers those two loop shapes.
-test("a pull request item and a review-only launch continue after the stop", async () => {
+// Usefulness: a pull request batch item passes through the same stop and continues on the same
+// transcript, so the stop is not limited to an issue loop in work-first. Not redundant: no other
+// case covers that loop shape.
+test("a pull request item continues after the stop", async () => {
   const item = {
     kind: "pr",
     number: 5,
@@ -2410,7 +2415,6 @@ test("a pull request item and a review-only launch continue after the stop", asy
     }
     return fakeGh()(args);
   };
-  const reviewGh = fakeGh();
   const cases = [
     {
       prepared: await waitPrepared([], { items: [item], loops: 1 }),
@@ -2418,16 +2422,6 @@ test("a pull request item and a review-only launch continue after the stop", asy
       key: "pr-5",
       mode: "review-first",
       pr: "5",
-    },
-    {
-      prepared: await waitPrepared([], {
-        items: [{ kind: "issue", number: 1, key: 1, mode: "review-only", task: null }],
-        loops: 1,
-      }),
-      gh: reviewGh,
-      key: "issue-1",
-      mode: "review-only",
-      pr: null,
     },
   ];
   for (const entry of cases) {
@@ -2483,5 +2477,245 @@ test("a pull request item and a review-only launch continue after the stop", asy
     } finally {
       await cleanupRepo();
     }
+  }
+});
+
+// Usefulness: an unrelated resume answer never bypasses the clean and pushed gate, so a crashed
+// supervisor state cannot resume an aborted loop that fails the gate, and a pushed clean loop
+// stops again for its owner. Not redundant: no other case covers an unrelated answer.
+test("an unrelated resume answer never bypasses the clean and pushed gate", async () => {
+  for (const ready of [false, true]) {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const first = mainWorkTreeAbort();
+    try {
+      await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git: scriptedGitReads(),
+          notifier: noNotify,
+          spawn: first.spawn,
+          installSignal: false,
+        },
+      });
+      // A crashed supervisor can leave the loop with an unrelated decision that the owner answers.
+      const reason = "unverified-process-identity";
+      const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+      await createDecision({
+        runsRoot,
+        batchId: prepared.id,
+        id: decisionId,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence: reason,
+      });
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "needs-owner",
+        reason,
+        decision: decisionId,
+        decisionAnswer: null,
+        pid: null,
+        startTime: null,
+      }));
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId,
+        option: "resume",
+      });
+      expect(answered.ok).toBe(true);
+      const resumedChild = childDouble({ steps: 1 });
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git: scriptedGitReads(ready ? {} : { remote: null }),
+          notifier: noNotify,
+          spawn: resumedChild.spawn,
+          installSignal: false,
+        },
+      });
+      expect(resumedChild.calls).toHaveLength(0);
+      const loop = await readLoop(runsRoot, prepared.id, 1);
+      if (ready) {
+        expect(loop).toMatchObject({ status: "needs-owner", reason: "main-work-tree-changed" });
+        expect(loop.decision).not.toBe(decisionId);
+        expect(resumed.summary.loops[0]).toMatchObject({ status: "needs-owner" });
+      } else {
+        expect(loop).toMatchObject({ status: "failed", reason: "aborted" });
+        expect(resumed.summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+      }
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});
+
+// Usefulness: the recorded-exit recovery keeps the pull request that the transcript declares and
+// stores the abort report of the finished attempt, so a later abandon leaves both in the failed
+// checkpoint. Not redundant: no other case starts from a pre-crash checkpoint without a PR.
+test("a recorded-exit recovery keeps the declared pull request and the abort report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: mainWorkTreeAbort({ pr: 42, error: "The main work tree changed." }).spawn,
+        installSignal: false,
+      },
+    });
+    // The crash left a running checkpoint with no pull request and no report.
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      pid: null,
+      startTime: null,
+      pr: null,
+      prUndeclared: null,
+      decision: null,
+      decisionAnswer: null,
+      report: null,
+    }));
+    const raised = childDouble({ steps: 1 });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: raised.spawn,
+        installSignal: false,
+      },
+    });
+    expect(raised.calls).toHaveLength(0);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+      pr: 42,
+    });
+    expect(stopped.report.state).toBe("read");
+    expect(stopped.report.error).toBe("The main work tree changed.");
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "needs-owner", pr: 42 });
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "abandon",
+    });
+    expect(answered.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "aborted", pr: 42 });
+    expect(failed.report.state).toBe("read");
+    expect(failed.report.error).toBe("The main work tree changed.");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: the live stop keeps the declared pull request and the abort report, so the abandon
+// of that stop leaves both in the failed checkpoint. Not redundant: the recorded-exit case starts
+// from a crashed checkpoint, and no other case abandons a live stop.
+test("an abandon of a live stop keeps the declared pull request and the abort report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: mainWorkTreeAbort({ pr: 42, error: "The main work tree changed." }).spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+      pr: 42,
+    });
+    expect(stopped.report.state).toBe("read");
+    expect(stopped.report.error).toBe("The main work tree changed.");
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "abandon",
+    });
+    expect(answered.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "aborted", pr: 42 });
+    expect(failed.report.state).toBe("read");
+    expect(failed.report.error).toBe("The main work tree changed.");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a review-only launch records no worker envelope, so this stop cannot be offered for
+// it and the aborted loop keeps the failed reason. Not redundant: no other case covers a
+// review-only transcript.
+test("a review-only launch cannot offer the main work tree change decision", async () => {
+  const prepared = await waitPrepared([], {
+    items: [{ kind: "issue", number: 1, key: 1, mode: "review-only", task: null }],
+    loops: 1,
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const reads = [];
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads({ reads }),
+        notifier: noNotify,
+        spawn: childDouble({
+          exitCode: 1,
+          steps: 0,
+          abort: "The main work tree changed.",
+          error: "The main work tree changed.",
+        }).spawn,
+        installSignal: false,
+      },
+    });
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.decision).toBeNull();
+    expect(reads.some((read) => read.args[0] === "status")).toBe(false);
+  } finally {
+    await cleanupRepo();
   }
 });

@@ -1440,18 +1440,33 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       : null;
   };
 
+  // The clean-and-pushed gate of a main work tree change stop. A failed or timed-out read answers
+  // false, so only a proven clean work tree with a pushed head offers the owner decision.
+  const workTreeReadyForOwnerDecision = (loop) =>
+    workTreeCleanAndPushed(loop.workTree, prepared.repo, { runner: git });
+
+  // Whether the applied answer of the loop answers the main work tree change decision itself. An
+  // answer to another decision never skips the gate or the stop.
+  const answeredMainWorkTreeChange = async (loop) => {
+    if (loop.decisionAnswer !== "resume" || typeof loop.decision !== "string") return false;
+    const read = await readDecision(runsRoot, id, loop.decision);
+    return read !== null && read.ok && read.decision.reason === MAIN_WORK_TREE_CHANGED_REASON;
+  };
+
   // The one stop of an aborted loop whose last worker turn reported a changed main work tree. It
-  // offers the owner decision only while the work tree is clean and its branch head is pushed, and
-  // returns whether it recorded that state. Every other aborted loop keeps its failed reason.
+  // records the owner decision only for a work tree that passed the gate, with the report of the
+  // finished attempt, and returns whether it recorded that state. Every other aborted loop keeps
+  // its failed reason.
   const recordMainWorkTreeChangeStop = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, changed, pr, prUndeclared },
+    { stepsUsed, remainingSteps, changed, ready, transcript, pr, prUndeclared },
   ) => {
-    if (!changed || changed.length === 0) return false;
-    if (!(await workTreeCleanAndPushed(loop.workTree, prepared.repo, { runner: git }))) {
-      return false;
-    }
+    if (!changed || changed.length === 0 || ready !== true) return false;
+    const report = loopReportFromRead(transcript, {
+      attempts: loop.attempts,
+      reviewOnly: loop.mode === "review-only",
+    });
     progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
     await markNeedsOwner(issue, MAIN_WORK_TREE_CHANGED_REASON, {
       evidence: `the main work tree changed during the last worker turn: ${changed.join(", ")}`,
@@ -1460,6 +1475,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         remainingSteps,
         pid: null,
         startTime: null,
+        report,
         prUndeclared: prUndeclared ?? loop.prUndeclared ?? null,
         ...(pr === undefined ? {} : { pr }),
       },
@@ -1539,10 +1555,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript.ok ? transcript.data : null,
         exitCode ?? null,
       );
+      const ready = changed === null ? false : await workTreeReadyForOwnerDecision(loop);
       const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
         stepsUsed,
         remainingSteps,
         changed,
+        ready,
+        transcript,
         pr: declaredPr,
         prUndeclared,
       });
@@ -1895,14 +1914,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               transcript.ok ? transcript.data : null,
               recordedExit.exitCode,
             );
-      // The owner answered the main work tree change decision, so the recorded abort continues on
-      // the same transcript and the same continuation path as the fallback relaunch.
-      const answeredMainWorkTree = changed !== null && loop.decisionAnswer === "resume";
-      if (abort && !selectedFallback && !answeredMainWorkTree) {
+      // The owner answered the main work tree change decision and the work tree still passes the
+      // gate, so the recorded abort continues on the same transcript and the same continuation path
+      // as the fallback relaunch. Every other aborted loop passes through the shared stop.
+      const ready = changed === null ? false : await workTreeReadyForOwnerDecision(loop);
+      const resumedMainWorkTree = ready && (await answeredMainWorkTreeChange(loop));
+      if (abort && !selectedFallback && !resumedMainWorkTree) {
         const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
           stepsUsed,
           remainingSteps,
           changed,
+          ready,
+          transcript,
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
         });
         if (stopped) return;
         await finishFailure(issue, loop, "aborted", {
@@ -1910,14 +1935,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
         });
         return;
       }
-      if (!selectedFallback && !answeredMainWorkTree) {
+      if (!selectedFallback && !resumedMainWorkTree) {
         await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
           stepsUsed,
           remainingSteps,
           transcript,
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
         });
         return;
       }

@@ -8,10 +8,12 @@ accepted
 
 This ADR partially supersedes
 [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
-The replaced part is decision 12's rule that a loop which ends on a nonzero headless exit is
-`failed`, for one case only: the aborted final attempt carries a non-empty `mainWorkTreeChanged`
-field of its last worker turn, the loop work tree is clean, and its branch head is pushed. Every
-other nonzero exit keeps decision 12.
+The replaced parts are decision 10's sentence that a loop which ended 1, 2, or 4 is `failed`,
+and decision 12's rule that a loop which ends on a nonzero headless exit is `failed`. They are
+replaced for one case only: the aborted final attempt carries a non-empty `mainWorkTreeChanged`
+field of its last worker turn, the loop work tree is clean, and its branch head is pushed. That
+loop stops `needs-owner` with reason `main-work-tree-changed`. Every other exit 1 and every exit 2
+keeps decision 10 and decision 12.
 
 This ADR partially supersedes
 [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md).
@@ -52,12 +54,15 @@ already owns a stop that needs its owner, with the decision protocol of
 1. **Runtime data selects the stop.** The condition is the aborted final attempt of the loop whose
    last worker result event in its final `continued` segment carries a non-empty array in the
    runtime-owned `mainWorkTreeChanged` field, with the abort action as the last non-gate event. The
-   free-text abort reason is never read. An absent, empty, or malformed field, a run that did not
-   end aborted, and a last worker turn without the field select nothing.
+   abort reason text never selects the decision; it stays the failure detail. An absent, empty, or
+   malformed field, a run that did not end aborted, and a last worker turn without the field select
+   nothing.
 2. **One shared stop.** Both exit paths call one helper before they record the failure: the live
    child exit in `finishChild`, and the recorded-exit reconciliation of a resume in
    `continueLoop`. The helper reads the condition from the runtime data and returns whether it
-   recorded the new state, so no path adds a second copy.
+   recorded the new state, so no path adds a second copy. A recovery that meets the recorded abort
+   reads the gate again, and only an answer to this decision with a work tree that still passes the
+   gate continues; an answer to another decision never skips the gate or the stop.
 3. **The decision is offered only for a clean, pushed loop.** An explicit
    `git status --porcelain --untracked-files=all` read of the loop work tree must be clean, and the
    local head must equal the remote branch head that `git ls-remote --heads origin` reports. A dirty
@@ -66,7 +71,10 @@ already owns a stop that needs its owner, with the decision protocol of
 4. **The stop records `needs-owner`.** The reason is `main-work-tree-changed`. The evidence names
    the changed paths from the envelope, never file content. The decision holds exactly the two
    normal options, `resume` and `abandon`, and recommends `resume`. The loop keeps its claim, work
-   tree, branch, transcript, remaining steps, and pull request.
+   tree, branch, transcript, remaining steps, and pull request. The checkpoint holds the report of
+   the finished attempt ([ADR 0115](0115-batch-loop-final-report.md)) and the pull request that the
+   transcript declares, on the live path and on the recorded-exit path, so an `abandon` leaves both
+   in the failed checkpoint.
 5. **`resume` reuses the existing continuation.** After `batch answer <item> resume`, `batch resume`
    passes the recorded abort and continues the same transcript on the same work tree and branch
    with the remaining steps, through the continuation that the provider-safety fallback relaunch
