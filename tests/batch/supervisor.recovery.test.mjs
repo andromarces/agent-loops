@@ -2932,10 +2932,10 @@ test("a launch crash before the transcript segment does not offer the decision",
       try {
         await within(resumeRun, remaining(), "the supervisor stop");
       } catch (shutdownErr) {
-        // The shutdown that outlived the deadline is reported, and the launch error stays the
+        // A shutdown that failed or outlived the deadline is reported, and the launch error stays the
         // thrown diagnostic.
         console.warn(
-          `The bounded shutdown after the missed launch also timed out: ${shutdownErr.message}`,
+          `The bounded shutdown after the missed launch also failed: ${shutdownErr.message}`,
         );
       }
       throw err;
