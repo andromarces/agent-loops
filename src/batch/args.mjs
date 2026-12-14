@@ -5,6 +5,7 @@ import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
 import { normalizeAgent } from "../lib/agent-kinds.mjs";
+import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
   DEFAULT_SETUP_TIMEOUT,
@@ -246,6 +247,7 @@ export function parseBatchArgs(argv) {
     loops: null,
     maxSteps: null,
     workerNoShell: false,
+    workerNoBrowser: false,
   };
   for (const role of ROLE_KINDS) {
     options[role] = null;
@@ -332,6 +334,9 @@ export function parseBatchArgs(argv) {
         case "--worker-no-shell":
           options.workerNoShell = true;
           break;
+        case "--worker-no-browser":
+          options.workerNoBrowser = true;
+          break;
         default:
           return false;
       }
@@ -390,6 +395,11 @@ export function parseBatchArgs(argv) {
   if (options.workerNoShell) {
     const noShellRefusal = workerNoShellRefusal(options.worker);
     if (noShellRefusal) throw usage(noShellRefusal);
+  }
+  // The browser refusal runs before any batch state write or child start too (ADR 0249).
+  if (options.workerNoBrowser) {
+    const noBrowserRefusal = workerNoBrowserRefusal(options.worker);
+    if (noBrowserRefusal) throw usage(noBrowserRefusal);
   }
   refuseUnusableFallbackReviewer(options);
   const logged = new Set();

@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 1's rule that the headless `agent-loop` command and `agent-loop batch` take no `--worker-no-browser` flag, replaced by [ADR 0249](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md). In force: the opt-in flag on `role dispatch`, the state field, and the later-call refusal of decision 1; the definition in decision 2; the adapter enforcement in decision 3; the combination rule and per-CLI mechanism in decision 4; the live-verified adapter refusal in decision 5; the per-CLI mechanisms, probes, tool classifications, and limits; and the tests of decision 5.
+
+## Superseded by
+
+[adr/0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md) partially supersedes this ADR. The replaced part is decision 1's rule that only `agent-loop role dispatch` takes `--worker-no-browser`, and that the headless command and batch take no such flag. The flag is now an init field of `role dispatch`, the headless command, and `batch start`, and a batch stores the value in its settings and applies it to every item that runs a worker. The accepted worker CLIs, the per-CLI denial, the refusal of an unproven CLI, and the reviewer guard stay in force.
 
 Related: [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md), which this policy extends to the browser tools a process-free worker could still use. It also depends on [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md) and [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) for the worker-turn tool rules of Copilot CLI.
 
@@ -18,7 +24,7 @@ Browser access is broader than a single tool. A CLI can ship a fetch tool, a sea
 
 ## Decision
 
-1. **One opt-in init flag.** `agent-loop role dispatch` takes `--worker-no-browser` on its init call (`src/role/args.mjs`). It is an init field: the state file records `workerNoBrowser: true`, an omitted flag on a later call keeps the stored policy, and a later call that names the flag on a run that holds it off is refused. A state file written before the field reads as off. The headless `agent-loop` command and `agent-loop batch` take no such flag.
+1. **One opt-in init flag.** `agent-loop role dispatch` takes `--worker-no-browser` on its init call (`src/role/args.mjs`). It is an init field: the state file records `workerNoBrowser: true`, an omitted flag on a later call keeps the stored policy, and a later call that names the flag on a run that holds it off is refused. A state file written before the field reads as off. ~~The headless `agent-loop` command and `agent-loop batch` take no such flag.~~ Superseded by [ADR 0249](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md): the headless command and `batch start` accept the flag, and a batch stores it in its settings.
 2. **Definition.** Browser access is a built-in tool of the worker CLI that fetches a URL, searches the web, or drives a browser, and a browser automation tool that the CLI itself ships or enables, such as Claude Code's Claude in Chrome integration. An MCP connector that the operator configures stays allowed, browser connectors included.
 3. **The worker CLI enforces it.** On every worker turn of such a run, the adapter denies that set through the CLI's own flag or config, and the denial never reaches the prompt. File read and edit tools and the MCP connector tools of the run keep their access, and a reviewer turn receives no denial.
 4. **Two opt-in policies combine.** A run that sets both `--worker-no-shell` and `--worker-no-browser` denies both sets on each worker turn. Each adapter passes one deny that names both lists, so a second policy never replaces the first.
@@ -109,7 +115,7 @@ The list is the built-in tool names that the live calls reported on Copilot CLI 
 - An operator MCP server named `browser-use` or `computer-use` keeps its other tools, but a tool whose model-facing name equals one of the 10 excluded built-in tool names is excluded too, because the CLI matches a tool by that name and cannot tell an operator tool from the built-in one. No text promises unqualified operator connector access for Copilot; the operator's other MCP tools and connectors keep their access.
 - The classification is for the installed CLI version. A later version that adds a browser tool or a browser plugin is not denied until its list is read again, and a version that renames one leaves the old name denied and the new tool allowed. The probes recorded Claude Code 2.1.346 and Copilot CLI 1.0.126-4.
 - The Chrome integration is off through `--no-chrome`. The `claudeInChromeDefaultEnabled` control did not load the integration in print mode here, so the default-enable path is unverified in this environment and recorded on the live-runs checklist; a later version that loads the server under another switch is not covered until that switch is probed.
-- The headless `agent-loop` command and `agent-loop batch` take no `--worker-no-browser` flag. Issue #2302 changes those parsers for `--worker-no-shell`; the browser flag joins them in a later change.
+- ~~The headless `agent-loop` command and `agent-loop batch` take no `--worker-no-browser` flag. Issue #2302 changes those parsers for `--worker-no-shell`; the browser flag joins them in a later change.~~ Superseded by [ADR 0249](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md): the headless command and `batch start` accept the flag, and a batch stores it in its settings.
 
 ## Alternatives
 
