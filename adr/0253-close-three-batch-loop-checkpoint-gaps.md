@@ -52,6 +52,7 @@ Andro Marces
 ## Links
 
 - [Issue #2320: Close three batch loop checkpoint gaps that predate the per-attempt report](https://github.com/andromarces/agent-loops/issues/2320)
+- [PR #2322: Close three batch loop checkpoint gaps](https://github.com/andromarces/agent-loops/pull/2322)
 - [ADR 0251: Keep the stored batch loop report attached to the attempt that produced it](0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md)
 - Implementation: `startChild` in `src/batch/launch.mjs`
 - Implementation: `applyStopControl` in `src/batch/controls.mjs`

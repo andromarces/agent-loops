@@ -520,8 +520,7 @@ test("a normal loop end reads its transcript once", async () => {
   expect(result.summary.loops[0].report.state).toBe("read");
 });
 
-// Usefulness: a launching supervisor stop of a live child reads its transcript once and stores
-// its report, read or unread. Not redundant: offline and recovery stops have their own read tests.
+// Usefulness: live-child stop reads once and stores its report read or unread. Not redundant: offline and recovery stops have read tests.
 test("a live-child stop reads the transcript once and stores its report", async () => {
   for (const unreadable of [false, true]) {
     const prepared = await preparedReportLoop();
@@ -568,8 +567,7 @@ test("a live-child stop reads the transcript once and stores its report", async 
   }
 });
 
-// Usefulness: a live task replacement with unreadable steps stores the ended attempt report,
-// unread or read. Not redundant: other needs-owner tests cover different reasons.
+// Usefulness: live task replacement with unreadable steps stores the ended attempt report unread or read. Not redundant: other needs-owner tests cover other reasons.
 test("a live task replacement with unreadable steps stores the ended report", async () => {
   for (const unreadable of [true, false]) {
     const prepared = await preparedReportLoop();

@@ -316,9 +316,7 @@ test("a cancel after the attempt-count write restores the interrupted report", a
   }
 });
 
-// Usefulness: a cancel in the final control poll before spawn restores the prior status, count,
-// and report in one write. Not redundant: the earlier rollback test cancels right after the
-// attempt-count write.
+// Usefulness: pre-spawn poll cancel restores prior status, count, and report in one write. Not redundant: earlier rollback test cancels after count write.
 test("a cancel in the final control poll restores the prior status, count, and report", async () => {
   const { prepared, workTreeRoot } = await preparedLoop();
   const runsRoot = join(workTreeRoot, "runs");
