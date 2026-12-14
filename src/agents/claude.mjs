@@ -35,6 +35,42 @@ import {
 // Claude Code prints exactly this on stderr, exit 1, when `--resume` names a session it does not have.
 const missingSession = (id) => `No conversation found with session ID: ${id}`;
 
+/**
+ * The built-in tools of the installed Claude Code that start a local process, directly or through
+ * a helper, and that a worker turn of a `--worker-no-shell` run denies (ADR 0243). The list is
+ * every process-launch name of the tool list that the CLI reported for version 2.1.346:
+ * A tool is on the list when it lets the model run a program or command of its choice, or when it
+ * triggers a command the operator configured:
+ * - `Bash` and `PowerShell` run a command of the model's choice.
+ * - `EnterWorktree` and `ExitWorktree` run git on the work tree and trigger the worktree hook
+ *   the operator configured.
+ * - `Task` runs its worktree isolation, which runs Git and the worktree hook.
+ * - `Monitor` starts the background process the model names.
+ * - `LSP` starts the language-server command the operator configured.
+ * - `CronCreate` schedules a run that starts a later agent process, and `ScheduleWakeup`
+ *   re-invokes the session in a new process.
+ * - `Workflow`, `PublishPlugin`, `DesignSync`, and `RemoteTrigger` hand work to a runner,
+ *   host, or service whose local execution is not verified, so they stay denied. The remaining
+ *   built-in tools read or edit files inside the CLI, search with a fixed program the CLI chooses,
+ *   call the network, or manage a session, and a denied name stays unavailable (the probe recorded
+ *   that a subagent inherits this list).
+ */
+export const CLAUDE_NO_SHELL_DENY_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "EnterWorktree",
+  "ExitWorktree",
+  "Monitor",
+  "Task",
+  "LSP",
+  "CronCreate",
+  "ScheduleWakeup",
+  "Workflow",
+  "PublishPlugin",
+  "DesignSync",
+  "RemoteTrigger",
+];
+
 // Claude Code 2.1.316 writes `api_error_status: 529` on the result event of a provider overload.
 // The `result` text carries an environment suffix, so only the structured status is matched.
 /**
@@ -115,7 +151,7 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env } = options;
+  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell } = options;
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -139,6 +175,13 @@ export async function runClaude(state, prompt, options = {}) {
     // delegates research to the built-in Explore and Plan subagents, which inherit the role
     // model (Explore capped at Opus on the Claude API). Requires Claude Code v2.1.198+.
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
+  }
+
+  if (noShell) {
+    // A worker turn of a `--worker-no-shell` run denies every built-in tool that starts a local
+    // process by name (ADR 0243). The deny names the tools, so the file and connector tools keep
+    // their access, and the live probe recorded that a subagent inherits it.
+    args.push("--disallowedTools", CLAUDE_NO_SHELL_DENY_TOOLS.join(","));
   }
 
   if (state.model) {

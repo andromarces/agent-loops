@@ -1,7 +1,7 @@
 // Arguments of `agent-loop role`: parsing, and the refusal of a flag that belongs to another operation.
 // It also holds the checks that run at init, and the refusal of an init flag that a later call changes.
 import { resolve } from "node:path";
-import { normalizeAgent, supportedAgents } from "../agents/index.mjs";
+import { noShellAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import {
   CHILD_ROLE_KINDS,
   ROLE_FLAG_BY_OPTION,
@@ -127,6 +127,26 @@ export function validateInitFlags(args, agents = {}) {
   if (refusal) {
     throw new RoleError(refusal);
   }
+  if (args.workerNoShell) {
+    const noShellRefusal = workerNoShellRefusal(args.worker);
+    if (noShellRefusal) throw new RoleError(noShellRefusal);
+  }
+}
+
+/**
+ * The refusal of `--worker-no-shell` for a worker CLI that cannot enforce it, or null. Only a CLI
+ * whose adapter denies the shell after a live probe is accepted (ADR 0243), and a run without a
+ * worker has no turn for the flag to restrict.
+ */
+function workerNoShellRefusal(worker) {
+  if (worker === null) {
+    return "--worker-no-shell requires --worker: the flag restricts the worker CLI.";
+  }
+  const kind = normalizeAgent(worker);
+  if (noShellAgents.has(kind)) {
+    return null;
+  }
+  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use --worker claude or copilot.`;
 }
 
 /**
@@ -197,6 +217,13 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
     if (isGiven) {
       provided.push([flag, args[flag], state[flag]]);
     }
+  }
+  // The shell policy is fixed at init, so a later call cannot turn it on. An absent field counts as
+  // off, which a state written before the flag existed also reads as.
+  if (args.workerNoShell && state.workerNoShell !== true) {
+    throw new RoleError(
+      `--worker-no-shell cannot be changed after init (state holds: ${JSON.stringify(state.workerNoShell ?? null)}).`,
+    );
   }
   // The copy runs once at init, so a later call cannot turn it off. A state file
   // written before the field copied nothing, so its absent value counts as on
@@ -309,6 +336,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     testCmdTimeout: null,
     reviewerSandbox: null,
     reportFormat: null,
+    workerNoShell: false,
     verbose: false,
     timeoutProvided: false,
     help: false,
@@ -368,6 +396,10 @@ export function parseRoleArgsWithOperations(argv, operations) {
               `--head must be a full lowercase commit SHA of 40 or 64 hex digits, got: ${args.head}`,
             );
           }
+          return true;
+
+        case "--worker-no-shell":
+          args.workerNoShell = true;
           return true;
 
         case "--no-copy-local-files":

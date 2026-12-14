@@ -40,6 +40,8 @@ Collect these before the first dispatch:
 - the sandbox of the Codex reviewer (`--reviewer-sandbox read-only` or
   `workspace-write`; with no flag the reviewer runs with no sandbox); the
   operator supplies it, and no turn sets it
+- the worker process-launch policy, when the operator turns it on
+  (`--worker-no-shell`); the operator supplies it, and no turn sets it
 
 ## Resolving the CLI
 
@@ -114,6 +116,10 @@ printf '%s' "<prompt>" | agent-loop role dispatch --role reviewer --cwd "<work t
 A run that set `--reviewer-sandbox` at init needs no flag on a later
 dispatch: the state file holds the mode. A later dispatch that names another
 mode is refused.
+
+A run that set `--worker-no-shell` at init needs no flag on a later dispatch:
+the state file holds the policy, and a later dispatch that names the flag on a
+run that holds it off is refused.
 
 Read the JSON envelope on stdout. The envelope is one JSON line, with no indent.
 

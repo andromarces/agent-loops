@@ -1495,3 +1495,64 @@ test("claude keeps the mark when the final line is truncated", async () => {
 
   expect(caught.transient).toBe("capacity");
 });
+
+// The literal deny list of the installed CLI. It is written out here, not read from the source,
+// so removing any one name from the adapter fails this test.
+const DENIED_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "EnterWorktree",
+  "ExitWorktree",
+  "Monitor",
+  "Task",
+  "LSP",
+  "CronCreate",
+  "ScheduleWakeup",
+  "Workflow",
+  "PublishPlugin",
+  "DesignSync",
+  "RemoteTrigger",
+];
+
+// Usefulness: verifies each built-in process-launch tool of the installed CLI reaches the deny on
+// a first worker turn and on a resumed one, and that the deny passes no allowlist, so the file and
+// connector tools keep their access (ADR 0243).
+test("claude denies every process-launch tool on first and resumed worker turns", async () => {
+  for (const sessionId of [null, "sess-resumed"]) {
+    // A first turn pre-assigns its id, so the mock answers with the id the argv named.
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const first = argv.indexOf("--session-id");
+      return {
+        stdout: JSON.stringify({
+          session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+          result: "ok",
+        }),
+        stderr: "",
+      };
+    });
+
+    const state = { kind: "claude", sessionId, model: null, effort: null };
+    await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, noShell: true });
+
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    const deny = args[args.indexOf("--disallowedTools") + 1];
+    expect(deny.split(",")).toEqual(DENIED_TOOLS);
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toContain("--tools");
+  }
+});
+
+// Usefulness: verifies a turn without the policy passes no shell denial, so the argv of every other
+// turn is unchanged.
+test("claude passes no shell denial without the policy", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", { cwd: "/path", readOnly: false });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args).not.toContain("--disallowedTools");
+});

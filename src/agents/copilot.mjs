@@ -86,7 +86,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * A turn that is not read-only passes `--allow-tool write` (ADR 0141).
  */
 export async function runCopilot(state, prompt, options = {}) {
-  const { cwd, readOnly } = options;
+  const { cwd, readOnly, noShell } = options;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
   // first turn.
@@ -107,6 +107,16 @@ export async function runCopilot(state, prompt, options = {}) {
     // worker needs file edits (ADR 0141). known-limit: the rule is verified for a file creation
     // only.
     args.push("--allow-tool", "write");
+  }
+
+  if (noShell) {
+    // A worker turn of a `--worker-no-shell` run denies the two built-in tools of the installed CLI
+    // that meet the definition of a process-launch tool (ADR 0243), and a deny rule wins over every
+    // allow rule. `shell` runs a command the model chooses, and `lsp` starts the language server
+    // the operator configured. The CLI has a `shell` permission kind and no `lsp` kind, so the
+    // shell is denied by rule and the language-server tool is excluded by name; the probe recorded
+    // a configured server whose marker stayed absent. The write rule above keeps file edits.
+    args.push("--deny-tool", "shell", "--excluded-tools", "lsp");
   }
 
   if (state.model) {
