@@ -51,79 +51,8 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // invisibly. Deny the action for the read-only turn only; see docs/reference/reviewer-safety.md.
 // A global permissions allow can resolve after the plan agent's `edit` deny and cancel it, so
 // deny `edit` here too. Shell stays available for read-only commands such as `git diff`.
-const READONLY_PERMISSIONS = [
-  { action: "subagent", resource: "*", effect: "deny" },
-  { action: "edit", resource: "*", effect: "deny" },
-];
-
-/**
- * The per-turn `OPENCODE_CONFIG_CONTENT` of one turn, or null when the turn needs none. A
- * read-only turn keeps its deny list. A worker turn of a `--worker-no-shell` run denies the shell
- * action (ADR 0243); the live probe recorded that the deny also removes `tools.shell` from the
- * catalog of the code-mode tool, so the file and connector tools keep their access and no other
- * path to a process remains.
- * @param {string | undefined} inherited the value the child would otherwise receive
- */
-function turnConfig(readOnly, noShell, inherited) {
-  const own = readOnly ? { permissions: READONLY_PERMISSIONS } : {};
-  if (!noShell) {
-    return readOnly ? JSON.stringify(own) : null;
-  }
-  return JSON.stringify({ ...withShellDenied(inherited), ...own });
-}
-
-/**
- * Returns the operator config `inherited` with the shell denied, keeping every other key, or the
- * denial alone when the turn inherited none. The operator value is merged rather than replaced, so
- * an MCP connector and the other permissions survive. A value that is not a JSON object is refused
- * before the CLI starts: the denial must not replace it and the config must not be dropped. The
- * refusal names only the variable, because the value can hold a secret.
- * @param {string | undefined} inherited the value the child would otherwise receive
- */
-function withShellDenied(inherited) {
-  if (inherited === undefined) {
-    return { permission: shellDeniedPermission(undefined) };
-  }
-  let config;
-  try {
-    config = JSON.parse(inherited);
-  } catch {
-    config = null;
-  }
-  if (!isJsonObject(config)) {
-    throw new Error(
-      "OPENCODE_CONFIG_CONTENT must hold a JSON object to add the worker shell denial; the inherited value is not one.",
-    );
-  }
-  return { ...config, permission: shellDeniedPermission(config.permission) };
-}
-
-/**
- * Returns the operator `permission` value with the shell denied under the CLI's own rule order.
- * The installed CLI reads a string value as the wildcard entry and matches the rules in order, so
- * the last matching rule wins (ADR 0243, live probe). The inherited `bash` entry is removed
- * whatever its form, every other entry keeps its order and value, and `bash: "deny"` is added
- * last, so an inherited `"*": "allow"` cannot restore the shell. A value that is neither an
- * object nor a string is refused before the CLI starts, because the denial cannot be placed under
- * the rule order; the refusal names no value.
- * @param {unknown} permission the inherited `permission` value
- */
-function shellDeniedPermission(permission) {
-  if (permission === undefined) {
-    return { bash: "deny" };
-  }
-  if (typeof permission === "string") {
-    return { "*": permission, bash: "deny" };
-  }
-  if (!isJsonObject(permission)) {
-    throw new Error(
-      "OPENCODE_CONFIG_CONTENT must hold a JSON object to add the worker shell denial; its permission value is neither an object nor a string.",
-    );
-  }
-  const rest = { ...permission };
-  delete rest.bash;
-  return { ...rest, bash: "deny" };
-}
+const READONLY_CONFIG =
+  '{"permissions":[{"action":"subagent","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"}]}';
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
@@ -135,7 +64,7 @@ function shellDeniedPermission(permission) {
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, timeout, signal, role, noShell } = options;
+  const { readOnly, timeout, signal, role } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -156,11 +85,7 @@ export async function runOpenCode(state, prompt, options = {}) {
 
   if (readOnly) {
     args.push("--agent", "plan");
-  }
-
-  const config = turnConfig(readOnly, noShell, inheritedConfig(execOptions.env));
-  if (config) {
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: READONLY_CONFIG };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.
@@ -450,15 +375,6 @@ async function exportedModels(sessionId, events, { cwd, timeout, signal, role },
     const value = `${model.providerID}/${model.id}`;
     return redactEnvSecrets(value) === value ? value : undefined;
   });
-}
-
-/**
- * The `OPENCODE_CONFIG_CONTENT` that the child would inherit: the turn environment value over the
- * process environment, as `exec` builds the environment of a worker turn.
- * @param {Record<string, string | undefined> | undefined} env the turn environment
- */
-function inheritedConfig(env) {
-  return env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
 }
 
 /**

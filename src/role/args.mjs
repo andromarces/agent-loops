@@ -146,7 +146,7 @@ function workerNoShellRefusal(worker) {
   if (noShellAgents.has(kind)) {
     return null;
   }
-  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use --worker claude, opencode, or copilot.`;
+  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use --worker claude or copilot.`;
 }
 
 /**

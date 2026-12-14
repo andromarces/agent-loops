@@ -57,7 +57,7 @@ export const supportedAgents = new Set([...Object.keys(defaultAgents), ...AGENT_
  * `--worker-no-shell` run, through a flag or config that a live probe showed to be enforced
  * (ADR 0243). Init refuses the flag for any other worker CLI.
  */
-export const noShellAgents = new Set(["claude", "opencode", "copilot"]);
+export const noShellAgents = new Set(["claude", "copilot"]);
 
 /** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. */
 export async function runAgent(state, prompt, options = {}, agents = defaultAgents) {
