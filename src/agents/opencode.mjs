@@ -73,6 +73,23 @@ const READONLY_NO_SHELL_CONFIG =
 
 const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
 
+// A worker turn of a `--worker-no-browser` run denies the browser set in the same runtime agent
+// entry as the shell deny (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the
+// web, and `browser` governs the built-in browser namespace tools. The delegation actions are
+// denied too: a subagent runs with its own permissions (ADR 0245), and a session created or
+// prompted through the opencode session tools runs another agent with its own permissions; the
+// live probe recorded a spawned plan session running `websearch` without those denies. File read
+// and edit tools, the shell unless `--worker-no-shell` also ran, and connector tools keep their
+// access. A read-only worker probe keeps the plan agent and adds the browser denies to its entry.
+const READONLY_NO_BROWSER_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+const NO_BROWSER_CONFIG =
+  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+const NO_SHELL_NO_BROWSER_CONFIG =
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
  * OpenCode selects its default when `state.model` is unset. The turn can start a second process,
@@ -83,7 +100,7 @@ const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagen
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, noShell, timeout, signal, role } = options;
+  const { readOnly, noShell, noBrowser, timeout, signal, role } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -104,14 +121,26 @@ export async function runOpenCode(state, prompt, options = {}) {
 
   if (readOnly) {
     args.push("--agent", "plan");
-    execOptions.env = {
-      ...execOptions.env,
-      OPENCODE_CONFIG_CONTENT: noShell ? READONLY_NO_SHELL_CONFIG : READONLY_CONFIG,
-    };
-  } else if (noShell) {
-    // A reviewer turn receives no denial (ADR 0243); only a worker turn sets the flag.
+    const config =
+      noShell && noBrowser
+        ? READONLY_NO_SHELL_NO_BROWSER_CONFIG
+        : noShell
+          ? READONLY_NO_SHELL_CONFIG
+          : noBrowser
+            ? READONLY_NO_BROWSER_CONFIG
+            : READONLY_CONFIG;
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
+  } else if (noShell || noBrowser) {
+    // A reviewer turn receives no denial (ADR 0243); each worker-only flag reaches a worker turn
+    // only, and the two policies merge into one runtime agent entry (ADR 0244, ADR 0250).
     args.push("--agent", "build");
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: NO_SHELL_CONFIG };
+    const config =
+      noShell && noBrowser
+        ? NO_SHELL_NO_BROWSER_CONFIG
+        : noShell
+          ? NO_SHELL_CONFIG
+          : NO_BROWSER_CONFIG;
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.

@@ -151,7 +151,7 @@ function workerNoBrowserRefusal(worker) {
   if (noBrowserAgents.has(kind)) {
     return null;
   }
-  return `--worker-no-browser is not supported for --worker ${worker}: no verified browser denial exists for ${kind}. Use --worker claude or copilot.`;
+  return `--worker-no-browser is not supported for --worker ${worker}: no verified browser denial exists for ${kind}. Use --worker claude, copilot, or opencode.`;
 }
 
 /**

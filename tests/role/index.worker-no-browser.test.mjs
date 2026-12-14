@@ -163,8 +163,8 @@ test("the shim worker CLI writes its launch marker only when the denial is missi
 
 // Usefulness: verifies init refuses a worker CLI whose browser denial the runtime cannot prove, and
 // writes no state file, so a run never holds the flag while the browser stays available.
-test("init refuses --worker-no-browser with codex, agy, or opencode and writes no state file", async () => {
-  for (const cli of ["codex", "agy", "opencode"]) {
+test("init refuses --worker-no-browser with codex or agy and writes no state file", async () => {
+  for (const cli of ["codex", "agy"]) {
     const repo = await newCleanRunRepo(gitDouble);
     const deps = {
       agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
@@ -178,6 +178,22 @@ test("init refuses --worker-no-browser with codex, agy, or opencode and writes n
     expect(result.payload.error).toContain(cli);
     expect(await readState(statePaths({ cwd: repo }).stateFile)).toBeNull();
   }
+});
+
+// Usefulness: verifies init accepts --worker-no-browser with opencode, whose adapter denies the
+// browser tools and delegation routes in a runtime agent entry that no operator config layer
+// overrides (ADR 0250), and that the denial reaches its worker turn.
+test("init accepts --worker-no-browser with opencode and passes the denial to the worker turn", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = shimWorker(await scratchMarker());
+  const deps = { agents: { opencode: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  const flags = INIT_FLAGS.map((value) => (value === "claude" ? "opencode" : value));
+
+  const result = await executeRoleCommand(call(repo, [...flags, NO_BROWSER_FLAG]), deps);
+
+  expect(result.exitCode).toBe(0);
+  expect((await readRepoState(repo)).workerNoBrowser).toBe(true);
+  expect(worker.recorded[0].noBrowser).toBe(true);
 });
 
 // Usefulness: verifies the flag needs a worker CLI that it can restrict, because a review-only run
