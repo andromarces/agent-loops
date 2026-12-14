@@ -111,6 +111,7 @@ Andro Marces
 ## Links
 
 - [Issue #2299: Let a batch loop that aborts for a main work tree change continue in the same batch](https://github.com/andromarces/agent-loops/issues/2299)
+- [PR #2308: Resume a batch loop that a main work tree change stopped](https://github.com/andromarces/agent-loops/pull/2308)
 - [ADR 0080: Report a main work tree change that a turn restores inside its window](0080-report-a-main-work-tree-change-inside-a-turn-window.md)
 - [ADR 0100: Arm the main work tree watch before the child turn](0100-arm-the-main-work-tree-watch-before-the-child-turn.md)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
