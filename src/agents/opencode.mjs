@@ -78,17 +78,20 @@ const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagen
 // web, and `browser` governs the built-in browser namespace tools. The delegation actions are
 // denied too: a subagent runs with its own permissions (ADR 0245), and a session created or
 // prompted through the opencode session tools runs another agent with its own permissions; the
-// live probe recorded a spawned plan session running `websearch` without those denies. File read
-// and edit tools, the shell unless `--worker-no-shell` also ran, and connector tools keep their
-// access. A read-only worker probe keeps the plan agent and adds the browser denies to its entry.
+// live probe recorded a spawned plan session running `websearch` without those denies. Automation
+// create, update, and resume are denied because an automation prompt can target another session or
+// a new subagent; the probe recorded an automation prompt firing into a plan session that ran
+// `websearch`. File read and edit tools, the shell unless `--worker-no-shell` also ran, and
+// connector tools keep their access. A read-only worker probe keeps the plan agent and adds the
+// browser denies to its entry.
 const READONLY_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const NO_SHELL_NO_BROWSER_CONFIG =
-  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","subagent":"deny"}}}}';
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
