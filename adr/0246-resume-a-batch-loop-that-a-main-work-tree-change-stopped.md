@@ -75,11 +75,9 @@ already owns a stop that needs its owner, with the decision protocol of
    the finished attempt ([ADR 0115](0115-batch-loop-final-report.md)) and the pull request that the
    transcript declares, with an absent undeclared declaration clearing the stored one
    ([ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md)), on the live path and on
-   the recorded-exit path, so an `abandon` leaves both in the failed checkpoint. The stored report
-   belongs to one attempt, keyed by the attempt counter that the checkpoint holds. One shared write
-   point replaces it only when the state it records ends a newer attempt, and then stores that
-   attempt's report, read or unread; a write with no newer finished attempt keeps the stored report
-   unchanged.
+   the recorded-exit path. The report is the one that the `pr-head-unresolved` stop stores, computed
+   by the same helper, so a later `abandon` leaves both the pull request and the report in the
+   failed checkpoint.
 5. **`resume` reuses the existing continuation.** After `batch answer <item> resume`, `batch resume`
    passes the recorded abort and continues the same transcript on the same work tree and branch
    with the remaining steps, through the continuation that the provider-safety fallback relaunch
