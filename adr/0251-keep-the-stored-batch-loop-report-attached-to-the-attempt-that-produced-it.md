@@ -81,19 +81,21 @@ with them, and every terminal loop end does the same.
    report and the declared pull request. When the read yields an unread report and the checkpoint
    holds a readable report, the stop keeps the stored report and logs the read failure. With no
    stored report it stores the unread report, so the failure stays visible. A supervisor stop that
-   settles a running checkpoint whose recorded child is dead stores the attempt's report, read or
-   unread. The supervisor reads the transcript for step and pull-request accounting and again for
-   the report, as it did before this change. A stop of a loop with no recorded child for the current
-   attempt — the final pre-spawn poll, a queued or requeued loop, or an offline running checkpoint
-   whose pid is null — reads no transcript and stores no report. The choice follows the recorded
-   child, not the code path.
+   settles a recorded child stores the attempt's report, read or unread. The launching supervisor's
+   stop of a live child reads the transcript once for step and pull-request accounting and again for
+   the report; a replacement supervisor that settles a dead recorded child reads it once and stores
+   the report. A stop of a loop with no recorded child for the current attempt — the final pre-spawn
+   poll, a queued or requeued loop, or an offline running checkpoint whose pid is null — reads no
+   transcript and stores no report. The choice follows the recorded child, not the code path.
 9. **A checkpoint `report: null` is not the summary's `missing` report object.** A checkpoint with
    `report: null` records that the state ends no attempt and holds no report. The batch summary and
    `batch status` render that checkpoint as the `missing` report object: `state: "missing"`,
    `transcriptRead: { ok: false }`, and null summary, error, failed-turn test, warnings, and
    `warningsOverflow`. They never render it as `no-attempt` and never show a stored report for it.
-10. **The transcript read stays single.** A loop end reads its transcript once and stores the report
-    in the status write, so the report adds no store read or write.
+10. **The one-read guarantee belongs to the offline stop.** An offline stop of a running attempt with
+    a recorded child reads the transcript once for the report and the declared pull request, and
+    stores the report in the status write. A loop end adds no store write for the report. A launching
+    supervisor's stop of a live child keeps its separate step and pull-request accounting read.
 
 ## Consequences
 
