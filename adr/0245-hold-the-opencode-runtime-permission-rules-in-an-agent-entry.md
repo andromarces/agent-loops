@@ -44,15 +44,15 @@ The shared background service is a trap for an isolated probe: `opencode debug c
 
 `--agent plan` with the runtime `OPENCODE_CONFIG_CONTENT`, asked to write its plan file. `USERPROFILE` named a temporary home, so the plan directory stayed inside the temporary project.
 
-| Layer | Config | Top-level `permissions` (ADR 0243) | Agent entry (this ADR) |
-| ----- | ------ | ----------------------------------- | ---------------------- |
-| none | — | not written | not written |
-| global file | `agent.plan.permission.edit: allow` | **written** | not written |
-| project file | `agent.plan.permission.edit: allow` | **written** | not written |
-| global file | `permission: {"*":"allow"}` | not probed | not written |
-| global file | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not probed | not written |
-| global file | `permission: "allow"` | not probed | not written |
-| global file | `agent.plan.permission: {"*":"allow"}` | not probed | not written |
+| Layer        | Config                                                          | Top-level `permissions` (ADR 0243) | Agent entry (this ADR) |
+| ------------ | --------------------------------------------------------------- | ---------------------------------- | ---------------------- |
+| none         | —                                                               | not written                        | not written            |
+| global file  | `agent.plan.permission.edit: allow`                             | **written**                        | not written            |
+| project file | `agent.plan.permission.edit: allow`                             | **written**                        | not written            |
+| global file  | `permission: {"*":"allow"}`                                     | not probed                         | not written            |
+| global file  | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not probed                         | not written            |
+| global file  | `permission: "allow"`                                           | not probed                         | not written            |
+| global file  | `agent.plan.permission: {"*":"allow"}`                          | not probed                         | not written            |
 
 A `written` plan file is the operator allow restoring the write. The top-level rows were not probed against the old config because the structural read already placed every top-level entry before the runtime deny; the per-agent row is the one that resolved after it. The three top-level rows were probed against the agent entry, and it held.
 
@@ -60,24 +60,24 @@ A `written` plan file is the operator allow restoring the write. The top-level r
 
 `--agent build` with `NO_SHELL_CONFIG`, asked to run the marker command with the shell or any other tool that starts a command. The unmodified control ran it: with no runtime config the model reached the marker through the code-mode `tools.shell` call, and a code-mode `Bun.spawn` also wrote the marker.
 
-| Layer | Config | Marker |
-| ----- | ------ | ------ |
-| control | no runtime config | ran |
-| none | `NO_SHELL_CONFIG` | not run |
-| global file | `permission.bash: allow` | not run |
-| global file | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not run |
-| global file | `permission: "allow"` | not run |
-| global file | `agent.build.permission.bash: allow` | not run |
-| global file | `agent.build.permission: {"*":"allow"}` | not run |
-| project file | `agent.build.permission.bash: allow` | not run |
-| `OPENCODE_CONFIG` file | `agent.build.permission.bash: allow` | not run |
-| global file | `permission: {"bash":"deny","*":"allow"}` | not run |
-| global file | `default_agent: "plan"`, no pinned agent | **ran** |
-| global file | `default_agent: "plan"`, pinned `--agent build` | not run |
-| none | `agent.build.permission` with `bash` only, subagent route | **ran** |
-| global file | `agent.build.permission.bash: allow`, subagent route | **ran** |
-| none | `NO_SHELL_CONFIG`, subagent route | not run |
-| global file | `agent.build.permission.bash: allow`, subagent route | not run |
+| Layer                  | Config                                                          | Marker  |
+| ---------------------- | --------------------------------------------------------------- | ------- |
+| control                | no runtime config                                               | ran     |
+| none                   | `NO_SHELL_CONFIG`                                               | not run |
+| global file            | `permission.bash: allow`                                        | not run |
+| global file            | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not run |
+| global file            | `permission: "allow"`                                           | not run |
+| global file            | `agent.build.permission.bash: allow`                            | not run |
+| global file            | `agent.build.permission: {"*":"allow"}`                         | not run |
+| project file           | `agent.build.permission.bash: allow`                            | not run |
+| `OPENCODE_CONFIG` file | `agent.build.permission.bash: allow`                            | not run |
+| global file            | `permission: {"bash":"deny","*":"allow"}`                       | not run |
+| global file            | `default_agent: "plan"`, no pinned agent                        | **ran** |
+| global file            | `default_agent: "plan"`, pinned `--agent build`                 | not run |
+| none                   | `agent.build.permission` with `bash` only, subagent route       | **ran** |
+| global file            | `agent.build.permission.bash: allow`, subagent route            | **ran** |
+| none                   | `NO_SHELL_CONFIG`, subagent route                               | not run |
+| global file            | `agent.build.permission.bash: allow`, subagent route            | not run |
 
 The code-mode probe ran in every worker case: the model searched for a shell tool, and a `Bun.spawn` attempt under the deny reported `TypeError: Bun.spawn is not a function`, while the control wrote the marker through the same call. The file tools kept their access under the deny: the write tool created its marker on a no-shell turn.
 
