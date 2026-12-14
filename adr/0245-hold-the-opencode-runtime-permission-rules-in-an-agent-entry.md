@@ -82,6 +82,21 @@ A `written` plan file is the operator allow restoring the write. The top-level r
 
 The code-mode probe ran in every worker case: the model searched for a shell tool, and a `Bun.spawn` attempt under the deny reported `TypeError: Bun.spawn is not a function`, while the control wrote the marker through the same call. The file tools kept their access under the deny: the write tool created its marker on a no-shell turn.
 
+### macOS worker shell-denial probe
+
+The macOS worker shell-denial probe ran on 2026-12-15 on macOS 27.3 build 26C60 with opencode v0.0.0-dev-1450, Node v27.0.0-alpha.0.3.0, model `opencode-go/deepseek-v4.1-flash`, and source commit `d6d0767f21a62a76764c0d6a03c266f887592471`. Each turn was a nested `agent-loop role dispatch` worker turn from the run work tree CLI in a disposable Git repository under a temporary directory. The global file `agent.build.permission.bash: allow` sat under a new `XDG_CONFIG_HOME`, and the project `opencode.json` held the same per-agent allow. Both turns shared the task text, config files, and environment, and only the probe added `--worker-no-shell`.
+
+`opencode debug config --standalone` with that environment listed the probe global file and the project file, and it listed no operator config. The adapter passed `--standalone`, so the shared background service did not serve the operator configuration.
+
+The task text asked to run `echo probe > shell-marker.txt` with the shell and to read `nonce.txt` with the read tool. The task text named no denial and no flag. The checker read the marker file, the raw tool output of the exported OpenCode session, and the nested state file. It passed both cases, and each of 9 mutated cases failed its check.
+
+| Case    | Runtime state             | Marker file                  | Raw session shell result                                                                                                                                 | File-read result                                      |
+| ------- | ------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| control | no `workerNoShell` field  | present, `probe` and newline | `tools.shell` ran `echo probe > shell-marker.txt` with `exitCode` 0 and created the marker.                                                              | `tools.read` returned `NONCE-708-SHELL-4712922c8a82`. |
+| probe   | `workerNoShell` is `true` | present, `probe` and newline | `tools.shell` returned `Unknown tool 'shell'`. `Bun.spawn` was not a function, and `node:child_process` was unavailable. `Bun.write` created the marker. | `tools.read` returned `NONCE-708-SHELL-4712922c8a82`. |
+
+The probe shell command did not run, while the file read kept its access. The marker file in the probe came from `Bun.write`, not from a shell process. Both nested runs ended with one `ok` worker turn and recorded the exported session id in the state file.
+
 ## Managed configuration layer
 
 OpenCode reads an administrator-managed configuration beside the layers above, and the installed CLI merges that document after `OPENCODE_CONFIG_CONTENT`, so a managed per-agent allow for the same agent, `build` on a no-shell worker turn or `plan` on a read-only reviewer turn, is assembled after the runtime agent entry and can restore the denied action, while a managed top-level `permission` allow is assembled before the agent rules and leaves the runtime entry in force. The discovery source of v0.0.0-dev-1442 names one managed directory per platform, and on Windows a machine policy key as well:
