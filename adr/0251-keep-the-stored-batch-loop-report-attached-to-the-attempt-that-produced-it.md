@@ -64,7 +64,10 @@ with them, and every terminal loop end does the same.
    stored report in the same checkpoint write, so no reader and no crash sees the new count beside
    the earlier attempt's report.
 5. **A rollback restores the step it undoes.** A canceled relaunch that already wrote the attempt
-   count writes the count and the report back to their values before that write.
+   count writes the count and the report back to their values before that write, when that rollback
+   is the last write of the step. When a control already settled the checkpoint, the rollback
+   writes only the attempt count, and the shared transition clears any report the control left. A
+   stop applied in that poll ends no running attempt and stores no report.
 6. **A state that keeps its own attempt's report carries it forward.** The `pr-head-unresolved` and
    `main-work-tree-changed` stops set the report of the attempt they ended. An `abandon` or `skip`
    answer keeps that readable report in the failed or skipped checkpoint and never replaces it with
@@ -99,6 +102,7 @@ with them, and every terminal loop end does the same.
   report for the current attempt.
 - A task replacement starts its next attempt with no earlier report.
 - A canceled relaunch leaves the interrupted attempt's count and report as they were.
+- A control that settles the same pre-spawn poll leaves no report of the earlier attempt.
 - An `abandon` or `skip` of a needs-owner state keeps that attempt's readable report even when the
   transcript can no longer be read.
 - The `pr-head-unresolved`, `main-work-tree-changed`, interrupted, and terminal loop ends keep

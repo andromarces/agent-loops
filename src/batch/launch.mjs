@@ -559,8 +559,15 @@ export function createLoopLauncher({
       return false;
     }
     // A control that arrived during the status writes ends this launch before the child starts.
+    // A cancel with no control applied restores the prior report. A control that already settled
+    // the checkpoint keeps its own report field; the rollback writes only the attempt count, so the
+    // shared transition clears any report the control left.
     if (await flushControl(issue)) {
-      await changeLoop(issue, { attempts: previousAttempts, report: previousReport });
+      const settled = loops.get(issue)?.status !== "running";
+      await changeLoop(issue, {
+        attempts: previousAttempts,
+        ...(settled ? {} : { report: previousReport }),
+      });
       return false;
     }
     let child;

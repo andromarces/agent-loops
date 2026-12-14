@@ -398,3 +398,77 @@ test("a cancel in the final control poll restores the prior report", async () =>
     await removePath(workTreeRoot);
   }
 });
+
+// Usefulness: a stop applied in the final control poll ends no running attempt, so the stopped
+// checkpoint holds no earlier report. Not redundant: the cancel-only rollback restores the report.
+test("a stop in the final control poll leaves the stopped checkpoint without a report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await waitForLaunch(first);
+    firstController.abort();
+    await run;
+    const original = await readLoop(runsRoot, prepared.id, 1);
+    expect(original.status).toBe("interrupted");
+    expect(original.report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    let created = false;
+    hooks.beforeWrite = async (file, text) => {
+      if (created || file !== loopFile) return;
+      if (JSON.parse(text).status !== "running") return;
+      created = true;
+      const result = await createControlRequest({
+        paths: batchPaths(runsRoot),
+        batchId: prepared.id,
+        record: {
+          kind: "stop",
+          batchId: prepared.id,
+          item: 1,
+          reason: "probe",
+          keepClaim: true,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      expect(result.created).toBe(true);
+    };
+    let summary;
+    try {
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...gitDeps,
+          notifier: async () => ({ spawned: false }),
+          spawn: childDouble().spawn,
+          installSignal: false,
+        },
+      });
+      summary = resumed.summary;
+    } finally {
+      hooks.beforeWrite = null;
+    }
+    expect(created).toBe(true);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.attempts).toBe(original.attempts);
+    expect(stopped.report ?? null).toBeNull();
+    expect(summary.loops[0].report.state).toBe("missing");
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
