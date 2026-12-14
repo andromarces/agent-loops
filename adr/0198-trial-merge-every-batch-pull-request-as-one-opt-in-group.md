@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 6's rule that the reason is `no overlap group` for
+`--trial-merge` ([ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)).
+Every other decision stays in force.
 
 ## Relation to ADR 0191
 
@@ -10,6 +14,15 @@ This ADR extends [ADR 0191: Trial-merge and test each batch overlap group](0191-
 It adds an all-pull-request mode and a statement for a trial merge that does not run.
 Every rule of ADR 0191 stays in force for the all-pull-request group, and nothing in ADR 0191 is
 replaced.
+
+## Superseded by
+
+[adr/0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)
+partially supersedes this ADR. The replaced part is decision 6's rule that the reason is
+`no overlap group` for `--trial-merge`. That reason stays only when no overlap group exists.
+When overlap groups exist and none holds two succeeded heads, the reason is `no overlap group
+holds two succeeded loop pull requests`, and `trialMergeSkippedGroups` names each left-out group.
+The all-pull-request mode and every other decision stay in force.
 
 ## Date
 

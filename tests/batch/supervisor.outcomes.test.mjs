@@ -2202,6 +2202,51 @@ test("plain trial merge with an overlap group merges only that group", async () 
   }
 });
 
+// Usefulness: issue #2300 keeps a failed loop's open pull request in the overlap report and names
+// the skipped trial group, so a batch with one succeeded and one failed head never reads as no
+// overlap and never merges the failed head.
+test("a failed loop's open pull request groups with a succeeded loop and skips its trial", async () => {
+  const prepared = await waitPrepared([1, 2], { trialMerge: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ pr: 11 });
+  const second = childDouble({ exitCode: 1, pr: 12 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  const files = new Map([
+    [11, ["src/shared.mjs"]],
+    [12, ["src/shared.mjs"]],
+  ]);
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh({ files }),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        trialMergeGroupsOf: async () => {
+          throw new Error("the trial merge must not run with one succeeded head");
+        },
+      },
+    });
+    expect(summary.status).toBe("failed");
+    expect(summary.overlapGroups).toEqual([{ pulls: [11, 12], paths: ["src/shared.mjs"] }]);
+    expect(summary.trialMergeSkippedGroups).toEqual([
+      { pulls: [11, 12], reason: "fewer than two succeeded loop pull requests" },
+    ]);
+    expect(summary.trialMergeNotRun).toBe(
+      "no overlap group holds two succeeded loop pull requests",
+    );
+    const status = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(status.trialMergeSkippedGroups).toEqual(summary.trialMergeSkippedGroups);
+    expect(status.trialMergeNotRun).toBe(summary.trialMergeNotRun);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: issue #2158 makes an empty overlap report say that no trial merge ran and why.
 test("plain trial merge without an overlap group states that no trial merge ran", async () => {
   const prepared = await waitPrepared([1, 2], { trialMerge: true });

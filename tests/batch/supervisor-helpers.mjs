@@ -43,6 +43,8 @@ export function fakeGh({
   openPulls = [],
   unreadablePulls = false,
   foreignPullsLink = false,
+  pullStates = new Map(),
+  unreadablePullStates = new Set(),
   repositoryIdentity = { nameWithOwner: "o/r", defaultBranch: "main" },
 } = {}) {
   return async (args) => {
@@ -219,6 +221,22 @@ export function fakeGh({
         stdout: JSON.stringify({
           headRefOid: `head-${Number(args[2])}`,
           baseRefOid: `base-${Number(args[2])}`,
+        }),
+        stderr: "",
+      };
+    }
+    const pullState = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)$/.exec(args[1] ?? "");
+    if (args[0] === "api" && pullState !== null) {
+      const number = Number(pullState[1]);
+      if (unreadablePullStates.has(number)) {
+        return { status: 1, stdout: "", stderr: `no state for pull request ${number}` };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: pullStates.get(number) ?? "open",
+          base: { ref: repositoryIdentity.defaultBranch },
+          head: { sha: "0".repeat(40) },
         }),
         stderr: "",
       };

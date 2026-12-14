@@ -2,11 +2,23 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 1's scope that the pull request of each `succeeded` loop is read
+([ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)).
+Every other decision stays in force.
 
 ## Supersedes
 
 This ADR partially supersedes [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md). The replaced part is decision 1's clause that a loop without an integer pull request number is not read, which leaves a loop whose number sits in `prUndeclared` out of the comparison. Every other decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[adr/0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)
+partially supersedes this ADR. The replaced part is decision 1's scope that the read takes each
+`succeeded` loop's pull request. The read takes the pull request of every loop that records one,
+with a state read for a loop that is not `succeeded`. The `pr`, else `prUndeclared` order,
+decision 2's warning for a succeeded loop with no number, and decision 3 stay in force.
 
 ## Date
 
