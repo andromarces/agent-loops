@@ -46,36 +46,43 @@ with them, and every terminal loop end does the same.
 
 ## Decision
 
-1. **A report belongs to the attempt that ended.** Only a checkpoint write that records the end
+1. **A report belongs to the attempt that ended.** Only a checkpoint update that records the end
    of a running attempt stores that attempt's report, read or unread, in the same write as the
    status.
-2. **One shared transition applies the rule.** Every loop checkpoint write passes through
-   `transitionLoopReport` in `updateLoop`. A caller that stores a report keeps it. A write that
-   starts an attempt, requeues the loop, or advances the attempt count stores `report: null`. A
-   write that only ends an attempt the checkpoint was running keeps the report the caller computed
-   for it. Every other write keeps the report the checkpoint holds.
-3. **The attempt count advances with the clear.** The write that advances `attempts` clears the
+2. **One shared transition applies the rule.** Every loop checkpoint update passes through
+   `transitionLoopReport` in `updateLoop`. `createBatchStore` writes the initial queued checkpoints
+   directly with `report: null`. A caller that stores a report keeps it. A write that starts an
+   attempt, requeues the loop, or advances the attempt count stores `report: null`. A write that
+   only ends an attempt the checkpoint was running keeps the report the caller computed for it.
+   Every other write keeps the report the checkpoint holds.
+3. **A write that ends no running attempt builds no report.** The supervisor builds a report only
+   when the checkpoint it ends was running. A queued or needs-owner loop that stops or skips stores
+   no report of an earlier attempt, whatever the target status.
+4. **The attempt count advances with the clear.** The write that advances `attempts` clears the
    stored report in the same checkpoint write, so no reader and no crash sees the new count beside
    the earlier attempt's report.
-4. **The stops that end an attempt keep their report.** The `pr-head-unresolved` and
-   `main-work-tree-changed` stops set the report of the attempt they ended, so a later abandon
-   keeps it in the failed checkpoint. Only a requeue clears it: a `resume` answer of either
-   decision writes `report: null` through the shared transition.
-5. **A task replacement clears the report of the attempt that ended first.** A replacement that
+5. **A rollback restores the step it undoes.** A canceled relaunch that already wrote the attempt
+   count writes the count and the report back to their values before that write.
+6. **A state that keeps its own attempt's report carries it forward.** The `pr-head-unresolved` and
+   `main-work-tree-changed` stops set the report of the attempt they ended. An `abandon` or `skip`
+   answer keeps that readable report in the failed or skipped checkpoint and never replaces it with
+   an `unread` report of the same attempt. Only a `resume` answer clears it, through the shared
+   transition.
+7. **A task replacement clears the report of the attempt that ended first.** A replacement that
    requeues a running loop writes `report: null` on the live and the offline path, so the next
    attempt starts without it.
-6. **An offline stop of a running attempt reads the transcript once.** The same read builds the
+8. **An offline stop of a running attempt reads the transcript once.** The same read builds the
    report and the declared pull request. When the read yields an unread report and the checkpoint
    holds a readable report, the stop keeps the stored report and logs the read failure. With no
    stored report it stores the unread report, so the failure stays visible. A stop of a loop that is
    not running ends no attempt, so it reads no transcript and stores no report.
-7. **A checkpoint `report: null` is not the summary's `missing` report object.** A checkpoint with
+9. **A checkpoint `report: null` is not the summary's `missing` report object.** A checkpoint with
    `report: null` records that the state ends no attempt and holds no report. The batch summary and
    `batch status` render that checkpoint as the `missing` report object: `state: "missing"`,
    `transcriptRead: { ok: false }`, and null summary, error, failed-turn test, warnings, and
    `warningsOverflow`. They never render it as `no-attempt` and never show a stored report for it.
-8. **The transcript read stays single.** A loop end reads its transcript once and stores the report
-   in the status write, so the report adds no store read or write.
+10. **The transcript read stays single.** A loop end reads its transcript once and stores the report
+    in the status write, so the report adds no store read or write.
 
 ## Consequences
 
@@ -89,6 +96,9 @@ with them, and every terminal loop end does the same.
 - A running loop reads as `missing` in `batch status`, which names that the checkpoint holds no
   report for the current attempt.
 - A task replacement starts its next attempt with no earlier report.
+- A canceled relaunch leaves the interrupted attempt's count and report as they were.
+- An `abandon` or `skip` of a needs-owner state keeps that attempt's readable report even when the
+  transcript can no longer be read.
 - The `pr-head-unresolved`, `main-work-tree-changed`, interrupted, and terminal loop ends keep
   their stored report.
 
@@ -96,8 +106,8 @@ with them, and every terminal loop end does the same.
 
 1. **Clear the report only in each relaunch and replacement path.** Rejected. The paths share one
    checkpoint write, and a separate clear in each path can miss a new non-end status write.
-2. **Keep the stored report on a read failure only when the loop is running.** Rejected. Any offline
-   stop that cannot read the report holds the same risk of erasing it, whatever the stored status.
+2. **Store an unread report for a non-running stop.** Rejected. A stop that ends no attempt builds
+   no report, and a report it could not read is not the stopped attempt's.
 3. **Store the read failure beside the kept report.** Rejected. The report has no field for a second
    read outcome, and a log line names the failure without changing the kept report.
 4. **Read the transcript twice, once for the report and once for the pull request.** Rejected. One

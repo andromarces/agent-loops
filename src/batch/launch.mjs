@@ -510,9 +510,10 @@ export function createLoopLauncher({
     if (await flushControl(issue)) return false;
     const attempt = loop.attempts + 1;
     await changeLoop(issue, { attempts: attempt });
-    // A stop here writes the attempt count back to its value before this write, then returns before any child starts.
+    // A stop here restores the attempt count and the report to their values before this write, then
+    // returns before any child starts.
     if (isStopped()) {
-      await changeLoop(issue, { attempts: attempt - 1 });
+      await changeLoop(issue, { attempts: attempt - 1, report: loop.report ?? null });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }

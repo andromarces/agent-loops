@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
 const writes = vi.hoisted(() => []);
+const hooks = vi.hoisted(() => ({ beforeWrite: null }));
 
 vi.mock("../../src/lib/atomic-write.mjs", async (importActual) => {
   const actual = await importActual();
@@ -17,12 +18,13 @@ vi.mock("../../src/lib/atomic-write.mjs", async (importActual) => {
         // A first write has no earlier record.
       }
       writes.push({ file, before, after: text });
+      if (hooks.beforeWrite !== null) await hooks.beforeWrite(file, text);
       return actual.writeFileAtomic(file, text);
     },
   };
 });
 
-const { batchPaths } = await import("../../src/batch/store.mjs");
+const { batchPaths, readLoop } = await import("../../src/batch/store.mjs");
 const { newBatchId, runBatch } = await import("../../src/batch/supervisor.mjs");
 const { removePath } = await import("../fs-helpers.mjs");
 const { childDouble, waitForLaunch } = await import("./supervisor-helpers.mjs");
@@ -246,6 +248,68 @@ test("the write that advances the attempt count clears the earlier report", asyn
     expect(advance.after.report).toBeNull();
     secondController.abort();
     await resumed;
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: a cancel after the attempt-count write restores the interrupted checkpoint's report
+// with the count. Not redundant: the attempt-count test checks the forward write only.
+test("a cancel after the attempt-count write restores the interrupted report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await waitForLaunch(first);
+    firstController.abort();
+    await run;
+    const original = await readLoop(runsRoot, prepared.id, 1);
+    expect(original.status).toBe("interrupted");
+    expect(original.report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    let canceled = false;
+    const secondController = new AbortController();
+    hooks.beforeWrite = async (file, text) => {
+      if (canceled || file !== loopFile) return;
+      if (JSON.parse(text).attempts === original.attempts + 1) {
+        canceled = true;
+        secondController.abort();
+      }
+    };
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...gitDeps,
+          notifier: async () => ({ spawned: false }),
+          spawn: childDouble().spawn,
+          installSignal: false,
+          signal: secondController.signal,
+        },
+      });
+    } finally {
+      hooks.beforeWrite = null;
+    }
+    expect(canceled).toBe(true);
+    const restored = await readLoop(runsRoot, prepared.id, 1);
+    expect(restored.status).toBe("interrupted");
+    expect(restored.attempts).toBe(original.attempts);
+    expect(restored.report).toEqual(original.report);
   } finally {
     await removePath(workTreeRoot);
   }

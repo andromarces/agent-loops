@@ -406,8 +406,8 @@ test("a loop end without a transcript reports the unread state", async () => {
   expect(report.warningsOverflow).toBeNull();
 });
 
-// Usefulness: a skipped loop with no attempt reports the explicit no-attempt state.
-test("a skipped loop with no attempt reports the no-attempt state", async () => {
+// Usefulness: a skipped loop with no attempt stores no report, and the summary reads it as missing.
+test("a skipped loop with no attempt stores no report", async () => {
   const prepared = await preparedReportLoop();
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const { summary } = await runBatch({
@@ -418,9 +418,9 @@ test("a skipped loop with no attempt reports the no-attempt state", async () => 
   });
   const report = summary.loops[0].report;
   expect(summary.loops[0].status).toBe("skipped");
-  expect(report.state).toBe("no-attempt");
-  expect(report.warnings).toEqual([]);
-  expect(report.warningsOverflow).toBe(0);
+  expect(report.state).toBe("missing");
+  expect(report.warnings).toBeNull();
+  expect(report.warningsOverflow).toBeNull();
 });
 
 // Usefulness: a normal child completion reads its transcript once for steps and report.
@@ -536,6 +536,51 @@ test("a read error on an attempted loop keeps the missing refusal", async () => 
     const decision = await readDecision(runsRoot, prepared.id, loop.decision);
     expect(decision?.ok).toBe(true);
     expect(decision.decision.evidence).toBe("the transcript is missing");
+  }
+});
+
+// Usefulness: a recovery that ends a running attempt on an unreadable transcript stores the
+// unread report, so the summary never shows a missing report for a finished attempt.
+test("a recovery with an unreadable transcript stores an unread report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble({ pr: 11 }).spawn,
+        installSignal: false,
+      },
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    await writeFile(loop.transcript, "{not json");
+    await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+      ...current,
+      status: "running",
+      reason: null,
+      setupDone: true,
+      attempts: 1,
+      pid: null,
+      startTime: null,
+    }));
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
+    expect(resumed.summary.loops[0].report.state).toBe("unread");
+    expect((await readLoop(runsRoot, prepared.id, 1)).report.state).toBe("unread");
+  } finally {
+    await cleanupRepo();
   }
 });
 

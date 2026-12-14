@@ -1027,27 +1027,29 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const pollIntervalMs = deps.pollIntervalMs ?? POLL_INTERVAL_MS;
   const clock = { now: deps.now ?? (() => performance.now()), sleep: deps.sleep ?? defaultSleep };
 
-  // A loop end reads its transcript once for the report and stores the report in the same checkpoint
-  // write as the status change. The report adds no store write. A caller that already read the
-  // transcript passes the read result in `transcript`, so the end adds no second read. The shared
-  // loop transition clears the stored report on every write that ends no attempt, so no state shows
-  // an earlier attempt's report as its own
+  // A loop end of a running attempt reads its transcript once for the report and stores the report
+  // in the same checkpoint write as the status change. The report adds no store write. A caller that
+  // already read the transcript passes the read result in `transcript`, so the end adds no second
+  // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
+  // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
   const changeLoop = async (issue, patch, { transcript } = {}) => {
     let nextPatch = patch;
     if (patch?.status !== undefined && loopEnded(patch.status) && patch.report === undefined) {
       const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
-      const options = {
-        attempts: current.attempts,
-        reviewOnly: current.mode === "review-only",
-      };
-      nextPatch = {
-        ...patch,
-        report:
-          transcript === undefined
-            ? await readLoopReport(current.transcript, options)
-            : loopReportFromRead(transcript, options),
-      };
+      if (current.status === "running") {
+        const options = {
+          attempts: current.attempts,
+          reviewOnly: current.mode === "review-only",
+        };
+        nextPatch = {
+          ...patch,
+          report:
+            transcript === undefined
+              ? await readLoopReport(current.transcript, options)
+              : loopReportFromRead(transcript, options),
+        };
+      }
     }
     let next;
     const changed = await updateLoop(
@@ -1870,7 +1872,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: "the transcript is missing",
-        extra: { prUndeclared: loop.prUndeclared ?? null },
+        extra: {
+          prUndeclared: loop.prUndeclared ?? null,
+          report: loopReportFromRead(transcript, {
+            attempts: loop.attempts,
+            reviewOnly: loop.mode === "review-only",
+          }),
+        },
       });
       return;
     }

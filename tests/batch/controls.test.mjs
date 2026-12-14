@@ -1207,7 +1207,7 @@ test("batch set-task with an exhausted budget releases the claim", async () => {
 });
 
 // Usefulness: a stop keeps the pull request declared during the stopped attempt and stores the
-// ADR 0115 report; a queued stop with no attempt stores the clean no-attempt report.
+// ADR 0115 report; a queued stop ends no attempt and stores no report.
 test("a stop preserves the transcript pull request and stores a final report", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
@@ -1223,11 +1223,60 @@ test("a stop preserves the transcript pull request and stores a final report", a
     await waitForLaunch(child, 0);
     await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
     const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
-    expect(queued.report.state).toBe("no-attempt");
+    expect(queued.report ?? null).toBeNull();
     await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "1"]));
     const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
     expect(stopped.pr).toBe(42);
     expect(stopped.report.state).toBe("read");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a supervisor-applied stop of a queued loop ends no attempt, so it stores no report
+// even when the transcript would build one. Not redundant: the running stop test stores its report.
+test("a supervisor-applied stop of a queued loop stores no report", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true, pr: 42 });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await writeFile(
+      batchPaths(runsRoot).transcript(prepared.id, 2),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "old",
+                verified: "old",
+                deferred: "old",
+                notDone: "old",
+                open: "old",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
+    const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queued.attempts).toBe(0);
+    expect(queued.report ?? null).toBeNull();
     child.pending[0].resolve({ exitCode: 0 });
     await run;
   } finally {
