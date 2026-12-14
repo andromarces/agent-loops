@@ -21,6 +21,26 @@ import {
   turnExecOptions,
 } from "./shared.mjs";
 
+/**
+ * The built-in browser tools of the installed Copilot CLI that a worker turn of a
+ * `--worker-no-browser` run excludes (ADR 0244): `web_fetch` fetches a URL, `web_search`
+ * searches the web, and `fetch_copilot_cli_documentation` fetches the CLI documentation over the
+ * network. `--excluded-tools` removes a tool from the model's catalog, so an allow rule cannot add
+ * it back.
+ */
+export const COPILOT_NO_BROWSER_EXCLUDED_TOOLS = [
+  "web_fetch",
+  "web_search",
+  "fetch_copilot_cli_documentation",
+];
+
+/**
+ * The built-in MCP servers of the installed Copilot CLI that drive a browser: Browser Use and
+ * Computer Use. The CLI loads both by default, so a worker turn of a `--worker-no-browser` run
+ * disables each by name (ADR 0244).
+ */
+export const COPILOT_NO_BROWSER_DISABLED_SERVERS = ["browser-use", "computer-use"];
+
 // Text Copilot returns for a tool call that `--no-ask-user` leaves without an approval.
 const SHELL_DENIAL_TEXT = "Permission denied because no interactive user response was available";
 
@@ -86,7 +106,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * A turn that is not read-only passes `--allow-tool write` (ADR 0141).
  */
 export async function runCopilot(state, prompt, options = {}) {
-  const { cwd, readOnly, noShell } = options;
+  const { cwd, readOnly, noShell, noBrowser } = options;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
   // first turn.
@@ -109,14 +129,26 @@ export async function runCopilot(state, prompt, options = {}) {
     args.push("--allow-tool", "write");
   }
 
+  // A worker turn of an opt-in run denies the built-in tools of that policy (ADR 0243, ADR 0244),
+  // and a deny rule wins over every allow rule. `shell` runs a command the model chooses, and
+  // `lsp` starts the language server the operator configured. The CLI has a `shell` permission
+  // kind and no `lsp` kind, so the shell is denied by rule and the language-server tool is
+  // excluded by name; the probe recorded a configured server whose marker stayed absent. The write
+  // rule above keeps file edits.
+  const excludedTools = [
+    ...(noShell ? ["lsp"] : []),
+    ...(noBrowser ? COPILOT_NO_BROWSER_EXCLUDED_TOOLS : []),
+  ];
   if (noShell) {
-    // A worker turn of a `--worker-no-shell` run denies the two built-in tools of the installed CLI
-    // that meet the definition of a process-launch tool (ADR 0243), and a deny rule wins over every
-    // allow rule. `shell` runs a command the model chooses, and `lsp` starts the language server
-    // the operator configured. The CLI has a `shell` permission kind and no `lsp` kind, so the
-    // shell is denied by rule and the language-server tool is excluded by name; the probe recorded
-    // a configured server whose marker stayed absent. The write rule above keeps file edits.
-    args.push("--deny-tool", "shell", "--excluded-tools", "lsp");
+    args.push("--deny-tool", "shell");
+  }
+  if (excludedTools.length > 0) {
+    args.push("--excluded-tools", ...excludedTools);
+  }
+  if (noBrowser) {
+    for (const server of COPILOT_NO_BROWSER_DISABLED_SERVERS) {
+      args.push("--disable-mcp-server", server);
+    }
   }
 
   if (state.model) {

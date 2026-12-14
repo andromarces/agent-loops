@@ -36,6 +36,14 @@ import {
 const missingSession = (id) => `No conversation found with session ID: ${id}`;
 
 /**
+ * The built-in browser tools of the installed Claude Code that a worker turn of a
+ * `--worker-no-browser` run denies (ADR 0244): `WebFetch` fetches a URL and `WebSearch`
+ * searches the web. Claude in Chrome is a dynamic MCP server that the CLI loads only with
+ * `--chrome`, so the adapter switches it off with `--no-chrome` instead of naming its 20 tools.
+ */
+export const CLAUDE_NO_BROWSER_DENY_TOOLS = ["WebFetch", "WebSearch"];
+
+/**
  * The built-in tools of the installed Claude Code that start a local process, directly or through
  * a helper, and that a worker turn of a `--worker-no-shell` run denies (ADR 0243). The list is
  * every process-launch name of the tool list that the CLI reported for version 2.1.346:
@@ -151,7 +159,7 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell } = options;
+  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell, noBrowser } = options;
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -177,11 +185,21 @@ export async function runClaude(state, prompt, options = {}) {
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
   }
 
-  if (noShell) {
-    // A worker turn of a `--worker-no-shell` run denies every built-in tool that starts a local
-    // process by name (ADR 0243). The deny names the tools, so the file and connector tools keep
-    // their access, and the live probe recorded that a subagent inherits it.
-    args.push("--disallowedTools", CLAUDE_NO_SHELL_DENY_TOOLS.join(","));
+  // A worker turn of an opt-in run denies the built-in tools of that policy by name (ADR 0243,
+  // ADR 0244). The two policies share one flag, so turning one on never drops the other's names.
+  // The deny names the tools, so the file and connector tools keep their access, and the live
+  // probe recorded that a subagent inherits it.
+  const deniedTools = [
+    ...(noShell ? CLAUDE_NO_SHELL_DENY_TOOLS : []),
+    ...(noBrowser ? CLAUDE_NO_BROWSER_DENY_TOOLS : []),
+  ];
+  if (deniedTools.length > 0) {
+    args.push("--disallowedTools", deniedTools.join(","));
+  }
+  if (noBrowser) {
+    // Claude in Chrome is a dynamic MCP server the CLI loads only with `--chrome`; the live probe
+    // recorded its 20 browser tools with that flag and none without it (ADR 0244).
+    args.push("--no-chrome");
   }
 
   if (state.model) {

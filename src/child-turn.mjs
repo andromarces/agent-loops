@@ -179,6 +179,9 @@ export async function runChild(options) {
     // The worker shell policy of the run (ADR 0243). A worker turn then denies its shell tool
     // through the adapter, and no reviewer turn receives the option.
     workerNoShell = false,
+    // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
+    // through the adapter, and no reviewer turn receives the option.
+    workerNoBrowser = false,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -254,6 +257,7 @@ export async function runChild(options) {
         readOnly,
         reportFormat,
         ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
+        ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
         ...(sandbox ? { sandbox } : {}),
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),

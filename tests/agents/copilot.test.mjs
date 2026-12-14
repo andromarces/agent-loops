@@ -1464,4 +1464,75 @@ test("copilot passes no shell denial without the policy", async () => {
 
   const args = vi.mocked(exec).mock.calls.at(-1)[1];
   expect(args).not.toContain("shell");
+  expect(args).not.toContain("--disable-mcp-server");
+});
+
+// The literal browser tools of the installed CLI: web_fetch fetches a URL, web_search searches the
+// web, and fetch_copilot_cli_documentation fetches the CLI's documentation over the network. The
+// list is written out here, not read from the source, so removing any one name fails this test.
+const DENIED_BROWSER_TOOLS = ["web_fetch", "web_search", "fetch_copilot_cli_documentation"];
+// The built-in MCP servers of the installed CLI that drive a browser: Browser Use and Computer Use.
+const DISABLED_BROWSER_SERVERS = ["browser-use", "computer-use"];
+
+/** The values one repeatable flag carries, up to the next flag. */
+function flagValues(args, flag) {
+  const values = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== flag) continue;
+    for (let j = i + 1; j < args.length && !args[j].startsWith("--"); j++) values.push(args[j]);
+  }
+  return values;
+}
+
+// Usefulness: verifies every built-in browser tool and every built-in browser server of the
+// installed CLI is denied on a first worker turn and on a resumed one, so a worker cannot fetch,
+// search, or drive a browser on any turn of the run (ADR 0244).
+test("copilot denies every browser tool and browser server on first and resumed worker turns", async () => {
+  for (const sessionId of [null, "copilot-sess-1"]) {
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const at = argv.indexOf("--session-id");
+      return {
+        stdout: [
+          '{"type":"assistant.message","data":{"content":"copilot response"}}',
+          `{"type":"result","sessionId":${JSON.stringify(at === -1 ? "copilot-sess-1" : argv[at + 1])},"exitCode":0}`,
+        ].join("\n"),
+        stderr: "",
+      };
+    });
+
+    const state = { kind: "copilot", sessionId, model: null, effort: null };
+    await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noBrowser: true });
+
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    expect(flagValues(args, "--excluded-tools")).toEqual(DENIED_BROWSER_TOOLS);
+    expect(flagValues(args, "--disable-mcp-server")).toEqual(DISABLED_BROWSER_SERVERS);
+    expect(flagValues(args, "--deny-tool")).toEqual([]);
+    expect(args).toContain("write");
+  }
+});
+
+// Usefulness: verifies both opt-in policies combine into one argv that names both sets, so turning
+// on the browser deny never drops the shell deny of the same worker turn (ADR 0244).
+test("copilot combines the shell and browser denials when both policies are on", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      '{"type":"assistant.message","data":{"content":"copilot response"}}',
+      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
+    ].join("\n"),
+    stderr: "",
+  });
+
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(state, "copilot prompt", {
+    cwd: "/dir",
+    readOnly: false,
+    noShell: true,
+    noBrowser: true,
+  });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(flagValues(args, "--deny-tool")).toEqual(["shell"]);
+  expect(flagValues(args, "--excluded-tools")).toEqual(["lsp", ...DENIED_BROWSER_TOOLS]);
+  expect(flagValues(args, "--disable-mcp-server")).toEqual(DISABLED_BROWSER_SERVERS);
+  expect(args).toContain("write");
 });
