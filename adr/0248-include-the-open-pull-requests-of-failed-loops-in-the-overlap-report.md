@@ -53,6 +53,7 @@ On 2026-12-14 a batch of five issue loops ended `failed`: every loop aborted aft
 ## Links
 
 - [Issue #2300: Include the open pull requests of failed batch loops in the overlap report](https://github.com/andromarces/agent-loops/issues/2300)
+- [PR #2305: Include the open pull requests of failed loops in the overlap report](https://github.com/andromarces/agent-loops/pull/2305)
 - [ADR 0176: Report batch pull requests that change the same files](0176-report-batch-pull-requests-that-change-the-same-files.md)
 - [ADR 0177: Read the undeclared pull request in the batch overlap report](0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md)
 - [ADR 0191: Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md)
