@@ -192,3 +192,34 @@ test("opencode rejects an effort without a model and names the model flag", asyn
   ).rejects.toThrow("requires --worker-model");
   expect(exec).not.toHaveBeenCalled();
 });
+
+// Usefulness: verifies a no-shell worker turn denies the shell through the per-turn config, with no
+// allow rule, so the read, edit, and connector tools keep their access (ADR 0243).
+test("opencode denies the shell on a no-shell worker turn", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+
+  expect(exec).toHaveBeenCalledWith("opencode", ["run", "--standalone", "--format", "json"], {
+    cwd: "/dir",
+    input: "oc prompt",
+    timeout: undefined,
+    signal: undefined,
+    role: undefined,
+    turnEnd: true,
+    env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: '{"permission":{"bash":"deny"}}' },
+  });
+});
+
+// Usefulness: verifies a turn without the policy passes no shell denial, so the config of every
+// other turn is unchanged.
+test("opencode passes no shell denial without the policy", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir" });
+
+  const call = vi.mocked(exec).mock.calls.at(-1);
+  expect(call[2].env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+});

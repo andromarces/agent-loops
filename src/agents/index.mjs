@@ -52,6 +52,13 @@ export const defaultAgents = {
 
 export const supportedAgents = new Set([...Object.keys(defaultAgents), ...AGENT_ALIASES.keys()]);
 
+/**
+ * The worker CLIs whose adapter denies the built-in process-launch tools of a worker turn on a
+ * `--worker-no-shell` run, through a flag or config that a live probe showed to be enforced
+ * (ADR 0243). Init refuses the flag for any other worker CLI.
+ */
+export const noShellAgents = new Set(["claude", "opencode", "copilot"]);
+
 /** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. */
 export async function runAgent(state, prompt, options = {}, agents = defaultAgents) {
   const kind = normalizeAgent(state.kind);

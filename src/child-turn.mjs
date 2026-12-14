@@ -176,6 +176,9 @@ export async function runChild(options) {
     // The report format of the run: "markdown" or "json" (ADR 0190, decision 5). An absent value
     // reads as "markdown".
     reportFormat = "markdown",
+    // The worker shell policy of the run (ADR 0243). A worker turn then denies its shell tool
+    // through the adapter, and no reviewer turn receives the option.
+    workerNoShell = false,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -250,6 +253,7 @@ export async function runChild(options) {
         cwd,
         readOnly,
         reportFormat,
+        ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
         ...(sandbox ? { sandbox } : {}),
         ...(onSessionAssigned ? { onSessionAssigned } : {}),
         ...(onTurnTmpdir ? { onTurnTmpdir } : {}),

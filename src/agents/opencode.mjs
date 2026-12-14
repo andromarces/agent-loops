@@ -51,8 +51,27 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // invisibly. Deny the action for the read-only turn only; see docs/reference/reviewer-safety.md.
 // A global permissions allow can resolve after the plan agent's `edit` deny and cancel it, so
 // deny `edit` here too. Shell stays available for read-only commands such as `git diff`.
-const READONLY_CONFIG =
-  '{"permissions":[{"action":"subagent","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"}]}';
+const READONLY_PERMISSIONS = [
+  { action: "subagent", resource: "*", effect: "deny" },
+  { action: "edit", resource: "*", effect: "deny" },
+];
+
+/**
+ * The per-turn `OPENCODE_CONFIG_CONTENT` of one turn, or null when the turn needs none. A
+ * read-only turn keeps its deny list. A worker turn of a `--worker-no-shell` run denies the shell
+ * action (ADR 0243); the live probe recorded that the deny also removes `tools.shell` from the
+ * catalog of the code-mode tool, so the file and connector tools keep their access and no other
+ * path to a process remains.
+ */
+function turnConfig(readOnly, noShell) {
+  if (!readOnly && !noShell) {
+    return null;
+  }
+  return JSON.stringify({
+    ...(readOnly ? { permissions: READONLY_PERMISSIONS } : {}),
+    ...(noShell ? { permission: { bash: "deny" } } : {}),
+  });
+}
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
@@ -64,7 +83,7 @@ const READONLY_CONFIG =
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, timeout, signal, role } = options;
+  const { readOnly, timeout, signal, role, noShell } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -85,7 +104,11 @@ export async function runOpenCode(state, prompt, options = {}) {
 
   if (readOnly) {
     args.push("--agent", "plan");
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: READONLY_CONFIG };
+  }
+
+  const config = turnConfig(readOnly, noShell);
+  if (config) {
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.

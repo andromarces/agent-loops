@@ -115,7 +115,7 @@ async function ownsSession(id, cwd, role) {
  * `sessionMissing` error before any CLI starts, so the runtime reruns the turn as a first turn.
  */
 export async function runClaude(state, prompt, options = {}) {
-  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env } = options;
+  const { cwd, readOnly, role, onSessionAssigned, onInitModel, env, noShell } = options;
   const args = ["-p"];
   const execOptions = turnExecOptions(options, prompt);
   const requestedSessionId = state.sessionId;
@@ -139,6 +139,13 @@ export async function runClaude(state, prompt, options = {}) {
     // delegates research to the built-in Explore and Plan subagents, which inherit the role
     // model (Explore capped at Opus on the Claude API). Requires Claude Code v2.1.198+.
     execOptions.env = { ...env, CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1" };
+  }
+
+  if (noShell) {
+    // A worker turn of a `--worker-no-shell` run denies every built-in shell tool by name
+    // (ADR 0243). The deny names the tools, so the file and connector tools keep their access, and
+    // the live probe recorded that a subagent inherits it.
+    args.push("--disallowedTools", "Bash,PowerShell");
   }
 
   if (state.model) {

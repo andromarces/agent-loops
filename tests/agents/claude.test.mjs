@@ -1495,3 +1495,35 @@ test("claude keeps the mark when the final line is truncated", async () => {
 
   expect(caught.transient).toBe("capacity");
 });
+
+// Usefulness: verifies a no-shell turn denies every built-in shell tool by argv and passes no
+// allowlist, so the file and connector tools keep their access (ADR 0243).
+test("claude denies Bash and PowerShell on a no-shell turn", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, noShell: true });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args[args.indexOf("--disallowedTools") + 1]).toBe("Bash,PowerShell");
+  expect(args).not.toContain("--allowedTools");
+  expect(args).not.toContain("--tools");
+});
+
+// Usefulness: verifies a turn without the policy passes no shell denial, so the argv of every other
+// turn is unchanged.
+test("claude passes no shell denial without the policy", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", { cwd: "/path", readOnly: false });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args).not.toContain("--disallowedTools");
+});

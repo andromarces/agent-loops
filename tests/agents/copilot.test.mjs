@@ -1404,3 +1404,59 @@ test("copilot keeps the mark when the final line is truncated", async () => {
 
   expect(caught.transient).toBe("capacity");
 });
+
+// Usefulness: verifies a no-shell worker turn denies the shell tool by argv and keeps the write
+// rule, so file edits stay available (ADR 0243).
+test("copilot denies the shell on a no-shell worker turn", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      '{"type":"assistant.message","data":{"content":"copilot response"}}',
+      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
+    ].join("\n"),
+    stderr: "",
+  });
+
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noShell: true });
+
+  expect(exec).toHaveBeenCalledWith(
+    "copilot",
+    [
+      "--session-id",
+      "copilot-sess-1",
+      "-s",
+      "--no-ask-user",
+      "--output-format",
+      "json",
+      "--allow-tool",
+      "write",
+      "--deny-tool",
+      "shell",
+    ],
+    {
+      cwd: "/dir",
+      input: "copilot prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+    },
+  );
+});
+
+// Usefulness: verifies a turn without the policy passes no shell denial, so the argv of every other
+// turn is unchanged.
+test("copilot passes no shell denial without the policy", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      '{"type":"assistant.message","data":{"content":"copilot response"}}',
+      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
+    ].join("\n"),
+    stderr: "",
+  });
+
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  expect(args).not.toContain("shell");
+});

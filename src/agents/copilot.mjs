@@ -86,7 +86,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * A turn that is not read-only passes `--allow-tool write` (ADR 0141).
  */
 export async function runCopilot(state, prompt, options = {}) {
-  const { cwd, readOnly } = options;
+  const { cwd, readOnly, noShell } = options;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
   // first turn.
@@ -107,6 +107,12 @@ export async function runCopilot(state, prompt, options = {}) {
     // worker needs file edits (ADR 0141). known-limit: the rule is verified for a file creation
     // only.
     args.push("--allow-tool", "write");
+  }
+
+  if (noShell) {
+    // A worker turn of a `--worker-no-shell` run denies the shell rule, and a deny rule wins over
+    // every allow rule (ADR 0243). The write rule above keeps file edits available.
+    args.push("--deny-tool", "shell");
   }
 
   if (state.model) {
