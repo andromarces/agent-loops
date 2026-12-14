@@ -19,6 +19,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
+import { readBatchStatus } from "../../src/batch/status.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -26,6 +27,7 @@ import { removePath } from "../fs-helpers.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import {
   BODY,
+  SUMMARY,
   batchRepo,
   childDouble,
   cleanupRepo,
@@ -2793,9 +2795,9 @@ test("a second abort clears a stale undeclared pull request", async () => {
   }
 });
 
-// Usefulness: an unreadable retry after the stop replaces the report of the earlier attempt with
-// the unread report, so the loop never shows attempt 1's abort as its own state. Not redundant: no
-// other case makes the retry transcript unreadable.
+// Usefulness: an unreadable transcript of a newer attempt replaces the report of the attempt that
+// the stop ended, so the loop never shows attempt 1's abort as its own state. Not redundant: no
+// other case makes a later attempt's transcript unreadable.
 test("an unreadable retry drops the earlier abort report", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -2822,8 +2824,43 @@ test("an unreadable retry drops the earlier abort report", async () => {
       option: "resume",
     });
     expect(answered.ok).toBe(true);
-    await removePath(stopped.transcript);
-    const raised = childDouble({ steps: 1 });
+    // A real retry starts attempt 2, and an interruption ends it before it writes a usable
+    // transcript, so attempt 2 is the newest finished attempt when the transcript is unreadable.
+    const controller = new AbortController();
+    const second = childDouble({ steps: 1, hold: true });
+    const resumed = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: second.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(second);
+    const launched = await readLoop(runsRoot, prepared.id, 1);
+    expect(launched.attempts).toBe(2);
+    expect(launched.reportAttempt).toBe(1);
+    controller.abort();
+    await resumed;
+    // A crash leaves the running attempt 2 checkpoint with the report of attempt 1 only.
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      reason: null,
+      pid: null,
+      startTime: null,
+      report: launched.report,
+      reportAttempt: launched.reportAttempt,
+      decision: null,
+      decisionAnswer: null,
+    }));
+    await removePath(launched.transcript);
+    const third = childDouble({ steps: 1 });
     await runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
@@ -2832,13 +2869,17 @@ test("an unreadable retry drops the earlier abort report", async () => {
         ...fakeGitDeps,
         git: scriptedGitReads(),
         notifier: noNotify,
-        spawn: raised.spawn,
+        spawn: third.spawn,
         installSignal: false,
       },
     });
-    expect(raised.calls).toHaveLength(0);
+    expect(third.calls).toHaveLength(0);
     const unread = await readLoop(runsRoot, prepared.id, 1);
-    expect(unread).toMatchObject({ status: "needs-owner", reason: "unverified-steps" });
+    expect(unread).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+      attempts: 2,
+    });
     expect(unread.report.state).toBe("unread");
     expect(unread.report.error).toBeNull();
     const abandoned = await answerDecision({
@@ -2858,6 +2899,82 @@ test("an unreadable retry drops the earlier abort report", async () => {
     expect(failed).toMatchObject({ status: "failed", reason: "owner-abandoned" });
     expect(failed.report.state).toBe("unread");
     expect(failed.report.error).toBeNull();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an unreadable transcript with no newer attempt keeps the valid report that the exit 4
+// stop stored, in batch status and through an abandon, so a temporarily unreadable read loses
+// nothing. Not redundant: no other case resumes a stop without launching an attempt.
+test("an unreadable resume without a new attempt keeps the valid report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ exitCode: 4, steps: 3, pr: 42, summary: SUMMARY });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({
+      status: "needs-owner",
+      reason: "pr-head-unresolved",
+      attempts: 1,
+    });
+    expect(stopped.report.state).toBe("read");
+    expect(stopped.report.summary).not.toBeNull();
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    await removePath(stopped.transcript);
+    const raised = childDouble({ steps: 1 });
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: raised.spawn,
+        installSignal: false,
+      },
+    });
+    expect(raised.calls).toHaveLength(0);
+    const kept = await readLoop(runsRoot, prepared.id, 1);
+    expect(kept).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+      attempts: 1,
+    });
+    expect(kept.report.state).toBe("read");
+    expect(kept.report.summary).not.toBeNull();
+    const shown = await readBatchStatus({ runsRoot, id: prepared.id });
+    expect(shown.loops[0].report.state).toBe("read");
+    const abandoned = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: kept.decision,
+      option: "abandon",
+    });
+    expect(abandoned.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "owner-abandoned" });
+    expect(failed.report.state).toBe("read");
+    expect(failed.report.summary).not.toBeNull();
   } finally {
     await cleanupRepo();
   }

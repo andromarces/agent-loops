@@ -1019,26 +1019,37 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // transcript passes the read result in `transcript`, so the end adds no second read.
   const changeLoop = async (issue, patch, { transcript } = {}) => {
     let nextPatch = patch;
-    // A new terminal or needs-owner state carries the report of the current attempt, so a stored
-    // report of an earlier attempt never outlives the state that stored it
-    // (adr/0115-batch-loop-final-report.md).
-    if (
-      patch?.status !== undefined &&
-      (loopEnded(patch.status) || patch.status === "needs-owner") &&
-      patch.report === undefined
-    ) {
+    const patchStatus = patch?.status;
+    // A stored report belongs to one attempt, keyed by the checkpoint attempt counter. A write
+    // replaces it only when it records the end of a newer attempt, so a valid report stays while no
+    // new attempt ran (adr/0115-batch-loop-final-report.md).
+    if (patchStatus !== undefined && (loopEnded(patchStatus) || patchStatus === "needs-owner")) {
       const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
-      const options = {
-        attempts: current.attempts,
-        reviewOnly: current.mode === "review-only",
-      };
-      nextPatch = {
-        ...patch,
-        report:
-          transcript === undefined
-            ? await readLoopReport(current.transcript, options)
-            : loopReportFromRead(transcript, options),
-      };
+      const attempt = Number.isInteger(patch.attempts)
+        ? patch.attempts
+        : Number.isInteger(current.attempts)
+          ? current.attempts
+          : 0;
+      const keyed = Number.isInteger(current.reportAttempt) ? current.reportAttempt : attempt;
+      if (patch.report !== undefined) {
+        nextPatch = { ...patch, reportAttempt: attempt };
+      } else if (current.report == null || attempt > keyed) {
+        const options = {
+          attempts: current.attempts,
+          reviewOnly: current.mode === "review-only",
+        };
+        nextPatch = {
+          ...patch,
+          report:
+            transcript === undefined
+              ? await readLoopReport(current.transcript, options)
+              : loopReportFromRead(transcript, options),
+          reportAttempt: attempt,
+        };
+      } else if (!Number.isInteger(current.reportAttempt)) {
+        // A report written before the attempt key existed belongs to this attempt.
+        nextPatch = { ...patch, reportAttempt: attempt };
+      }
     }
     let next;
     const changed = await updateLoop(
