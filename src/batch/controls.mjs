@@ -13,7 +13,7 @@ import { tryStateLock } from "../lib/state-lock.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { loopSegment } from "./items.mjs";
-import { readLoopReport } from "./report.mjs";
+import { loopReportFromRead } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import {
   createExclusive,
@@ -265,6 +265,7 @@ export async function applyStopControl({
   initial = null,
   release = releaseClaim,
   patch = {},
+  readTranscriptFile = readTranscript,
 }) {
   const batchId = manifest.id;
   // The claim goes first. A checkpoint never claims a release that an interruption left undone,
@@ -277,30 +278,35 @@ export async function applyStopControl({
     }
   }
   const offline = changeLoop === null && initial !== null;
+  // An offline stop reads the transcript once for both the report and the declared pull request.
+  const read = offline ? await readTranscriptFile(initial.transcript) : null;
   const report =
     offline && patch.report === undefined
-      ? await readLoopReport(initial.transcript, {
+      ? loopReportFromRead(read, {
           attempts: initial.attempts ?? 0,
           reviewOnly: initial.mode === "review-only",
         })
       : undefined;
+  if (report?.state === "unread") {
+    logWarn(`item ${item}: the stop report could not be read: ${report.transcriptRead.reason}`);
+  }
   let transcriptPr = {};
-  if (offline && initial.status === "running") {
-    const read = await readTranscript(initial.transcript);
-    if (read.ok) {
-      try {
-        const declared = declaredPrFromTranscript(read.data);
-        if (declared !== null) {
-          transcriptPr = { pr: declared, prUndeclared: null };
-        } else {
-          const undeclared = undeclaredPrFromTranscript(read.data);
-          if (undeclared !== null) transcriptPr = { prUndeclared: undeclared };
-        }
-      } catch {
-        // A malformed declaration keeps the stored pull request.
+  if (offline && initial.status === "running" && read.ok) {
+    try {
+      const declared = declaredPrFromTranscript(read.data);
+      if (declared !== null) {
+        transcriptPr = { pr: declared, prUndeclared: null };
+      } else {
+        const undeclared = undeclaredPrFromTranscript(read.data);
+        if (undeclared !== null) transcriptPr = { prUndeclared: undeclared };
       }
+    } catch {
+      // A malformed declaration keeps the stored pull request.
     }
   }
+  // A read failure never replaces a report that the checkpoint already holds. A stop with no
+  // stored report keeps the unread state, so the failure stays visible.
+  const keepReport = report !== undefined && !(report.state === "unread" && initial.report != null);
   const next = {
     status: "stopped",
     reason: request.reason ?? STOP_REASON,
@@ -312,7 +318,7 @@ export async function applyStopControl({
     decisionAnswer: null,
     blockingIssues: [],
     ...transcriptPr,
-    ...(report === undefined ? {} : { report }),
+    ...(keepReport ? { report } : {}),
     ...patch,
   };
   return changeLoop === null
@@ -353,6 +359,7 @@ export async function applyTaskControl({
           pid: null,
           startTime: null,
           taskReplacementStopped: true,
+          report: null,
         }
       : {}),
   };

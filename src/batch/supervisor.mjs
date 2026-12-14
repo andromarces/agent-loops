@@ -1029,22 +1029,28 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   // A loop end reads its transcript once for the report and stores the report in the same checkpoint
   // write as the status change. The report adds no store write. A caller that already read the
-  // transcript passes the read result in `transcript`, so the end adds no second read.
+  // transcript passes the read result in `transcript`, so the end adds no second read. A status
+  // write that ends no attempt clears the stored report, so no state shows an earlier attempt's
+  // report as its own (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
   const changeLoop = async (issue, patch, { transcript } = {}) => {
     let nextPatch = patch;
-    if (patch?.status !== undefined && loopEnded(patch.status) && patch.report === undefined) {
-      const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
-      const options = {
-        attempts: current.attempts,
-        reviewOnly: current.mode === "review-only",
-      };
-      nextPatch = {
-        ...patch,
-        report:
-          transcript === undefined
-            ? await readLoopReport(current.transcript, options)
-            : loopReportFromRead(transcript, options),
-      };
+    if (patch?.status !== undefined && patch.report === undefined) {
+      if (!loopEnded(patch.status)) {
+        nextPatch = { ...patch, report: null };
+      } else {
+        const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
+        const options = {
+          attempts: current.attempts,
+          reviewOnly: current.mode === "review-only",
+        };
+        nextPatch = {
+          ...patch,
+          report:
+            transcript === undefined
+              ? await readLoopReport(current.transcript, options)
+              : loopReportFromRead(transcript, options),
+        };
+      }
     }
     let next;
     const changed = await updateLoop(

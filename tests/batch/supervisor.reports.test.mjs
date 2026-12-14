@@ -114,6 +114,97 @@ test("an exit 4 loop keeps its report on recovery", async () => {
   }
 });
 
+// Usefulness: attempt 2 starts with no report, so a running loop never shows attempt 1's abort.
+// Not redundant: no other test reads the checkpoint between an interrupted end and the next end.
+test("a relaunch after a stop shows no report while the new attempt runs", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstRun = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: first.spawn,
+      installSignal: false,
+      signal: firstRun.signal,
+    },
+  });
+  await waitForLaunch(first);
+  firstRun.abort();
+  const { summary } = await run;
+  expect(summary.loops[0].status).toBe("interrupted");
+  expect(summary.loops[0].report.state).toBe("read");
+  const second = childDouble({ hold: true });
+  const secondRun = new AbortController();
+  const resumed = runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: second.spawn,
+      installSignal: false,
+      signal: secondRun.signal,
+    },
+  });
+  await waitForLaunch(second);
+  const running = await readLoop(runsRoot, prepared.id, 1);
+  expect(running.status).toBe("running");
+  expect(running.attempts).toBe(2);
+  expect(running.report ?? null).toBeNull();
+  secondRun.abort();
+  await resumed;
+});
+
+// Usefulness: a needs-owner write during a running attempt clears the earlier attempt's report.
+// Not redundant: no other test writes needs-owner while the checkpoint holds an older report.
+test("a needs-owner write during a running attempt shows no earlier report", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(child);
+  controller.abort();
+  const { summary } = await run;
+  expect(summary.loops[0].report.state).toBe("read");
+  await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    status: "running",
+    attempts: 2,
+    pid: process.pid,
+    startTime: null,
+  }));
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, installSignal: false },
+  });
+  expect(resumed.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "unverified-process-identity",
+  });
+  expect(resumed.summary.loops[0].report.state).toBe("missing");
+  expect((await readLoop(runsRoot, prepared.id, 1)).report ?? null).toBeNull();
+});
+
 // A prepared batch for the report cases: no Git process starts.
 async function preparedReportLoop() {
   const root = await mkdtemp(join(tmpdir(), "batch-report-root-"));
