@@ -30,6 +30,16 @@ export const UNVERIFIED_STEPS_OPTIONS = [
 const RECOMMENDED_OPTION = "resume";
 /** The failure reason of a loop that the owner abandons. */
 export const ABANDON_REASON = "owner-abandoned";
+/** The reason of a loop that a changed main work tree stopped during its last worker turn. */
+export const MAIN_WORK_TREE_CHANGED_REASON = "main-work-tree-changed";
+
+/**
+ * The failure reason of an abandoned loop. A main work tree change stop keeps the abort reason that
+ * the stop recorded, so abandoning it ends the loop as the failure it was.
+ */
+export function abandonReasonFor(reason) {
+  return reason === MAIN_WORK_TREE_CHANGED_REASON ? "aborted" : ABANDON_REASON;
+}
 /** The skip reason of a loop that the owner stops as skipped. */
 export const SKIP_REASON = "owner-skipped";
 
@@ -241,7 +251,12 @@ export async function answerDecision({ runsRoot, batchId, decisionId, option }) 
     await updateLoop(runsRoot, batchId, read.decision.issue, (current) => {
       if (current.decision !== decisionId || current.status !== "needs-owner") return undefined;
       if (option === "abandon") {
-        return { ...current, status: "failed", reason: ABANDON_REASON, decisionAnswer: option };
+        return {
+          ...current,
+          status: "failed",
+          reason: abandonReasonFor(read.decision.reason),
+          decisionAnswer: option,
+        };
       }
       if (option === "skip") {
         return {
@@ -460,7 +475,11 @@ export function createOwnerDecisions({
     if (option === "abandon" || option === "skip") {
       const patch =
         option === "abandon"
-          ? { status: "failed", reason: ABANDON_REASON, skipReason: null }
+          ? {
+              status: "failed",
+              reason: abandonReasonFor(decision.decision.reason),
+              skipReason: null,
+            }
           : { status: "skipped", skipReason: SKIP_REASON, reason: "the owner stopped the loop" };
       await changeLoop(issue, { ...patch, decisionAnswer: option });
       await releaseClaim(runsRoot, repoKey, issue, { batchId });

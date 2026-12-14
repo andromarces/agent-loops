@@ -327,6 +327,7 @@ export function childDouble({
   failedTurnTest = null,
   abort = null,
   reviewerRefusal = false,
+  mainWorkTreeChanged = null,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -355,7 +356,14 @@ export function childDouble({
       steps > 0
         ? [
             { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-            { type: "result", role: "worker", stepsUsed: steps },
+            {
+              type: "result",
+              role: "worker",
+              stepsUsed: steps,
+              ...(mainWorkTreeChanged === null
+                ? {}
+                : { result: { role: "worker", status: "ok", mainWorkTreeChanged } }),
+            },
           ]
         : [];
     if (reviewerRefusal) {

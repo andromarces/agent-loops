@@ -148,7 +148,9 @@ or junction.
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
 A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-unresolved\`.
-Its status names the pull request and the next action.
+Its status names the pull request and the next action. A loop whose last worker turn reported a
+changed main work tree becomes \`needs-owner\` with reason \`main-work-tree-changed\` when its work
+tree is clean and its branch is pushed; \`resume\` continues the same transcript.
 
 \`batch status\` also reads the base advance of each loop that holds an open pull request.
 It reads the pull request through the REST pulls endpoint on the batch repository host.
