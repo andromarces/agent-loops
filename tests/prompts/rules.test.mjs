@@ -414,23 +414,72 @@ test("the closing-block rule forbids only the two observed shapes", () => {
   }
 });
 
-// Usefulness: acceptance #2301 — the two worker prompts and the headless parent prompt render one
-// body-lock command from one source, so the parent passes the Node binary and CLI script that the
-// worker rule names.
-test("the worker and parent prompts render one body-lock command", () => {
-  const options = {
-    execPath: "/opt/node/bin/node",
-    cliPath: "/opt/agent-loop/src/cli.mjs",
-    platform: "linux",
-  };
-  const forms = bodyLockCommandForms(options);
-  const append = forms.append.find(({ shell }) => shell === "sh").command;
-  expect(bodyLockRule(options)).toContain(append);
-  for (const first of [true, false]) {
-    expect(workerPrompt("do the task", first, null, options)).toContain(append);
+// The body-lock rule copy of one worker prompt. The restore rule that follows it starts a new
+// sentence, so the copy holds the lock rule alone.
+function workerBodyRuleCopy(prompt) {
+  const start = prompt.indexOf("Run the whole edit of a shared issue");
+  expect(start, "the worker prompt renders no body-lock rule copy").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("For an edit that is not append-only", start);
+  expect(end, "the worker body-lock rule copy has no end").toBeGreaterThan(start);
+  return prompt.slice(start, end).replace(/\s+/g, " ");
+}
+
+// The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
+// top-level bullet, so the copy holds no rule outside the shared-body group.
+function parentBodyRuleCopy(prompt) {
+  const start = prompt.indexOf("- A worker that edits the body of a shared issue");
+  expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("\n- A worker envelope carries sharedGitChanged", start);
+  expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
+  return prompt.slice(start, end).replace(/\s+/g, " ");
+}
+
+const BODY_LOCK_OPTIONS = {
+  execPath: "/opt/node/bin/node",
+  cliPath: "/opt/agent-loop/src/cli.mjs",
+  platform: "linux",
+};
+
+// Asserts both rendered command forms sit inside one rule copy, never in the prompt around it.
+function expectBothCommandForms(copy, name) {
+  const forms = bodyLockCommandForms(BODY_LOCK_OPTIONS);
+  expect(forms.append, `${name} renders no append form`).not.toBeNull();
+  expect(forms.script, `${name} renders no script form`).not.toBeNull();
+  for (const { command } of [...forms.append, ...forms.script]) {
+    expect(copy, `${name} omits ${command}`).toContain(command);
   }
-  expect(initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: forms })).toContain(
-    append,
+}
+
+// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
+// script form, so a command elsewhere in that prompt cannot stand in for a missing one.
+test("the first-turn worker copy carries both body-lock command forms", () => {
+  expectBothCommandForms(
+    workerBodyRuleCopy(workerPrompt("do the task", true, null, BODY_LOCK_OPTIONS)),
+    "the first-turn worker copy",
+  );
+});
+
+// Usefulness: acceptance #2301 — the resumed worker rule copy carries both command forms, because
+// a later turn can edit a shared body with no preamble.
+test("the resumed worker copy carries both body-lock command forms", () => {
+  expectBothCommandForms(
+    workerBodyRuleCopy(workerPrompt("do the task", false, null, BODY_LOCK_OPTIONS)),
+    "the resumed worker copy",
+  );
+});
+
+// Usefulness: acceptance #2301 — the headless parent rule copy carries both command forms that it
+// tells the parent to put in the worker prompt, append form included.
+test("the headless parent copy carries both body-lock command forms", () => {
+  expectBothCommandForms(
+    parentBodyRuleCopy(
+      initialPrompt({
+        task: "Implement feature X",
+        maxSteps: 10,
+        bodyLock: bodyLockCommandForms(BODY_LOCK_OPTIONS),
+      }),
+    ),
+    "the headless parent copy",
   );
 });
 

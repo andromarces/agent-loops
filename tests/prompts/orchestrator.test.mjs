@@ -1591,27 +1591,25 @@ function headlessBodyRule(prompt) {
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
 
-// Usefulness: acceptance #2301 — the headless prompt renders the body-lock command that it tells
-// the parent to pass to a worker, append form included, so a worker never gets only the
-// read-write-read steps that dropped another loop's line.
-test("the headless prompt renders the body-lock command it tells the worker to run", () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    bodyLock: bodyLockCommandForms({
-      execPath: "/opt/node/bin/node",
-      cliPath: "/opt/agent-loop/src/cli.mjs",
-      platform: "linux",
-    }),
-  });
-  const rule = headlessBodyRule(prompt);
-  expect(rule).toContain(
-    '"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append <line>',
-  );
-  expect(rule).toContain("--kind issue|pr");
-  expect(rule).toContain(
-    '"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> -- <command>',
-  );
+// The two quoted paths of one rendered body-lock command: the Node binary and the CLI script.
+const bodyLockPaths = (command) => command.match(/"([^"]*)" "([^"]*)"/).slice(1);
+
+// Usefulness: acceptance #2301 — the production default of initialPrompt renders both body-lock
+// command forms with the run's Node binary and CLI script, so a wrong default fails here.
+test("the headless prompt default renders both body-lock command forms", () => {
+  const rule = headlessBodyRule(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
+  const forms = bodyLockCommandForms();
+  expect(forms.append, "the default body-lock append form renders").not.toBeNull();
+  expect(forms.script, "the default body-lock script form renders").not.toBeNull();
+  for (const { command } of forms.append) expect(rule).toContain(command);
+  for (const { command } of forms.script) expect(rule).toContain(command);
+  expect(forms.append.some(({ command }) => command.includes("--append <line>"))).toBe(true);
+  expect(forms.script.some(({ command }) => command.includes("-- <command>"))).toBe(true);
+  const [node, cli] = bodyLockPaths(forms.append[0].command);
+  const execPath =
+    process.platform === "win32" ? process.execPath.replaceAll("\\", "/") : process.execPath;
+  expect(node, "the rendered Node binary is the binary of this run").toBe(execPath);
+  expect(rule).toContain(`"${node}" "${cli}"`);
   expectRule(rule, /worker prompt/i, /rendered command/i, /append form/i, /never/i);
   expectRule(rule, /inside that one body-lock call/i, /shared issue/i, /right before the write/i);
 });

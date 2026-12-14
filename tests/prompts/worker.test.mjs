@@ -875,7 +875,8 @@ test("worker turns run a shared body edit inside one body lock call", () => {
     const prompt = workerPrompt("do the task", first, null, options).replace(/\s+/g, " ");
     expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
     expectRule(prompt, /scratch script outside the repository/i);
-    expectRule(prompt, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
+    const copy = bodyRuleSlice(workerPrompt("do the task", first, null, options));
+    expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
     expectRule(
       prompt,
