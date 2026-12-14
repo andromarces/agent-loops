@@ -23,7 +23,7 @@ import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath } from "../fs-helpers.mjs";
-import { pollUntil } from "../wait-helpers.mjs";
+import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   BODY,
   batchRepo,
@@ -2890,7 +2890,10 @@ test("a launch crash before the transcript segment does not offer the decision",
     expect(answered.ok).toBe(true);
     // Attempt 2 is recorded and starts, and the supervisor ends before it writes a segment. The
     // stop waits for the spawn handle itself, because the running checkpoint is written before the
-    // child starts and a stop in that window rolls the attempt count back.
+    // child starts and a stop in that window rolls the attempt count back. Both waits share one
+    // deadline below the test timeout, so a recovery that never starts fails instead of hanging.
+    const deadline = performance.now() + 10_000;
+    const remaining = () => Math.max(0, deadline - performance.now());
     const startSeen = deferred();
     let finishLaunch;
     const held = new Promise((resolve) => {
@@ -2922,9 +2925,15 @@ test("a launch crash before the transcript segment does not offer the decision",
         signal: controller.signal,
       },
     });
-    await startSeen.promise;
+    try {
+      await within(startSeen.promise, remaining(), "the launch of attempt 2");
+    } catch (err) {
+      controller.abort();
+      await resumeRun.catch(() => {});
+      throw err;
+    }
     controller.abort();
-    await resumeRun;
+    await within(resumeRun, remaining(), "the supervisor stop");
     const crashed = await readLoop(runsRoot, prepared.id, 1);
     expect(crashed).toMatchObject({ attempts: 2, transcript: stopped.transcript });
     const reads = [];

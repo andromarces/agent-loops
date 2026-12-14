@@ -63,9 +63,9 @@ already owns a stop that needs its owner, with the decision protocol of
    recorded the new state, so no path adds a second copy. A recovery that meets the recorded abort
    reads the gate again, and only an answer to this decision with a work tree that still passes the
    gate continues; an answer to another decision never skips the gate or the stop. The work tree and
-   remote reads run only after the runtime-data conditions pass: the reported change, the transcript
-   accounting of the current attempt, and, on a resume, the answer that names this decision. A loop
-   that fails one makes no such read.
+   remote reads run only when the worker-envelope evidence and the attempt accounting pass; the
+   answer check decides only whether an answered stop continues. A stop whose answer belongs to
+   another decision records a fresh `main-work-tree-changed` decision after the same reads.
 3. **The decision is offered only for a clean, pushed loop.** An explicit
    `git status --porcelain --untracked-files=all` read of the loop work tree must be clean, and the
    local head must equal the remote branch head that `git ls-remote --heads origin` reports. A dirty
