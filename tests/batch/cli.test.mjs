@@ -1516,10 +1516,10 @@ test("a resume takes no --worker-no-shell", async () => {
   expect(code).toBe(2);
 });
 
-// Usefulness: verifies a resume rebuilds the worker browser policy from the stored batch settings,
-// so a resumed batch keeps the value its start stored and a state written before the field reads as
-// off (ADR 0249).
-test("a resume keeps the stored worker browser policy", async () => {
+// Usefulness: verifies a resume rebuilds the worker browser policy from the stored batch settings
+// and refuses a settings flag, so a resumed batch keeps the stored value and cannot change it
+// (ADR 0249).
+test("a resume keeps the stored worker browser policy and takes no --worker-no-browser", async () => {
   const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
   const manifest = {
     id: "b1",
@@ -1532,13 +1532,9 @@ test("a resume keeps the stored worker browser policy", async () => {
   expect(storedBatchSettings(manifest).workerNoBrowser).toBe(true);
   const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
   expect(storedBatchSettings(legacy).workerNoBrowser).toBe(false);
-});
-
-// Usefulness: verifies a resume names no stored setting, so an explicit worker browser flag is an
-// unknown argument rather than a way to change the stored value (ADR 0249).
-test("a resume takes no --worker-no-browser", async () => {
-  const { code } = await runQuiet(["resume", "--batch", "known", "--worker-no-browser"]);
+  const { code, err } = await runQuiet(["resume", "--batch", "known", "--worker-no-browser"]);
   expect(code).toBe(2);
+  expect(err.flat().join("\n")).toContain("Unknown argument: --worker-no-browser");
 });
 
 // usage refusal that touches no store (ADR 0205).

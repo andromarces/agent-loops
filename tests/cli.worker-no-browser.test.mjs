@@ -175,18 +175,37 @@ test("a headless run with --worker-no-browser denies the browser on every worker
   });
 });
 
-// Usefulness: verifies a run without the flag passes no browser denial, so the policy is the flag's
-// and not a default.
-test("a headless run without --worker-no-browser passes no denial", async () => {
+// Usefulness: verifies a run without the flag passes no browser denial and a run with the flag
+// passes it, so the policy is the flag's and not a default or a dead option.
+test("a headless run without --worker-no-browser passes no denial and one with it does", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
-    const calls = [];
+    const openCalls = [];
     await main(
       [...BASE, "--cwd", repo, "--max-steps", "2", "--transcript", transcriptPath],
-      agents([WORK, ABORT], [JSON_REPLY], calls),
+      agents([WORK, ABORT], [JSON_REPLY], openCalls),
     );
     expect(process.exitCode).toBe(1);
-    expect(workerCalls(calls)[0].options.noBrowser).toBeFalsy();
+    expect(workerCalls(openCalls)[0].options.noBrowser).toBeFalsy();
     expect((await transcriptOf(transcriptPath)).options.workerNoBrowser).toBeUndefined();
+
+    const deniedPath = join(repo, "denied-default-check.json");
+    const deniedCalls = [];
+    await main(
+      [
+        ...BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "2",
+        "--transcript",
+        deniedPath,
+        "--worker-no-browser",
+      ],
+      agents([WORK, ABORT], [JSON_REPLY], deniedCalls),
+    );
+    expect(process.exitCode).toBe(1);
+    expect(workerCalls(deniedCalls)[0].options.noBrowser).toBe(true);
+    expect((await transcriptOf(deniedPath)).options.workerNoBrowser).toBe(true);
   });
 });
 
@@ -302,7 +321,7 @@ test("a continued worker model probe carries the stored browser denial", async (
 // transcript, and that the accepted path does start the helper, so the refusal precedes every
 // process and state write (ADR 0249).
 test("a refused --continue-from browser policy change starts no sleep helper or state", async () => {
-  await withContinueRepo(async (repo, transcriptPath) => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
     const openPath = join(repo, "helper-open.json");
     const first = [];
     await main(
@@ -328,16 +347,21 @@ test("a refused --continue-from browser policy change starts no sleep helper or 
       { holdSleep: true },
     );
     expect(process.exitCode).toBe(1);
+    expect(errorText(errorSpy)).toContain(
+      "--worker-no-browser cannot be changed by --continue-from",
+    );
     expect(sleepHelpers.calls).toBe(0);
     expect(changed).toEqual([]);
     await expect(readFile(transcriptPath, "utf8")).rejects.toThrow();
 
+    errorSpy.mockClear();
     const kept = [];
     await main(
       [...BASE, "--cwd", repo, "--max-steps", "2", "--continue-from", openPath],
       agents([WORK, ABORT], [JSON_REPLY], kept),
       { holdSleep: true },
     );
+    expect(errorText(errorSpy)).not.toContain("--worker-no-browser");
     expect(sleepHelpers.calls).toBe(1);
   });
 });
