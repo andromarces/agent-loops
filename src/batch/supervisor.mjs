@@ -1081,7 +1081,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return loop;
   };
 
-  const applyStopRequest = async (issue, request, patch = {}) => {
+  const applyStopRequest = async (issue, request, patch = {}, { transcript } = {}) => {
     await applyStopControl({
       runsRoot,
       manifest,
@@ -1090,6 +1090,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       changeLoop,
       initial: loops.get(issue) ?? null,
       patch,
+      transcript,
     });
     waiting.delete(issue);
     pendingDecisions.delete(issue);
@@ -1661,13 +1662,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 // A stored pull request stays when the transcript declaration is unreadable.
               }
             }
-            await applyStopRequest(issue, intent, {
-              ...patch,
-              pr: declared.declaredPr,
-              prUndeclared: declared.prUndeclared,
-            });
+            await applyStopRequest(
+              issue,
+              intent,
+              {
+                ...patch,
+                pr: declared.declaredPr,
+                prUndeclared: declared.prUndeclared,
+              },
+              transcript === null ? {} : { transcript },
+            );
           } else if (!steps.ok) {
             await applyTaskRequest(issue, intent, { relaunch: false });
+            const report =
+              loop === null || transcript === null
+                ? undefined
+                : loopReportFromRead(transcript, {
+                    attempts: loop.attempts,
+                    reviewOnly: loop.mode === "review-only",
+                  });
             await markNeedsOwner(issue, "unverified-steps", {
               evidence: steps.reason ?? "the step count is unreadable",
               extra: {
@@ -1676,6 +1689,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
                 pid: null,
                 startTime: null,
                 prUndeclared: loop?.prUndeclared ?? null,
+                ...(report === undefined ? {} : { report }),
               },
             });
           } else if (patch.remainingSteps <= 0 && (loop?.attempts ?? 0) > 0) {
