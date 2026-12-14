@@ -21,7 +21,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0017 — [Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md) — partially-superseded — Partially superseded by [ADR 0040](0040-run-the-test-command-in-a-test-slot.md).
 - 0018 — [Copy untracked local files into a linked run work tree](0018-copy-local-files-into-a-linked-run-work-tree.md) — partially-superseded — Partially superseded by [ADR 0050](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md).
 - 0019 — [Opt in to a workspace-write sandbox for the Codex reviewer](0019-opt-in-workspace-write-sandbox-for-the-codex-reviewer.md) — partially-superseded — Partially superseded by [ADR 0038](0038-run-the-codex-reviewer-with-no-sandbox-by-default.md).
-- 0020 — [Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md) — accepted
+- 0020 — [Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md) — partially-superseded — Partially superseded by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md).
 - 0021 — [Do not let a new session take over a run](0021-no-parent-session-takeover.md) — accepted
 - 0022 — [Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md) — partially-superseded — Partially superseded by [ADR 0124](0124-drop-node-22-support.md). Partially superseded by [ADR 0128](0128-publish-on-node-26-with-a-pnpm-trust-policy.md). Partially superseded by [ADR 0133](0133-drop-the-husky-hooks-path-migration.md).
 - 0023 — [Restore the headless gate state on a continued run](0023-restore-the-headless-gate-state-on-a-continued-run.md) — superseded — Superseded by [ADR 0026](0026-detect-a-changed-resolved-model-on-continue-from.md).
@@ -197,3 +197,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — accepted
 - 0247 — [Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) — accepted
 - 0248 — [Include the open pull requests of failed loops in the overlap report](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md) — accepted
+- 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted

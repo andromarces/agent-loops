@@ -313,9 +313,10 @@ function startTimesDiffer(recorded, current) {
  * A `linux-proc` stamp whose PID namespace differs from the reader reads as alive before the pid
  * probe. So does any valid `linux-proc` stamp when the reader cannot read its own namespace.
  * A dead pid reads as dead, and a live pid reads as dead only on a valid stamp pair of one kind
- * that differs. Every other live pid reads as alive, with no recorded stamp, an invalid stamp, a
- * kind mismatch, or a null current read. known-limit: step 1 never takes a lock over, even when its
- * owner is dead.
+ * that differs. Every other live pid reads as alive, with no recorded stamp, an invalid stamp, or a
+ * kind mismatch. A null current read reads as alive only while the pid is still alive on a second
+ * pid probe: a pid that is gone then reads dead, so a reused pid that ends during the stamp read
+ * frees the lock. known-limit: step 1 never takes a lock over, even when its owner is dead.
  */
 export async function ownerAlive(owner, cache) {
   const recorded = parseStamp(owner.startTime);
@@ -341,7 +342,7 @@ export async function ownerAlive(owner, cache) {
   // Without a cache, the own stamp is memoized after a good read, so a lock of this process needs
   // no query per check. A memoized failure still probes, so a recovered source frees the lock.
   // The pid was reused only when both stamps are valid, of one kind, and differ (see `startTimesDiffer`).
-  // A null current read comes from a failed, timed-out, empty, or unparseable read, and reads as alive.
+  // A null current read comes from a failed, timed-out, empty, or unparseable read.
   let current;
   if (owner.pid === process.pid && cache === undefined) {
     current = (await ownStartTime()) ?? (await processStartTime(process.pid));
@@ -349,6 +350,13 @@ export async function ownerAlive(owner, cache) {
     current = await cache.probe(owner.pid, owner.startTime);
   } else {
     current = await processStartTime(owner.pid);
+  }
+  // A failed current read is not proof that the owner runs. The OS can hand the recorded pid to
+  // another process after the owner dies, and that process can end while its stamp is read. The
+  // second pid probe settles it without a start-time query: a pid that is gone is dead.
+  if (current === null && !pidAlive(owner.pid)) {
+    cache?.forget(owner.pid);
+    return false;
   }
   return current === null || !startTimesDiffer(owner.startTime, current);
 }

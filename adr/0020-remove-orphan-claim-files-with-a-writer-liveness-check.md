@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule, the stamp forms, the 2 s tolerance, and every other clause of decision 7.
 
 ## Date
 

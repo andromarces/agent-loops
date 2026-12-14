@@ -869,6 +869,7 @@ async function killedDispatch({
     repo,
     turnDir: turn.dir,
     tmpRoot,
+    lockFile,
     childPid: turn.pid,
     killedAt,
     diagnose: () => describeTurn(turnLiveness, reads, dispatcherExited, Date.now() - killedAt),
@@ -980,6 +981,35 @@ async function recoveryCall(
   }
 }
 
+/**
+ * The state lock's rule at a failure, with the start time that the pid now at the owner's pid
+ * reports: the read that the recovery makes. The start-time probe takes the remaining case budget
+ * less the settlement reserve, floored to whole milliseconds, and starts no query below 1 ms. A
+ * record with no owner file is named as such, so a failure says whether the lock file carries an
+ * owner at all.
+ */
+async function lockFailureDetail(lockFile, boundMs) {
+  const owner = await readLockOwner(lockFile);
+  if (owner === null) {
+    return "at the failure, the state lock file holds no owner record";
+  }
+  const timeoutMs = Math.floor(boundMs) - LIVENESS_SETTLE_RESERVE_MS;
+  let read;
+  const cache = startTimeCache({
+    probe: async (pid) => {
+      read = timeoutMs < 1 ? null : await processStartTime(pid, { timeoutMs });
+      return read;
+    },
+  });
+  const held = await lockHeld(lockFile, cache);
+  const stamp =
+    read === undefined ? "was not read" : read === null ? "was not readable" : `is ${read}`;
+  return (
+    `at the failure, the state lock file holds owner pid ${owner.pid} (start time ${owner.startTime ?? "unknown"}) and its rule reads ${held ? "live" : "gone"}` +
+    `; that pid's current start time ${stamp}`
+  );
+}
+
 // Runs another role operation on the run in `repo`, under the temporary root of its killed
 // dispatch, so a re-check of the kept turn directory meets the record origin check.
 const laterCall = (repo, tmpRoot, argv) => {
@@ -1065,14 +1095,13 @@ test(
   "the call that marks a killed dispatch interrupted removes its turn directory",
   async () => {
     const caseStartedAt = Date.now();
-    const { repo, turnDir, tmpRoot, diagnose, recoveryBudgetMs } = await killedDispatch({
+    const { repo, turnDir, tmpRoot, lockFile, diagnose, recoveryBudgetMs } = await killedDispatch({
       deadline: caseStartedAt + CASE_TIMEOUT_MS - CASE_MARGIN_MS,
     });
-    // Every failure past the kill reports the pids, the liveness reads, and the time from the kill
-    // to the check (issue #2042).
+    // Every failure past the kill reports the pids, the liveness reads, the start time of the pid
+    // that the lock file names, and the time from the kill to the check (issue #2042, #2279).
     const check = () => diagnose();
-    const withCheck = (error) => {
-      const detail = check();
+    const withCheck = (error, detail = check()) => {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof Error) {
         if (!message.includes(detail)) error.message = `${detail}; ${message}`;
@@ -1112,7 +1141,11 @@ test(
       expect(existsSync(turnDir), check()).toBe(false);
       expect(readdirSync(tmpRoot), check()).toEqual([]);
     } catch (error) {
-      throw withCheck(error);
+      const lock = await lockFailureDetail(lockFile, recoveryBudgetMs()).catch(
+        (failure) =>
+          `the lock read at the failure did not finish (${failure instanceof Error ? failure.message : String(failure)})`,
+      );
+      throw withCheck(error, `${check()}; ${lock}`);
     }
   },
   CASE_TIMEOUT_MS,
