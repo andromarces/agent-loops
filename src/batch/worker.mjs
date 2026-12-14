@@ -84,6 +84,11 @@ export function childArguments({
       : prepared.reviewerSandbox;
   if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
+  // A review-only item runs no worker turn, so its child receives no denial and the launch stays
+  // accepted (ADR 0247).
+  if (mode !== "review-only" && prepared.workerNoShell === true) {
+    args.push("--worker-no-shell");
+  }
   if (resume.continueFrom) args.push("--continue-from", resume.continueFrom);
   if (
     mode !== "review-only" &&

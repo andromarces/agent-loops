@@ -923,9 +923,9 @@ test(
 );
 
 // Usefulness: verifies a real SIGINT during a stalled process-table read ends the continued run
-// with exit 130 before any turn (#647). It also ends the shim of the read, so the holder check
-// cannot defeat cancellation. A child process is needed, because a real signal exercises the exit
-// handler of execa.
+// with exit 130 before any turn (#647). The held-session check runs before the sleep helper, so the
+// stalled read is canceled before the helper starts: the shim ends, and the helper marker stays
+// absent. A child process is needed, because a real signal exercises the exit handler of execa.
 test.skipIf(process.platform === "win32")(
   "--continue-from exits 130 on SIGINT during a stalled holder check",
   async () => {
@@ -967,18 +967,14 @@ test.skipIf(process.platform === "win32")(
       );
       // The shim beats only after the read started, so the signal cancels a running read.
       await shim.ready();
-      // A POSIX stub proves the real caffeinate or systemd-inhibit never started.
-      if (process.platform !== "win32") {
-        await vi.waitFor(async () => expect(await readFile(marker, "utf8")).toBe("ran"), {
-          timeout: 5000,
-          interval: 50,
-        });
-      }
       child.kill("SIGINT");
       const { code, signal } = await within(exited, 15_000, "The CLI exit");
       expect({ code, signal }).toEqual({ code: 130, signal: null });
       // The cancel ends the shim before its 10 s ceiling (11.2 s at most).
       expect(await shim.heartbeatStopped()).toBe(true);
+      // The held-session check runs before the sleep helper, so the helper stub that stands for
+      // caffeinate and systemd-inhibit never ran, and its marker stayed absent.
+      await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       // Ends only the child that this test spawned, through its handle, when it still runs.
       if (child && child.exitCode === null && child.signalCode === null) {

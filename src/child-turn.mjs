@@ -88,7 +88,9 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
  * check as a reviewer turn. A probe that changes the work tree throws `MutationError`, a failed
  * snapshot throws `SnapshotError`, and `signal` cancels the CLI call. Every error is thrown, never
  * returned as a result, because the caller refuses the continuation on any failure.
- * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal }} options
+ * A probe of the worker role is a worker turn, so it carries the run's shell policy; a probe of
+ * any other role carries none (ADR 0247).
+ * @param {{ agents?: object, state: object, roleName: string, cwd: string, timeout?: number | null, signal?: AbortSignal, workerNoShell?: boolean }} options
  */
 export async function runProbeTurn({
   agents = defaultAgents,
@@ -97,6 +99,7 @@ export async function runProbeTurn({
   cwd,
   timeout,
   signal,
+  workerNoShell = false,
 }) {
   await withMutationCheck(
     cwd,
@@ -110,6 +113,7 @@ export async function runProbeTurn({
         opts: {
           cwd,
           readOnly: true,
+          ...(roleName === "worker" && workerNoShell === true ? { noShell: true } : {}),
           timeout,
           signal,
           onInitModel: (model) => {

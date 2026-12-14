@@ -103,6 +103,9 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `testCmd`: runs in `cwd` before each reviewer turn. The result is advisory
  * `testRun` evidence in the reviewer prompt and the result event. `testCmdTimeout`
  * bounds one run in seconds (ADR 0017).
+ * `workerNoShell`: deny the built-in process-launch tools of every worker turn through the worker
+ * CLI's own flag or config (ADR 0243, ADR 0247). Only a worker turn receives the option, so a
+ * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
@@ -134,6 +137,9 @@ export async function runLoop(options) {
     testCmdTimeout = null,
     reviewerSandbox = "none",
     reportFormat = "markdown",
+    // The worker shell policy of the run (ADR 0243, ADR 0247). Every worker turn then denies its
+    // shell tool through the adapter, and no reviewer turn receives the option.
+    workerNoShell = false,
     mode = null,
     continued = false,
     earlierGate = null,
@@ -439,6 +445,7 @@ export async function runLoop(options) {
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
         reviewerSandbox: sandboxMode,
         reportFormat,
+        workerNoShell,
         localFilesCopied: copiedLocalFiles,
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),

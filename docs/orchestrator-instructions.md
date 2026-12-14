@@ -41,7 +41,9 @@ Collect these before the first dispatch:
   `workspace-write`; with no flag the reviewer runs with no sandbox); the
   operator supplies it, and no turn sets it
 - the worker process-launch policy, when the operator turns it on
-  (`--worker-no-shell`); the operator supplies it, and no turn sets it
+  (`--worker-no-shell`); the operator supplies it, and no turn sets it. The
+  headless command and `batch start` take the same flag, and a batch applies
+  it to each item that runs a worker.
 
 ## Resolving the CLI
 
