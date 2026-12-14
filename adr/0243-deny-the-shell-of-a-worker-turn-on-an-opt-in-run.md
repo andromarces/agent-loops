@@ -65,6 +65,7 @@ Each probe ran on Windows 11 on 2026-12-14 under the temporary directory, with o
 ## Links
 
 - [Issue #2295](https://github.com/andromarces/agent-loops/issues/2295)
+- [PR #2298](https://github.com/andromarces/agent-loops/pull/2298)
 - Implementation: `noShellAgents` in `src/agents/index.mjs`, `workerNoShellRefusal` in `src/role/args.mjs`, the `workerNoShell` state field in `src/role/dispatch.mjs`, the `noShell` adapter option in `src/child-turn.mjs`, and `src/agents/claude.mjs`, `src/agents/opencode.mjs`, and `src/agents/copilot.mjs`
 - Tests: `tests/role/index.worker-no-shell.test.mjs`, `tests/agents/claude.test.mjs`, `tests/agents/copilot.test.mjs`, and `tests/agents/opencode.args.test.mjs`
 - Documented in `src/help.mjs`, the [child dispatch reference](../docs/reference/role.md), and the [orchestrator instructions](../docs/orchestrator-instructions.md)
