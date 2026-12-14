@@ -693,8 +693,8 @@ test("--worker-no-shell is accepted for a supported worker CLI", () => {
 
 // Usefulness: verifies batch start refuses a worker CLI whose shell denial the runtime cannot prove
 // before any batch state is written or any child starts (ADR 0243 decision 3, ADR 0247).
-test("--worker-no-shell is refused for codex, agy, and opencode", () => {
-  for (const cli of ["codex", "agy", "opencode"]) {
+test("--worker-no-shell is refused for codex and agy", () => {
+  for (const cli of ["codex", "agy"]) {
     const flags = BASE.map((value) => (value === "claude" ? cli : value));
     expect(() => parseBatchArgs([...flags, "--worker-no-shell"])).toThrow(
       `--worker-no-shell is not supported for --worker ${cli}`,

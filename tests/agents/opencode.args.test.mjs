@@ -50,16 +50,15 @@ test("opencode sends an explicit model#effort", async () => {
   expect(logInfo).toHaveBeenCalledWith(expect.stringContaining("claude-3-5#high"));
 });
 
-/** Returns the permission rules from the read-only per-turn config on the last opencode call. */
+// The literals below are the policy, not a copy of the adapter constants: the runtime config is
+// the last permission layer that OpenCode applies, and it names the agent that the turn pins.
+const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
+const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
 
-function readOnlyPermissions() {
-  const call = vi.mocked(exec).mock.calls.at(-1);
-  return JSON.parse(call[2].env.OPENCODE_CONFIG_CONTENT).permissions;
-}
-
-// Usefulness: verifies a read-only turn maps to --agent plan, so the plan agent supplies the base
-// read-only guard (issue #90).
-test("opencode maps a read-only turn to the plan agent", async () => {
+// Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent
+// entry that denies edit and subagent, so a global or per-agent allow cannot restore them (issue
+// #107, ADR 0245). Not redundant: the no-shell case below covers the worker turn.
+test("opencode sends the read-only agent entry on a read-only turn", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
@@ -76,39 +75,47 @@ test("opencode maps a read-only turn to the plan agent", async () => {
       signal: undefined,
       role: undefined,
       turnEnd: true,
-      env: expect.any(Object),
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: READONLY_CONFIG },
     },
   );
 });
 
-// Usefulness: verifies the read-only turn denies the subagent action through OPENCODE_CONFIG_CONTENT,
-// so the plan agent cannot launch session-model subagents (issue #90).
-test("opencode denies the subagent action on a read-only turn", async () => {
+// Usefulness: verifies a worker turn of a --worker-no-shell run pins the build agent and sends the
+// literal runtime agent entry that denies the shell and subagent, so no operator layer restores the
+// shell (ADR 0243, ADR 0245). Not redundant: the read-only case covers the reviewer turn.
+test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(state, "oc prompt", { cwd: "/dir", readOnly: true });
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
 
-  expect(readOnlyPermissions()).toContainEqual({
-    action: "subagent",
-    resource: "*",
-    effect: "deny",
-  });
-});
+  expect(exec).toHaveBeenCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "build"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: NO_SHELL_CONFIG },
+    },
+  );
 
-// Usefulness: verifies the read-only turn denies the edit action through OPENCODE_CONFIG_CONTENT, so
-// a global permissions allow that resolves after the plan agent's edit deny cannot restore the edit
-// and write tools (issue #107).
-test("opencode denies the edit action on a read-only turn", async () => {
+  // The same turn without the flag carries neither the agent nor the runtime config.
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+  const plain = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(plain, "oc prompt", { cwd: "/dir" });
 
-  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(state, "oc prompt", { cwd: "/dir", readOnly: true });
-
-  expect(readOnlyPermissions()).toContainEqual({
-    action: "edit",
-    resource: "*",
-    effect: "deny",
+  expect(exec).toHaveBeenLastCalledWith("opencode", ["run", "--standalone", "--format", "json"], {
+    cwd: "/dir",
+    input: "oc prompt",
+    timeout: undefined,
+    signal: undefined,
+    role: undefined,
+    turnEnd: true,
+    env: { PWD: "/dir" },
   });
 });
 

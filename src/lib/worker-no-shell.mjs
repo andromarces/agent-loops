@@ -18,5 +18,6 @@ export function workerNoShellRefusal(worker) {
   if (noShellAgents.has(kind)) {
     return null;
   }
-  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use --worker claude or copilot.`;
+  const supported = [...noShellAgents].map((name) => `--worker ${name}`).join(", ");
+  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use ${supported}.`;
 }

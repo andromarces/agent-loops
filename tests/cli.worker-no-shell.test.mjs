@@ -191,9 +191,9 @@ test("a headless run without --worker-no-shell passes no denial", async () => {
 
 // Usefulness: verifies the headless command refuses a worker CLI whose shell denial the runtime
 // cannot prove, before it writes a transcript or runs a child (ADR 0243 decision 3, ADR 0247).
-test("a headless --worker-no-shell refuses codex, agy, and opencode with no state or child", async () => {
+test("a headless --worker-no-shell refuses codex and agy with no state or child", async () => {
   await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
-    for (const cli of ["codex", "agy", "opencode"]) {
+    for (const cli of ["codex", "agy"]) {
       const calls = [];
       await main(
         [

@@ -162,8 +162,8 @@ test("the shim worker CLI writes its launch marker only when the denial is missi
 
 // Usefulness: verifies init refuses a worker CLI whose shell denial the runtime cannot prove, and
 // writes no state file, so a run never holds the flag while the shell stays available.
-test("init refuses --worker-no-shell with codex, agy, or opencode and writes no state file", async () => {
-  for (const cli of ["codex", "agy", "opencode"]) {
+test("init refuses --worker-no-shell with codex or agy and writes no state file", async () => {
+  for (const cli of ["codex", "agy"]) {
     const repo = await newCleanRunRepo(gitDouble);
     const deps = {
       agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
@@ -177,6 +177,22 @@ test("init refuses --worker-no-shell with codex, agy, or opencode and writes no 
     expect(result.payload.error).toContain(cli);
     expect(await readState(statePaths({ cwd: repo }).stateFile)).toBeNull();
   }
+});
+
+// Usefulness: verifies init accepts --worker-no-shell with opencode, whose adapter denies the shell
+// and subagent action in a runtime agent entry that no operator layer overrides (ADR 0245), and that
+// the denial reaches its worker turn.
+test("init accepts --worker-no-shell with opencode and passes the denial to the worker turn", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = shimWorker(await scratchMarker());
+  const deps = { agents: { opencode: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  const flags = INIT_FLAGS.map((value) => (value === "claude" ? "opencode" : value));
+
+  const result = await executeRoleCommand(call(repo, [...flags, NO_SHELL_FLAG]), deps);
+
+  expect(result.exitCode).toBe(0);
+  expect((await readRepoState(repo)).workerNoShell).toBe(true);
+  expect(worker.recorded[0].noShell).toBe(true);
 });
 
 // Usefulness: verifies the flag needs a worker CLI that it can restrict, because a review-only run

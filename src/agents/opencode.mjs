@@ -49,10 +49,24 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // The built-in plan agent can launch explore and general subagents through the `subagent`
 // action. They inherit the session model, so a read-only turn spends the role model budget
 // invisibly. Deny the action for the read-only turn only; see docs/reference/reviewer-safety.md.
-// A global permissions allow can resolve after the plan agent's `edit` deny and cancel it, so
-// deny `edit` here too. Shell stays available for read-only commands such as `git diff`.
-const READONLY_CONFIG =
-  '{"permissions":[{"action":"subagent","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"}]}';
+// A top-level `permissions` allow resolves after the plan agent's own `edit` deny and cancels it,
+// so deny `edit` here too. OpenCode applies this agent entry after the global, `OPENCODE_CONFIG`,
+// and project layers, the `permission` object, its string shorthand, and that file's own entry for
+// the same agent, so an operator allow in those layers cannot cancel either deny (ADR 0245). An
+// administrator-managed configuration is assembled after it, where a per-agent allow for the same
+// agent can restore the action, which ADR 0245 records as a known limit. Shell stays available for
+// read-only commands such as `git diff`.
+const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
+
+// A worker turn of a `--worker-no-shell` run denies the shell action and the subagent action in a
+// runtime agent entry that OpenCode applies after the global, `OPENCODE_CONFIG`, and project layers
+// (a managed per-agent allow in the administrator-managed configuration is assembled after it, see
+// ADR 0245). `bash` is the config name of the shell action. The deny covers the code-mode `execute` tool, which offers no
+// process spawn while the shell action is denied. A subagent runs with its own permissions, so the
+// `subagent` deny is what keeps the shell out of reach of a delegated turn. The turn pins the
+// `build` agent, because an operator `default_agent` would otherwise select an agent that this
+// entry does not restrict. File read and edit tools and connector tools keep their access.
+const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
 
 /**
  * Runs one opencode turn and returns the response text. Logs the effective model, or a line that
@@ -64,7 +78,7 @@ const READONLY_CONFIG =
  * response text. Throws the cancel error when `options.signal` aborts.
  */
 export async function runOpenCode(state, prompt, options = {}) {
-  const { readOnly, timeout, signal, role } = options;
+  const { readOnly, noShell, timeout, signal, role } = options;
   const args = ["run", "--standalone", "--format", "json"];
   // A timeout or a cancel records the child's descendants before the signal and ends them after
   // the child settles (ADR 0239). A parent signal keeps the origin behavior. The export read keeps
@@ -86,6 +100,11 @@ export async function runOpenCode(state, prompt, options = {}) {
   if (readOnly) {
     args.push("--agent", "plan");
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: READONLY_CONFIG };
+  } else if (noShell) {
+    // The read-only branch above wins when both are set: a reviewer turn receives no denial
+    // (ADR 0243).
+    args.push("--agent", "build");
+    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: NO_SHELL_CONFIG };
   }
 
   // Argument validation rejects an effort without a model; this guards a direct adapter call.

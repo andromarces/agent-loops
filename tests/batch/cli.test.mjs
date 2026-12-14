@@ -76,7 +76,7 @@ test("a refused start exits 2", async () => {
   expect(out).toBe("");
 });
 
-// Usefulness: the batch start command refuses --worker-no-shell for codex, agy, and opencode before
+// Usefulness: the batch start command refuses --worker-no-shell for codex and agy before
 // any repo read, batch store, or child. The parser refusal already held; this test covers the
 // command entry and the absent batch store, which the parser unit test does not (ADR 0247).
 test("a start with an unproven --worker-no-shell worker CLI writes no state", async () => {
@@ -84,7 +84,7 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy", "opencode"]) {
+    for (const cli of ["codex", "agy"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",

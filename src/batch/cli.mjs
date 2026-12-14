@@ -115,8 +115,8 @@ refusal, when the reviewer CLI or model may change with its effort and starts a 
 effort-only change stays refused. The change is recorded in cliChanges and modelChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
-worker, through the worker CLI's own flag or config. It is accepted for --worker claude and copilot,
-and refused before any state write for codex, agy, opencode, and any other worker CLI. A review-only
+worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
+opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
