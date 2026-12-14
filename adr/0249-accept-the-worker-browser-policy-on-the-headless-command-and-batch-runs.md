@@ -39,6 +39,7 @@ The refusal of a worker CLI whose browser denial the runtime cannot prove lived 
 ## Links
 
 - [Issue #2313: Accept --worker-no-browser on the headless command and in batch runs](https://github.com/andromarces/agent-loops/issues/2313)
+- [PR #2315](https://github.com/andromarces/agent-loops/pull/2315)
 - [ADR 0244](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0247: Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md)
 - Implementation: `workerNoBrowserRefusal` in `src/lib/worker-no-browser.mjs`, its callers in `src/role/args.mjs`, `src/cli.mjs`, and `src/batch/args.mjs`, the `workerNoBrowser` run input in `src/runtime.mjs`, the transcript field and its continuation check in `src/lib/transcript.mjs` and `src/lib/continuation.mjs`, the worker probe option in `src/child-turn.mjs` and `src/cli.mjs`, and the batch settings, child arguments, and resume point in `src/batch/worker.mjs`, `src/batch/supervisor.mjs`, and `src/batch/cli.mjs`
