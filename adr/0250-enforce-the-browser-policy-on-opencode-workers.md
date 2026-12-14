@@ -111,7 +111,7 @@ With a build entry that denied `webfetch`, `websearch`, `browser`, and `subagent
 ## Links
 
 - [Issue #2314](https://github.com/andromarces/agent-loops/issues/2314)
-- Pull request: pending
+- [PR #2318](https://github.com/andromarces/agent-loops/pull/2318)
 - [ADR 0244: Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md)
 - [ADR 0245: Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md)
 - Implementation: `noBrowserAgents` in `src/agents/index.mjs`, the runtime agent entry constants and `noBrowser` option in `src/agents/opencode.mjs`, and the refusal message in `src/role/args.mjs`
