@@ -195,7 +195,13 @@ test("a needs-owner write during a running attempt shows no earlier report", asy
     prepared: { ...prepared, resume: true },
     runsRoot,
     gh: fakeGh(),
-    deps: { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, installSignal: false },
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: childDouble().spawn,
+      installSignal: false,
+      processStartTime: async () => null,
+    },
   });
   expect(resumed.summary.loops[0]).toMatchObject({
     status: "needs-owner",

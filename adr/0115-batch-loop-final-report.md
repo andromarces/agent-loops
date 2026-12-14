@@ -14,7 +14,9 @@ partially-superseded
 
 [adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md](0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md) partially supersedes this ADR. The replaced part is decision 1's rule that each loop entry carries one report object. A loop entry carries a report only for the attempt that ended; a state that ends no attempt carries `report: null` and shows no earlier attempt's report.
 
-Decision 1's rule that the batch summary holds one report per loop stays in force, and so do decisions 3, 4, 6 to 10, 12, and 13, and decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
+It also partially supersedes decision 10's rule that an unreadable transcript replaces the report with the unread state, for one case only: an offline `batch stop` of a running attempt that holds a readable report keeps that report and logs the read failure. Every other read failure, and every loop end, keeps decision 10.
+
+Decision 1's rule that the batch summary holds one report per loop stays in force, and so do decisions 3, 4, 6 to 9, 12, and 13, decision 10's other rules, and decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
 
 ## Supersedes
 

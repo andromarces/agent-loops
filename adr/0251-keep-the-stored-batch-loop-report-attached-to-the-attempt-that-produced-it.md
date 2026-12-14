@@ -10,9 +10,15 @@ This ADR partially supersedes
 [ADR 0115: Report each loop's final report in the batch summary](0115-batch-loop-final-report.md).
 The replaced part is decision 1's rule that each loop entry carries one report object. A loop
 entry carries a report only for the attempt that ended; a state that ends no attempt carries
-`report: null` and shows no earlier attempt's report. Decision 1's rule that the batch summary
-holds one report per loop stays in force, and so do decisions 3, 4, 6 to 10, 12, and 13, and
-decision 11's redaction rule.
+`report: null` and shows no earlier attempt's report.
+
+This ADR also partially supersedes decision 10 of ADR 0115. The replaced part is its rule that an
+unreadable transcript replaces the report with the unread state, for one case only: an offline
+`batch stop` of a running attempt that holds a readable report keeps that report and logs the read
+failure. Every other read failure, and every loop end, keeps decision 10.
+
+Decision 1's rule that the batch summary holds one report per loop stays in force, and so do
+decisions 3, 4, 6 to 9, 12, and 13, decision 10's other rules, and decision 11's redaction rule.
 
 ## Date
 
@@ -40,30 +46,46 @@ with them, and every terminal loop end does the same.
 
 ## Decision
 
-1. **A report belongs to the attempt that ended.** Only a status write that records the end of an
-   attempt stores that attempt's report, read or unread, in the same checkpoint write as the status.
-2. **Every other status write clears the stored report.** The shared loop checkpoint write clears
-   `report` unless the write records a loop end or sets a report itself. A running attempt and a
-   requeued loop therefore carry no report of an earlier attempt.
-3. **The stops that end an attempt keep their report.** The `pr-head-unresolved` and
+1. **A report belongs to the attempt that ended.** Only a checkpoint write that records the end
+   of a running attempt stores that attempt's report, read or unread, in the same write as the
+   status.
+2. **One shared transition applies the rule.** Every loop checkpoint write passes through
+   `transitionLoopReport` in `updateLoop`. A caller that stores a report keeps it. A write that
+   starts an attempt, requeues the loop, or advances the attempt count stores `report: null`. A
+   write that only ends an attempt the checkpoint was running keeps the report the caller computed
+   for it. Every other write keeps the report the checkpoint holds.
+3. **The attempt count advances with the clear.** The write that advances `attempts` clears the
+   stored report in the same checkpoint write, so no reader and no crash sees the new count beside
+   the earlier attempt's report.
+4. **The stops that end an attempt keep their report.** The `pr-head-unresolved` and
    `main-work-tree-changed` stops set the report of the attempt they ended, so a later abandon
-   keeps it in the failed checkpoint.
-4. **A task replacement clears the report of the attempt that ended first.** A replacement that
+   keeps it in the failed checkpoint. Only a requeue clears it: a `resume` answer of either
+   decision writes `report: null` through the shared transition.
+5. **A task replacement clears the report of the attempt that ended first.** A replacement that
    requeues a running loop writes `report: null` on the live and the offline path, so the next
    attempt starts without it.
-5. **An offline stop reads the transcript once.** The same read builds the report and the declared
-   pull request. When the read yields an unread report and the checkpoint holds a report, the stop
-   keeps the stored report and logs the read failure. With no stored report it stores the unread
-   report, so the failure stays visible.
-6. **The transcript read stays single.** A loop end reads its transcript once and stores the report
+6. **An offline stop of a running attempt reads the transcript once.** The same read builds the
+   report and the declared pull request. When the read yields an unread report and the checkpoint
+   holds a readable report, the stop keeps the stored report and logs the read failure. With no
+   stored report it stores the unread report, so the failure stays visible. A stop of a loop that is
+   not running ends no attempt, so it reads no transcript and stores no report.
+7. **A checkpoint `report: null` is not the summary's `missing` report object.** A checkpoint with
+   `report: null` records that the state ends no attempt and holds no report. The batch summary and
+   `batch status` render that checkpoint as the `missing` report object: `state: "missing"`,
+   `transcriptRead: { ok: false }`, and null summary, error, failed-turn test, warnings, and
+   `warningsOverflow`. They never render it as `no-attempt` and never show a stored report for it.
+8. **The transcript read stays single.** A loop end reads its transcript once and stores the report
    in the status write, so the report adds no store read or write.
 
 ## Consequences
 
 - `batch status` and the summary show a report only for a state that ended an attempt, never an
   earlier attempt's abort as a running or requeued loop's own.
+- A checkpoint `report: null` reads as the `missing` report object in the summary and status, so a
+  reader never confuses it with the `no-attempt` report of a loop that ran no attempt.
 - A temporary transcript read failure during an offline stop no longer erases a report that the
   checkpoint held.
+- An offline stop of a loop that is not running reads no transcript and adds no report.
 - A running loop reads as `missing` in `batch status`, which names that the checkpoint holds no
   report for the current attempt.
 - A task replacement starts its next attempt with no earlier report.

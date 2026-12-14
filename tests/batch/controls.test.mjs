@@ -1728,6 +1728,117 @@ test("an offline task replacement requeues the loop without the earlier report",
   }
 });
 
+// Usefulness: an offline stop of a requeued loop ends no attempt, so it stores no report and
+// reads no transcript for one. Not redundant: the running offline stop reads and stores its report.
+test("an offline stop after a task replacement stores no report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-requeue-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "a",
+                verified: "b",
+                deferred: "c",
+                notDone: "d",
+                open: "e",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    const set = await withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "1", "--task", "a new task"]),
+    );
+    expect(set.code).toBe(0);
+    expect((await readLoop(root, "b1", 1)).status).toBe("queued");
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    const stopped = await readLoop(root, "b1", 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.attempts).toBe(1);
+    expect(stopped.report ?? null).toBeNull();
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a loop with no running attempt reads no transcript for a report.
+// Not redundant: the running offline stop test asserts one read.
+test("an offline stop of a queued loop reads no transcript", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-queued-read-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "queued", attempts: 1 };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "a",
+                verified: "b",
+                deferred: "c",
+                notDone: "d",
+                open: "e",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    let reads = 0;
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { kind: "stop", keepClaim: true },
+      initial: loop,
+      readTranscriptFile: async (file) => {
+        reads += 1;
+        return readTranscript(file);
+      },
+    });
+    expect(reads).toBe(0);
+    expect((await readLoop(root, "b1", 1)).report ?? null).toBeNull();
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: a start canceled during preflight creates no batch store or supervisor lease.
 test("a preflight cancel creates no batch or supervisors directory", async () => {
   const repo = await batchRepo();
