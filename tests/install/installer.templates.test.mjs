@@ -161,37 +161,52 @@ test("rendered targets carry absolute package paths and no placeholders", async 
   );
 });
 
-// Usefulness: verifies the #1635 acceptance for a POSIX package root that holds
-// a literal backslash, alone or doubled: each generated command passes the exact
-// path through POSIX double quotes, and the OpenCode plugin string evaluates to
-// the exact instructions path. The renderer takes a platform so the case runs on
-// every host, where the POSIX separator and quoting rules are not native.
-test("POSIX package roots with backslashes render exact paths", async () => {
+// Usefulness: verifies the #2323 rendering. A POSIX backslash root renders
+// bootstrap commands and an OpenCode plugin that imports through the root alias.
+test("POSIX package roots with backslashes render bootstrap paths", async () => {
   const templateDir = join(PACKAGE_ROOT, "src/install/templates");
   for (const root of ["/opt/we\\ird/pkg", "/opt/we\\\\ird/pkg"]) {
-    const options = { home: PACKAGE_ROOT, packageRoot: root, platform: "linux", templateDir };
+    const options = {
+      home: PACKAGE_ROOT,
+      packageRoot: root,
+      copilotHome: join(tmpdir(), "agent-loop-copilot-backslash-home"),
+      platform: "linux",
+      templateDir,
+    };
     const claude = await buildTargets("claude", options);
     const codex = await buildTargets("codex", options);
     const antigravity = await buildTargets("antigravity", options);
     const opencode = await buildTargets("opencode", options);
+    const copilot = await buildTargets("copilot", options);
 
-    const guard = posix.join(root, "src/hook/parent-guard.mjs");
+    const guard = posix.join(root, "src/hook/parent-guard.bootstrap.cjs");
     expect(parsePosixCommand(claude.settings[0].entry.hooks[0].command), root).toBe(guard);
     expect(parsePosixCommand(codex.settings[0].entry.hooks[0].command), root).toBe(guard);
     if (root === "/opt/we\\ird/pkg") {
-      // The single-backslash command keeps the bytes that stable-root.test.mjs
-      // expects, because POSIX quotes a lone backslash literally.
+      // A lone backslash stays literal inside the POSIX double-quoted command.
       expect(claude.settings[0].entry.hooks[0].command, root).toBe(`node "${guard}"`);
     }
 
     for (const targets of [claude, codex, antigravity]) {
       const skill = targets.files.find((file) => file.path.endsWith("SKILL.md")).content;
-      expect(parsePosixCommand(skillCliCommand(skill)), root).toBe(posix.join(root, "src/cli.mjs"));
+      expect(parsePosixCommand(skillCliCommand(skill)), root).toBe(
+        posix.join(root, "src/cli.bootstrap.cjs"),
+      );
     }
 
     expect(pluginInstructionsPath(opencode.files[0].content), root).toBe(
       posix.join(root, "docs/orchestrator-instructions.md"),
     );
+    expect(opencode.files[0].content, root).not.toContain("%5C");
+    expect(opencode.files[0].content, root).toContain("aliasPath(packageRoot)");
+    expect(JSON.parse(copilot.files[0].content).hooks.PreToolUse[0].args[0], root).toBe(
+      posix.join(root, "src/hook/copilot-parent-guard.bootstrap.cjs"),
+    );
+    const shim = antigravity.files.find((file) =>
+      file.path.endsWith("agent-loop-antigravity-parent-guard.mjs"),
+    ).content;
+    expect(shim, root).toContain("antigravity-parent-guard.bootstrap.cjs");
+    expect(shim, root).not.toContain("__AGENT_LOOP_");
   }
 });
 

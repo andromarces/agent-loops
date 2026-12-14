@@ -163,7 +163,11 @@ async function renderedGuardCommand(home, packageRoot) {
 
 /** The guard command a package root is expected to render. */
 function guardCommandFor(packageRoot) {
-  return `node "${join(packageRoot, "src", "hook", "parent-guard.mjs")}"`;
+  const script =
+    process.platform !== "win32" && packageRoot.includes("\\")
+      ? "parent-guard.bootstrap.cjs"
+      : "parent-guard.mjs";
+  return `node "${join(packageRoot, "src", "hook", script)}"`;
 }
 
 /**

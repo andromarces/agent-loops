@@ -13,9 +13,9 @@
     "url": "git+https://github.com/andromarces/agent-loops.git"
   },
   "bin": {
-    "agent-loop": "src/cli.mjs",
-    "agent-loop-copilot": "src/entrypoints/copilot.mjs",
-    "agent-loops": "src/cli.mjs"
+    "agent-loop": "src/cli.bootstrap.cjs",
+    "agent-loop-copilot": "src/entrypoints/copilot.bootstrap.cjs",
+    "agent-loops": "src/cli.bootstrap.cjs"
   },
   "files": [
     "src",

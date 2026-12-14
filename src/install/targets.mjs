@@ -2,6 +2,7 @@
 // creates and the one settings entry it owns, resolved against the installed
 // package. `src/install/templates/` holds the entry point and guard files. The
 // Antigravity entry comes from `templates/antigravity/hooks.json`.
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,15 @@ import { HARNESS_META } from "../lib/harnesses.mjs";
 // character and not a separator there.
 function forwardSlashes(path, platform) {
   return platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
+function realPackageRoot(packageRoot, platform) {
+  if (platform !== process.platform) return packageRoot;
+  try {
+    return realpathSync(packageRoot);
+  } catch {
+    return packageRoot;
+  }
 }
 
 // A path inside a shell double-quoted word. POSIX consumes a backslash only before `$`, a
@@ -94,15 +104,23 @@ export async function buildTargets(
   { home, packageRoot, copilotHome, platform = process.platform, templateDir },
 ) {
   const pathApi = platform === "win32" ? win32 : posix;
+  const needsBootstrap =
+    platform !== "win32" && realPackageRoot(packageRoot, platform).includes("\\");
   const templates = templateDir ?? pathApi.join(packageRoot, "src/install/templates");
   const instructions = pathApi.join(packageRoot, "docs/orchestrator-instructions.md");
-  const guardPath = pathApi.join(packageRoot, "src/hook/parent-guard.mjs");
+  const guardPath = pathApi.join(
+    packageRoot,
+    needsBootstrap ? "src/hook/parent-guard.bootstrap.cjs" : "src/hook/parent-guard.mjs",
+  );
   // The absolute invocation works from Git Bash and PowerShell alike, where the
   // bare `agent-loop` command is absent or resolves only to a Windows `.cmd`
   // shim. Bash does not resolve that shim, so a PATH lookup would report a
   // missing command and the skill would misread it as a harness refusal.
   const cli = nodeCommand(
-    forwardSlashes(pathApi.join(packageRoot, "src/cli.mjs"), platform),
+    forwardSlashes(
+      pathApi.join(packageRoot, needsBootstrap ? "src/cli.bootstrap.cjs" : "src/cli.mjs"),
+      platform,
+    ),
     platform,
   );
   const files = [];
@@ -210,25 +228,44 @@ export async function buildTargets(
       },
     );
   } else if (harness === "opencode") {
-    const plugin = await template(templates, "opencode", "plugins", "parent-guard.ts");
-    files.push({
-      path: join(home, ".config", "opencode", "plugins", "parent-guard.ts"),
-      content: renderPluginPaths(plugin)
-        .replaceAll(
-          "__AGENT_LOOP_PLUGIN_URL__",
-          pathToFileURL(pathApi.join(packageRoot, "src/hook/opencode-plugin.mjs")).href,
-        )
-        .replaceAll(
-          "__AGENT_LOOP_GUARD_URL__",
-          pathToFileURL(pathApi.join(packageRoot, "src/hook/decision.mjs")).href,
-        ),
-    });
+    const pluginPath = join(home, ".config", "opencode", "plugins", "parent-guard.ts");
+    if (needsBootstrap) {
+      const plugin = await template(templates, "opencode", "plugins", "parent-guard-bootstrap.ts");
+      files.push({
+        path: pluginPath,
+        content: plugin
+          .replaceAll("{{AGENT_LOOP_ROOT}}", javascriptStringContents(packageRoot))
+          .replaceAll(
+            "{{AGENT_LOOP_INSTRUCTIONS}}",
+            javascriptStringContents(forwardSlashes(instructions, platform)),
+          ),
+      });
+    } else {
+      const plugin = await template(templates, "opencode", "plugins", "parent-guard.ts");
+      files.push({
+        path: pluginPath,
+        content: renderPluginPaths(plugin)
+          .replaceAll(
+            "__AGENT_LOOP_PLUGIN_URL__",
+            pathToFileURL(pathApi.join(packageRoot, "src/hook/opencode-plugin.mjs")).href,
+          )
+          .replaceAll(
+            "__AGENT_LOOP_GUARD_URL__",
+            pathToFileURL(pathApi.join(packageRoot, "src/hook/decision.mjs")).href,
+          ),
+      });
+    }
   } else if (harness === "copilot") {
     const hook = JSON.parse(await template(templates, "copilot", "hooks", "parent-guard.json"));
     // Copilot consumes a flat permissionDecision object, so it runs its own
     // guard script rather than the Claude/Codex hookSpecificOutput shape.
     hook.hooks.PreToolUse[0].args = [
-      pathApi.join(packageRoot, "src/hook/copilot-parent-guard.mjs"),
+      pathApi.join(
+        packageRoot,
+        needsBootstrap
+          ? "src/hook/copilot-parent-guard.bootstrap.cjs"
+          : "src/hook/copilot-parent-guard.mjs",
+      ),
     ];
     files.push({
       path: join(copilotHome ?? join(home, ".copilot"), "hooks", "parent-guard.json"),
@@ -236,17 +273,28 @@ export async function buildTargets(
     });
   } else if (harness === "antigravity") {
     await addSkill(join(home, ".gemini", "antigravity-cli", "skills"));
-    const shim = await template(
-      templates,
-      "antigravity",
-      "agent-loop-antigravity-parent-guard.mjs",
-    );
+    const shim = needsBootstrap
+      ? (
+          await template(
+            templates,
+            "antigravity",
+            "agent-loop-antigravity-parent-guard-bootstrap.mjs",
+          )
+        ).replaceAll(
+          "__AGENT_LOOP_GUARD_PATH__",
+          javascriptStringContents(
+            pathApi.join(packageRoot, "src/hook/antigravity-parent-guard.bootstrap.cjs"),
+          ),
+        )
+      : (
+          await template(templates, "antigravity", "agent-loop-antigravity-parent-guard.mjs")
+        ).replaceAll(
+          "__AGENT_LOOP_GUARD_URL__",
+          pathToFileURL(pathApi.join(packageRoot, "src/hook/antigravity-parent-guard.mjs")).href,
+        );
     files.push({
       path: join(home, ".gemini", "config", "agent-loop-antigravity-parent-guard.mjs"),
-      content: shim.replaceAll(
-        "__AGENT_LOOP_GUARD_URL__",
-        pathToFileURL(pathApi.join(packageRoot, "src/hook/antigravity-parent-guard.mjs")).href,
-      ),
+      content: shim,
     });
     const group = JSON.parse(await template(templates, "antigravity", "hooks.json"));
     const [rule] = group["agent-loop-parent-guard"].PreToolUse;

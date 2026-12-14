@@ -18,7 +18,6 @@ import { sha256 } from "./hash.mjs";
 import { rootPath } from "./root-pins.mjs";
 import { isJsonObject } from "./json.mjs";
 import { writeFileAtomic } from "./atomic-write.mjs";
-import { tryStateLock } from "./state-lock.mjs";
 import { logWarn } from "./log.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -88,11 +87,13 @@ const SESSION_ENTRY_LOCK_POLL_MS = 10;
 export async function withSessionEntryLock(
   lockFile,
   fn,
-  { waitMs = SESSION_ENTRY_LOCK_WAIT_MS, tryLock = tryStateLock } = {},
+  { waitMs = SESSION_ENTRY_LOCK_WAIT_MS, tryLock } = {},
 ) {
+  // Load the lock module on first use so read-only state readers do not load the process command module.
+  const lock = tryLock ?? (await import("./state-lock.mjs")).tryStateLock;
   const deadline = Date.now() + waitMs;
   for (;;) {
-    const release = await tryLock(lockFile, {
+    const release = await lock(lockFile, {
       label: "Session entry",
       noun: "session entry",
       createParent: false,

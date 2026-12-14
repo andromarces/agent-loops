@@ -1,6 +1,6 @@
 import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
@@ -95,32 +95,48 @@ export function gateCommand(harness) {
 // rights. pnpm writes the same links on both platforms.
 export const LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
 
+function installedEnv(env) {
+  // known-limit: NODE_OPTIONS forwarding loader runs before the CLI (docs/reference/install.md#preloaded-loader-in-node_options).
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => {
+      const upper = name.toUpperCase();
+      return upper !== "NODE_PATH" && upper !== "NODE_OPTIONS";
+    }),
+  );
+  return { ...inherited, ...env };
+}
+
 /**
- * Runs the `cli.mjs` of an installed layout with no `NODE_PATH`, which `pnpm exec` points at
- * the repository dependencies, so the layout resolves only the dependencies it links.
+ * Runs the `cli.mjs` of an installed layout with no `NODE_PATH` or `NODE_OPTIONS`.
+ * `pnpm exec` points `NODE_PATH` at repository dependencies and adds a `NODE_OPTIONS` loader hook, so the layout resolves only its own files.
  */
 export function runInstalled(cli, args, env = {}, nodeArgs = []) {
-  const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_PATH"),
-  );
   return execa(process.execPath, [...nodeArgs, cli, ...args], {
-    env: { ...inherited, ...env },
+    env: installedEnv(env),
+    extendEnv: false,
+  });
+}
+
+/** Runs an installed executable link with the isolated environment of `runInstalled`. */
+export function runInstalledLink(link, args, env = {}) {
+  const pathWithNode = `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ""}`;
+  return execa(link, args, {
+    env: installedEnv({ PATH: pathWithNode, ...env }),
     extendEnv: false,
   });
 }
 
 /**
- * Copies the package into `store` and links each runtime dependency that
- * package.json lists beside it. The install renders the docs path without
- * reading docs, so the fixture copies no file that a case does not read.
+ * Copies the package into `store` and links each runtime dependency beside it.
+ * `modulesDir` places the links for a root with its own `node_modules`.
+ * The install renders the docs path without reading docs, so the fixture copies no file that a case does not read.
  */
-export async function populateStore(store, omit = []) {
+export async function populateStore(store, omit = [], modulesDir = dirname(dirname(store))) {
   await mkdir(store, { recursive: true });
   await cp(join(PACKAGE_ROOT, "src"), join(store, "src"), { recursive: true });
   await cp(join(PACKAGE_ROOT, "package.json"), join(store, "package.json"));
   const { dependencies } = JSON.parse(await readFile(join(PACKAGE_ROOT, "package.json"), "utf8"));
-  // Beside the package the way pnpm places each dependency.
-  const modules = dirname(dirname(store));
+  const modules = modulesDir;
   for (const name of Object.keys(dependencies).filter((dep) => !omit.includes(dep))) {
     const link = join(modules, name);
     await mkdir(dirname(link), { recursive: true });
