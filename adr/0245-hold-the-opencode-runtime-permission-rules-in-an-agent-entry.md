@@ -12,7 +12,7 @@ Superseded by nothing. Supersedes [ADR 0243: Deny the shell of a worker turn on 
 
 ## Context
 
-ADR 0243 refuses `--worker-no-shell` on OpenCode because a config-file allow resolves after the runtime's global `permission` object, and the probe recorded the shell running under a per-agent allow. The same layering carries a second hole: the read-only reviewer turn on OpenCode sends `--agent plan` and a runtime `OPENCODE_CONFIG_CONTENT` document with `edit` and `subagent` denies, and an operator per-agent allow on `plan` resolves after those denies. Issue #2304 asks for a layer whose rules no inherited, config-file, or per-agent rule can override, probed against every layer that the installed CLI reads.
+ADR 0243 refuses `--worker-no-shell` on OpenCode because a config-file allow resolves after the runtime's global `permission` object, and the probe recorded the shell running under a per-agent allow. The same layering carries a second hole: the read-only reviewer turn on OpenCode sends `--agent plan` and a runtime `OPENCODE_CONFIG_CONTENT` document with `edit` and `subagent` denies, and an operator per-agent allow on `plan` resolves after those denies. Issue #2304 asks for a layer whose rules no inherited, config-file, or per-agent rule can override, probed against every operator layer that the installed CLI reads.
 
 The installed CLI (opencode v0.0.0-dev-1442) resolves one permission list per agent and takes the last matching rule. Its layers, in the order that the `opencode debug agents --standalone` output shows, are:
 
@@ -24,7 +24,7 @@ The installed CLI (opencode v0.0.0-dev-1442) resolves one permission list per ag
 
 Layer 4 is the last layer that this runtime writes: an agent entry in `OPENCODE_CONFIG_CONTENT` is applied after layers 1 to 3. One more layer follows it, the administrator-managed configuration of [Managed configuration layer](#managed-configuration-layer). A `permissions` array inside an agent entry is not read by this version, so the entry uses the `permission` map, where `bash` is the config name of the `shell` action.
 
-A probe against every layer also found two ways around a deny that names only the shell: an operator `default_agent` selects another agent whose rules the runtime does not hold, and a launched subagent runs with its own permissions.
+A probe against every operator layer also found two ways around a deny that names only the shell: an operator `default_agent` selects another agent whose rules the runtime does not hold, and a launched subagent runs with its own permissions.
 
 ## Decision
 
@@ -95,7 +95,7 @@ OpenCode reads an administrator-managed configuration beside the layers above, a
 
 No environment variable names that location. `OPENCODE_CONFIG_DIR` moves the global config directory only, `OPENCODE_CONFIG` names one extra file, and the managed directory comes from a fixed per-platform path; the only alternative spelling is an internal `system` option that no environment variable sets. On Windows the `ProgramData` variable did not redirect it: with `ProgramData` pointed at a temporary directory, `opencode debug config --standalone` listed no system source. No probe ran against a managed layer, because writing there needs administrator rights and a system path, and no redirect exists to avoid both.
 
-An administrator allow in that layer restores the shell on a no-shell worker turn, and restores `edit` or `subagent` on a read-only reviewer turn. The read-only reviewer config had the same exposure before this change. The runtime mutation check still detects a write that a reviewer turn makes in the work tree, so the run aborts with that write in place.
+An administrator allow in that layer restores the shell on a no-shell worker turn, and restores `edit` or `subagent` on a read-only reviewer turn. Which managed rule wins depends on where it sits: a managed per-agent allow, such as `agent.build.permission.bash: "allow"`, is assembled in the agent phase after the runtime agent entry, so it restores the denied action, while a managed top-level allow, such as `permission.bash: "allow"`, is assembled in the top-level phase before the agent rules, so the runtime entry still wins. The source inspection of `Config.load` and the agent rule assembly showed both positions; no probe ran against a managed document. The read-only reviewer config had the same exposure before this change. The runtime mutation check still detects a write that a reviewer turn makes in the work tree, so the run aborts with that write in place.
 
 ## Consequences
 
