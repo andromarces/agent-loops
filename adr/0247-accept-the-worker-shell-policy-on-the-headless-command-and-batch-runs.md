@@ -38,6 +38,7 @@ The refusal of a worker CLI whose denial the runtime cannot prove lived in `src/
 ## Links
 
 - [Issue #2302: Accept --worker-no-shell on the headless command and in batch runs](https://github.com/andromarces/agent-loops/issues/2302)
+- [PR #2306](https://github.com/andromarces/agent-loops/pull/2306)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - Implementation: `workerNoShellRefusal` in `src/lib/worker-no-shell.mjs`, its callers in `src/role/args.mjs`, `src/cli.mjs`, and `src/batch/args.mjs`, the `workerNoShell` run input in `src/runtime.mjs`, the transcript field and its continuation check in `src/lib/transcript.mjs` and `src/lib/continuation.mjs`, and the batch settings, child arguments, and resume point in `src/batch/worker.mjs`, `src/batch/supervisor.mjs`, and `src/batch/cli.mjs`
 - Tests: `tests/cli.worker-no-shell.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/worker.test.mjs`, `tests/batch/cli.test.mjs`, `tests/batch/supervisor.scheduling.test.mjs`, and the unchanged `tests/role/index.worker-no-shell.test.mjs`
