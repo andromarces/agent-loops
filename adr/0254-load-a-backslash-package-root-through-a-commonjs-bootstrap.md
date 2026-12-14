@@ -47,6 +47,7 @@ Andro Marces
 ## Links
 
 - [Issue #2323: Live hooks fail from a macOS 27.3 (26C60) backslash package root](https://github.com/andromarces/agent-loops/issues/2323)
+- [PR #2329: Load backslash package roots through a CommonJS bootstrap](https://github.com/andromarces/agent-loops/pull/2329)
 - Implementation: `src/lib/bootstrap.cjs`, `src/cli.bootstrap.cjs`, `src/entrypoints/copilot.bootstrap.cjs`, `src/hook/parent-guard.bootstrap.cjs`, `src/hook/copilot-parent-guard.bootstrap.cjs`, `src/hook/antigravity-parent-guard.bootstrap.cjs`
 - Implementation: `src/install/targets.mjs`, `src/install/templates/opencode/plugins/parent-guard-bootstrap.ts`, `src/install/templates/antigravity/agent-loop-antigravity-parent-guard-bootstrap.mjs`, `src/lib/runstate.mjs`, `package.json`
 - Tests: `tests/install/backslash-root.test.mjs`, `tests/install/installer.templates.test.mjs`
