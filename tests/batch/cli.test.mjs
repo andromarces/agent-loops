@@ -117,7 +117,7 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
   }
 });
 
-// Usefulness: the batch start command refuses --worker-no-browser for codex, agy, and opencode
+// Usefulness: the batch start command refuses --worker-no-browser for codex and agy
 // before any repo read, batch store, or child, covering the command entry and the absent store
 // (ADR 0244 decision 5, ADR 0249).
 test("a start with an unproven --worker-no-browser worker CLI writes no state", async () => {
@@ -125,7 +125,7 @@ test("a start with an unproven --worker-no-browser worker CLI writes no state", 
   const previous = process.env.AGENT_LOOP_RUNS_ROOT;
   process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
   try {
-    for (const cli of ["codex", "agy", "opencode"]) {
+    for (const cli of ["codex", "agy"]) {
       const { code, out, err } = await runQuiet([
         "start",
         "--repo",

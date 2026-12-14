@@ -211,9 +211,9 @@ test("a headless run without --worker-no-browser passes no denial and one with i
 
 // Usefulness: verifies the headless command refuses a worker CLI whose browser denial the runtime
 // cannot prove, before it writes a transcript or runs a child (ADR 0244 decision 5, ADR 0249).
-test("a headless --worker-no-browser refuses codex, agy, and opencode with no state or child", async () => {
+test("a headless --worker-no-browser refuses codex and agy with no state or child", async () => {
   await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
-    for (const cli of ["codex", "agy", "opencode"]) {
+    for (const cli of ["codex", "agy"]) {
       const calls = [];
       await main(
         [

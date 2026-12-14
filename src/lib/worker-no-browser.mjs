@@ -20,6 +20,6 @@ export function workerNoBrowserRefusal(worker) {
   }
   const names = [...noBrowserAgents];
   const supported =
-    names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : (names[0] ?? "");
+    names.length > 2 ? `${names.slice(0, -1).join(", ")}, or ${names.at(-1)}` : names.join(" or ");
   return `--worker-no-browser is not supported for --worker ${worker}: no verified browser denial exists for ${kind}. Use --worker ${supported}.`;
 }

@@ -709,12 +709,15 @@ test("--worker-no-browser is accepted for a supported worker CLI", () => {
   expect(parseBatchArgs([...BASE, "--worker-no-browser"]).workerNoBrowser).toBe(true);
   const copilot = BASE.map((value) => (value === "claude" ? "copilot" : value));
   expect(parseBatchArgs([...copilot, "--worker-no-browser"]).workerNoBrowser).toBe(true);
+  const opencode = BASE.map((value) => (value === "claude" ? "opencode" : value));
+  expect(parseBatchArgs([...opencode, "--worker-no-browser"]).workerNoBrowser).toBe(true);
 });
 
 // Usefulness: verifies batch start refuses a worker CLI whose browser denial the runtime cannot
-// prove before any batch state is written or any child starts (ADR 0244 decision 5, ADR 0249).
-test("--worker-no-browser is refused for codex, agy, and opencode", () => {
-  for (const cli of ["codex", "agy", "opencode"]) {
+// prove before any batch state is written or any child starts (ADR 0244 decision 5, ADR 0249,
+// ADR 0250).
+test("--worker-no-browser is refused for codex and agy", () => {
+  for (const cli of ["codex", "agy"]) {
     const flags = BASE.map((value) => (value === "claude" ? cli : value));
     expect(() => parseBatchArgs([...flags, "--worker-no-browser"])).toThrow(
       `--worker-no-browser is not supported for --worker ${cli}`,
