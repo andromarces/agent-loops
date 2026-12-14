@@ -114,7 +114,7 @@ A package root with a POSIX backslash fails when a forwarding loader preloaded t
 `NODE_OPTIONS` resolves the entry first. Node reports
 `TypeError [ERR_INVALID_MODULE_SPECIFIER]: Invalid module "<path>" must not include encoded "/" or "\" characters imported from <parent>`.
 The CommonJS bootstrap cannot catch that error because Node runs the loader before the bootstrap.
-This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the Copilot command.
+This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the generated Copilot parent-guard hook.
 The Antigravity shim and the OpenCode plugin are unaffected.
 Unset `NODE_OPTIONS`, then run the affected command again.
 

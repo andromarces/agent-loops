@@ -1,6 +1,7 @@
 // CommonJS entry shim for a POSIX package root that holds a literal backslash.
 // Node rejects an ESM entry URL whose path holds the encoded backslash.
-// A resolve hook rewrites only that error for real paths inside the package root.
+// A resolve hook rewrites only that error.
+// It accepts a bare package specifier, or a relative or absolute target whose real path is inside the package root.
 const { realpathSync } = require("node:fs");
 const { registerHooks } = require("node:module");
 const { isAbsolute, relative, resolve, sep } = require("node:path");
