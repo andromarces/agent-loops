@@ -434,11 +434,12 @@ test("a missing or blank issue title falls back to the issue number", async () =
   }
 });
 
-// Usefulness: verifies a batch start stores the worker shell policy and passes the denial to the
-// worker child, so a resumed or continued batch can keep the stored value (ADR 0247).
-test("a --worker-no-shell start stores the policy and passes it to the worker child", async () => {
+// Usefulness: verifies a batch start stores the worker shell and browser policies and passes both
+// denials to the worker child, so a resumed or continued batch can keep the stored values
+// (ADR 0247, ADR 0249).
+test("a --worker-no-shell --worker-no-browser start stores both policies and passes them to the worker child", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true });
+  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
   const child = childDouble();
   try {
     const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -450,19 +451,22 @@ test("a --worker-no-shell start stores the policy and passes it to the worker ch
     });
     expect(exitCode).toBe(0);
     expect(child.calls[0].args).toContain("--worker-no-shell");
+    expect(child.calls[0].args).toContain("--worker-no-browser");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
+    expect(manifest.settings.workerNoBrowser).toBe(true);
   } finally {
     await cleanupRepo();
   }
 });
 
-// Usefulness: the resume command keeps the stored worker shell policy and gives it to the
-// relaunched child. The stored-settings mapping already held; this test covers the resume command
-// path and the child it launches, which the storedBatchSettings unit test does not (ADR 0247).
-test("a resumed batch child receives the stored worker shell policy", async () => {
+// Usefulness: the resume command keeps the stored worker shell and browser policies and gives
+// both to the relaunched child. The stored-settings mapping already held; this test covers the
+// resume command path and the child it launches, which the storedBatchSettings unit test does not
+// (ADR 0247, ADR 0249).
+test("a resumed batch child receives the stored worker shell and browser policies", async () => {
   const repo = await batchRepo();
-  const prepared = await preparedFor(repo, [1], { workerNoShell: true });
+  const prepared = await preparedFor(repo, [1], { workerNoShell: true, workerNoBrowser: true });
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const first = childDouble({ hold: true });
   const controller = new AbortController();
@@ -494,22 +498,30 @@ test("a resumed batch child receives the stored worker shell policy", async () =
     expect(exitCode).toBe(0);
     expect(resumed.calls).toHaveLength(1);
     expect(resumed.calls[0].args).toContain("--worker-no-shell");
-    expect((await readManifest(runsRoot, prepared.id)).settings.workerNoShell).toBe(true);
+    expect(resumed.calls[0].args).toContain("--worker-no-browser");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.workerNoShell).toBe(true);
+    expect(manifest.settings.workerNoBrowser).toBe(true);
   } finally {
     await cleanupRepo();
   }
 });
 
-// Usefulness: a review-only item of a --worker-no-shell start receives no denial and its launch
-// stays accepted, while a worker item of the same start receives it. The child-argument rule
-// already held; this test covers a mixed start through the launcher (ADR 0247).
-test("a review-only item of a --worker-no-shell start gets no flag", async () => {
+// Usefulness: a review-only item of a --worker-no-shell --worker-no-browser start receives no
+// denial and its launch stays accepted, while a worker item of the same start receives both. The
+// child-argument rule already held; this test covers a mixed start through the launcher
+// (ADR 0247, ADR 0249).
+test("a review-only item of a --worker-no-shell --worker-no-browser start gets no flag", async () => {
   const repo = await batchRepo();
   const items = [
     { key: 1, kind: "issue", number: 1, mode: "review-only", task: null },
     { key: 2, kind: "issue", number: 2, mode: "work-first", task: null },
   ];
-  const prepared = await preparedFor(repo, [1, 2], { items, workerNoShell: true });
+  const prepared = await preparedFor(repo, [1, 2], {
+    items,
+    workerNoShell: true,
+    workerNoBrowser: true,
+  });
   const child = childDouble();
   try {
     const { exitCode } = await runBatch({
@@ -525,7 +537,9 @@ test("a review-only item of a --worker-no-shell start gets no flag", async () =>
     expect(work).toBeDefined();
     expect(reviewOnly.args[reviewOnly.args.indexOf("--mode") + 1]).toBe("review-only");
     expect(reviewOnly.args).not.toContain("--worker-no-shell");
+    expect(reviewOnly.args).not.toContain("--worker-no-browser");
     expect(work.args).toContain("--worker-no-shell");
+    expect(work.args).toContain("--worker-no-browser");
   } finally {
     await cleanupRepo();
   }

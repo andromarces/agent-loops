@@ -15,6 +15,7 @@ import {
 } from "../../src/batch/controls.mjs";
 import { createDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
+import { readTranscript } from "../../src/batch/steps.mjs";
 import {
   acquireClaim,
   batchPaths,
@@ -1206,7 +1207,7 @@ test("batch set-task with an exhausted budget releases the claim", async () => {
 });
 
 // Usefulness: a stop keeps the pull request declared during the stopped attempt and stores the
-// ADR 0115 report; a queued stop with no attempt stores the clean no-attempt report.
+// ADR 0115 report; a queued stop ends no attempt and stores no report.
 test("a stop preserves the transcript pull request and stores a final report", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
@@ -1222,11 +1223,60 @@ test("a stop preserves the transcript pull request and stores a final report", a
     await waitForLaunch(child, 0);
     await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
     const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
-    expect(queued.report.state).toBe("no-attempt");
+    expect(queued.report ?? null).toBeNull();
     await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "1"]));
     const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
     expect(stopped.pr).toBe(42);
     expect(stopped.report.state).toBe("read");
+    child.pending[0].resolve({ exitCode: 0 });
+    await run;
+  } finally {
+    for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a supervisor-applied stop of a queued loop ends no attempt, so it stores no report
+// even when the transcript would build one. Not redundant: the running stop test stores its report.
+test("a supervisor-applied stop of a queued loop stores no report", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true, pr: 42 });
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    await waitForLaunch(child, 0);
+    await writeFile(
+      batchPaths(runsRoot).transcript(prepared.id, 2),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "old",
+                verified: "old",
+                deferred: "old",
+                notDone: "old",
+                open: "old",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    await withRunsRoot(runsRoot, () => runQuiet(["stop", "--batch", prepared.id, "--item", "2"]));
+    const queued = await waitForStatus(runsRoot, prepared.id, 2, "stopped");
+    expect(queued.attempts).toBe(0);
+    expect(queued.report ?? null).toBeNull();
     child.pending[0].resolve({ exitCode: 0 });
     await run;
   } finally {
@@ -1557,7 +1607,7 @@ test("an offline stop preserves a PR declared in a stale transcript", async () =
     items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
   };
   const base = queuedLoop(paths, "b1", manifest.items[0], 5);
-  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  const loop = { ...base, status: "running", attempts: 1, pid: 424242, startTime: null };
   try {
     await createBatchStore(root, manifest, [loop]);
     await writeFile(
@@ -1575,6 +1625,322 @@ test("an offline stop preserves a PR declared in a stale transcript", async () =
     expect(stored.status).toBe("stopped");
     expect(stored.pr).toBe(42);
     expect(stored.report.state).toBe("read");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a temporary unreadable transcript never erases the stored report of the stopped
+// attempt, and the stop names the read failure. Not redundant: the offline PR case reads a
+// readable transcript.
+test("an offline stop with an unreadable transcript keeps the stored report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-unread-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const stored = {
+    state: "read",
+    summary: {
+      changed: "a",
+      verified: "b",
+      deferred: "c",
+      notDone: "d",
+      open: "e",
+      notes: null,
+    },
+    error: null,
+    failedTurnTest: null,
+    warnings: [],
+    warningsOverflow: 0,
+    transcriptRead: { ok: true },
+  };
+  const loop = {
+    ...base,
+    status: "running",
+    attempts: 1,
+    pid: 424242,
+    startTime: null,
+    report: stored,
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(paths.transcript("b1", 1), "{not json");
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    expect(result.err).toContain("could not be read");
+    const stopped = await readLoop(root, "b1", 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.report).toEqual(stored);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: the offline stop reads the transcript once for both the report and the declared
+// pull request. Not redundant: the CLI cases cannot count the reads.
+test("an offline stop reads the transcript once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-read-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: 424242, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [{ type: "pr-declared", pr: 42 }, { type: "gate" }],
+        exitCode: 130,
+      }),
+    );
+    let reads = 0;
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { kind: "stop", keepClaim: true },
+      initial: loop,
+      readTranscriptFile: async (file) => {
+        reads += 1;
+        return readTranscript(file);
+      },
+    });
+    expect(reads).toBe(1);
+    const stopped = await readLoop(root, "b1", 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.pr).toBe(42);
+    expect(stopped.report.state).toBe("read");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a requeued loop starts its new attempt with no report of the attempt that ended
+// before the replacement. Not redundant: no other test reads the checkpoint after a replacement.
+test("an offline task replacement requeues the loop without the earlier report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-task-report-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = {
+    ...base,
+    status: "running",
+    attempts: 1,
+    pid: null,
+    startTime: null,
+    report: {
+      state: "read",
+      summary: {
+        changed: "a",
+        verified: "b",
+        deferred: "c",
+        notDone: "d",
+        open: "e",
+        notes: null,
+      },
+      error: null,
+      failedTurnTest: null,
+      warnings: [],
+      warningsOverflow: 0,
+      transcriptRead: { ok: true },
+    },
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "1", "--task", "a new task"]),
+    );
+    expect(result.code).toBe(0);
+    const requeued = await readLoop(root, "b1", 1);
+    expect(requeued.status).toBe("queued");
+    expect(requeued.taskText).toBe("a new task");
+    expect(requeued.report ?? null).toBeNull();
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a requeued loop ends no attempt, so it stores no report and
+// reads no transcript for one. Not redundant: the running offline stop reads and stores its report.
+test("an offline stop after a task replacement stores no report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-requeue-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "a",
+                verified: "b",
+                deferred: "c",
+                notDone: "d",
+                open: "e",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    const set = await withRunsRoot(root, () =>
+      runQuiet(["set-task", "--batch", "b1", "--item", "1", "--task", "a new task"]),
+    );
+    expect(set.code).toBe(0);
+    expect((await readLoop(root, "b1", 1)).status).toBe("queued");
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1"]),
+    );
+    expect(result.code).toBe(0);
+    const stopped = await readLoop(root, "b1", 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.attempts).toBe(1);
+    expect(stopped.report ?? null).toBeNull();
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a running checkpoint with no recorded child reads no transcript
+// and stores no report. Not redundant: the recorded-child stop reads once and stores its report.
+test("an offline stop of a running checkpoint with no recorded child stores no report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-pidless-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "running", attempts: 1, pid: null, startTime: null };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "a",
+                verified: "b",
+                deferred: "c",
+                notDone: "d",
+                open: "e",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    let reads = 0;
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { kind: "stop", keepClaim: true },
+      initial: loop,
+      readTranscriptFile: async (file) => {
+        reads += 1;
+        return readTranscript(file);
+      },
+    });
+    expect(reads).toBe(0);
+    const stopped = await readLoop(root, "b1", 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.report ?? null).toBeNull();
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an offline stop of a loop with no running attempt reads no transcript for a report.
+// Not redundant: the running offline stop test asserts one read.
+test("an offline stop of a queued loop reads no transcript", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-offline-queued-read-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repoKey: "rk",
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+  };
+  const base = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const loop = { ...base, status: "queued", attempts: 1 };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeFile(
+      paths.transcript("b1", 1),
+      JSON.stringify({
+        events: [
+          {
+            type: "action",
+            action: {
+              action: "finish",
+              summary: {
+                changed: "a",
+                verified: "b",
+                deferred: "c",
+                notDone: "d",
+                open: "e",
+              },
+            },
+          },
+          { type: "gate" },
+        ],
+        exitCode: 0,
+      }),
+    );
+    let reads = 0;
+    await applyStopControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { kind: "stop", keepClaim: true },
+      initial: loop,
+      readTranscriptFile: async (file) => {
+        reads += 1;
+        return readTranscript(file);
+      },
+    });
+    expect(reads).toBe(0);
+    expect((await readLoop(root, "b1", 1)).report ?? null).toBeNull();
   } finally {
     await removePath(root);
   }

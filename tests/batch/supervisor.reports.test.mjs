@@ -6,11 +6,14 @@ import { readDecision } from "../../src/batch/decisions.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
   batchPaths,
+  createBatchStore,
   readLoop,
   readManifest,
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
+import { queuedLoop } from "../../src/batch/loop-records.mjs";
+import { createControlRequest } from "../../src/batch/controls.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import {
@@ -113,6 +116,156 @@ test("an exit 4 loop keeps its report on recovery", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: attempt 2 starts with no report, so a running loop never shows attempt 1's abort.
+// Not redundant: no other test reads the checkpoint between an interrupted end and the next end.
+test("a relaunch after a stop shows no report while the new attempt runs", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstRun = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: first.spawn,
+      installSignal: false,
+      signal: firstRun.signal,
+    },
+  });
+  await waitForLaunch(first);
+  firstRun.abort();
+  const { summary } = await run;
+  expect(summary.loops[0].status).toBe("interrupted");
+  expect(summary.loops[0].report.state).toBe("read");
+  const second = childDouble({ hold: true });
+  const secondRun = new AbortController();
+  const resumed = runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: second.spawn,
+      installSignal: false,
+      signal: secondRun.signal,
+    },
+  });
+  await waitForLaunch(second);
+  const running = await readLoop(runsRoot, prepared.id, 1);
+  expect(running.status).toBe("running");
+  expect(running.attempts).toBe(2);
+  expect(running.report ?? null).toBeNull();
+  secondRun.abort();
+  await resumed;
+});
+
+// Usefulness: a needs-owner write during a running attempt clears the earlier attempt's report.
+// Not redundant: no other test writes needs-owner while the checkpoint holds an older report.
+test("a needs-owner write during a running attempt shows no earlier report", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(child);
+  controller.abort();
+  const { summary } = await run;
+  expect(summary.loops[0].report.state).toBe("read");
+  await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+    ...loop,
+    status: "running",
+    attempts: 2,
+    pid: process.pid,
+    startTime: null,
+  }));
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: childDouble().spawn,
+      installSignal: false,
+      processStartTime: async () => null,
+    },
+  });
+  expect(resumed.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "unverified-process-identity",
+  });
+  expect(resumed.summary.loops[0].report.state).toBe("missing");
+  expect((await readLoop(runsRoot, prepared.id, 1)).report ?? null).toBeNull();
+});
+
+// A stored running loop whose recorded child is dead, with a readable transcript and one attempt.
+async function runningDeadChildBatch() {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [item],
+    status: "running",
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    pid: 999999,
+    startTime: null,
+    stepsUsed: 1,
+    remainingSteps: 9,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      events: [
+        { type: "action", action: { action: "abort", reason: "The child failed." } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+      error: "The child failed.",
+      warnings: [],
+    }),
+  );
+  return { prepared, runsRoot, paths };
+}
+
+function stopRequest(batchId) {
+  return {
+    kind: "stop",
+    batchId,
+    item: 1,
+    reason: "probe",
+    keepClaim: true,
+    createdAt: new Date().toISOString(),
+  };
+}
 
 // A prepared batch for the report cases: no Git process starts.
 async function preparedReportLoop() {
@@ -309,8 +462,8 @@ test("a loop end without a transcript reports the unread state", async () => {
   expect(report.warningsOverflow).toBeNull();
 });
 
-// Usefulness: a skipped loop with no attempt reports the explicit no-attempt state.
-test("a skipped loop with no attempt reports the no-attempt state", async () => {
+// Usefulness: a skipped loop with no attempt stores no report, and the summary reads it as missing.
+test("a skipped loop with no attempt stores no report", async () => {
   const prepared = await preparedReportLoop();
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const { summary } = await runBatch({
@@ -321,9 +474,9 @@ test("a skipped loop with no attempt reports the no-attempt state", async () => 
   });
   const report = summary.loops[0].report;
   expect(summary.loops[0].status).toBe("skipped");
-  expect(report.state).toBe("no-attempt");
-  expect(report.warnings).toEqual([]);
-  expect(report.warningsOverflow).toBe(0);
+  expect(report.state).toBe("missing");
+  expect(report.warnings).toBeNull();
+  expect(report.warningsOverflow).toBeNull();
 });
 
 // Usefulness: a normal child completion reads its transcript once for steps and report.
@@ -440,6 +593,153 @@ test("a read error on an attempted loop keeps the missing refusal", async () => 
     expect(decision?.ok).toBe(true);
     expect(decision.decision.evidence).toBe("the transcript is missing");
   }
+});
+
+// Usefulness: a recovery that ends a running attempt on an unreadable transcript stores the
+// unread report, so the summary never shows a missing report for a finished attempt.
+test("a recovery with an unreadable transcript stores an unread report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble({ pr: 11 }).spawn,
+        installSignal: false,
+      },
+    });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    await writeFile(loop.transcript, "{not json");
+    await updateLoop(runsRoot, prepared.id, 1, (current) => ({
+      ...current,
+      status: "running",
+      reason: null,
+      setupDone: true,
+      attempts: 1,
+      pid: null,
+      startTime: null,
+    }));
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "unverified-steps",
+    });
+    expect(resumed.summary.loops[0].report.state).toBe("unread");
+    expect((await readLoop(runsRoot, prepared.id, 1)).report.state).toBe("unread");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a resume of an interrupted loop with an unavailable transcript keeps the readable
+// report of the attempt that ended. Not redundant: the running recovery test stores an unread report.
+test("a resume of an interrupted loop with an unavailable transcript keeps the report", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: first.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(first);
+  controller.abort();
+  await run;
+  const original = await readLoop(runsRoot, prepared.id, 1);
+  expect(original.status).toBe("interrupted");
+  expect(original.report.state).toBe("read");
+  await removePath(original.transcript);
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, installSignal: false },
+  });
+  expect(resumed.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "unverified-steps",
+  });
+  expect(resumed.summary.loops[0].report.state).toBe("read");
+  expect((await readLoop(runsRoot, prepared.id, 1)).report.state).toBe("read");
+});
+
+// Usefulness: a pending stop accepted by the replacement supervisor ends the dead child's attempt
+// and stores its readable report. Not redundant: the final pre-spawn stop stores no report.
+test("a pending stop keeps the report of a dead child's attempt", async () => {
+  const { prepared, runsRoot, paths } = await runningDeadChildBatch();
+  const created = await createControlRequest({
+    paths,
+    batchId: prepared.id,
+    record: stopRequest(prepared.id),
+  });
+  expect(created.created).toBe(true);
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      installSignal: false,
+      processStartTime: async () => null,
+    },
+  });
+  const stopped = await readLoop(runsRoot, prepared.id, 1);
+  expect(stopped.status).toBe("stopped");
+  expect(stopped.report.state).toBe("read");
+  expect(stopped.report.error).toBe("The child failed.");
+  expect(resumed.summary.loops[0].report.state).toBe("read");
+});
+
+// Usefulness: a stop picked up during recovery after the recorded child died ends that attempt and
+// stores its readable report. Not redundant: the pending-stop case is read before recovery runs.
+test("a recovery stop keeps the report of a dead child's attempt", async () => {
+  const { prepared, runsRoot, paths } = await runningDeadChildBatch();
+  let created = false;
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      installSignal: false,
+      processStartTime: async () => {
+        if (!created) {
+          created = true;
+          await createControlRequest({
+            paths,
+            batchId: prepared.id,
+            record: stopRequest(prepared.id),
+          });
+        }
+        return null;
+      },
+    },
+  });
+  expect(created).toBe(true);
+  const stopped = await readLoop(runsRoot, prepared.id, 1);
+  expect(stopped.status).toBe("stopped");
+  expect(stopped.report.state).toBe("read");
+  expect(stopped.report.error).toBe("The child failed.");
+  expect(resumed.summary.loops[0].report.state).toBe("read");
 });
 
 // Usefulness: a trial result is stored only with the overlap report of the same finalizer.

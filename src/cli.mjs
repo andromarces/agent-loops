@@ -25,6 +25,7 @@ import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
+import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
 import { printHelp } from "./help.mjs";
 
@@ -61,6 +62,7 @@ export function parseArgs(argv) {
     copyLocalFiles: true,
     workerNote: null,
     workerNoShell: false,
+    workerNoBrowser: false,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -87,6 +89,10 @@ export function parseArgs(argv) {
 
         case "--worker-no-shell":
           options.workerNoShell = true;
+          return true;
+
+        case "--worker-no-browser":
+          options.workerNoBrowser = true;
           return true;
 
         case "--help":
@@ -121,6 +127,10 @@ export function parseArgs(argv) {
   if (options.workerNoShell) {
     const noShellRefusal = workerNoShellRefusal(options.worker);
     if (noShellRefusal) throw new Error(noShellRefusal);
+  }
+  if (options.workerNoBrowser) {
+    const noBrowserRefusal = workerNoBrowserRefusal(options.worker);
+    if (noBrowserRefusal) throw new Error(noBrowserRefusal);
   }
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
@@ -220,10 +230,12 @@ async function loadContinuation({
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierWorkerNoBrowser,
       earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
       resolveReviewerSandbox,
+      resolveWorkerNoBrowser,
       resolveWorkerNoShell,
       restoreSessions,
       verifyResolvedModels,
@@ -265,6 +277,18 @@ async function loadContinuation({
         throw Object.assign(new Error(noShellRefusal), { usage: true });
       }
     }
+    // The stored worker browser policy governs the continuation too, and the worker CLI must still
+    // enforce it (ADR 0249). This check runs before the held-session read and any probe turn.
+    options.workerNoBrowser = resolveWorkerNoBrowser(
+      earlierWorkerNoBrowser(earlier, options.continueFrom),
+      options.workerNoBrowser,
+    );
+    if (options.workerNoBrowser) {
+      const noBrowserRefusal = workerNoBrowserRefusal(roles.worker.kind);
+      if (noBrowserRefusal) {
+        throw Object.assign(new Error(noBrowserRefusal), { usage: true });
+      }
+    }
     await refuseHeldSessions(roles, { signal });
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
@@ -279,6 +303,7 @@ async function loadContinuation({
           timeout: options.timeout,
           signal,
           workerNoShell: options.workerNoShell,
+          workerNoBrowser: options.workerNoBrowser,
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
@@ -562,6 +587,7 @@ export async function main(
           reviewerSandbox,
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
+          workerNoBrowser: options.workerNoBrowser,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

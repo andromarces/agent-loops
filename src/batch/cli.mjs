@@ -100,7 +100,8 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
---worker-no-shell, the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with
+--worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags, and
+--fallback-reviewer <cli> with
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
 before any state write. A stored --reviewer-sandbox of read-only or workspace-write with a
@@ -117,6 +118,12 @@ effort-only change stays refused. The change is recorded in cliChanges and model
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
 opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
+batch resume keeps the stored value; a resume takes no settings flag.
+
+--worker-no-browser denies the browser access of every worker turn of each item that runs a worker,
+through the worker CLI's own flag or config. It is accepted for --worker claude and copilot, and
+refused before any state write for codex, agy, opencode, and any other worker CLI. A review-only
 item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
 batch resume keeps the stored value; a resume takes no settings flag.
 
@@ -491,7 +498,7 @@ const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
 /**
  * The stored settings that a `batch resume` rebuilds from its manifest. A state written before a
  * setting existed reads the value that setting had then, so a batch started before
- * `--worker-no-shell` reads as off (ADR 0247).
+ * `--worker-no-shell` or `--worker-no-browser` reads as off (ADR 0247, ADR 0249).
  */
 export function storedBatchSettings(manifest) {
   const settings = manifest.settings ?? {};
@@ -510,6 +517,7 @@ export function storedBatchSettings(manifest) {
     reviewerSandbox: settings.reviewerSandbox ?? null,
     reportFormat: settings.reportFormat ?? "markdown",
     workerNoShell: settings.workerNoShell === true,
+    workerNoBrowser: settings.workerNoBrowser === true,
   };
 }
 

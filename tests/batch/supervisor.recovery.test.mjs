@@ -2683,6 +2683,57 @@ test("an abandon of a live stop keeps the declared pull request and the abort re
   }
 });
 
+// Usefulness: an abandon of a pr-head-unresolved stop keeps the readable report when the
+// transcript is unreadable. Not redundant: the main-work-tree-change abandon case reads a readable
+// transcript, so it never exercises a rebuild over a saved readable report.
+test("an abandon of an unreadable pr-head-unresolved transcript keeps the readable report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble({ exitCode: 4, pr: 42 }).spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({
+      status: "needs-owner",
+      reason: "pr-head-unresolved",
+      pr: 42,
+    });
+    expect(stopped.report.state).toBe("read");
+    await writeFile(stopped.transcript, "{not json");
+    await mkdir(batchPaths(runsRoot).answers(prepared.id), { recursive: true });
+    await writeFile(
+      batchPaths(runsRoot).answer(prepared.id, stopped.decision),
+      JSON.stringify({
+        decisionId: stopped.decision,
+        batchId: prepared.id,
+        issue: 1,
+        option: "abandon",
+        createdAt: new Date().toISOString(),
+      }),
+    );
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "owner-abandoned", pr: 42 });
+    expect(failed.report.state).toBe("read");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a review-only launch records no worker envelope, so this stop cannot be offered for
 // it and the aborted loop keeps the failed reason. Not redundant: no other case covers a
 // review-only transcript.

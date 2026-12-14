@@ -437,3 +437,35 @@ test("a review-only child gets no --worker-no-shell", () => {
 
   expect(args).not.toContain("--worker-no-shell");
 });
+
+// Usefulness: verifies the batch worker browser policy reaches a worker item's child and stays
+// off a review-only child, so the denial follows the turns the item runs (ADR 0249).
+test("a worker child receives --worker-no-browser and a review-only child gets none", () => {
+  const workArgs = childArguments({
+    prepared: { ...prepared, workerNoBrowser: true },
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: "run.json", pr: null },
+  });
+  expect(workArgs).toContain("--worker-no-browser");
+
+  const reviewArgs = childArguments({
+    prepared: { ...prepared, workerNoBrowser: true },
+    loop: {
+      remainingSteps: 5,
+      kind: "pr",
+      issue: "pr-7",
+      number: 7,
+      mode: "review-only",
+      pr: 7,
+      head: "a",
+    },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+  expect(reviewArgs).not.toContain("--worker-no-browser");
+});

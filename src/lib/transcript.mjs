@@ -41,6 +41,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
       ...(options.reportFormat == null ? {} : { reportFormat: options.reportFormat }),
       ...(options.mode === null ? {} : { mode: options.mode }),
       ...(options.workerNoShell ? { workerNoShell: true } : {}),
+      ...(options.workerNoBrowser ? { workerNoBrowser: true } : {}),
       ...(options.continueFrom ? { continueFrom: options.continueFrom } : {}),
       ...(options.copyLocalFiles ? {} : { copyLocalFiles: false }),
     },

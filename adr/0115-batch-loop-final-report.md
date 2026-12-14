@@ -12,7 +12,11 @@ partially-superseded
 
 [adr/0201-record-the-cause-of-a-failed-batch-setup-command.md](0201-record-the-cause-of-a-failed-batch-setup-command.md) partially supersedes this ADR. The replaced part is decision 5's rule that `error` comes from the transcript `error` field. A loop that fails its `--setup-cmd` before any attempt reads `error` from the reported setup cause. Decision 5 stays in force for a loop whose transcript holds its error.
 
-Decisions 1, 3, 4, 6 to 10, 12, and 13 stay in force, and so does decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
+[adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md](0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md) partially supersedes this ADR. The replaced part is decision 1's rule that each loop entry carries one report object. A loop entry carries a report only for the attempt that ended; a state that ends no attempt carries `report: null` and shows no earlier attempt's report.
+
+It also partially supersedes decision 10's rule that an unreadable transcript replaces the report with the unread state, for one case only: an offline `batch stop` of a running attempt that holds a readable report keeps that report and logs the read failure. Every other read failure, and every loop end, keeps decision 10.
+
+Decision 1's rule that the batch summary holds one report per loop stays in force, and so do decisions 3, 4, 6 to 9, 12, and 13, decision 10's other rules, and decision 11's redaction rule. Every other consequence and acceptance check stays in force, and a read report with a finish summary keeps its shape.
 
 ## Supersedes
 

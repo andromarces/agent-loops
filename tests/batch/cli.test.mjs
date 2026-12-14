@@ -117,6 +117,47 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
   }
 });
 
+// Usefulness: the batch start command refuses --worker-no-browser for codex and agy
+// before any repo read, batch store, or child, covering the command entry and the absent store
+// (ADR 0244 decision 5, ADR 0249).
+test("a start with an unproven --worker-no-browser worker CLI writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-no-browser-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    for (const cli of ["codex", "agy"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        "codex",
+        "--worker",
+        cli,
+        "--reviewer",
+        "agy",
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--worker-no-browser",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      expect(err.flat().join("\n")).toContain(
+        `--worker-no-browser is not supported for --worker ${cli}`,
+      );
+    }
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: verifies a resume whose preparation fails refuses before the sleep helper and any
 // child, so a saved batch with a missing repository starts no process and writes no launch state
 // (ADR 0247).
@@ -1473,6 +1514,27 @@ test("a resume keeps the stored worker shell policy", async () => {
 test("a resume takes no --worker-no-shell", async () => {
   const { code } = await runQuiet(["resume", "--batch", "known", "--worker-no-shell"]);
   expect(code).toBe(2);
+});
+
+// Usefulness: verifies a resume rebuilds the worker browser policy from the stored batch settings
+// and refuses a settings flag, so a resumed batch keeps the stored value and cannot change it
+// (ADR 0249).
+test("a resume keeps the stored worker browser policy and takes no --worker-no-browser", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const manifest = {
+    id: "b1",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: { loops: 1, maxSteps: 5, workerNoBrowser: true },
+  };
+  expect(storedBatchSettings(manifest).workerNoBrowser).toBe(true);
+  const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
+  expect(storedBatchSettings(legacy).workerNoBrowser).toBe(false);
+  const { code, err } = await runQuiet(["resume", "--batch", "known", "--worker-no-browser"]);
+  expect(code).toBe(2);
+  expect(err.flat().join("\n")).toContain("Unknown argument: --worker-no-browser");
 });
 
 // usage refusal that touches no store (ADR 0205).

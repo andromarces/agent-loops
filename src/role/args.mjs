@@ -1,7 +1,7 @@
 // Arguments of `agent-loop role`: parsing, and the refusal of a flag that belongs to another operation.
 // It also holds the checks that run at init, and the refusal of an init flag that a later call changes.
 import { resolve } from "node:path";
-import { noBrowserAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
+import { normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import {
   CHILD_ROLE_KINDS,
   ROLE_FLAG_BY_OPTION,
@@ -16,6 +16,7 @@ import {
 import { isFullSha } from "../lib/git-sha.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { normalizeLocalPath } from "../lib/local-files.mjs";
+import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { RoleError } from "./envelope.mjs";
 
@@ -136,22 +137,6 @@ export function validateInitFlags(args, agents = {}) {
     const noBrowserRefusal = workerNoBrowserRefusal(args.worker);
     if (noBrowserRefusal) throw new RoleError(noBrowserRefusal);
   }
-}
-
-/**
- * The refusal of `--worker-no-browser` for a worker CLI that cannot enforce it, or null. Only a
- * CLI whose adapter denies the browser tools after a live probe is accepted (ADR 0244), and a run
- * without a worker has no turn for the flag to restrict.
- */
-function workerNoBrowserRefusal(worker) {
-  if (worker === null) {
-    return "--worker-no-browser requires --worker: the flag restricts the worker CLI.";
-  }
-  const kind = normalizeAgent(worker);
-  if (noBrowserAgents.has(kind)) {
-    return null;
-  }
-  return `--worker-no-browser is not supported for --worker ${worker}: no verified browser denial exists for ${kind}. Use --worker claude or copilot.`;
 }
 
 /**

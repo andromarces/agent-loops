@@ -63,6 +63,26 @@ test("a dead owner is freed at once and its cache entry is dropped", async () =>
   expect(probe).toHaveBeenCalledTimes(2);
 });
 
+// Usefulness: verifies issue #2279, that a failed current read is not proof that the recorded
+// owner runs: when the pid is gone at the second pid probe, the owner reads dead. Not redundant: no
+// other test covers a null probe result with a pid that is gone at a second probe.
+test("a lock owner whose pid is gone after a failed stamp read reads dead", async () => {
+  let killCalls = 0;
+  const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+    killCalls += 1;
+    if (killCalls > 1) {
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    }
+  });
+  const probe = vi.fn(async () => null);
+  const cache = startTimeCache({ probe });
+  const owner = { pid: 4242, startTime: LIVE_STAMP };
+
+  await expect(ownerAlive(owner, cache)).resolves.toBe(false);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(kill).toHaveBeenCalledTimes(2);
+});
+
 // Usefulness: acceptance (#1404) — a new holder with another pid or recorded start time
 // gets its own probe. Not redundant: no other test keys the cache by both fields.
 test("a new holder with another pid or recorded start time gets its own entry", async () => {
