@@ -62,15 +62,43 @@ const READONLY_PERMISSIONS = [
  * action (ADR 0243); the live probe recorded that the deny also removes `tools.shell` from the
  * catalog of the code-mode tool, so the file and connector tools keep their access and no other
  * path to a process remains.
+ * @param {string | undefined} inherited the value the child would otherwise receive
  */
-function turnConfig(readOnly, noShell) {
-  if (!readOnly && !noShell) {
-    return null;
+function turnConfig(readOnly, noShell, inherited) {
+  const own = readOnly ? { permissions: READONLY_PERMISSIONS } : {};
+  if (!noShell) {
+    return readOnly ? JSON.stringify(own) : null;
   }
-  return JSON.stringify({
-    ...(readOnly ? { permissions: READONLY_PERMISSIONS } : {}),
-    ...(noShell ? { permission: { bash: "deny" } } : {}),
-  });
+  return JSON.stringify({ ...withShellDenied(inherited), ...own });
+}
+
+/**
+ * Returns the operator config `inherited` with `permission.bash` set to `deny`, keeping every
+ * other key, or the denial alone when the turn inherited none. The operator value is merged rather
+ * than replaced, so an MCP connector and the other permissions survive. A value that is not a JSON
+ * object is refused before the CLI starts: the denial must not replace it and the config must not
+ * be dropped. The refusal names only the variable, because the value can hold a secret.
+ * @param {string | undefined} inherited the value the child would otherwise receive
+ */
+function withShellDenied(inherited) {
+  if (inherited === undefined) {
+    return { permission: { bash: "deny" } };
+  }
+  let config;
+  try {
+    config = JSON.parse(inherited);
+  } catch {
+    config = null;
+  }
+  if (!isJsonObject(config)) {
+    throw new Error(
+      "OPENCODE_CONFIG_CONTENT must hold a JSON object to add the worker shell denial; the inherited value is not one.",
+    );
+  }
+  return {
+    ...config,
+    permission: { ...(isJsonObject(config.permission) ? config.permission : {}), bash: "deny" },
+  };
 }
 
 /**
@@ -106,7 +134,7 @@ export async function runOpenCode(state, prompt, options = {}) {
     args.push("--agent", "plan");
   }
 
-  const config = turnConfig(readOnly, noShell);
+  const config = turnConfig(readOnly, noShell, inheritedConfig(execOptions.env));
   if (config) {
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: config };
   }
@@ -398,6 +426,15 @@ async function exportedModels(sessionId, events, { cwd, timeout, signal, role },
     const value = `${model.providerID}/${model.id}`;
     return redactEnvSecrets(value) === value ? value : undefined;
   });
+}
+
+/**
+ * The `OPENCODE_CONFIG_CONTENT` that the child would inherit: the turn environment value over the
+ * process environment, as `exec` builds the environment of a worker turn.
+ * @param {Record<string, string | undefined> | undefined} env the turn environment
+ */
+function inheritedConfig(env) {
+  return env?.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
 }
 
 /**

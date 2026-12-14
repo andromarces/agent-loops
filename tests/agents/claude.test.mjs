@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { runClaude } from "../../src/agents/claude.mjs";
+import { CLAUDE_NO_SHELL_DENY_TOOLS, runClaude } from "../../src/agents/claude.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
@@ -1496,21 +1496,38 @@ test("claude keeps the mark when the final line is truncated", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
-// Usefulness: verifies a no-shell turn denies every built-in shell tool by argv and passes no
-// allowlist, so the file and connector tools keep their access (ADR 0243).
-test("claude denies Bash and PowerShell on a no-shell turn", async () => {
-  vi.mocked(exec).mockResolvedValueOnce({
-    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
-    stderr: "",
-  });
+// Usefulness: verifies each built-in process-launch tool of the installed CLI reaches the deny on
+// a first worker turn and on a resumed one, and that the deny passes no allowlist, so the file and
+// connector tools keep their access (ADR 0243).
+test("claude denies every process-launch tool on first and resumed worker turns", async () => {
+  for (const sessionId of [null, "sess-resumed"]) {
+    // A first turn pre-assigns its id, so the mock answers with the id the argv named.
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const first = argv.indexOf("--session-id");
+      return {
+        stdout: JSON.stringify({
+          session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+          result: "ok",
+        }),
+        stderr: "",
+      };
+    });
 
-  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
-  await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, noShell: true });
+    const state = { kind: "claude", sessionId, model: null, effort: null };
+    await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, noShell: true });
 
-  const args = vi.mocked(exec).mock.calls.at(-1)[1];
-  expect(args[args.indexOf("--disallowedTools") + 1]).toBe("Bash,PowerShell");
-  expect(args).not.toContain("--allowedTools");
-  expect(args).not.toContain("--tools");
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    const deny = args[args.indexOf("--disallowedTools") + 1];
+    expect(deny.split(",")).toEqual([...CLAUDE_NO_SHELL_DENY_TOOLS]);
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toContain("--tools");
+  }
+
+  // The tool list of the installed CLI carries these, and each starts a process directly or
+  // through a helper, so the deny must name them.
+  for (const name of ["Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "Monitor"]) {
+    expect(CLAUDE_NO_SHELL_DENY_TOOLS).toContain(name);
+  }
 });
 
 // Usefulness: verifies a turn without the policy passes no shell denial, so the argv of every other

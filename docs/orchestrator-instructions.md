@@ -40,8 +40,8 @@ Collect these before the first dispatch:
 - the sandbox of the Codex reviewer (`--reviewer-sandbox read-only` or
   `workspace-write`; with no flag the reviewer runs with no sandbox); the
   operator supplies it, and no turn sets it
-- the worker shell policy, when the operator turns it on (`--worker-no-shell`);
-  the operator supplies it, and no turn sets it
+- the worker process-launch policy, when the operator turns it on
+  (`--worker-no-shell`); the operator supplies it, and no turn sets it
 
 ## Resolving the CLI
 

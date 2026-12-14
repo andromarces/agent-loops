@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { logInfo } from "../../src/lib/log.mjs";
@@ -209,6 +209,99 @@ test("opencode denies the shell on a no-shell worker turn", async () => {
     role: undefined,
     turnEnd: true,
     env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: '{"permission":{"bash":"deny"}}' },
+  });
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+/** The per-turn config that the adapter passes on its latest call. */
+function passedConfig() {
+  return JSON.parse(vi.mocked(exec).mock.calls.at(-1)[2].env.OPENCODE_CONFIG_CONTENT);
+}
+
+// Usefulness: verifies the denial keeps the inherited MCP connector and the other permission of the
+// operator config, so a no-shell worker keeps its connector access (ADR 0243).
+test("opencode keeps an inherited connector and unrelated permission when it denies the shell", async () => {
+  vi.stubEnv(
+    "OPENCODE_CONFIG_CONTENT",
+    JSON.stringify({
+      mcp: { github: { type: "remote", url: "https://example.invalid/mcp" } },
+      permission: { bash: "allow", edit: "allow" },
+    }),
+  );
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+
+  const config = passedConfig();
+  expect(config.mcp).toEqual({ github: { type: "remote", url: "https://example.invalid/mcp" } });
+  expect(config.permission).toEqual({ bash: "deny", edit: "allow" });
+});
+
+// Usefulness: verifies an inherited bash allow becomes deny, so an operator config cannot restore
+// the shell of a no-shell worker turn (ADR 0243).
+test("opencode turns an inherited bash allow into deny", async () => {
+  vi.stubEnv("OPENCODE_CONFIG_CONTENT", JSON.stringify({ permission: { bash: "allow" } }));
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+
+  expect(passedConfig().permission).toEqual({ bash: "deny" });
+});
+
+// Usefulness: verifies an inherited config that is not a JSON object fails the turn before the CLI
+// starts, with the variable named and no value, so neither the denial nor the config is dropped
+// silently (ADR 0243).
+test("opencode fails before the CLI starts on an unparseable inherited config", async () => {
+  vi.stubEnv("OPENCODE_CONFIG_CONTENT", '{"permission":');
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  const error = await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true }).then(
+    () => null,
+    (err) => err,
+  );
+
+  expect(error?.message).toContain("OPENCODE_CONFIG_CONTENT");
+  expect(error?.message).not.toContain('"permission":');
+  expect(exec).not.toHaveBeenCalled();
+});
+
+// Usefulness: verifies a worker turn without the policy leaves the inherited config alone, so the
+// operator value reaches the CLI byte for byte (ADR 0243).
+test("opencode leaves an inherited config untouched without the policy", async () => {
+  const inherited = JSON.stringify({ mcp: { github: { type: "remote" } } });
+  vi.stubEnv("OPENCODE_CONFIG_CONTENT", inherited);
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir" });
+
+  const call = vi.mocked(exec).mock.calls.at(-1);
+  expect(call[2].env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+  expect(process.env.OPENCODE_CONFIG_CONTENT).toBe(inherited);
+});
+
+// Usefulness: verifies a reviewer turn keeps its own read-only deny list over an inherited config,
+// so a reviewer turn's config handling is unchanged (ADR 0243).
+test("opencode keeps the read-only deny list on a reviewer turn over an inherited config", async () => {
+  vi.stubEnv(
+    "OPENCODE_CONFIG_CONTENT",
+    JSON.stringify({ mcp: { github: { type: "remote" } }, permission: { bash: "allow" } }),
+  );
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", readOnly: true });
+
+  const config = passedConfig();
+  expect(config).toEqual({
+    permissions: [
+      { action: "subagent", resource: "*", effect: "deny" },
+      { action: "edit", resource: "*", effect: "deny" },
+    ],
   });
 });
 
