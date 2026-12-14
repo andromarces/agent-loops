@@ -31,6 +31,7 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+import { KILL_GRACE_MS } from "../../src/lib/exec.mjs";
 import { ownerAlive, processStartTime, startTimeCache } from "../../src/lib/process-identity.mjs";
 import { readProcessCommands, readProcessTable } from "../../src/lib/process-ancestry.mjs";
 import { statePaths } from "../../src/lib/runstate.mjs";
@@ -225,6 +226,26 @@ const DESCENDANT_POLL_MS = 10;
 // The liveness read keeps this much of its bound to end a timed-out product query and await its
 // settlement, so the query cannot outlive the wait. It is taken from the read bound.
 const LIVENESS_SETTLE_RESERVE_MS = 1000;
+// The product bounds one start-time query at this value (`processStartTime`), and a read that keeps
+// no product bound would start a query the product never runs.
+const PRODUCT_START_TIME_QUERY_MS = 5000;
+
+/**
+ * The start-time query timeout for a read that must finish by `deadline`, sampled when the query is
+ * called: the product's 5 s bound and the time left after the settlement reserve, floored to whole
+ * milliseconds. `settleGraceMs` is a bound that the query's own runner adds before it stops
+ * awaiting its child, so a read that must settle inside the budget takes that bound off too. Null
+ * when no query can start, because none starts at or after the deadline and none starts below 1 ms:
+ * a timeout of 0 means no timeout in `src/lib/exec.mjs`. The reserve keeps a timed-out query inside
+ * the case budget.
+ */
+function startTimeQueryBound(deadline, now, settleGraceMs = 0) {
+  const timeoutMs = Math.min(
+    PRODUCT_START_TIME_QUERY_MS,
+    Math.floor(deadline - now()) - LIVENESS_SETTLE_RESERVE_MS - settleGraceMs,
+  );
+  return timeoutMs < 1 ? null : timeoutMs;
+}
 
 /**
  * Races one liveness read against `deadline`. A read that reaches it is awaited until
@@ -278,13 +299,43 @@ async function readLiveness(
 }
 
 /**
+ * A single-use start-time cache for one bounded read, with every query it runs recorded, so a
+ * failure names each start-time value and its source. The query timeout is sampled when the probe
+ * is called, after the lock file read, by `startTimeQueryBound`; a query that cannot start inside
+ * the bound returns no stamp and is recorded with no timeout.
+ */
+function recordingStampCache({ deadline, now, probe, records, settleGraceMs = 0 }) {
+  return startTimeCache({
+    probe: async (pid) => {
+      const timeoutMs = startTimeQueryBound(deadline, now, settleGraceMs);
+      if (timeoutMs === null) {
+        records.push({ pid, timeoutMs: null });
+        return null;
+      }
+      try {
+        const stamp = await probe(pid, { timeoutMs });
+        records.push({ pid, timeoutMs, stamp });
+        return stamp;
+      } catch (error) {
+        records.push({
+          pid,
+          timeoutMs,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+    },
+    monotonic: now,
+  });
+}
+
+/**
  * The liveness of the killed turn: `lockHeld` for the state lock, and `ownerAlive` with the
  * recorded start time for each child. Each poll builds a single-use start-time cache, so it applies
- * a fresh read with no value carried from an earlier poll, as lock acquisition does. The start-time
- * probe samples the clock when it is called, after the lock file read, against the absolute shared
- * `deadline`; it computes a whole-millisecond timeout rounded down and starts no query unless the
- * timeout is at least 1 ms after the settlement reserve. Each read is bounded by `deadline` and its
- * timed-out settlement by `settleDeadline`.
+ * a fresh read with no value carried from an earlier poll, as lock acquisition does. The query
+ * timeout is sampled by `startTimeQueryBound` against the absolute shared `deadline`, and every
+ * query is recorded with the pid, the timeout, and the stamp or error it returned. Each read is
+ * bounded by `deadline` and its timed-out settlement by `settleDeadline`.
  */
 async function readTurnLiveness(
   { lockFile, lockPid, child, fake },
@@ -292,16 +343,8 @@ async function readTurnLiveness(
   settleDeadline,
   { now = () => performance.now(), probe = processStartTime } = {},
 ) {
-  const cache = startTimeCache({
-    probe: (pid) => {
-      const timeoutMs = Math.floor(deadline - now()) - LIVENESS_SETTLE_RESERVE_MS;
-      if (timeoutMs < 1) {
-        return null;
-      }
-      return probe(pid, { timeoutMs });
-    },
-    monotonic: now,
-  });
+  const queries = [];
+  const cache = recordingStampCache({ deadline, now, probe, records: queries });
   const [lock, childAlive, fakeAlive] = await Promise.all([
     readLiveness(
       lockHeld(lockFile, cache),
@@ -325,7 +368,7 @@ async function readTurnLiveness(
       now,
     ),
   ]);
-  return { lock, child: childAlive, fake: fakeAlive };
+  return { lock, child: childAlive, fake: fakeAlive, queries };
 }
 
 /**
@@ -477,21 +520,58 @@ function readBelow(
   };
 }
 
-// The pids, recorded start times, liveness reads, and elapsed time of a killed-turn failure.
+// The outcome of one liveness read: alive, gone, or why it was not read.
+function readStatus(read) {
+  if (read === undefined) {
+    return "not read";
+  }
+  if (read.error !== undefined) {
+    return `not read (${read.error})`;
+  }
+  return read.value ? "alive" : "gone";
+}
+
+// The source kind of a start-time stamp: the text before its colon, "none" without a stamp, and
+// "unknown" for a stamp of no named source.
+function stampSource(stamp) {
+  if (typeof stamp !== "string") {
+    return "none";
+  }
+  const colon = stamp.indexOf(":");
+  return colon > 0 ? stamp.slice(0, colon) : "unknown";
+}
+
+// Every start-time query that one bounded read ran for `pid`, with the value it returned and that
+// value's source, or why it ran none. A read whose pid probe decided the outcome ran no query.
+function startTimeReads(queries, pid) {
+  const own = (queries ?? []).filter((query) => query.pid === pid);
+  if (own.length === 0) {
+    return "no start-time query ran";
+  }
+  return own
+    .map((query) => {
+      if (query.error !== undefined) {
+        return `the start-time query failed (${query.error})`;
+      }
+      if (query.timeoutMs === null) {
+        return "no start-time query started inside the read bound";
+      }
+      return query.stamp === null
+        ? `the start-time query (timeout ${query.timeoutMs} ms) returned no stamp`
+        : `the start-time query (timeout ${query.timeoutMs} ms) returned ${query.stamp} (source ${stampSource(query.stamp)})`;
+    })
+    .join("; ");
+}
+
+// The pids, recorded start times, liveness reads, start-time queries, and elapsed time of a
+// killed-turn failure.
 function describeTurn(
   { turnDir, lockPid, lockStartTime, child, fake, identityMs },
   reads,
   dispatcherExited,
   elapsedMs,
 ) {
-  const status = (read) =>
-    read === undefined
-      ? "not read"
-      : read.error !== undefined
-        ? `not read (${read.error})`
-        : read.value
-          ? "alive"
-          : "gone";
+  const status = readStatus;
   const descendant = (read) =>
     read === undefined
       ? "not read"
@@ -503,11 +583,13 @@ function describeTurn(
             ? `alive (pid ${read.value.pid} ${read.value.name})`
             : "gone";
   const identityRead = identityMs === undefined ? "not recorded" : `${Math.round(identityMs)} ms`;
+  const ownRead = (read, pid, recorded) =>
+    `${status(read)} (recorded start time ${recorded ?? "unknown"}, source ${stampSource(recorded)}; ${startTimeReads(reads?.queries, pid)})`;
   return (
     `the turn directory is ${existsSync(turnDir) ? "present" : "absent"} ${Math.round(elapsedMs)} ms after the kill; ` +
-    `at the wait, state lock owner pid ${lockPid ?? "none"} (start time ${lockStartTime ?? "unknown"}) ${status(reads?.lock)}; ` +
-    `child pid ${child.pid} (start time ${child.startTime ?? "unknown"}) ${status(reads?.child)}; ` +
-    `fake codex pid ${fake.pid} (start time ${fake.startTime ?? "unknown"}, identity read ${identityRead}) ${status(reads?.fake)}; ` +
+    `at the wait, state lock owner pid ${lockPid ?? "none"} ${ownRead(reads?.lock, lockPid, lockStartTime)}; ` +
+    `child pid ${child.pid} ${ownRead(reads?.child, child.pid, child.startTime)}; ` +
+    `fake codex pid ${fake.pid} (identity read ${identityRead}) ${ownRead(reads?.fake, fake.pid, fake.startTime)}; ` +
     `dispatcher ${dispatcherExited ? "exited" : "not exited"}; ` +
     `descendants ${descendant(reads?.below)}` +
     (reads?.belowIncomplete ? "; a later descendant read did not settle" : "")
@@ -571,8 +653,12 @@ async function waitForKilledTurn(
   let livenessBoundMs = effectiveBoundMs;
   let recheckLiveness = false;
   let descendantPhase = false;
+  // Every stop of this wait happens before the recovery call, so the report names the read that
+  // stopped it and says that the recovery never ran.
   const stopped = (reason) =>
-    new Error(`${describeTurn(turn, last, dispatcherExited(), elapsed())}; ${reason}`);
+    new Error(
+      `${describeTurn(turn, last, dispatcherExited(), elapsed())}; ${reason}; the recovery did not run`,
+    );
 
   for (;;) {
     if (!descendantPhase) {
@@ -870,6 +956,9 @@ async function killedDispatch({
     turnDir: turn.dir,
     tmpRoot,
     lockFile,
+    lockPid: lockOwner?.pid,
+    lockStartTime: lockOwner?.startTime,
+    caseDeadline: deadline,
     childPid: turn.pid,
     killedAt,
     diagnose: () => describeTurn(turnLiveness, reads, dispatcherExited, Date.now() - killedAt),
@@ -982,32 +1071,40 @@ async function recoveryCall(
 }
 
 /**
- * The state lock's rule at a failure, with the start time that the pid now at the owner's pid
- * reports: the read that the recovery makes. The start-time probe takes the remaining case budget
- * less the settlement reserve, floored to whole milliseconds, and starts no query below 1 ms. A
- * record with no owner file is named as such, so a failure says whether the lock file carries an
- * owner at all.
+ * The state lock's own rule at the recovery step: the same `lockHeld` and `ownerAlive` read that
+ * the recovery call applies, taken here so a refusal names both reads that disagreed. The step
+ * samples one absolute deadline and starts no read at or after it. The start-time query timeout
+ * comes from `startTimeQueryBound`, so it keeps the product's 5 s bound and the time left, and it
+ * takes the runner's kill grace off that time so the helper settles inside the budget. A timed-out
+ * query is awaited until `settleDeadline`. `now` must use the clock of the absolute deadlines it is
+ * given. Returns the read and the queries it ran.
  */
-async function lockFailureDetail(lockFile, boundMs) {
-  const owner = await readLockOwner(lockFile);
-  if (owner === null) {
-    return "at the failure, the state lock file holds no owner record";
+async function readLockRuleAtRecovery(
+  lockFile,
+  lockPid,
+  deadline,
+  settleDeadline,
+  { now = () => performance.now() } = {},
+) {
+  const queries = [];
+  if (now() >= deadline) {
+    return { read: { error: "the recovery step had no budget left to start a read" }, queries };
   }
-  const timeoutMs = Math.floor(boundMs) - LIVENESS_SETTLE_RESERVE_MS;
-  let read;
-  const cache = startTimeCache({
-    probe: async (pid) => {
-      read = timeoutMs < 1 ? null : await processStartTime(pid, { timeoutMs });
-      return read;
-    },
+  const cache = recordingStampCache({
+    deadline,
+    now,
+    probe: processStartTime,
+    records: queries,
+    settleGraceMs: KILL_GRACE_MS,
   });
-  const held = await lockHeld(lockFile, cache);
-  const stamp =
-    read === undefined ? "was not read" : read === null ? "was not readable" : `is ${read}`;
-  return (
-    `at the failure, the state lock file holds owner pid ${owner.pid} (start time ${owner.startTime ?? "unknown"}) and its rule reads ${held ? "live" : "gone"}` +
-    `; that pid's current start time ${stamp}`
+  const read = await readLiveness(
+    lockHeld(lockFile, cache),
+    deadline,
+    `the state lock read at the recovery step for pid ${lockPid ?? "none"}`,
+    settleDeadline,
+    now,
   );
+  return { read, queries };
 }
 
 // Runs another role operation on the run in `repo`, under the temporary root of its killed
@@ -1095,12 +1192,30 @@ test(
   "the call that marks a killed dispatch interrupted removes its turn directory",
   async () => {
     const caseStartedAt = Date.now();
-    const { repo, turnDir, tmpRoot, lockFile, diagnose, recoveryBudgetMs } = await killedDispatch({
+    const {
+      repo,
+      turnDir,
+      tmpRoot,
+      lockFile,
+      lockPid,
+      lockStartTime,
+      caseDeadline,
+      diagnose,
+      recoveryBudgetMs,
+    } = await killedDispatch({
       deadline: caseStartedAt + CASE_TIMEOUT_MS - CASE_MARGIN_MS,
     });
-    // Every failure past the kill reports the pids, the liveness reads, the start time of the pid
-    // that the lock file names, and the time from the kill to the check (issue #2042, #2279).
+    // Every failure past the kill reports the pids, both liveness reads of the owner with their
+    // start-time values and sources, and the time from the kill to the check (issue #2042, #2279).
     const check = () => diagnose();
+    let recoveryRead;
+    let refusal;
+    const recoveryDetail = () =>
+      `at the recovery step, state lock owner pid ${lockPid ?? "none"} ` +
+      `${readStatus(recoveryRead?.read)} (recorded start time ${lockStartTime ?? "unknown"}, source ${stampSource(lockStartTime)}; ${startTimeReads(recoveryRead?.queries, lockPid)})` +
+      (refusal === undefined
+        ? "; the recovery returned no result"
+        : `; the recovery returned: ${refusal}`);
     const withCheck = (error, detail = check()) => {
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof Error) {
@@ -1112,20 +1227,32 @@ test(
     try {
       expect(existsSync(turnDir), check()).toBe(true);
 
-      // The identity read time is already spent from this budget. The recovery gets what remains,
-      // less a reserve for the state read, and it runs in a process the test ends and awaits.
+      // The lock's own rule, read at the recovery step with the function the recovery applies, so a
+      // refusal names the two reads that disagreed. The step samples one absolute deadline and keeps
+      // the product's start-time query bound, so no read starts at or after the case deadline.
+      recoveryRead = await readLockRuleAtRecovery(lockFile, lockPid, caseDeadline, caseDeadline, {
+        now: () => Date.now(),
+      });
+      // The identity read time and the recovery-step read are already spent from this budget. The
+      // recovery gets what remains, less a reserve for the state read, and it runs in a process the
+      // test ends and awaits.
       const recoveryBudget = recoveryBudgetMs() - STATE_READ_RESERVE_MS;
       if (recoveryBudget <= 0) {
         throw new Error("the recovery budget is exhausted");
       }
       const recovered = await recoveryCall(repo, tmpRoot, recoveryBudget);
       if (recovered.timedOut) {
-        throw new Error(`the recovery call did not finish within ${recoveryBudget} ms`);
+        refusal = `the recovery did not finish within ${recoveryBudget} ms`;
+        throw new Error(refusal);
       }
       const next = {
         exitCode: recovered.code,
         payload: JSON.parse(recovered.stdout.trim().split("\n").at(-1)),
       };
+      refusal =
+        typeof next.payload?.error === "string"
+          ? `exit ${next.exitCode}: ${next.payload.error}`
+          : `exit ${next.exitCode}`;
       // The budget is checked before the read starts, so no read starts after its deadline.
       const readBudget = Math.min(STATE_READ_BOUND_MS, recoveryBudgetMs());
       if (readBudget <= 0) {
@@ -1141,11 +1268,7 @@ test(
       expect(existsSync(turnDir), check()).toBe(false);
       expect(readdirSync(tmpRoot), check()).toEqual([]);
     } catch (error) {
-      const lock = await lockFailureDetail(lockFile, recoveryBudgetMs()).catch(
-        (failure) =>
-          `the lock read at the failure did not finish (${failure instanceof Error ? failure.message : String(failure)})`,
-      );
-      throw withCheck(error, `${check()}; ${lock}`);
+      throw withCheck(error, `${check()}; ${recoveryDetail()}`);
     }
   },
   CASE_TIMEOUT_MS,

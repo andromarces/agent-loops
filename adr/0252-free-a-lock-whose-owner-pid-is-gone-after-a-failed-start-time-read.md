@@ -14,9 +14,11 @@ This ADR partially supersedes [ADR 0020: Remove orphan claim files with a writer
 
 ## Context
 
-The case "the call that marks a killed dispatch interrupted removes its turn directory" in `tests/role/index.dead-turn-tmpdir.test.mjs` failed again on `windows-tests (5)` in runs 49271541229 and 49272208252 on 2026-12-14, after PR #2284. Each failure has one shape: the case's bounded wait reads the state lock owner gone, and the next call then refuses with `State is locked by a live process (pid <owner>, ...)` for the same owner pid, so the run is never marked `interrupted` and the turn directory stays ([issue #2279](https://github.com/andromarces/agent-loops/issues/2279)).
+The case "the call that marks a killed dispatch interrupted removes its turn directory" in `tests/role/index.dead-turn-tmpdir.test.mjs` failed again on `windows-tests (5)` in runs 49271541229 and 49272208252 on 2026-12-14, after PR #2284 ([issue #2279](https://github.com/andromarces/agent-loops/issues/2279)).
 
-Run 49272208252 records owner pid 4184 with the recorded stamp `win32-creation:1797246530`. The wait reads that pid gone at 3884 ms after the kill, and the recovery reads the same record live about a second later. `ownerAlive` reads a valid `win32-creation` pair as dead only when the two stamps are of one kind and differ by more than the 2 s tolerance, so the live read means the pid probe succeeded and the current stamp read returned no stamp. A pid is reused only after its process ends, so the inferred sequence is: the owner ended, the OS gave its pid to another process, and that process ended while its start time was read. A read with no stamp then kept the stale lock, although the recorded owner was gone.
+The two runs failed in two ways. Run 49271541229, attempt 1, reached the `interrupted` state and failed because the turn directory remained 5015 ms after the kill; its wait read the state lock owner pid 5760 with the owner start time unreadable. Run 49272208252, attempt 1, refused the recovery with `State is locked by a live process (pid 4184, started 2026-12-14T11:08:51.302Z)`. Its 3884 ms figure comes from the failure diagnostic that the case reports, which read the owner pid 4184 with the recorded stamp `win32-creation:1797246530` as gone.
+
+`ownerAlive` reads a valid `win32-creation` pair as dead only when the two stamps are of one kind and differ by more than the 2 s tolerance, so the live read of pid 4184 means the pid probe succeeded and the current stamp read returned no stamp. The log of run 49272208252 holds neither the current stamp that the recovery probe read nor its source, so the reason for that failed read is an inference: the owner ended, the OS gave its pid to another process, and that process ended while its start time was read. A read with no stamp then kept the stale lock, although the recorded owner was gone.
 
 ## Decision
 
@@ -26,8 +28,8 @@ Run 49272208252 records owner pid 4184 with the recorded stamp `win32-creation:1
 
 ## Consequences
 
-- A stale lock whose recorded pid now names another process is freed once that process ends, even when its start time cannot be read. The next call marks the run `interrupted` instead of refusing.
-- A live owner whose start time cannot be read keeps its lock, so a failed read never frees a lock of a running process.
+- A stale lock whose recorded pid now names another process is freed once that process ends, even when its start time cannot be read. The next call then marks the run `interrupted` instead of refusing.
+- known-limit: a lock whose recorded pid still runs, and whose current start time cannot be read, stays alive on both probes. An unreadable stamp while the pid stays live still keeps the lock, so this decision does not cover that case, and a person still checks that the owner is gone and removes the lock file.
 - The state lock acquisition and a waiting caller apply one rule, because both read liveness through `ownerAlive`.
 - A liveness read that finds no current stamp pays one extra pid probe, which starts no process.
 
