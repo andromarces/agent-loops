@@ -1019,7 +1019,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // transcript passes the read result in `transcript`, so the end adds no second read.
   const changeLoop = async (issue, patch, { transcript } = {}) => {
     let nextPatch = patch;
-    if (patch?.status !== undefined && loopEnded(patch.status) && patch.report === undefined) {
+    // A new terminal or needs-owner state carries the report of the current attempt, so a stored
+    // report of an earlier attempt never outlives the state that stored it
+    // (adr/0115-batch-loop-final-report.md).
+    if (
+      patch?.status !== undefined &&
+      (loopEnded(patch.status) || patch.status === "needs-owner") &&
+      patch.report === undefined
+    ) {
       const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
       const options = {
         attempts: current.attempts,
@@ -1476,7 +1483,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pid: null,
         startTime: null,
         report,
-        prUndeclared: prUndeclared ?? loop.prUndeclared ?? null,
+        prUndeclared: recordedUndeclared(prUndeclared, loop),
         ...(pr === undefined ? {} : { pr }),
       },
     });

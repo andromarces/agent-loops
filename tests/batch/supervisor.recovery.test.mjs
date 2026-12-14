@@ -2719,3 +2719,146 @@ test("a review-only launch cannot offer the main work tree change decision", asy
     await cleanupRepo();
   }
 });
+
+// Usefulness: a second abort that declares a pull request clears the undeclared number that an
+// earlier attempt recorded, so the pending and abandoned checkpoints never show both. Not
+// redundant: no other case aborts twice across a declared and an undeclared pull request.
+test("a second abort clears a stale undeclared pull request", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = mainWorkTreeAbort({ undeclared: 42 });
+  const second = mainWorkTreeAbort({ pr: 42 });
+  const spawn = (options) =>
+    first.calls.length === 0 ? first.spawn(options) : second.spawn(options);
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({ status: "needs-owner", pr: null, prUndeclared: 42 });
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+      },
+    });
+    expect(second.calls).toHaveLength(1);
+    const raised = await readLoop(runsRoot, prepared.id, 1);
+    expect(raised).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+      pr: 42,
+    });
+    expect(raised.prUndeclared).toBeNull();
+    const abandoned = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: raised.decision,
+      option: "abandon",
+    });
+    expect(abandoned.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "aborted", pr: 42 });
+    expect(failed.prUndeclared).toBeNull();
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an unreadable retry after the stop replaces the report of the earlier attempt with
+// the unread report, so the loop never shows attempt 1's abort as its own state. Not redundant: no
+// other case makes the retry transcript unreadable.
+test("an unreadable retry drops the earlier abort report", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = mainWorkTreeAbort({ error: "the first attempt aborted" });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.report).toMatchObject({ state: "read", error: "the first attempt aborted" });
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    await removePath(stopped.transcript);
+    const raised = childDouble({ steps: 1 });
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: raised.spawn,
+        installSignal: false,
+      },
+    });
+    expect(raised.calls).toHaveLength(0);
+    const unread = await readLoop(runsRoot, prepared.id, 1);
+    expect(unread).toMatchObject({ status: "needs-owner", reason: "unverified-steps" });
+    expect(unread.report.state).toBe("unread");
+    expect(unread.report.error).toBeNull();
+    const abandoned = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: unread.decision,
+      option: "abandon",
+    });
+    expect(abandoned.ok).toBe(true);
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "owner-abandoned" });
+    expect(failed.report.state).toBe("unread");
+    expect(failed.report.error).toBeNull();
+  } finally {
+    await cleanupRepo();
+  }
+});

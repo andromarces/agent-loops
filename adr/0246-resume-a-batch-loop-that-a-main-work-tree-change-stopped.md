@@ -73,8 +73,11 @@ already owns a stop that needs its owner, with the decision protocol of
    normal options, `resume` and `abandon`, and recommends `resume`. The loop keeps its claim, work
    tree, branch, transcript, remaining steps, and pull request. The checkpoint holds the report of
    the finished attempt ([ADR 0115](0115-batch-loop-final-report.md)) and the pull request that the
-   transcript declares, on the live path and on the recorded-exit path, so an `abandon` leaves both
-   in the failed checkpoint.
+   transcript declares, with an absent undeclared declaration clearing the stored one
+   ([ADR 0131](0131-name-the-undeclared-pull-request-of-a-batch-loop.md)), on the live path and on
+   the recorded-exit path, so an `abandon` leaves both in the failed checkpoint. One shared write
+   point stores the report of its own attempt on every new terminal or `needs-owner` state, so a
+   report of an earlier attempt never outlives the state that stored it.
 5. **`resume` reuses the existing continuation.** After `batch answer <item> resume`, `batch resume`
    passes the recorded abort and continues the same transcript on the same work tree and branch
    with the remaining steps, through the continuation that the provider-safety fallback relaunch
