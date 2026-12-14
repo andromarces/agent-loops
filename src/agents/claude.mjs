@@ -39,16 +39,21 @@ const missingSession = (id) => `No conversation found with session ID: ${id}`;
  * The built-in tools of the installed Claude Code that start a local process, directly or through
  * a helper, and that a worker turn of a `--worker-no-shell` run denies (ADR 0243). The list is
  * every process-launch name of the tool list that the CLI reported for version 2.1.346:
- * - `Bash` and `PowerShell` run a command.
- * - `EnterWorktree` and `ExitWorktree` run git on the work tree.
- * - `Monitor` starts and samples a background process.
- * - `LSP` starts the configured language servers.
+ * A tool is on the list when it lets the model run a program or command of its choice, or when it
+ * triggers a command the operator configured:
+ * - `Bash` and `PowerShell` run a command of the model's choice.
+ * - `EnterWorktree` and `ExitWorktree` run git on the work tree and trigger the worktree hook
+ *   the operator configured.
+ * - `Task` runs its worktree isolation, which runs Git and the worktree hook.
+ * - `Monitor` starts the background process the model names.
+ * - `LSP` starts the language-server command the operator configured.
  * - `CronCreate` schedules a run that starts a later agent process, and `ScheduleWakeup`
  *   re-invokes the session in a new process.
  * - `Workflow`, `PublishPlugin`, `DesignSync`, and `RemoteTrigger` hand work to a runner,
  *   host, or service whose local execution is not verified, so they stay denied. The remaining
- *   built-in tools read or edit files inside the CLI, call the network, or manage a session, and
- *   a denied name stays unavailable (the probe recorded that a subagent inherits this list).
+ *   built-in tools read or edit files inside the CLI, search with a fixed program the CLI chooses,
+ *   call the network, or manage a session, and a denied name stays unavailable (the probe recorded
+ *   that a subagent inherits this list).
  */
 export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "Bash",
@@ -56,6 +61,7 @@ export const CLAUDE_NO_SHELL_DENY_TOOLS = [
   "EnterWorktree",
   "ExitWorktree",
   "Monitor",
+  "Task",
   "LSP",
   "CronCreate",
   "ScheduleWakeup",

@@ -73,16 +73,16 @@ function turnConfig(readOnly, noShell, inherited) {
 }
 
 /**
- * Returns the operator config `inherited` with `permission.bash` set to `deny`, keeping every
- * other key, or the denial alone when the turn inherited none. The operator value is merged rather
- * than replaced, so an MCP connector and the other permissions survive. A value that is not a JSON
- * object is refused before the CLI starts: the denial must not replace it and the config must not
- * be dropped. The refusal names only the variable, because the value can hold a secret.
+ * Returns the operator config `inherited` with the shell denied, keeping every other key, or the
+ * denial alone when the turn inherited none. The operator value is merged rather than replaced, so
+ * an MCP connector and the other permissions survive. A value that is not a JSON object is refused
+ * before the CLI starts: the denial must not replace it and the config must not be dropped. The
+ * refusal names only the variable, because the value can hold a secret.
  * @param {string | undefined} inherited the value the child would otherwise receive
  */
 function withShellDenied(inherited) {
   if (inherited === undefined) {
-    return { permission: { bash: "deny" } };
+    return { permission: shellDeniedPermission(undefined) };
   }
   let config;
   try {
@@ -95,10 +95,34 @@ function withShellDenied(inherited) {
       "OPENCODE_CONFIG_CONTENT must hold a JSON object to add the worker shell denial; the inherited value is not one.",
     );
   }
-  return {
-    ...config,
-    permission: { ...(isJsonObject(config.permission) ? config.permission : {}), bash: "deny" },
-  };
+  return { ...config, permission: shellDeniedPermission(config.permission) };
+}
+
+/**
+ * Returns the operator `permission` value with the shell denied under the CLI's own rule order.
+ * The installed CLI reads a string value as the wildcard entry and matches the rules in order, so
+ * the last matching rule wins (ADR 0243, live probe). The inherited `bash` entry is removed
+ * whatever its form, every other entry keeps its order and value, and `bash: "deny"` is added
+ * last, so an inherited `"*": "allow"` cannot restore the shell. A value that is neither an
+ * object nor a string is refused before the CLI starts, because the denial cannot be placed under
+ * the rule order; the refusal names no value.
+ * @param {unknown} permission the inherited `permission` value
+ */
+function shellDeniedPermission(permission) {
+  if (permission === undefined) {
+    return { bash: "deny" };
+  }
+  if (typeof permission === "string") {
+    return { "*": permission, bash: "deny" };
+  }
+  if (!isJsonObject(permission)) {
+    throw new Error(
+      "OPENCODE_CONFIG_CONTENT must hold a JSON object to add the worker shell denial; its permission value is neither an object nor a string.",
+    );
+  }
+  const rest = { ...permission };
+  delete rest.bash;
+  return { ...rest, bash: "deny" };
 }
 
 /**

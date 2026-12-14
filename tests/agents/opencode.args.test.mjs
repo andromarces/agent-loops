@@ -236,19 +236,55 @@ test("opencode keeps an inherited connector and unrelated permission when it den
 
   const config = passedConfig();
   expect(config.mcp).toEqual({ github: { type: "remote", url: "https://example.invalid/mcp" } });
-  expect(config.permission).toEqual({ bash: "deny", edit: "allow" });
+  // The exact order matters: the inherited wildcard stays first and the denial is the last rule.
+  expect(JSON.stringify(config.permission)).toBe('{"edit":"allow","bash":"deny"}');
 });
 
-// Usefulness: verifies an inherited bash allow becomes deny, so an operator config cannot restore
-// the shell of a no-shell worker turn (ADR 0243).
-test("opencode turns an inherited bash allow into deny", async () => {
-  vi.stubEnv("OPENCODE_CONFIG_CONTENT", JSON.stringify({ permission: { bash: "allow" } }));
-  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+// Usefulness: verifies the denial rewrites an inherited string permission into the wildcard entry
+// and keeps `bash: deny` last, so the installed CLI's last-match rule denies the shell under an
+// inherited wildcard allow, on a first and on a resumed worker turn (ADR 0243).
+test("opencode puts the shell denial last for an inherited string or wildcard permission", async () => {
+  const cases = [
+    [{ permission: "deny" }, '{"permission":{"*":"deny","bash":"deny"}}'],
+    [{ permission: { bash: "allow", "*": "allow" } }, '{"permission":{"*":"allow","bash":"deny"}}'],
+  ];
+
+  for (const [inherited, expected] of cases) {
+    vi.stubEnv("OPENCODE_CONFIG_CONTENT", JSON.stringify(inherited));
+    for (const sessionId of [null, "sess-oc"]) {
+      vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+      const state = { kind: "opencode", sessionId, model: null, effort: null };
+      await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+
+      const call = vi.mocked(exec).mock.calls.at(-1);
+      expect(call[2].env.OPENCODE_CONFIG_CONTENT).toBe(expected);
+      // A first turn names no session, and a resumed turn names the stored one.
+      const sessionAt = call[1].indexOf("--session");
+      if (sessionId === null) {
+        expect(sessionAt).toBe(-1);
+      } else {
+        expect(call[1][sessionAt + 1]).toBe("sess-oc");
+      }
+    }
+  }
+});
+
+// Usefulness: verifies an inherited permission of another type fails the turn before the CLI
+// starts, with the variable named and no value, because the denial cannot be placed under the
+// CLI's rule order (ADR 0243).
+test("opencode fails before the CLI starts on an inherited permission of another type", async () => {
+  vi.stubEnv("OPENCODE_CONFIG_CONTENT", JSON.stringify({ permission: 42 }));
 
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true });
+  const error = await runOpenCode(state, "oc prompt", { cwd: "/dir", noShell: true }).then(
+    () => null,
+    (err) => err,
+  );
 
-  expect(passedConfig().permission).toEqual({ bash: "deny" });
+  expect(error?.message).toContain("OPENCODE_CONFIG_CONTENT");
+  expect(error?.message).not.toContain("42");
+  expect(exec).not.toHaveBeenCalled();
 });
 
 // Usefulness: verifies an inherited config that is not a JSON object fails the turn before the CLI

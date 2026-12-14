@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { CLAUDE_NO_SHELL_DENY_TOOLS, runClaude } from "../../src/agents/claude.mjs";
+import { runClaude } from "../../src/agents/claude.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
@@ -1496,6 +1496,24 @@ test("claude keeps the mark when the final line is truncated", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
+// The literal deny list of the installed CLI. It is written out here, not read from the source,
+// so removing any one name from the adapter fails this test.
+const DENIED_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "EnterWorktree",
+  "ExitWorktree",
+  "Monitor",
+  "Task",
+  "LSP",
+  "CronCreate",
+  "ScheduleWakeup",
+  "Workflow",
+  "PublishPlugin",
+  "DesignSync",
+  "RemoteTrigger",
+];
+
 // Usefulness: verifies each built-in process-launch tool of the installed CLI reaches the deny on
 // a first worker turn and on a resumed one, and that the deny passes no allowlist, so the file and
 // connector tools keep their access (ADR 0243).
@@ -1518,15 +1536,9 @@ test("claude denies every process-launch tool on first and resumed worker turns"
 
     const args = vi.mocked(exec).mock.calls.at(-1)[1];
     const deny = args[args.indexOf("--disallowedTools") + 1];
-    expect(deny.split(",")).toEqual([...CLAUDE_NO_SHELL_DENY_TOOLS]);
+    expect(deny.split(",")).toEqual(DENIED_TOOLS);
     expect(args).not.toContain("--allowedTools");
     expect(args).not.toContain("--tools");
-  }
-
-  // The tool list of the installed CLI carries these, and each starts a process directly or
-  // through a helper, so the deny must name them.
-  for (const name of ["Bash", "PowerShell", "EnterWorktree", "ExitWorktree", "Monitor"]) {
-    expect(CLAUDE_NO_SHELL_DENY_TOOLS).toContain(name);
   }
 });
 
