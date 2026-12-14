@@ -23,23 +23,26 @@ import {
 
 /**
  * The built-in browser tools of the installed Copilot CLI that a worker turn of a
- * `--worker-no-browser` run excludes (ADR 0244): `web_fetch` fetches a URL, `web_search`
- * searches the web, and `fetch_copilot_cli_documentation` fetches the CLI documentation over the
- * network. `--excluded-tools` removes a tool from the model's catalog, so an allow rule cannot add
- * it back.
+ * `--worker-no-browser` run excludes (ADR 0244). The first three fetch a URL, search the web, or
+ * fetch the CLI documentation over the network. The rest are the tools of the built-in Browser Use
+ * and Computer Use plugins, which the CLI loads from its built-in set.
+ * `--excluded-tools` removes a tool from the model's catalog, so an allow rule cannot add it back.
+ * The list names tools rather than servers: `--disable-mcp-server` and `--disable-builtin-mcps`
+ * both also disable an operator MCP server that uses one of the built-in names, and an operator
+ * connector keeps its access (the live probe recorded a same-named operator server still callable).
  */
 export const COPILOT_NO_BROWSER_EXCLUDED_TOOLS = [
   "web_fetch",
   "web_search",
   "fetch_copilot_cli_documentation",
+  "browser-use-list_browser",
+  "browser-use-list_tabs",
+  "browser-use-manage_tab",
+  "browser-use-manage_user_tab",
+  "browser-use-run_javascript",
+  "computer-use-exec_js",
+  "computer-use-exec_js_reset",
 ];
-
-/**
- * The built-in MCP servers of the installed Copilot CLI that drive a browser: Browser Use and
- * Computer Use. The CLI loads both by default, so a worker turn of a `--worker-no-browser` run
- * disables each by name (ADR 0244).
- */
-export const COPILOT_NO_BROWSER_DISABLED_SERVERS = ["browser-use", "computer-use"];
 
 // Text Copilot returns for a tool call that `--no-ask-user` leaves without an approval.
 const SHELL_DENIAL_TEXT = "Permission denied because no interactive user response was available";
@@ -144,11 +147,6 @@ export async function runCopilot(state, prompt, options = {}) {
   }
   if (excludedTools.length > 0) {
     args.push("--excluded-tools", ...excludedTools);
-  }
-  if (noBrowser) {
-    for (const server of COPILOT_NO_BROWSER_DISABLED_SERVERS) {
-      args.push("--disable-mcp-server", server);
-    }
   }
 
   if (state.model) {

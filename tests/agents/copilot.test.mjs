@@ -1467,12 +1467,22 @@ test("copilot passes no shell denial without the policy", async () => {
   expect(args).not.toContain("--disable-mcp-server");
 });
 
-// The literal browser tools of the installed CLI: web_fetch fetches a URL, web_search searches the
-// web, and fetch_copilot_cli_documentation fetches the CLI's documentation over the network. The
-// list is written out here, not read from the source, so removing any one name fails this test.
-const DENIED_BROWSER_TOOLS = ["web_fetch", "web_search", "fetch_copilot_cli_documentation"];
-// The built-in MCP servers of the installed CLI that drive a browser: Browser Use and Computer Use.
-const DISABLED_BROWSER_SERVERS = ["browser-use", "computer-use"];
+// The literal browser tools of the installed CLI, written out here rather than read from the
+// source, so removing any one name fails this test: the 3 built-in web tools, and the 7 tools of the
+// built-in Browser Use and Computer Use plugins. The exclusion targets those tools by name, so an
+// operator MCP server that uses the same server name keeps its own tools (ADR 0244).
+const DENIED_BROWSER_TOOLS = [
+  "web_fetch",
+  "web_search",
+  "fetch_copilot_cli_documentation",
+  "browser-use-list_browser",
+  "browser-use-list_tabs",
+  "browser-use-manage_tab",
+  "browser-use-manage_user_tab",
+  "browser-use-run_javascript",
+  "computer-use-exec_js",
+  "computer-use-exec_js_reset",
+];
 
 /** The values one repeatable flag carries, up to the next flag. */
 function flagValues(args, flag) {
@@ -1484,10 +1494,10 @@ function flagValues(args, flag) {
   return values;
 }
 
-// Usefulness: verifies every built-in browser tool and every built-in browser server of the
-// installed CLI is denied on a first worker turn and on a resumed one, so a worker cannot fetch,
-// search, or drive a browser on any turn of the run (ADR 0244).
-test("copilot denies every browser tool and browser server on first and resumed worker turns", async () => {
+// Usefulness: verifies every built-in browser tool of the installed CLI is excluded on a first
+// worker turn and on a resumed one, and that no server-level disable is passed, so an operator MCP
+// server of the same name keeps its own tools (ADR 0244).
+test("copilot excludes every built-in browser tool without disabling a server", async () => {
   for (const sessionId of [null, "copilot-sess-1"]) {
     vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
       const at = argv.indexOf("--session-id");
@@ -1505,8 +1515,9 @@ test("copilot denies every browser tool and browser server on first and resumed 
 
     const args = vi.mocked(exec).mock.calls.at(-1)[1];
     expect(flagValues(args, "--excluded-tools")).toEqual(DENIED_BROWSER_TOOLS);
-    expect(flagValues(args, "--disable-mcp-server")).toEqual(DISABLED_BROWSER_SERVERS);
     expect(flagValues(args, "--deny-tool")).toEqual([]);
+    expect(args).not.toContain("--disable-mcp-server");
+    expect(args).not.toContain("--disable-builtin-mcps");
     expect(args).toContain("write");
   }
 });
@@ -1533,6 +1544,7 @@ test("copilot combines the shell and browser denials when both policies are on",
   const args = vi.mocked(exec).mock.calls.at(-1)[1];
   expect(flagValues(args, "--deny-tool")).toEqual(["shell"]);
   expect(flagValues(args, "--excluded-tools")).toEqual(["lsp", ...DENIED_BROWSER_TOOLS]);
-  expect(flagValues(args, "--disable-mcp-server")).toEqual(DISABLED_BROWSER_SERVERS);
+  expect(args).not.toContain("--disable-mcp-server");
+  expect(args).not.toContain("--disable-builtin-mcps");
   expect(args).toContain("write");
 });
