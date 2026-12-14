@@ -1488,9 +1488,21 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
+// A quotable body-lock render, so a lock-wording test reads the same rule on a checkout whose
+// own paths cannot be quoted in every shell.
+const QUOTABLE_BODY_LOCK = bodyLockCommandForms({
+  execPath: "/opt/node/bin/node",
+  cliPath: "/opt/agent-loop/src/cli.mjs",
+  platform: "linux",
+});
+
 // Usefulness: verifies the headless prompt states the shared issue-body lock rule and its limit (#2185).
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: QUOTABLE_BODY_LOCK,
+  });
   const startMarker = "\n- A worker that edits the body of a shared issue";
   const endMarker = "\n- A worker envelope carries sharedGitChanged";
   const start = prompt.indexOf(startMarker);
@@ -1565,7 +1577,11 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
 // Usefulness: acceptance #2280 — the headless orchestrator rule names the append form for an
 // append-only edit, so the parent tells a worker to use it instead of a scratch restore script.
 test("the headless prompt names the append form for an append-only body edit", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: QUOTABLE_BODY_LOCK,
+  });
   const startMarker = "\n- A worker that edits the body of a shared issue";
   const endMarker = "\n- A worker envelope carries sharedGitChanged";
   const start = prompt.indexOf(startMarker);

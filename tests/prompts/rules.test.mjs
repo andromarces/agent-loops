@@ -456,15 +456,24 @@ function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
   }
 }
 
-// Usefulness: acceptance #2301 — the no-command branch of the copy assertion holds on every
-// machine: a rule copy built from an unquotable path states the read-write-read fallback, the
-// restore, and no lock.
-test("the no-command fallback satisfies the copy assertion", () => {
-  expectDefaultBodyLockRule(
-    bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }),
-    "the no-command fallback copy",
-    { append: null, script: null },
-  );
+// The worker prompts of a checkout whose CLI path cannot be quoted in every shell. The first-turn
+// and resumed prompts share the body-lock rule, and each carries the read-write-read fallback.
+const UNQUOTABLE_WORKER = {
+  cliPath: "C:/Users/x/Research! Projects/agent-loops/src/cli.mjs",
+};
+
+// Usefulness: acceptance #2301 — the first-turn and resumed worker prompts carry the read-write-read
+// fallback inside their own rule copy when their CLI path cannot be quoted, with the restore and no
+// lock, so that branch of the copy assertion runs on every machine.
+test("the worker prompts carry the no-command fallback in their rule copy", () => {
+  const copies = [
+    ["the first-turn worker copy", workerPrompt("do the task", true, null, UNQUOTABLE_WORKER)],
+    ["the resumed worker copy", workerPrompt("do the task", false, null, UNQUOTABLE_WORKER)],
+  ];
+  expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
+  for (const [name, prompt] of copies) {
+    expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), name, { append: null, script: null });
+  }
 });
 
 // Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
