@@ -161,8 +161,8 @@ test("rendered targets carry absolute package paths and no placeholders", async 
   );
 });
 
-// Usefulness: verifies the #2323 acceptance. A POSIX backslash root renders its
-// bootstrap commands and an OpenCode plugin that loads the installed guard.
+// Usefulness: verifies the #2323 rendering. A POSIX backslash root renders
+// bootstrap commands and an OpenCode plugin that imports through the root alias.
 test("POSIX package roots with backslashes render bootstrap paths", async () => {
   const templateDir = join(PACKAGE_ROOT, "src/install/templates");
   for (const root of ["/opt/we\\ird/pkg", "/opt/we\\\\ird/pkg"]) {

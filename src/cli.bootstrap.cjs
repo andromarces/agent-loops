@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 const { join } = require("node:path");
 const { runBootstrap } = require("./lib/bootstrap.cjs");
 

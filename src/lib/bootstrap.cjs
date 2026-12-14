@@ -1,6 +1,7 @@
 // CommonJS entry shim for a POSIX package root that holds a literal backslash.
 // Node rejects an ESM entry URL whose path holds the encoded backslash.
-// A resolve hook rewrites only that error for paths inside the package root.
+// A resolve hook rewrites only that error for real paths inside the package root.
+const { realpathSync } = require("node:fs");
 const { registerHooks } = require("node:module");
 const { isAbsolute, relative, resolve, sep } = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
@@ -8,8 +9,8 @@ const { fileURLToPath, pathToFileURL } = require("node:url");
 // Node added module.registerHooks in v22.15.0 and v23.5.0, so every admitted release has it.
 const PACKAGE_ROOT = resolve(__dirname, "../..");
 
-function insideRoot(path) {
-  const rel = relative(PACKAGE_ROOT, path);
+function insideRoot(rootPath, path) {
+  const rel = relative(rootPath, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
@@ -42,13 +43,22 @@ function registerBackslashRootHook() {
         } catch {
           throw error;
         }
-        if (!insideRoot(decoded)) throw error;
+        let realRoot;
+        let realTarget;
+        try {
+          realRoot = realpathSync(PACKAGE_ROOT);
+          realTarget = realpathSync(decoded);
+        } catch {
+          throw error;
+        }
+        if (!insideRoot(realRoot, realTarget)) throw error;
         return { url: url.href, shortCircuit: true };
       }
     },
   });
 }
 
+// known-limit: a forwarding loader in NODE_OPTIONS resolves the entry before this function runs.
 function runBootstrap(entryPath, { rewriteArgv = false } = {}) {
   const invoked = process.argv[1];
   if (typeof invoked === "string" && invoked.endsWith(".bootstrap.cjs")) {

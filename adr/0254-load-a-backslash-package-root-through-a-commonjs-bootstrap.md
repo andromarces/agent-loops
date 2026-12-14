@@ -18,12 +18,12 @@ OpenCode v0.0.0-dev-1450 uses Bun and turns a `%5C` path segment into `/`. A dir
 
 ## Decision
 
-1. **Each ESM entry loads through a CommonJS bootstrap.** `src/lib/bootstrap.cjs` registers a `node:module` resolve hook and imports the entry in the same process. Small `.bootstrap.cjs` files sit beside each entry, and `package.json` bin entries name the bootstrap.
-2. **The hook catches one error only.** It catches `ERR_INVALID_MODULE_SPECIFIER` only for a `file:` URL whose decoded path lies inside the package root. It rethrows every other error. Node keeps its default format detection. The bootstrap keeps `process.argv`, exit codes, stdin, signals, stdout, and entry detection unchanged.
-3. **Generated targets use bootstrap paths only for a backslash root.** A POSIX root without a backslash keeps every rendered command, plugin string, and manifest byte-identical to origin/main. A backslash root renders the bootstrap path for the Claude and Codex hooks, skill CLI line, Copilot hook args, and Antigravity shim. The Antigravity shim requires the bootstrap through `createRequire`.
+1. **Each ESM entry loads through a CommonJS bootstrap.** `src/lib/bootstrap.cjs` registers a `node:module` resolve hook and imports the entry in the same process. Small `.bootstrap.cjs` files sit beside each entry, and `package.json` bin entries name the bootstrap. Bin targets carry a Node shebang and executable mode.
+2. **The hook catches one error only.** It catches `ERR_INVALID_MODULE_SPECIFIER` only for a `file:` URL whose real path lies inside the package root. It rethrows every other error and the original error when the real path read fails. Node keeps its default format detection. The bootstrap keeps `process.argv`, exit codes, stdin, signals, stdout, and entry detection unchanged.
+3. **Generated targets use bootstrap paths only for a backslash root.** A POSIX root whose real path holds no backslash keeps every rendered command, plugin string, and manifest byte-identical to origin/main. A backslash root renders the bootstrap path for the Claude and Codex hooks, skill CLI line, Copilot hook args, and Antigravity shim. The Antigravity shim requires the bootstrap through `createRequire`.
 4. **The OpenCode plugin loads through a backslash-free root alias.** A backslash root renders `parent-guard-bootstrap.ts`. On macOS it imports the package through `/.vol/<device>/<inode>`. A probe confirmed that this form loads the plugin with no load warning. The mutant with the old `%5C` URL fails to load.
 5. **The read-only guard graph has no bare package dependency.** `runstate.mjs` loads `state-lock.mjs` on first lock use. The OpenCode plugin import graph then holds only `node:` builtins and local modules. This change keeps the guard reachable through the root alias.
-6. **Tests cover both backslash root spellings.** A test installs from real temporary roots named `a\b` and `a\\b` with an isolated home. It skips on Windows. Live checks on macOS run both hooks with a deny input and load the OpenCode plugin with the installed CLI.
+6. **Tests cover both backslash root spellings.** A test starts the `a\b` root through an executable link with an isolated home. In-process tests cover `a\\b` rendering, the resolve hook, and a link root into a backslash directory. They skip on Windows. Live checks on macOS run both hooks with a deny input and load the OpenCode plugin with the installed CLI.
 
 ## Consequences
 
@@ -31,6 +31,7 @@ OpenCode v0.0.0-dev-1450 uses Bun and turns a `%5C` path segment into `/`. A dir
 - Hook commands for a backslash root name a `.bootstrap.cjs` file. Other roots keep their exact prior bytes.
 - The OpenCode plugin aliases the package root without a backslash on macOS. The Linux `/proc/self/fd` branch is not verified.
 - The Linux hook path is not verified.
+- A forwarding loader preloaded through `NODE_OPTIONS` resolves the entry before the bootstrap runs. Node reports `TypeError [ERR_INVALID_MODULE_SPECIFIER]` with `must not include encoded "/" or "\" characters`. This limit applies to `agent-loop install` and the generated hooks.
 - Windows skips the backslash root tests because a backslash is a path separator there.
 
 ## Alternatives

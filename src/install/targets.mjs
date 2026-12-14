@@ -2,6 +2,7 @@
 // creates and the one settings entry it owns, resolved against the installed
 // package. `src/install/templates/` holds the entry point and guard files. The
 // Antigravity entry comes from `templates/antigravity/hooks.json`.
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +13,15 @@ import { HARNESS_META } from "../lib/harnesses.mjs";
 // character and not a separator there.
 function forwardSlashes(path, platform) {
   return platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
+function realPackageRoot(packageRoot, platform) {
+  if (platform !== process.platform) return packageRoot;
+  try {
+    return realpathSync(packageRoot);
+  } catch {
+    return packageRoot;
+  }
 }
 
 // A path inside a shell double-quoted word. POSIX consumes a backslash only before `$`, a
@@ -94,7 +104,8 @@ export async function buildTargets(
   { home, packageRoot, copilotHome, platform = process.platform, templateDir },
 ) {
   const pathApi = platform === "win32" ? win32 : posix;
-  const needsBootstrap = platform !== "win32" && packageRoot.includes("\\");
+  const needsBootstrap =
+    platform !== "win32" && realPackageRoot(packageRoot, platform).includes("\\");
   const templates = templateDir ?? pathApi.join(packageRoot, "src/install/templates");
   const instructions = pathApi.join(packageRoot, "docs/orchestrator-instructions.md");
   const guardPath = pathApi.join(

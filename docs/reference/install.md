@@ -108,6 +108,14 @@ A backslash root runs the generated hook commands through a CommonJS bootstrap, 
 OpenCode plugin loads the package through a backslash-free root alias. See
 [ADR 0254](https://github.com/andromarces/agent-loops/blob/main/adr/0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md).
 
+### Preloaded loader in NODE_OPTIONS
+
+A package root with a POSIX backslash fails when a forwarding loader preloaded through
+`NODE_OPTIONS` resolves the entry first. Node reports
+`TypeError [ERR_INVALID_MODULE_SPECIFIER]: Invalid module "<path>" must not include encoded "/" or "\" characters imported from <parent>`.
+The CommonJS bootstrap cannot catch that error because Node runs the loader before the bootstrap.
+Unset `NODE_OPTIONS`, then run the command again. This applies to `agent-loop install` and the generated hooks.
+
 The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix and Linux are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
 Linux (#707) and a `%TEMP%` that is an 8.3 short path or a junction (#709) are

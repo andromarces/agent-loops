@@ -3,7 +3,7 @@
 // `agent-loop-parent-guard` `PreToolUse` group runs it by relative path.
 // Antigravity runs the hook command without a shell and resolves it against
 // that folder, so a quoted or spaced absolute script path fails. The shim
-// loads the guard from the installed package, whose path holds spaces, through
+// loads the guard from the installed package, whose path holds a backslash, through
 // its CommonJS bootstrap. Install renders the require below to that path.
 import { createRequire } from "node:module";
 try {
