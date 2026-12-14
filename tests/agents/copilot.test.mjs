@@ -1405,42 +1405,47 @@ test("copilot keeps the mark when the final line is truncated", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
-// Usefulness: verifies a no-shell worker turn denies the shell tool by argv and keeps the write
-// rule, so file edits stay available (ADR 0243).
-test("copilot denies the shell on a no-shell worker turn", async () => {
-  vi.mocked(exec).mockResolvedValueOnce({
-    stdout: [
-      '{"type":"assistant.message","data":{"content":"copilot response"}}',
-      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}',
-    ].join("\n"),
-    stderr: "",
-  });
+// The literal denied tools of the installed CLI: `shell` runs a command the model chooses, and
+// `lsp` starts the language server the operator configured.
+const DENIED_TOOLS = ["shell", "lsp"];
+// The flag that denies each name. The CLI has a `shell` permission kind but no `lsp` kind, and a
+// probe showed `--deny-tool lsp` leaving the tool available, so the language-server tool is
+// excluded by name.
+const DENY_FLAG = { shell: "--deny-tool", lsp: "--excluded-tools" };
 
-  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
-  await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noShell: true });
+// Usefulness: verifies every built-in process-launch tool of the installed CLI reaches its deny on
+// a first and on a resumed worker turn, and that the write rule stays, so file edits stay
+// available (ADR 0243).
+test("copilot denies every process-launch tool on first and resumed worker turns", async () => {
+  for (const sessionId of [null, "copilot-sess-1"]) {
+    // A first turn pre-assigns its id, so the mock answers with the id the argv named.
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const at = argv.indexOf("--session-id");
+      return {
+        stdout: [
+          '{"type":"assistant.message","data":{"content":"copilot response"}}',
+          `{"type":"result","sessionId":${JSON.stringify(at === -1 ? "copilot-sess-1" : argv[at + 1])},"exitCode":0}`,
+        ].join("\n"),
+        stderr: "",
+      };
+    });
 
-  expect(exec).toHaveBeenCalledWith(
-    "copilot",
-    [
-      "--session-id",
-      "copilot-sess-1",
-      "-s",
-      "--no-ask-user",
-      "--output-format",
-      "json",
-      "--allow-tool",
-      "write",
-      "--deny-tool",
-      "shell",
-    ],
-    {
-      cwd: "/dir",
-      input: "copilot prompt",
-      timeout: undefined,
-      signal: undefined,
-      role: undefined,
-    },
-  );
+    const state = { kind: "copilot", sessionId, model: null, effort: null };
+    await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: false, noShell: true });
+
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    for (const name of DENIED_TOOLS) {
+      const at = args.indexOf(DENY_FLAG[name]);
+      expect(at, `${name} is not denied`).toBeGreaterThan(-1);
+      expect(args[at + 1]).toBe(name);
+    }
+    expect(args).toContain("write");
+    expect(args).not.toContain("--allow-all-tools");
+
+    const sessionAt = args.indexOf("--session-id");
+    expect(sessionAt).toBeGreaterThan(-1);
+    if (sessionId !== null) expect(args[sessionAt + 1]).toBe(sessionId);
+  }
 });
 
 // Usefulness: verifies a turn without the policy passes no shell denial, so the argv of every other

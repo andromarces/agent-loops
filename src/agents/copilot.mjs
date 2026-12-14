@@ -110,9 +110,13 @@ export async function runCopilot(state, prompt, options = {}) {
   }
 
   if (noShell) {
-    // A worker turn of a `--worker-no-shell` run denies the shell rule, and a deny rule wins over
-    // every allow rule (ADR 0243). The write rule above keeps file edits available.
-    args.push("--deny-tool", "shell");
+    // A worker turn of a `--worker-no-shell` run denies the two built-in tools of the installed CLI
+    // that meet the definition of a process-launch tool (ADR 0243), and a deny rule wins over every
+    // allow rule. `shell` runs a command the model chooses, and `lsp` starts the language server
+    // the operator configured. The CLI has a `shell` permission kind and no `lsp` kind, so the
+    // shell is denied by rule and the language-server tool is excluded by name; the probe recorded
+    // a configured server whose marker stayed absent. The write rule above keeps file edits.
+    args.push("--deny-tool", "shell", "--excluded-tools", "lsp");
   }
 
   if (state.model) {
