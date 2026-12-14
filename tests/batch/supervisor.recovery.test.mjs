@@ -2929,7 +2929,15 @@ test("a launch crash before the transcript segment does not offer the decision",
       await within(startSeen.promise, remaining(), "the launch of attempt 2");
     } catch (err) {
       controller.abort();
-      await resumeRun.catch(() => {});
+      try {
+        await within(resumeRun, remaining(), "the supervisor stop");
+      } catch (shutdownErr) {
+        // The shutdown that outlived the deadline is reported, and the launch error stays the
+        // thrown diagnostic.
+        console.warn(
+          `The bounded shutdown after the missed launch also timed out: ${shutdownErr.message}`,
+        );
+      }
       throw err;
     }
     controller.abort();
