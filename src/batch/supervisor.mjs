@@ -28,7 +28,12 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, isSetupRetry, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
-import { trialMergeGroupsOf, trialMergeNotRunOf, trialMergePlanOf } from "./trial-merge.mjs";
+import {
+  trialMergeGroupsOf,
+  trialMergeNotRunOf,
+  trialMergePlanOf,
+  trialMergeSkippedGroupsOf,
+} from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
@@ -159,6 +164,12 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     overlapGroups: manifest.overlapGroups ?? [],
     loops: entries,
   });
+  const trialMergeSkippedGroups = trialMergeSkippedGroupsOf({
+    settings: manifest.settings,
+    status: manifest.status,
+    overlapGroups: manifest.overlapGroups ?? [],
+    loops: entries,
+  });
   return {
     batchId: manifest.id,
     status: manifest.status,
@@ -168,6 +179,7 @@ function summaryOf(manifest, loops, skipped = new Map()) {
       ? {}
       : { trialMergeGroups: manifest.trialMergeGroups }),
     ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+    ...(trialMergeSkippedGroups.length === 0 ? {} : { trialMergeSkippedGroups }),
     loops: entries.map((entry) => loopEntry(entry)),
   };
 }
