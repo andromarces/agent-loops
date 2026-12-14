@@ -19,7 +19,6 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
-import { readBatchStatus } from "../../src/batch/status.mjs";
 import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
@@ -27,7 +26,6 @@ import { removePath } from "../fs-helpers.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import {
   BODY,
-  SUMMARY,
   batchRepo,
   childDouble,
   cleanupRepo,
