@@ -54,6 +54,14 @@ test("opencode sends an explicit model#effort", async () => {
 // the last permission layer that OpenCode applies, and it names the agent that the turn pins.
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
+const NO_BROWSER_CONFIG =
+  '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+const READONLY_NO_BROWSER_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+const NO_SHELL_NO_BROWSER_CONFIG =
+  '{"agent":{"build":{"permission":{"bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
+const READONLY_NO_SHELL_NO_BROWSER_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 
 // Usefulness: verifies a read-only turn pins the plan agent and sends the literal runtime agent
 // entry that denies edit and subagent, so a global or per-agent allow cannot restore them (issue
@@ -143,6 +151,104 @@ test("opencode adds the shell deny to the read-only agent entry of a no-shell wo
         OPENCODE_CONFIG_CONTENT:
           '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}',
       },
+    },
+  );
+});
+
+// Usefulness: verifies a worker turn of a --worker-no-browser run pins the build agent and sends the
+// literal runtime agent entry that denies every classified browser tool and the delegation routes,
+// so no operator layer restores browser access (ADR 0244, ADR 0250). Not redundant: the read-only
+// case below covers the plan agent, and the no-shell case covers the other policy.
+test("opencode sends the no-browser agent entry on a worker turn", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", noBrowser: true });
+
+  expect(exec).toHaveBeenCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "build"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: NO_BROWSER_CONFIG },
+    },
+  );
+});
+
+// Usefulness: verifies a read-only worker probe of a --worker-no-browser run keeps the plan agent
+// and sends the literal runtime agent entry that denies every classified browser tool and the
+// delegation routes, so the probe cannot fetch, search, or drive a browser (ADR 0244, ADR 0250).
+// Not redundant: the worker case above covers the build agent.
+test("opencode sends the no-browser agent entry on a read-only worker probe", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", readOnly: true, noBrowser: true });
+
+  expect(exec).toHaveBeenCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "plan"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: READONLY_NO_BROWSER_CONFIG },
+    },
+  );
+});
+
+// Usefulness: verifies both opt-in policies merge into one runtime agent entry on a worker turn and
+// on a read-only worker probe, so the browser deny never replaces the shell deny (ADR 0244).
+// Not redundant: the cases above set one flag each.
+test("opencode combines the shell and browser denials in one agent entry", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const worker = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(worker, "oc prompt", { cwd: "/dir", noShell: true, noBrowser: true });
+
+  expect(exec).toHaveBeenCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "build"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: NO_SHELL_NO_BROWSER_CONFIG },
+    },
+  );
+
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const probe = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(probe, "oc prompt", {
+    cwd: "/dir",
+    readOnly: true,
+    noShell: true,
+    noBrowser: true,
+  });
+
+  expect(exec).toHaveBeenLastCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "plan"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: { PWD: "/dir", OPENCODE_CONFIG_CONTENT: READONLY_NO_SHELL_NO_BROWSER_CONFIG },
     },
   );
 });

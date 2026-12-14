@@ -2,7 +2,7 @@ import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { defaultAgents, runAgent } from "../../src/agents/index.mjs";
+import { defaultAgents, noBrowserAgents, runAgent } from "../../src/agents/index.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 
 // `exec` is replaced by the cases. The turn directory removal is answered in this process, so no
@@ -79,6 +79,13 @@ test("a cancel after agy replaced the conversation keeps the reported id and the
   ).rejects.toMatchObject({ isCanceled: true });
   expect(state.sessionId).toBe(SESSION);
   expect(state.conversationReplaced).toBe(true);
+});
+
+// Usefulness: verifies the browser policy names exactly the worker CLIs whose browser denial a
+// live probe proved (ADR 0244, ADR 0250). Not redundant: the role refusal tests cover behavior per
+// CLI, not the exact supported list.
+test("noBrowserAgents names the verified browser-denying worker CLIs", () => {
+  expect([...noBrowserAgents]).toEqual(["claude", "copilot", "opencode"]);
 });
 
 // Usefulness: verifies requirement "the other four adapters keep their arguments in every reviewer

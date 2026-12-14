@@ -62,9 +62,9 @@ export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
 /**
  * The worker CLIs whose adapter denies the built-in browser tools of a worker turn on a
  * `--worker-no-browser` run, through a flag or config that a live probe showed to be enforced
- * (ADR 0244). Init refuses the flag for any other worker CLI.
+ * (ADR 0244, ADR 0250). Init refuses the flag for any other worker CLI.
  */
-export const noBrowserAgents = new Set(["claude", "copilot"]);
+export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
 
 /** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. */
 export async function runAgent(state, prompt, options = {}, agents = defaultAgents) {
