@@ -96,12 +96,15 @@ export function gateCommand(harness) {
 export const LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
 
 /**
- * Runs the `cli.mjs` of an installed layout with no `NODE_PATH`, which `pnpm exec` points at
- * the repository dependencies, so the layout resolves only the dependencies it links.
+ * Runs the `cli.mjs` of an installed layout with no `NODE_PATH` or `NODE_OPTIONS`.
+ * `pnpm exec` points `NODE_PATH` at repository dependencies and adds a `NODE_OPTIONS` loader hook, so the layout resolves only its own files.
  */
 export function runInstalled(cli, args, env = {}, nodeArgs = []) {
   const inherited = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_PATH"),
+    Object.entries(process.env).filter(([name]) => {
+      const upper = name.toUpperCase();
+      return upper !== "NODE_PATH" && upper !== "NODE_OPTIONS";
+    }),
   );
   return execa(process.execPath, [...nodeArgs, cli, ...args], {
     env: { ...inherited, ...env },
