@@ -278,10 +278,10 @@ export async function applyStopControl({
     }
   }
   const offline = changeLoop === null && initial !== null;
-  // An offline stop of a running attempt reads the transcript once for the report and the declared
-  // pull request. A stop of a loop that is not running ends no attempt, so it reads nothing for a
-  // report and stores none.
-  const runningAttempt = offline && initial.status === "running";
+  // An offline stop reads the transcript once only for a running attempt that recorded a child.
+  // A running checkpoint without a recorded child, a queued loop, and a requeued loop end no
+  // attempt, so they read nothing for a report and store none.
+  const runningAttempt = offline && initial.status === "running" && initial.pid != null;
   const read = runningAttempt ? await readTranscriptFile(initial.transcript) : null;
   const report =
     runningAttempt && patch.report === undefined
