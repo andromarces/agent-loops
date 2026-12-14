@@ -31,7 +31,7 @@ OpenCode v0.0.0-dev-1450 uses Bun and turns a `%5C` path segment into `/`. A dir
 - Hook commands for a backslash root name a `.bootstrap.cjs` file. Other roots keep their exact prior bytes.
 - The OpenCode plugin aliases the package root without a backslash on macOS. The Linux `/proc/self/fd` branch is not verified.
 - The Linux hook path is not verified.
-- A forwarding loader preloaded through `NODE_OPTIONS` resolves the entry before the bootstrap runs. Node reports `TypeError [ERR_INVALID_MODULE_SPECIFIER]` with `must not include encoded "/" or "\" characters`. This limit applies to `agent-loop install` and the generated hooks.
+- A forwarding loader preloaded through `NODE_OPTIONS` resolves the entry before the bootstrap runs. Node reports `TypeError [ERR_INVALID_MODULE_SPECIFIER]` with `must not include encoded "/" or "\" characters`. This limit affects `agent-loop install`, the generated Claude and Codex hooks, and the Copilot command. The Antigravity shim and the OpenCode plugin are unaffected.
 - Windows skips the backslash root tests because a backslash is a path separator there.
 
 ## Alternatives

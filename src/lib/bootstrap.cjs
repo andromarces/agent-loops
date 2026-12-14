@@ -43,11 +43,22 @@ function registerBackslashRootHook() {
         } catch {
           throw error;
         }
-        let realRoot;
         let realTarget;
         try {
-          realRoot = realpathSync(PACKAGE_ROOT);
           realTarget = realpathSync(decoded);
+        } catch {
+          throw error;
+        }
+        // A bare package specifier follows Node's own lookup, including links outside the root.
+        const bare = !(
+          specifier.startsWith("file:") ||
+          specifier.startsWith(".") ||
+          specifier.startsWith("/")
+        );
+        if (bare) return { url: pathToFileURL(realTarget).href, shortCircuit: true };
+        let realRoot;
+        try {
+          realRoot = realpathSync(PACKAGE_ROOT);
         } catch {
           throw error;
         }

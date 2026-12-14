@@ -23,8 +23,8 @@ test.skipIf(process.platform === "win32")(
   "agent-loop install exits 0 from an a\\b root through an executable link",
   async () => {
     const base = await realpath(await trackedTempDir("agent-loop-backslash-root-", paths));
-    const root = join(base, "node_modules", "@scope", "a\\b");
-    await populateStore(root);
+    const root = join(base, "a\\b");
+    await populateStore(root, [], join(root, "node_modules"));
     const { bin } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
     const link = join(base, "bin", "agent-loop");
     await mkdir(dirname(link), { recursive: true });

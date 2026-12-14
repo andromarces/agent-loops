@@ -127,17 +127,16 @@ export function runInstalledLink(link, args, env = {}) {
 }
 
 /**
- * Copies the package into `store` and links each runtime dependency that
- * package.json lists beside it. The install renders the docs path without
- * reading docs, so the fixture copies no file that a case does not read.
+ * Copies the package into `store` and links each runtime dependency beside it.
+ * `modulesDir` places the links for a root with its own `node_modules`.
+ * The install renders the docs path without reading docs, so the fixture copies no file that a case does not read.
  */
-export async function populateStore(store, omit = []) {
+export async function populateStore(store, omit = [], modulesDir = dirname(dirname(store))) {
   await mkdir(store, { recursive: true });
   await cp(join(PACKAGE_ROOT, "src"), join(store, "src"), { recursive: true });
   await cp(join(PACKAGE_ROOT, "package.json"), join(store, "package.json"));
   const { dependencies } = JSON.parse(await readFile(join(PACKAGE_ROOT, "package.json"), "utf8"));
-  // Beside the package the way pnpm places each dependency.
-  const modules = dirname(dirname(store));
+  const modules = modulesDir;
   for (const name of Object.keys(dependencies).filter((dep) => !omit.includes(dep))) {
     const link = join(modules, name);
     await mkdir(dirname(link), { recursive: true });
