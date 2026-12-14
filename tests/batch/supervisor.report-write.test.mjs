@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
 const writes = vi.hoisted(() => []);
+const hooks = vi.hoisted(() => ({ beforeWrite: null }));
 
 vi.mock("../../src/lib/atomic-write.mjs", async (importActual) => {
   const actual = await importActual();
@@ -17,14 +18,17 @@ vi.mock("../../src/lib/atomic-write.mjs", async (importActual) => {
         // A first write has no earlier record.
       }
       writes.push({ file, before, after: text });
+      if (hooks.beforeWrite !== null) await hooks.beforeWrite(file, text);
       return actual.writeFileAtomic(file, text);
     },
   };
 });
 
-const { batchPaths } = await import("../../src/batch/store.mjs");
+const { batchPaths, readLoop } = await import("../../src/batch/store.mjs");
 const { newBatchId, runBatch } = await import("../../src/batch/supervisor.mjs");
 const { removePath } = await import("../fs-helpers.mjs");
+const { childDouble, waitForLaunch } = await import("./supervisor-helpers.mjs");
+const { createControlRequest, removeControlRequest } = await import("../../src/batch/controls.mjs");
 
 const summary = {
   changed: "the change",
@@ -188,6 +192,282 @@ test("a loop end writes the report in the same checkpoint write as the status", 
           state.after.status === state.before?.status,
       ),
     ).toBe(false);
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: the write that advances the attempt count clears the earlier attempt's report in the
+// same write, so a status read or a crash never sees the new count with the old report. Not
+// redundant: the loop-end test observes only the report write.
+test("the write that advances the attempt count clears the earlier report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    const started = await run;
+    expect(started.summary.loops[0].report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    const mark = writes.length;
+    const second = childDouble({ hold: true });
+    const secondController = new AbortController();
+    const resumed = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: second.spawn,
+        installSignal: false,
+        signal: secondController.signal,
+      },
+    });
+    await waitForLaunch(second);
+    const transitions = writes
+      .slice(mark)
+      .filter((write) => write.file === loopFile && write.before !== null)
+      .map((write) => ({ before: JSON.parse(write.before), after: JSON.parse(write.after) }));
+    const advance = transitions.find((state) => state.after.attempts > state.before.attempts);
+    expect(advance).toBeDefined();
+    expect(advance.before.report).not.toBeNull();
+    expect(advance.after.report).toBeNull();
+    secondController.abort();
+    await resumed;
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: a cancel after the attempt-count write restores the interrupted checkpoint's report
+// with the count. Not redundant: the attempt-count test checks the forward write only.
+test("a cancel after the attempt-count write restores the interrupted report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await waitForLaunch(first);
+    firstController.abort();
+    await run;
+    const original = await readLoop(runsRoot, prepared.id, 1);
+    expect(original.status).toBe("interrupted");
+    expect(original.report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    let canceled = false;
+    const secondController = new AbortController();
+    hooks.beforeWrite = async (file, text) => {
+      if (canceled || file !== loopFile) return;
+      if (JSON.parse(text).attempts === original.attempts + 1) {
+        canceled = true;
+        secondController.abort();
+      }
+    };
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...gitDeps,
+          notifier: async () => ({ spawned: false }),
+          spawn: childDouble().spawn,
+          installSignal: false,
+          signal: secondController.signal,
+        },
+      });
+    } finally {
+      hooks.beforeWrite = null;
+    }
+    expect(canceled).toBe(true);
+    const restored = await readLoop(runsRoot, prepared.id, 1);
+    expect(restored.status).toBe("interrupted");
+    expect(restored.attempts).toBe(original.attempts);
+    expect(restored.report).toEqual(original.report);
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: a cancel in the final control poll before spawn restores the prior attempt count and
+// report with the running status. Not redundant: the earlier rollback test cancels right after the
+// attempt-count write.
+test("a cancel in the final control poll restores the prior report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await waitForLaunch(first);
+    firstController.abort();
+    await run;
+    const original = await readLoop(runsRoot, prepared.id, 1);
+    expect(original.status).toBe("interrupted");
+    expect(original.report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    const secondController = new AbortController();
+    let created = false;
+    hooks.beforeWrite = async (file, text) => {
+      if (created || file !== loopFile) return;
+      if (JSON.parse(text).status !== "running") return;
+      created = true;
+      const result = await createControlRequest({
+        paths: batchPaths(runsRoot),
+        batchId: prepared.id,
+        record: {
+          kind: "stop",
+          batchId: prepared.id,
+          item: 99,
+          reason: "probe",
+          keepClaim: false,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      expect(result.created).toBe(true);
+    };
+    let removed = false;
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...gitDeps,
+          notifier: async () => ({ spawned: false }),
+          spawn: childDouble().spawn,
+          installSignal: false,
+          signal: secondController.signal,
+          removeControlRequest: async (args) => {
+            await removeControlRequest(args);
+            if (!removed && args.item === 99) {
+              removed = true;
+              secondController.abort();
+            }
+          },
+        },
+      });
+    } finally {
+      hooks.beforeWrite = null;
+    }
+    expect(created).toBe(true);
+    expect(removed).toBe(true);
+    const restored = await readLoop(runsRoot, prepared.id, 1);
+    expect(restored.status).toBe("running");
+    expect(restored.attempts).toBe(original.attempts);
+    expect(restored.report).toEqual(original.report);
+  } finally {
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: a stop applied in the final control poll ends no running attempt, so the stopped
+// checkpoint holds no earlier report. Not redundant: the cancel-only rollback restores the report.
+test("a stop in the final control poll leaves the stopped checkpoint without a report", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const firstController = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: first.spawn,
+        installSignal: false,
+        signal: firstController.signal,
+      },
+    });
+    await waitForLaunch(first);
+    firstController.abort();
+    await run;
+    const original = await readLoop(runsRoot, prepared.id, 1);
+    expect(original.status).toBe("interrupted");
+    expect(original.report.state).toBe("read");
+    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+    let created = false;
+    hooks.beforeWrite = async (file, text) => {
+      if (created || file !== loopFile) return;
+      if (JSON.parse(text).status !== "running") return;
+      created = true;
+      const result = await createControlRequest({
+        paths: batchPaths(runsRoot),
+        batchId: prepared.id,
+        record: {
+          kind: "stop",
+          batchId: prepared.id,
+          item: 1,
+          reason: "probe",
+          keepClaim: true,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      expect(result.created).toBe(true);
+    };
+    let summary;
+    try {
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...gitDeps,
+          notifier: async () => ({ spawned: false }),
+          spawn: childDouble().spawn,
+          installSignal: false,
+        },
+      });
+      summary = resumed.summary;
+    } finally {
+      hooks.beforeWrite = null;
+    }
+    expect(created).toBe(true);
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.attempts).toBe(original.attempts);
+    expect(stopped.report ?? null).toBeNull();
+    expect(summary.loops[0].report.state).toBe("missing");
   } finally {
     await removePath(workTreeRoot);
   }

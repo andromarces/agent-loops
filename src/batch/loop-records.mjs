@@ -58,6 +58,30 @@ export function queuedLoop(paths, id, item, maxSteps) {
 }
 
 /**
+ * Applies the stored-report rule to one loop checkpoint transition
+ * (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
+ * A caller that stores a report keeps it. A write that starts an attempt, requeues the loop, or
+ * advances the attempt count stores no report of an earlier attempt. A write that only ends an
+ * attempt the checkpoint was running keeps the report the caller computed for it, and every other
+ * write keeps the report the checkpoint holds.
+ * @param {object} current the stored loop
+ * @param {object} next the loop after the caller's patch
+ */
+export function transitionLoopReport(current, next) {
+  if (next.report !== current.report) return next;
+  const attemptsChanged = next.attempts !== current.attempts;
+  const statusChanged = next.status !== current.status;
+  if (attemptsChanged) return { ...next, report: null };
+  if (!statusChanged) {
+    return next.status === "queued" || next.status === "running" ? { ...next, report: null } : next;
+  }
+  const keepsEndedAttempt =
+    (current.status === "needs-owner" && (next.status === "failed" || next.status === "skipped")) ||
+    (next.status === "needs-owner" && current.status !== "running");
+  return keepsEndedAttempt ? next : { ...next, report: null };
+}
+
+/**
  * Whether a loop record names an issue item. A record written before item kinds carries no kind and
  * is an issue item, as the batch entry reads it.
  */

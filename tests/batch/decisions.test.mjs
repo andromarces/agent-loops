@@ -248,6 +248,41 @@ test("a resume answer queues the loop", async () => {
   }
 });
 
+// Usefulness: a resume answer queues a new attempt, so both finished-attempt stops lose the old
+// report. Not redundant: the resume test above does not read the report.
+test("a resume answer clears the report of both finished-attempt stops", async () => {
+  for (const reason of ["pr-head-unresolved", "main-work-tree-changed"]) {
+    const root = await mkdtemp(join(tmpdir(), "batch-decisions-resume-report-"));
+    const id = newDecisionId(BATCH, 1, 1, reason);
+    const report = { state: "read", summary: null, error: null, transcriptRead: { ok: true } };
+    const target = { ...loop(1, id), reason, report };
+    try {
+      await createBatchStore(root, manifest(BATCH, [1]), [target]);
+      await createDecision({
+        runsRoot: root,
+        batchId: BATCH,
+        id,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence: "the remote state",
+      });
+      const result = await answerDecision({
+        runsRoot: root,
+        batchId: BATCH,
+        decisionId: id,
+        option: "resume",
+      });
+      expect(result.ok).toBe(true);
+      const queued = await readLoop(root, BATCH, 1);
+      expect(queued.status).toBe("queued");
+      expect(queued.report ?? null).toBeNull();
+    } finally {
+      await removePath(root);
+    }
+  }
+});
+
 // Usefulness: an abandon answer ends the loop and releases its claim.
 test("an abandon answer fails the loop and releases its claim", async () => {
   const { root, first } = await storeFor();
