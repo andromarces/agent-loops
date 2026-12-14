@@ -207,7 +207,15 @@ function formatSummary(summary) {
  * @returns {Promise<{ earlierGate: object | null, earlierPr: number | null, reviewerSandbox: string | null } | null>}
  *   `null` after printing the refusal and setting `process.exitCode`.
  */
-async function loadContinuation({ options, roles, events, agents, signal, reviewerSandbox }) {
+async function loadContinuation({
+  options,
+  roles,
+  events,
+  agents,
+  signal,
+  reviewerSandbox,
+  startHoldSleep,
+}) {
   const [
     {
       carryEarlierEvents,
@@ -257,6 +265,9 @@ async function loadContinuation({ options, roles, events, agents, signal, review
         throw Object.assign(new Error(noShellRefusal), { usage: true });
       }
     }
+    // Every stored-setting refusal has passed, so the run may start a process. The sleep helper
+    // starts here, before the held-session read and the model probes (ADR 0247).
+    startHoldSleep();
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
@@ -267,6 +278,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
           cwd: options.cwd,
           timeout: options.timeout,
           signal,
+          workerNoShell: options.workerNoShell,
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
@@ -409,7 +421,15 @@ export async function main(
   }
 
   // Taken once at the start of a headless run, and ended by the helper when this process ends.
-  if (holdSleep) holdSleepAssertion();
+  // A continuation takes it only after its stored-setting refusals pass, so a refused change starts
+  // no process. Every other run takes it here.
+  let sleepHeld = false;
+  const startHoldSleep = () => {
+    if (sleepHeld || !holdSleep) return;
+    sleepHeld = true;
+    holdSleepAssertion();
+  };
+  if (!options.continueFrom) startHoldSleep();
 
   setVerbose(options.verbose);
 
@@ -456,6 +476,7 @@ export async function main(
         agents,
         signal: controller.signal,
         reviewerSandbox,
+        startHoldSleep,
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);

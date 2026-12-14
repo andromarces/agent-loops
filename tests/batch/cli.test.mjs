@@ -64,6 +64,47 @@ test("a refused start exits 2", async () => {
   expect(out).toBe("");
 });
 
+// Usefulness: the batch start command refuses --worker-no-shell for codex, agy, and opencode before
+// any repo read, batch store, or child. The parser refusal already held; this test covers the
+// command entry and the absent batch store, which the parser unit test does not (ADR 0247).
+test("a start with an unproven --worker-no-shell worker CLI writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-no-shell-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    for (const cli of ["codex", "agy", "opencode"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        "codex",
+        "--worker",
+        cli,
+        "--reviewer",
+        "agy",
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--worker-no-shell",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      expect(err.flat().join("\n")).toContain(
+        `--worker-no-shell is not supported for --worker ${cli}`,
+      );
+    }
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: both fallback reviewer refusals exit 2 before any state write, so no batch store is
 // created. Not redundant: no other test drives the fallback refusal through the command.
 test("a refused fallback reviewer exits 2 and writes no state", async () => {

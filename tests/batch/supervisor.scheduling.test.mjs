@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { batchPaths, readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
+import { resumeBatch } from "../../src/batch/cli.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { childArguments } from "../../src/batch/worker.mjs";
 import {
@@ -451,6 +452,80 @@ test("a --worker-no-shell start stores the policy and passes it to the worker ch
     expect(child.calls[0].args).toContain("--worker-no-shell");
     const manifest = await readManifest(runsRoot, prepared.id);
     expect(manifest.settings.workerNoShell).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: the resume command keeps the stored worker shell policy and gives it to the
+// relaunched child. The stored-settings mapping already held; this test covers the resume command
+// path and the child it launches, which the storedBatchSettings unit test does not (ADR 0247).
+test("a resumed batch child receives the stored worker shell policy", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { workerNoShell: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+
+    const resumed = childDouble();
+    const { exitCode } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(resumed.calls).toHaveLength(1);
+    expect(resumed.calls[0].args).toContain("--worker-no-shell");
+    expect((await readManifest(runsRoot, prepared.id)).settings.workerNoShell).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a review-only item of a --worker-no-shell start receives no denial and its launch
+// stays accepted, while a worker item of the same start receives it. The child-argument rule
+// already held; this test covers a mixed start through the launcher (ADR 0247).
+test("a review-only item of a --worker-no-shell start gets no flag", async () => {
+  const repo = await batchRepo();
+  const items = [
+    { key: 1, kind: "issue", number: 1, mode: "review-only", task: null },
+    { key: 2, kind: "issue", number: 2, mode: "work-first", task: null },
+  ];
+  const prepared = await preparedFor(repo, [1, 2], { items, workerNoShell: true });
+  const child = childDouble();
+  try {
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    const reviewOnly = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    const work = child.calls.find((call) => call.cwd.endsWith("issue-2"));
+    expect(reviewOnly).toBeDefined();
+    expect(work).toBeDefined();
+    expect(reviewOnly.args[reviewOnly.args.indexOf("--mode") + 1]).toBe("review-only");
+    expect(reviewOnly.args).not.toContain("--worker-no-shell");
+    expect(work.args).toContain("--worker-no-shell");
   } finally {
     await cleanupRepo();
   }

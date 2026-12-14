@@ -1,6 +1,19 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+
+// Counts the sleep-helper starts, so a refusal can prove it started none.
+const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../src/lib/sleep-assertion.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    holdSleepAssertion: () => {
+      sleepHelpers.calls += 1;
+      return null;
+    },
+  };
+});
 
 // Answers `git` from memory, so the in-process runs start no git process.
 const gitDouble = vi.hoisted(() => ({ answer: null }));
@@ -47,7 +60,7 @@ const JSON_REPLY =
 function agents(orchReplies, workerReplies, calls) {
   const adapter = (name, replies) => ({
     async run(state, prompt, options) {
-      calls.push({ name, options });
+      calls.push({ name, prompt, options });
       state.sessionId ??= `${name}-session`;
       return replies.shift() ?? JSON_REPLY;
     },
@@ -64,6 +77,54 @@ const workerCalls = (calls) => calls.filter((call) => call.name === "claude");
 const errorText = (spy) => spy.mock.calls.map((call) => call.join(" ")).join("\n");
 
 const transcriptOf = async (path) => JSON.parse(await readFile(path, "utf8"));
+
+const PROBE_PROMPT = "Reply with the single word OK.";
+
+/**
+ * A transcript whose three roles recorded a resolved model, so a continuation probes each role
+ * before its first turn.
+ */
+function probeTranscript(repo, options) {
+  return JSON.stringify({
+    task: "shell policy task",
+    cwd: repo,
+    options: {
+      maxSteps: 2,
+      timeout: 3600,
+      requireAccept: false,
+      pr: null,
+      requireCi: null,
+      ...options,
+    },
+    roles: {
+      orchestrator: {
+        kind: "codex",
+        model: null,
+        effort: null,
+        sessionId: "o-1",
+        resolvedModel: "gpt-x",
+      },
+      worker: {
+        kind: "claude",
+        model: null,
+        effort: null,
+        sessionId: "w-1",
+        resolvedModel: "claude-x",
+      },
+      reviewer: {
+        kind: "agy",
+        model: null,
+        effort: null,
+        sessionId: "r-1",
+        resolvedModel: "gemini-x",
+      },
+    },
+    events: [],
+    exitCode: 1,
+    error: null,
+    warnings: [],
+  });
+}
 
 // Usefulness: verifies the headless command accepts the flag and every worker turn of the run
 // carries the CLI-enforced denial, so a headless run holds the same policy as `role dispatch`
@@ -182,5 +243,70 @@ test("--continue-from keeps the stored worker shell policy and refuses a changed
     );
     expect(process.exitCode).toBe(1);
     expect(workerCalls(kept)[0].options.noShell).toBe(true);
+  });
+});
+
+// Usefulness: verifies the model probe of a continued worker runs as a worker turn under the stored
+// shell policy, so a --continue-from run cannot start an unguarded worker process for that probe
+// (ADR 0247).
+test("a continued worker model probe carries the stored shell denial", async () => {
+  await withContinueRepo(async (repo) => {
+    const path = join(repo, "probe.json");
+    await writeFile(path, probeTranscript(repo, { workerNoShell: true }));
+    const calls = [];
+    await main(
+      [...BASE, "--cwd", repo, "--max-steps", "2", "--continue-from", path],
+      agents([ABORT, ABORT], [JSON_REPLY], calls),
+    );
+    const probes = calls.filter((call) => call.prompt === PROBE_PROMPT);
+    const workerProbe = probes.find((call) => call.name === "claude");
+    expect(workerProbe).toBeDefined();
+    expect(workerProbe.options.noShell).toBe(true);
+    const reviewerProbe = probes.find((call) => call.name === "agy");
+    expect(reviewerProbe.options.noShell).toBeFalsy();
+  });
+});
+
+// Usefulness: verifies a refused stored-policy change starts no sleep helper, no child, and no
+// transcript, and that the accepted path does start the helper, so the refusal precedes every
+// process and state write (ADR 0247).
+test("a refused --continue-from policy change starts no sleep helper or state", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const openPath = join(repo, "helper-open.json");
+    const first = [];
+    await main(
+      [...BASE, "--cwd", repo, "--max-steps", "2", "--transcript", openPath],
+      agents([WORK, ABORT], [JSON_REPLY], first),
+    );
+    sleepHelpers.calls = 0;
+    const changed = [];
+    await main(
+      [
+        ...BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "2",
+        "--continue-from",
+        openPath,
+        "--transcript",
+        transcriptPath,
+        "--worker-no-shell",
+      ],
+      agents([WORK, ABORT], [JSON_REPLY], changed),
+      { holdSleep: true },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(sleepHelpers.calls).toBe(0);
+    expect(changed).toEqual([]);
+    await expect(readFile(transcriptPath, "utf8")).rejects.toThrow();
+
+    const kept = [];
+    await main(
+      [...BASE, "--cwd", repo, "--max-steps", "2", "--continue-from", openPath],
+      agents([WORK, ABORT], [JSON_REPLY], kept),
+      { holdSleep: true },
+    );
+    expect(sleepHelpers.calls).toBe(1);
   });
 });
