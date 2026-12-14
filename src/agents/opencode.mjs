@@ -50,14 +50,16 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // action. They inherit the session model, so a read-only turn spends the role model budget
 // invisibly. Deny the action for the read-only turn only; see docs/reference/reviewer-safety.md.
 // A top-level `permissions` allow resolves after the plan agent's own `edit` deny and cancels it,
-// so deny `edit` here too. OpenCode applies this agent entry after every operator layer, the
-// global and project `permission` object, its string shorthand, and that file's own entry for the
-// same agent, so a per-agent allow cannot cancel either deny (ADR 0245). Shell stays available for
-// read-only commands such as `git diff`.
+// so deny `edit` here too. OpenCode applies this agent entry after the global, `OPENCODE_CONFIG`,
+// and project layers, the `permission` object, its string shorthand, and that file's own entry for
+// the same agent, so an operator allow in those layers cannot cancel either deny (ADR 0245). An
+// administrator-managed system configuration is merged after it, which ADR 0245 records as a known
+// limit. Shell stays available for read-only commands such as `git diff`.
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 
 // A worker turn of a `--worker-no-shell` run denies the shell action and the subagent action in a
-// runtime agent entry that OpenCode applies after every operator layer (ADR 0245). `bash` is the
+// runtime agent entry that OpenCode applies after the global, `OPENCODE_CONFIG`, and project layers
+// (an administrator-managed system configuration is merged after it, see ADR 0245). `bash` is the
 // config name of the shell action. The deny covers the code-mode `execute` tool, which offers no
 // process spawn while the shell action is denied. A subagent runs with its own permissions, so the
 // `subagent` deny is what keeps the shell out of reach of a delegated turn. The turn pins the

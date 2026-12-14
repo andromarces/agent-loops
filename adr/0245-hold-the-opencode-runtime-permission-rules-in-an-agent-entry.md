@@ -22,7 +22,7 @@ The installed CLI (opencode v0.0.0-dev-1442) resolves one permission list per ag
 4. The `permission` map of the same agent inside each config file, and of the runtime `OPENCODE_CONFIG_CONTENT`.
 5. The built-in `browser` and `skill` denies of the agent.
 
-Layer 4 is last, and it is the one that the runtime writes: an agent entry in `OPENCODE_CONFIG_CONTENT` is applied after every operator layer. A `permissions` array inside an agent entry is not read by this version, so the entry uses the `permission` map, where `bash` is the config name of the `shell` action.
+Layer 4 is the last layer that this runtime writes: an agent entry in `OPENCODE_CONFIG_CONTENT` is applied after layers 1 to 3. One more layer follows it, the administrator-managed configuration of [Managed configuration layer](#managed-configuration-layer). A `permissions` array inside an agent entry is not read by this version, so the entry uses the `permission` map, where `bash` is the config name of the `shell` action.
 
 A probe against every layer also found two ways around a deny that names only the shell: an operator `default_agent` selects another agent whose rules the runtime does not hold, and a launched subagent runs with its own permissions.
 
@@ -81,9 +81,25 @@ A `written` plan file is the operator allow restoring the write. The top-level r
 
 The code-mode probe ran in every worker case: the model searched for a shell tool, and a `Bun.spawn` attempt under the deny reported `TypeError: Bun.spawn is not a function`, while the control wrote the marker through the same call. The file tools kept their access under the deny: the write tool created its marker on a no-shell turn.
 
+## Managed configuration layer
+
+OpenCode reads an administrator-managed configuration beside the layers above, and the installed CLI merges that document after `OPENCODE_CONFIG_CONTENT`, so an administrator allow there overrides a denial that this adapter sets. The discovery source of v0.0.0-dev-1442 names one managed directory per platform, and on Windows a machine policy key as well:
+
+| Platform | Managed location                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------- |
+| macOS    | `/Library/Application Support/opencode`                                                            |
+| Windows  | `%ProgramData%\opencode` on the system drive, and the policy key `HKLM\SOFTWARE\Policies\opencode` |
+| Linux    | `/etc/opencode`                                                                                    |
+
+`Config.load` builds the document list as the policy documents, the global config directory, the `OPENCODE_CONFIG` file, the direct inputs, the project files, `OPENCODE_CONFIG_CONTENT`, and then the managed system documents, and a later document wins. The managed layer therefore resolves after every rule that this adapter sets. The runtime does not override an administrator policy.
+
+No environment variable names that location. `OPENCODE_CONFIG_DIR` moves the global config directory only, `OPENCODE_CONFIG` names one extra file, and the managed directory comes from a fixed per-platform path; the only alternative spelling is an internal `system` option that no environment variable sets. On Windows the `ProgramData` variable did not redirect it: with `ProgramData` pointed at a temporary directory, `opencode debug config --standalone` listed no system source. No probe ran against a managed layer, because writing there needs administrator rights and a system path, and no redirect exists to avoid both.
+
+An administrator allow in that layer restores the shell on a no-shell worker turn, and restores `edit` or `subagent` on a read-only reviewer turn. The read-only reviewer config had the same exposure before this change. The runtime mutation check still detects a write that a reviewer turn makes in the work tree, so the run aborts with that write in place.
+
 ## Consequences
 
-- An operator can run a no-shell worker on OpenCode with a denial that the runtime names and that no config layer overrides, instead of a refusal.
+- An operator can run a no-shell worker on OpenCode with a denial that the runtime names and that no operator config layer overrides, instead of a refusal. An administrator-managed configuration is merged after it ([Managed configuration layer](#managed-configuration-layer)).
 - A read-only OpenCode reviewer keeps its edit and subagent denial under an operator per-agent allow. The mutation check is unchanged and still catches a write.
 - The pinned agent is part of the policy. A no-shell worker turn runs the `build` agent, whatever `default_agent` names, and a reviewer turn runs `plan`.
 - A no-shell worker turn cannot launch a subagent. A subagent runs with its own permissions, and one launched from a shell-denied turn ran the shell in the probe.
