@@ -42,6 +42,7 @@ Run 49272208252 records owner pid 4184 with the recorded stamp `win32-creation:1
 
 - [Issue #2279: Find why the state lock reads a killed dispatch's owner as live after the dead-turn test's wait reads it as gone](https://github.com/andromarces/agent-loops/issues/2279)
 - [Issue #1544: Record the dead-turn test failures and their cause](https://github.com/andromarces/agent-loops/issues/1544)
+- [PR #2317: Free a lock whose owner pid is gone after a failed stamp read](https://github.com/andromarces/agent-loops/pull/2317)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [Implementation: owner liveness](../src/lib/process-identity.mjs)
 - [Implementation: state lock](../src/lib/state-lock.mjs)
