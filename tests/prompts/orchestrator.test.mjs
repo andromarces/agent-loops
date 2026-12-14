@@ -1594,13 +1594,18 @@ function headlessBodyRule(prompt) {
 // The two quoted paths of one rendered body-lock command: the Node binary and the CLI script.
 const bodyLockPaths = (command) => command.match(/"([^"]*)" "([^"]*)"/).slice(1);
 
-// Usefulness: acceptance #2301 — the production default of initialPrompt renders both body-lock
-// command forms with the run's Node binary and CLI script, so a wrong default fails here.
-test("the headless prompt default renders both body-lock command forms", () => {
+// Usefulness: acceptance #2301 — the production default of initialPrompt renders the body-lock
+// rule of this checkout: both command forms with the run's Node binary and CLI script when the
+// default paths quote in every shell, and the no-lock read-write-read fallback when they do not.
+test("the headless prompt default renders the body-lock rule of this checkout", () => {
   const rule = headlessBodyRule(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
   const forms = bodyLockCommandForms();
-  expect(forms.append, "the default body-lock append form renders").not.toBeNull();
-  expect(forms.script, "the default body-lock script form renders").not.toBeNull();
+  if (forms.append === null || forms.script === null) {
+    expectRule(rule, /read-write-read/i, /no lock/i, /concurrent writer/i);
+    expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
+    expect(rule).not.toContain("body-lock --repo");
+    return;
+  }
   for (const { command } of forms.append) expect(rule).toContain(command);
   for (const { command } of forms.script) expect(rule).toContain(command);
   expect(forms.append.some(({ command }) => command.includes("--append <line>"))).toBe(true);

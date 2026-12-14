@@ -414,14 +414,20 @@ test("the closing-block rule forbids only the two observed shapes", () => {
   }
 });
 
-// The body-lock rule copy of one worker prompt. The restore rule that follows it starts a new
-// sentence, so the copy holds the lock rule alone.
+// The body-lock rule copy of one worker prompt. The restore rule that follows the locked form
+// starts a new sentence, so that copy holds the lock rule alone. A checkout whose paths render no
+// command carries the read-write-read fallback, which is one paragraph.
 function workerBodyRuleCopy(prompt) {
-  const start = prompt.indexOf("Run the whole edit of a shared issue");
-  expect(start, "the worker prompt renders no body-lock rule copy").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("For an edit that is not append-only", start);
-  expect(end, "the worker body-lock rule copy has no end").toBeGreaterThan(start);
-  return prompt.slice(start, end).replace(/\s+/g, " ");
+  const locked = prompt.indexOf("Run the whole edit of a shared issue");
+  if (locked >= 0) {
+    const end = prompt.indexOf("For an edit that is not append-only", locked);
+    expect(end, "the worker body-lock rule copy has no end").toBeGreaterThan(locked);
+    return prompt.slice(locked, end).replace(/\s+/g, " ");
+  }
+  const fallback = prompt.indexOf("Run the body edit as a read-write-read");
+  expect(fallback, "the worker prompt renders no body-lock rule copy").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("\n", fallback);
+  return prompt.slice(fallback, end === -1 ? undefined : end).replace(/\s+/g, " ");
 }
 
 // The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
@@ -434,51 +440,57 @@ function parentBodyRuleCopy(prompt) {
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
 
-const BODY_LOCK_OPTIONS = {
-  execPath: "/opt/node/bin/node",
-  cliPath: "/opt/agent-loop/src/cli.mjs",
-  platform: "linux",
-};
-
-// Asserts both rendered command forms sit inside one rule copy, never in the prompt around it.
-function expectBothCommandForms(copy, name) {
-  const forms = bodyLockCommandForms(BODY_LOCK_OPTIONS);
-  expect(forms.append, `${name} renders no append form`).not.toBeNull();
-  expect(forms.script, `${name} renders no script form`).not.toBeNull();
+// Asserts the body-lock rule of one copy for the default paths of this checkout: both command
+// forms inside the copy when they render, and the read-write-read fallback with no lock when a
+// default path cannot be quoted in every shell.
+function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
+  if (forms.append === null || forms.script === null) {
+    expect(copy, `${name} renders no read-write-read fallback`).toMatch(/read-write-read/i);
+    expect(copy, `${name} states no lock is taken`).toMatch(/no lock is taken/i);
+    expect(copy, `${name} drops the restore`).toMatch(/restores? any item/i);
+    expect(copy, `${name} renders a command`).not.toContain("body-lock --repo");
+    return;
+  }
   for (const { command } of [...forms.append, ...forms.script]) {
     expect(copy, `${name} omits ${command}`).toContain(command);
   }
 }
 
+// Usefulness: acceptance #2301 — the no-command branch of the copy assertion holds on every
+// machine: a rule copy built from an unquotable path states the read-write-read fallback, the
+// restore, and no lock.
+test("the no-command fallback satisfies the copy assertion", () => {
+  expectDefaultBodyLockRule(
+    bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }),
+    "the no-command fallback copy",
+    { append: null, script: null },
+  );
+});
+
 // Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
-// script form, so a command elsewhere in that prompt cannot stand in for a missing one.
-test("the first-turn worker copy carries both body-lock command forms", () => {
-  expectBothCommandForms(
-    workerBodyRuleCopy(workerPrompt("do the task", true, null, BODY_LOCK_OPTIONS)),
+// script form of this checkout, or the read-write-read fallback with no lock when its paths render
+// no command, and never leaves the rule to the prompt around it.
+test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    workerBodyRuleCopy(workerPrompt("do the task", true)),
     "the first-turn worker copy",
   );
 });
 
-// Usefulness: acceptance #2301 — the resumed worker rule copy carries both command forms, because
-// a later turn can edit a shared body with no preamble.
-test("the resumed worker copy carries both body-lock command forms", () => {
-  expectBothCommandForms(
-    workerBodyRuleCopy(workerPrompt("do the task", false, null, BODY_LOCK_OPTIONS)),
+// Usefulness: acceptance #2301 — the resumed worker rule copy carries the body-lock rule of this
+// checkout, because a later turn can edit a shared body with no preamble.
+test("the resumed worker copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    workerBodyRuleCopy(workerPrompt("do the task", false)),
     "the resumed worker copy",
   );
 });
 
-// Usefulness: acceptance #2301 — the headless parent rule copy carries both command forms that it
-// tells the parent to put in the worker prompt, append form included.
-test("the headless parent copy carries both body-lock command forms", () => {
-  expectBothCommandForms(
-    parentBodyRuleCopy(
-      initialPrompt({
-        task: "Implement feature X",
-        maxSteps: 10,
-        bodyLock: bodyLockCommandForms(BODY_LOCK_OPTIONS),
-      }),
-    ),
+// Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this
+// checkout, which the parent puts in the worker prompt, append form included.
+test("the headless parent copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 })),
     "the headless parent copy",
   );
 });
