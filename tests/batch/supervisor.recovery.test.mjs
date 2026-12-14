@@ -2792,3 +2792,59 @@ test("a second abort clears a stale undeclared pull request", async () => {
     await cleanupRepo();
   }
 });
+
+// Usefulness: a recorded exit-1 abort without a main work tree envelope and a recorded exit 2 leave
+// the checkpoint pull request unset, so batch status never reads GitHub for such a loop. Not
+// redundant: no other case records those exits on the reconciliation path.
+test("a recorded plain abort and exit 2 leave the checkpoint pull request unset", async () => {
+  const cases = [
+    { exitCode: 1, abort: "The issue is already done on the base branch." },
+    { exitCode: 2, abort: null },
+  ];
+  for (const entry of cases) {
+    const prepared = await waitPrepared([1]);
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const first = childDouble({
+      exitCode: entry.exitCode,
+      steps: 3,
+      pr: 42,
+      ...(entry.abort === null ? {} : { abort: entry.abort }),
+    });
+    try {
+      await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: { ...fakeGitDeps, notifier: noNotify, spawn: first.spawn, installSignal: false },
+      });
+      // The crash left a running checkpoint with no pull request.
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "running",
+        pid: null,
+        startTime: null,
+        pr: null,
+        prUndeclared: null,
+        decision: null,
+        decisionAnswer: null,
+        report: null,
+      }));
+      const raised = childDouble({ steps: 1 });
+      const resumed = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: { ...fakeGitDeps, notifier: noNotify, spawn: raised.spawn, installSignal: false },
+      });
+      expect(raised.calls).toHaveLength(0);
+      const failed = await readLoop(runsRoot, prepared.id, 1);
+      expect(failed.status).toBe("failed");
+      expect(failed.reason).toBe(entry.exitCode === 1 ? "aborted" : "exit-2");
+      expect(failed.pr).toBeNull();
+      expect(failed.prUndeclared).toBeNull();
+      expect(resumed.summary.loops[0].pr).toBeNull();
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});

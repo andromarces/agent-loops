@@ -1939,8 +1939,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           remainingSteps,
           transcript,
           detail: abortDetail(abort.reason),
-          pr: declared.declaredPr,
-          prUndeclared: declared.prUndeclared,
         });
         return;
       }
@@ -1949,8 +1947,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           stepsUsed,
           remainingSteps,
           transcript,
-          pr: declared.declaredPr,
-          prUndeclared: declared.prUndeclared,
         });
         return;
       }
