@@ -105,7 +105,9 @@ In a second probe a `plan` session was created first with no runtime entry, then
 
 ### macOS probe results
 
-The macOS probes ran on 2026-12-15 on macOS 27.3 build 26C60 with opencode v0.0.0-dev-1450 and model `opencode-go/deepseek-v4.1-flash`. Each case ran with `--standalone`, `--format json`, a new project directory, and an isolated `XDG_CONFIG_HOME` with an empty `opencode/` directory. The CLI kept its default credential store. A loopback server started by the probe answered `WEBFETCH-MARKER-2314` and stopped before the probe script exited. All probe sessions and temporary project directories were removed. The macOS results matched the Windows records.
+The macOS probes ran on 2026-12-15 on macOS 27.3 build 26C60 with opencode v0.0.0-dev-1450 and model `opencode-go/deepseek-v4.1-flash`. Each case ran with `--standalone`, `--format json`, a new project directory, and an isolated `XDG_CONFIG_HOME`. The global-layer cases placed `opencode.json` under `XDG_CONFIG_HOME/opencode/`. The CLI kept its default credential store.
+
+A loopback server started by the probe answered `WEBFETCH-MARKER-2314` and stopped before the probe script exited. All probe sessions and temporary project directories were removed. The macOS results matched the Windows records.
 
 #### macOS tool classification
 
@@ -121,7 +123,9 @@ All 44 browser tool names from the Windows record resolved to functions. `Object
 
 #### macOS config-layer probes
 
-The browser probe called `tools.websearch`, `tools.browser.tabs.list`, and `tools.read` in one Code Mode script. The `browser` namespace returned `Unknown tool` in controls because the CLI built-in deny stays in force. Every control and deny also read `PROBE-READ-MARKER-2314` from `marker.txt`.
+The browser probe called `tools.websearch`, `tools.browser.tabs.list`, and `tools.read` in one Code Mode script. Every control and deny also read `PROBE-READ-MARKER-2314` from `marker.txt`.
+
+The `browser` namespace was denied in every case, controls included, under every operator allow layer, because the CLI built-in deny comes last. A `opencode debug agents --standalone` read used one global file with top-level browser allow. For `build` and `plan` without a runtime entry, the order ended with operator allows, then built-in `browser deny` and `skill browser deny`. With the build and plan runtime entries, the runtime denies sat before the same final built-in `browser deny`. This result does not show that the runtime entry caused the browser denial.
 
 | Layer / operator grant                                       | Control without runtime deny                                                                       | Build entry with deny                                                                                     | Plan entry with deny |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------- |
@@ -134,6 +138,8 @@ The browser probe called `tools.websearch`, `tools.browser.tabs.list`, and `tool
 | project `opencode.json` per-agent allows                     | `websearch` returned results. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | `websearch` returned `Unknown tool`. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | Same as build deny.  |
 | `OPENCODE_CONFIG` file top-level allows                      | `websearch` returned results. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | `websearch` returned `Unknown tool`. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | Same as build deny.  |
 | `OPENCODE_CONFIG` file per-agent allows                      | `websearch` returned results. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | `websearch` returned `Unknown tool`. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | Same as build deny.  |
+
+The rerun global top-level build `websearch` control and deny used one identical script. The control returned 8 results, with first URL `https://docs.bswen.com/blog/2026-03-26-enable-websearch-opencode`. The deny returned `Unknown tool 'websearch'`.
 
 The `webfetch` probe set `experimental.full_codemode: false` plus the operator allow under each of the eight operator layers. Each control returned `WEBFETCH-MARKER-2314`. Each build and plan deny returned `Unknown tool 'webfetch'` and still read the marker. The baseline `none` case with default full Code Mode returned `Unknown tool 'webfetch'` in control and deny.
 
