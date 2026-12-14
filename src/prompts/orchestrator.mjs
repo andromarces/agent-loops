@@ -7,6 +7,7 @@ import {
   PR_BODY_SCOPE,
   REQUIRE_CI_GATE_SENTENCE,
   SHELL_ONLY_LIMIT_SENTENCE,
+  bodyLockCommandForms,
   cliCommandForms,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
@@ -117,6 +118,44 @@ export function waitChecksCommand({
     platform,
     paths: [resolved],
   });
+}
+
+// The shared-body edit bullet of the headless prompt. The read, write, compare, and re-read steps
+// run inside one body-lock call, or as the read-write-read fallback when the command cannot be
+// rendered (ADR 0208, ADR 0238).
+const sharedBodyEditSteps = (lead) =>
+  `${lead}, the worker reads the body right before the write, straight to a file with stderr discarded. In bash or sh, read the body with \`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null\`, then check \`$?\`. In cmd, read it with \`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul\`, then check \`%ERRORLEVEL%\`. In PowerShell, run the cmd read through \`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"\`, then check \`$LASTEXITCODE\`. Use \`gh issue view <n> --repo <owner>/<repo>\` in place of \`gh pr view <pr> --repo <owner>/<repo>\` for an issue.
+- A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.
+- Count bytes with \`wc -c < <file>\`, \`for %I in (<file>) do @echo %~zI\` in cmd, or \`(Get-Item <file>).Length\` in PowerShell. Write the body with \`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>\`. Read the body again to a second file, and compare the byte counts before it reports success.
+  - Use \`gh issue edit <n> --repo <owner>/<repo>\` in place of \`gh pr edit <pr> --repo <owner>/<repo>\` for an issue.
+- Before the write, compare the first read with the edited file, line endings included. Run the \`node -e\` compare that the worker prompt states. Check that only the target lines differ before the write.`;
+
+// The restore rule of the shared-body edit, shared by both branches.
+const sharedBodyRestore =
+  "The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.";
+
+/**
+ * The shared-body edit bullets of the headless prompt (ADR 0208, ADR 0238). The bullets render the
+ * body-lock command that the parent passes to a worker, append form included, so a worker never
+ * gets only the read-write-read steps. A path that cannot be quoted renders the read-write-read
+ * rule with the restore, and states that no lock is taken.
+ */
+function sharedBodyEditBlock(bodyLock) {
+  const forms = (list) => list.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
+  const append = bodyLock?.append ?? null;
+  const script = bodyLock?.script ?? null;
+  if (append === null || script === null) {
+    return `- A worker that edits the body of a shared issue runs the body edit as a read-write-read. This run cannot render the body-lock command for its paths, so no lock is taken, an append-only edit takes the same read-write-read path, and a concurrent writer can still drop a line. Put that rule in the worker prompt.
+${sharedBodyEditSteps("- Inside the read-write-read for a shared issue")}
+- The worker restores any item that the first read held and the re-read lacks, because a human edit or a writer that does not take the lock still races. ${sharedBodyRestore}`;
+  }
+  return `- A worker that edits the body of a shared issue runs its edit inside one body-lock call for that repository and number, through the command form that the worker prompt renders: the Node binary and CLI script of this run, never a bare \`agent-loop body-lock\`. Put the rendered command, append form included, in the worker prompt of a shared-body edit, and never restate only the read-write-read steps.
+  - For an append-only edit, the worker runs the append form, which reads the body, appends only the lines that the body does not already hold, writes, re-reads, verifies every line that the body held before the edit and every appended line, and restores a missing line in the CLI: ${forms(append)}. Each --append takes one line, and --kind issue|pr names the body kind.
+  - For any other edit, the worker runs its read to a file, its edit, the line compare, its write, and its re-read in that call: ${forms(script)}. The command holds the machine-wide exclusive lock of that body, so no other loop on this machine writes it between the worker's read and its write.
+${sharedBodyEditSteps("- Inside that one body-lock call for a shared issue")}
+- The lock removes the race only between writers that take it, so the worker restores any item that the first read held and the re-read lacks. ${sharedBodyRestore}
+- State the limit in the worker prompt: the lock covers only writers on the same machine that take it, and a human edit or an edit from another machine still races.
+- When the worker prompt cannot render that command, it states the read-write-read rule with the restore instead. Put that rule in the worker prompt.`;
 }
 
 /**
@@ -631,6 +670,7 @@ export function initialPrompt({
   timeout = null,
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
+  bodyLock = bodyLockCommandForms(),
 }) {
   return escapeLineSeparators(
     `
@@ -706,12 +746,7 @@ In a headless run, the task names the PR number. After each push, when the branc
   - When the PR base is not the default branch, skip that read. Record under \`open\` that the issue needs a manual close after the merge or a Development-panel link.
 - A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.
 - A worker or reviewer envelope carries localSourceChangedInTurn when a copied source changed inside that turn window. The field names the paths only, at most 20, and never content. The user or another process can cause the change too. Report it under open, and ask the user before refreshing the copy.
-- A worker that edits the body of a shared issue reads the body right before the write, straight to a file with stderr discarded. In bash or sh, read the body with \`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null\`, then check \`$?\`. In cmd, read it with \`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul\`, then check \`%ERRORLEVEL%\`. In PowerShell, run the cmd read through \`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"\`, then check \`$LASTEXITCODE\`. Use \`gh issue view <n> --repo <owner>/<repo>\` in place of \`gh pr view <pr> --repo <owner>/<repo>\` for an issue.
-- A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.
-- Count bytes with \`wc -c < <file>\`, \`for %I in (<file>) do @echo %~zI\` in cmd, or \`(Get-Item <file>).Length\` in PowerShell. Write the body with \`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>\`. Read the body again to a second file, and compare the byte counts before it reports success.
-  - Use \`gh issue edit <n> --repo <owner>/<repo>\` in place of \`gh pr edit <pr> --repo <owner>/<repo>\` for an issue.
-- Before the write, compare the first read with the edited file, line endings included. Run the \`node -e\` compare that the worker prompt states. Check that only the target lines differ before the write.
-- A worker that edits the body of a shared issue runs its edit inside one body-lock call for that repository and number, through the command form that the worker prompt renders: the Node binary and CLI script of this run, never a bare \`agent-loop body-lock\`. For an append-only edit, the worker runs the append form, which reads the body, appends only the lines that the body does not already hold, writes, re-reads, verifies every line of the first read and every appended line, and restores a missing line in the CLI. For any other edit, the worker runs its read to a file, its edit, the line compare, its write, and its re-read in that call. The command holds the machine-wide exclusive lock of that body, so no other loop on this machine writes it between the worker's read and its write. The lock removes the race only between writers that take it, so the worker restores any item that the first read held and the re-read lacks. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks. State the limit in the worker prompt: the lock covers only writers on the same machine that take it, and a human edit or an edit from another machine still races. When the worker prompt cannot render that command, it states the read-write-read rule with the restore instead. Put that rule in the worker prompt.
+${sharedBodyEditBlock(bodyLock)}
 - A worker envelope carries sharedGitChanged only when the turn changed shared Git state outside the work tree: core.hooksPath, a file in the common hooks/ directory, or a remote. The field names the items, such as core.hooksPath, hooks/pre-push, and remote.origin, and never a value or a URL. A change there affects the main work tree and every other linked work tree, and workTree does not show it. Report it in the finish summary under open. A failed or canceled worker turn carries the field too. A turn that changed none carries no field. A read of the shared Git state that fails or passes its 10 second deadline after the turn reports no field, so the absent field then does not prove that no change happened. The runtime logs a warning for such a read.
 - A sharedGitChanged field also names the shared core.bare, core.worktree, and extensions.* config keys. It names every other local (shared) config key that the turn added, changed, or removed, including user.*, commit.gpgsign, gpg.*, and includeIf.*. It names a key only, never a value. It leaves out branch.<name>.*. A normal git push -u writes those keys.
   - The userinfo of a URL in a key name becomes <redacted>, so a credential never appears. Two keys that differ only in that userinfo stay two entries with the same redacted name.

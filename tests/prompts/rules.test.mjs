@@ -3,6 +3,8 @@ import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
+  bodyLockCommandForms,
+  bodyLockRule,
   closingBlockRepairPrompt,
   initTaskBlock,
   redRunRule,
@@ -10,6 +12,7 @@ import {
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
+import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
 
 // The full-suite rule of every worker and reviewer turn (issue #848, ADR 0040).
 
@@ -409,4 +412,48 @@ test("the closing-block rule forbids only the two observed shapes", () => {
   ]) {
     expect(reportBlock, fold.source).toMatch(fold);
   }
+});
+
+// Usefulness: acceptance #2301 — the two worker prompts and the headless parent prompt render one
+// body-lock command from one source, so the parent passes the Node binary and CLI script that the
+// worker rule names.
+test("the worker and parent prompts render one body-lock command", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  const forms = bodyLockCommandForms(options);
+  const append = forms.append.find(({ shell }) => shell === "sh").command;
+  expect(bodyLockRule(options)).toContain(append);
+  for (const first of [true, false]) {
+    expect(workerPrompt("do the task", first, null, options)).toContain(append);
+  }
+  expect(initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: forms })).toContain(
+    append,
+  );
+});
+
+// Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
+// folder as an 8.3 short name and the macOS /private/var form, so the worker and parent commands
+// name a path that runs on each runner.
+test("the body-lock rule renders the Windows runner and macOS path forms", () => {
+  const win = bodyLockRule({
+    execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+    cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+    platform: "win32",
+  });
+  expect(win).toContain(
+    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock',
+  );
+  expect(win).toContain("--append <line>");
+  const mac = bodyLockRule({
+    execPath: "/private/var/folders/x/node",
+    cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
+    platform: "darwin",
+  });
+  expect(mac).toContain(
+    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock',
+  );
+  expect(mac).toContain("--append <line>");
 });
