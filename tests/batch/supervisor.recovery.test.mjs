@@ -2829,14 +2829,23 @@ test("a recorded plain abort and exit 2 leave the checkpoint pull request unset"
         decisionAnswer: null,
         report: null,
       }));
+      const reads = [];
       const raised = childDouble({ steps: 1 });
       const resumed = await runBatch({
         prepared: { ...prepared, resume: true },
         runsRoot,
         gh: fakeGh(),
-        deps: { ...fakeGitDeps, notifier: noNotify, spawn: raised.spawn, installSignal: false },
+        deps: {
+          ...fakeGitDeps,
+          git: scriptedGitReads({ reads }),
+          notifier: noNotify,
+          spawn: raised.spawn,
+          installSignal: false,
+        },
       });
       expect(raised.calls).toHaveLength(0);
+      expect(reads.some((read) => read.args[0] === "status")).toBe(false);
+      expect(reads.some((read) => read.args[0] === "ls-remote")).toBe(false);
       const failed = await readLoop(runsRoot, prepared.id, 1);
       expect(failed.status).toBe("failed");
       expect(failed.reason).toBe(entry.exitCode === 1 ? "aborted" : "exit-2");
@@ -2879,21 +2888,27 @@ test("a launch crash before the transcript segment does not offer the decision",
       option: "resume",
     });
     expect(answered.ok).toBe(true);
-    // Attempt 2 is recorded and starts, and the supervisor ends before it writes a segment.
+    // Attempt 2 is recorded and starts, and the supervisor ends before it writes a segment. The
+    // stop waits for the spawn handle itself, because the running checkpoint is written before the
+    // child starts and a stop in that window rolls the attempt count back.
+    const startSeen = deferred();
     let finishLaunch;
     const held = new Promise((resolve) => {
       finishLaunch = resolve;
     });
     const controller = new AbortController();
-    const spawn = async () => ({
-      pid: process.pid,
-      startTime: null,
-      done: held,
-      stop: async () => finishLaunch({ exitCode: 130 }),
-      kill: () => finishLaunch({ exitCode: 130 }),
-      hardKill: () => finishLaunch({ exitCode: 130 }),
-      close: () => {},
-    });
+    const spawn = async () => {
+      startSeen.resolve();
+      return {
+        pid: process.pid,
+        startTime: null,
+        done: held,
+        stop: async () => finishLaunch({ exitCode: 130 }),
+        kill: () => finishLaunch({ exitCode: 130 }),
+        hardKill: () => finishLaunch({ exitCode: 130 }),
+        close: () => {},
+      };
+    };
     const resumeRun = runBatch({
       prepared: { ...prepared, resume: true },
       runsRoot,
@@ -2907,12 +2922,12 @@ test("a launch crash before the transcript segment does not offer the decision",
         signal: controller.signal,
       },
     });
-    const launched = await waitForStatus(runsRoot, prepared.id, 1, "running");
-    expect(launched.attempts).toBe(2);
+    await startSeen.promise;
     controller.abort();
     await resumeRun;
     const crashed = await readLoop(runsRoot, prepared.id, 1);
     expect(crashed).toMatchObject({ attempts: 2, transcript: stopped.transcript });
+    const reads = [];
     const raised = childDouble({ steps: 1 });
     const resumed = await runBatch({
       prepared: { ...prepared, resume: true },
@@ -2920,13 +2935,15 @@ test("a launch crash before the transcript segment does not offer the decision",
       gh: fakeGh(),
       deps: {
         ...fakeGitDeps,
-        git: scriptedGitReads(),
+        git: scriptedGitReads({ reads }),
         notifier: noNotify,
         spawn: raised.spawn,
         installSignal: false,
       },
     });
     expect(raised.calls).toHaveLength(0);
+    expect(reads.some((read) => read.args[0] === "status")).toBe(false);
+    expect(reads.some((read) => read.args[0] === "ls-remote")).toBe(false);
     const failed = await readLoop(runsRoot, prepared.id, 1);
     expect(failed).toMatchObject({ status: "failed", reason: "aborted" });
     expect(failed.decision).toBe(stopped.decision);

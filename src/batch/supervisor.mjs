@@ -1563,13 +1563,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         transcript.ok ? transcript.data : null,
         exitCode ?? null,
       );
-      const ready = changed === null ? false : await workTreeReadyForOwnerDecision(loop);
+      // Every runtime-data condition comes before the work tree and remote reads, so a loop that
+      // fails one runs no read this stop adds.
+      const accounted = changed !== null && steps.ok;
+      const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
       const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
         stepsUsed,
         remainingSteps,
         changed,
         ready,
-        accounted: steps.ok,
+        accounted,
         transcript,
         pr: declaredPr,
         prUndeclared,
@@ -1923,18 +1926,23 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
               transcript.ok ? transcript.data : null,
               recordedExit.exitCode,
             );
-      // The owner answered the main work tree change decision and the work tree still passes the
-      // gate, so the recorded abort continues on the same transcript and the same continuation path
-      // as the fallback relaunch. Every other aborted loop passes through the shared stop.
-      const ready = changed === null ? false : await workTreeReadyForOwnerDecision(loop);
-      const resumedMainWorkTree = steps.ok && ready && (await answeredMainWorkTreeChange(loop));
+      // Every runtime-data condition comes before the work tree and remote reads: the reported
+      // change, the transcript accounting of the current attempt, and the answer that names this
+      // decision. The reads run only when they all pass.
+      const accounted = changed !== null && steps.ok;
+      const answersThisStop = accounted && (await answeredMainWorkTreeChange(loop));
+      const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
+      // The owner answered the main work tree change decision and both conditions hold, so the
+      // recorded abort continues on the same transcript and the same continuation path as the
+      // fallback relaunch. Every other aborted loop passes through the shared stop.
+      const resumedMainWorkTree = ready && answersThisStop;
       if (abort && !selectedFallback && !resumedMainWorkTree) {
         const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
           stepsUsed,
           remainingSteps,
           changed,
           ready,
-          accounted: steps.ok,
+          accounted,
           transcript,
           pr: declared.declaredPr,
           prUndeclared: declared.prUndeclared,
