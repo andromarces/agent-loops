@@ -3,6 +3,8 @@ import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
+  bodyLockCommandForms,
+  bodyLockRule,
   closingBlockRepairPrompt,
   initTaskBlock,
   redRunRule,
@@ -10,6 +12,7 @@ import {
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
+import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
 
 // The full-suite rule of every worker and reviewer turn (issue #848, ADR 0040).
 
@@ -409,4 +412,118 @@ test("the closing-block rule forbids only the two observed shapes", () => {
   ]) {
     expect(reportBlock, fold.source).toMatch(fold);
   }
+});
+
+// The body-lock rule copy of one worker prompt. The restore rule that follows the locked form
+// starts a new sentence, so that copy holds the lock rule alone. A checkout whose paths render no
+// command carries the read-write-read fallback, which is one paragraph.
+function workerBodyRuleCopy(prompt) {
+  const locked = prompt.indexOf("Run the whole edit of a shared issue");
+  if (locked >= 0) {
+    const end = prompt.indexOf("For an edit that is not append-only", locked);
+    expect(end, "the worker body-lock rule copy has no end").toBeGreaterThan(locked);
+    return prompt.slice(locked, end).replace(/\s+/g, " ");
+  }
+  const fallback = prompt.indexOf("Run the body edit as a read-write-read");
+  expect(fallback, "the worker prompt renders no body-lock rule copy").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("\n", fallback);
+  return prompt.slice(fallback, end === -1 ? undefined : end).replace(/\s+/g, " ");
+}
+
+// The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
+// top-level bullet, so the copy holds no rule outside the shared-body group.
+function parentBodyRuleCopy(prompt) {
+  const start = prompt.indexOf("- A worker that edits the body of a shared issue");
+  expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf("\n- A worker envelope carries sharedGitChanged", start);
+  expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
+  return prompt.slice(start, end).replace(/\s+/g, " ");
+}
+
+// Asserts the body-lock rule of one copy for the default paths of this checkout: both command
+// forms inside the copy when they render, and the read-write-read fallback with no lock when a
+// default path cannot be quoted in every shell.
+function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
+  if (forms.append === null || forms.script === null) {
+    expect(copy, `${name} renders no read-write-read fallback`).toMatch(/read-write-read/i);
+    expect(copy, `${name} states no lock is taken`).toMatch(/no lock is taken/i);
+    expect(copy, `${name} drops the restore`).toMatch(/restores? any item/i);
+    expect(copy, `${name} renders a command`).not.toContain("body-lock --repo");
+    return;
+  }
+  for (const { command } of [...forms.append, ...forms.script]) {
+    expect(copy, `${name} omits ${command}`).toContain(command);
+  }
+}
+
+// The worker prompts of a checkout whose CLI path cannot be quoted in every shell. The first-turn
+// and resumed prompts share the body-lock rule, and each carries the read-write-read fallback.
+const UNQUOTABLE_WORKER = {
+  cliPath: "C:/Users/x/Research! Projects/agent-loops/src/cli.mjs",
+};
+
+// Usefulness: acceptance #2301 — the first-turn and resumed worker prompts carry the read-write-read
+// fallback inside their own rule copy when their CLI path cannot be quoted, with the restore and no
+// lock, so that branch of the copy assertion runs on every machine.
+test("the worker prompts carry the no-command fallback in their rule copy", () => {
+  const copies = [
+    ["the first-turn worker copy", workerPrompt("do the task", true, null, UNQUOTABLE_WORKER)],
+    ["the resumed worker copy", workerPrompt("do the task", false, null, UNQUOTABLE_WORKER)],
+  ];
+  expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
+  for (const [name, prompt] of copies) {
+    expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), name, { append: null, script: null });
+  }
+});
+
+// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
+// script form of this checkout, or the read-write-read fallback with no lock when its paths render
+// no command, and never leaves the rule to the prompt around it.
+test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    workerBodyRuleCopy(workerPrompt("do the task", true)),
+    "the first-turn worker copy",
+  );
+});
+
+// Usefulness: acceptance #2301 — the resumed worker rule copy carries the body-lock rule of this
+// checkout, because a later turn can edit a shared body with no preamble.
+test("the resumed worker copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    workerBodyRuleCopy(workerPrompt("do the task", false)),
+    "the resumed worker copy",
+  );
+});
+
+// Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this
+// checkout, which the parent puts in the worker prompt, append form included.
+test("the headless parent copy carries the body-lock rule of this checkout", () => {
+  expectDefaultBodyLockRule(
+    parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 })),
+    "the headless parent copy",
+  );
+});
+
+// Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
+// folder as an 8.3 short name and the macOS /private/var form, so the worker and parent commands
+// name a path that runs on each runner.
+test("the body-lock rule renders the Windows runner and macOS path forms", () => {
+  const win = bodyLockRule({
+    execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+    cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+    platform: "win32",
+  });
+  expect(win).toContain(
+    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock',
+  );
+  expect(win).toContain("--append <line>");
+  const mac = bodyLockRule({
+    execPath: "/private/var/folders/x/node",
+    cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
+    platform: "darwin",
+  });
+  expect(mac).toContain(
+    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock',
+  );
+  expect(mac).toContain("--append <line>");
 });
