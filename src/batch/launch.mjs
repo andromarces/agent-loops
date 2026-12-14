@@ -508,12 +508,14 @@ export function createLoopLauncher({
       return false;
     }
     if (await flushControl(issue)) return false;
-    const attempt = loop.attempts + 1;
+    const previousAttempts = loop.attempts;
+    const previousReport = loop.report ?? null;
+    const attempt = previousAttempts + 1;
     await changeLoop(issue, { attempts: attempt });
     // A stop here restores the attempt count and the report to their values before this write, then
     // returns before any child starts.
     if (isStopped()) {
-      await changeLoop(issue, { attempts: attempt - 1, report: loop.report ?? null });
+      await changeLoop(issue, { attempts: previousAttempts, report: previousReport });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
@@ -549,16 +551,16 @@ export function createLoopLauncher({
         pid: loop.pid ?? null,
         startTime: loop.startTime ?? null,
         decisionAnswer: loop.decisionAnswer ?? null,
-        report: loop.report ?? null,
+        report: previousReport,
         taskReplacementStopped: loop.taskReplacementStopped === true,
-        attempts: attempt - 1,
+        attempts: previousAttempts,
       });
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     // A control that arrived during the status writes ends this launch before the child starts.
     if (await flushControl(issue)) {
-      await changeLoop(issue, { attempts: attempt - 1 });
+      await changeLoop(issue, { attempts: previousAttempts, report: previousReport });
       return false;
     }
     let child;

@@ -57,7 +57,9 @@ with them, and every terminal loop end does the same.
    Every other write keeps the report the checkpoint holds.
 3. **A write that ends no running attempt builds no report.** The supervisor builds a report only
    when the checkpoint it ends was running. A queued or needs-owner loop that stops or skips stores
-   no report of an earlier attempt, whatever the target status.
+   no report of an earlier attempt, whatever the target status. A needs-owner write from a
+   checkpoint that is not running keeps the stored report, because that state still describes the
+   attempt that ended.
 4. **The attempt count advances with the clear.** The write that advances `attempts` clears the
    stored report in the same checkpoint write, so no reader and no crash sees the new count beside
    the earlier attempt's report.

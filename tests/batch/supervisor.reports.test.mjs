@@ -584,6 +584,46 @@ test("a recovery with an unreadable transcript stores an unread report", async (
   }
 });
 
+// Usefulness: a resume of an interrupted loop with an unavailable transcript keeps the readable
+// report of the attempt that ended. Not redundant: the running recovery test stores an unread report.
+test("a resume of an interrupted loop with an unavailable transcript keeps the report", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      notifier: noNotify,
+      spawn: first.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(first);
+  controller.abort();
+  await run;
+  const original = await readLoop(runsRoot, prepared.id, 1);
+  expect(original.status).toBe("interrupted");
+  expect(original.report.state).toBe("read");
+  await removePath(original.transcript);
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: childDouble().spawn, installSignal: false },
+  });
+  expect(resumed.summary.loops[0]).toMatchObject({
+    status: "needs-owner",
+    reason: "unverified-steps",
+  });
+  expect(resumed.summary.loops[0].report.state).toBe("read");
+  expect((await readLoop(runsRoot, prepared.id, 1)).report.state).toBe("read");
+});
+
 // Usefulness: a trial result is stored only with the overlap report of the same finalizer.
 test("two finalizers keep trial groups with the saved overlap groups", async () => {
   const prepared = await waitPrepared([1, 2], { trialMerge: true });

@@ -76,7 +76,8 @@ export function transitionLoopReport(current, next) {
     return next.status === "queued" || next.status === "running" ? { ...next, report: null } : next;
   }
   const keepsEndedAttempt =
-    current.status === "needs-owner" && (next.status === "failed" || next.status === "skipped");
+    (current.status === "needs-owner" && (next.status === "failed" || next.status === "skipped")) ||
+    (next.status === "needs-owner" && current.status !== "running");
   return keepsEndedAttempt ? next : { ...next, report: null };
 }
 

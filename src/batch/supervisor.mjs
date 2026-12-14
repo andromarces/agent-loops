@@ -1870,15 +1870,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
+      const extra = { prUndeclared: loop.prUndeclared ?? null };
+      // Only a running checkpoint ends an attempt here. Any other checkpoint keeps its stored
+      // report, so an interrupted loop keeps the report of the attempt that ended.
+      if (loop.status === "running") {
+        extra.report = loopReportFromRead(transcript, {
+          attempts: loop.attempts,
+          reviewOnly: loop.mode === "review-only",
+        });
+      }
       await markNeedsOwner(issue, "unverified-steps", {
         evidence: "the transcript is missing",
-        extra: {
-          prUndeclared: loop.prUndeclared ?? null,
-          report: loopReportFromRead(transcript, {
-            attempts: loop.attempts,
-            reviewOnly: loop.mode === "review-only",
-          }),
-        },
+        extra,
       });
       return;
     }
