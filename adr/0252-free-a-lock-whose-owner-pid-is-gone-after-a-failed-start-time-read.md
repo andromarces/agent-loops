@@ -18,7 +18,7 @@ The case "the call that marks a killed dispatch interrupted removes its turn dir
 
 The two runs failed in two ways. Run 49271541229, attempt 1, reached the `interrupted` state and failed because the turn directory remained 5015 ms after the kill; its wait read the state lock owner pid 5760 with the owner start time unreadable. Run 49272208252, attempt 1, refused the recovery with `State is locked by a live process (pid 4184, started 2026-12-14T11:08:51.302Z)`. Its 3884 ms figure comes from the failure diagnostic that the case reports, which read the owner pid 4184 with the recorded stamp `win32-creation:1797246530` as gone.
 
-`ownerAlive` reads a valid `win32-creation` pair as dead only when the two stamps are of one kind and differ by more than the 2 s tolerance, so the live read of pid 4184 means the pid probe succeeded and the current stamp read returned no stamp. The log of run 49272208252 holds neither the current stamp that the recovery probe read nor its source, so the reason for that failed read is an inference: the owner ended, the OS gave its pid to another process, and that process ended while its start time was read. A read with no stamp then kept the stale lock, although the recorded owner was gone.
+`ownerAlive` reads a valid `win32-creation` pair as dead only when the two stamps are of one kind and differ by more than the 2 s tolerance. It therefore reads an owner live whenever the pid probe succeeds and the current start-time read gives no stamp, and also when a valid same-kind stamp falls within that tolerance, as a pid reused shortly after the recorded creation gives. The log of run 49272208252 records the refusal and omits the current stamp that the recovery probe read and its source, so the null result of that probe, and the reuse with it, are part of the inference and not logged facts: on that inference the owner ended, the OS gave its pid to another process, and that process ended while its start time was read. A read with no stamp then kept the stale lock, although the recorded owner was gone.
 
 ## Decision
 
@@ -37,7 +37,7 @@ The two runs failed in two ways. Run 49271541229, attempt 1, reached the `interr
 
 1. **Read the start time again after a failed read.** Rejected. Each read spawns PowerShell on Windows with a 5 s timeout, so a second read doubles the worst case of one liveness check, and a pid that ended keeps returning no stamp.
 2. **Read a null current stamp as dead.** Rejected. It frees the lock of a running owner whenever the start-time source fails, which is the fail-open gap that ADR 0020 decision 7 closes.
-3. **Shorten the 2 s tolerance.** Rejected. A pid is reused only after its owner ends, so a reused pid's stamp is more than 2 s later than the recorded one. The tolerance does not cover a null read.
+3. **Shorten the 2 s tolerance.** Rejected. The tolerance covers the one-second resolution of the stamp source on macOS and Windows, a reuse can still fall inside it, and it settles no read that returns no stamp.
 4. **Wait longer in the test case only.** Rejected. The case already waits on the state lock's own rule (`lockHeld`, which calls `ownerAlive`). The two reads disagreed inside that rule, so a longer wait would only move the race.
 
 ## Links
