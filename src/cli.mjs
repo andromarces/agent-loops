@@ -25,6 +25,7 @@ import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
+import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
 import { printHelp } from "./help.mjs";
 
 const ROLE_FLAGS = roleFlags(ROLES);
@@ -59,6 +60,7 @@ export function parseArgs(argv) {
     continueFrom: null,
     copyLocalFiles: true,
     workerNote: null,
+    workerNoShell: false,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -81,6 +83,10 @@ export function parseArgs(argv) {
 
         case "--worker-note":
           options.workerNote = readInline(arg);
+          return true;
+
+        case "--worker-no-shell":
+          options.workerNoShell = true;
           return true;
 
         case "--help":
@@ -111,6 +117,10 @@ export function parseArgs(argv) {
   });
   if (refusal) {
     throw new Error(refusal);
+  }
+  if (options.workerNoShell) {
+    const noShellRefusal = workerNoShellRefusal(options.worker);
+    if (noShellRefusal) throw new Error(noShellRefusal);
   }
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
@@ -202,9 +212,11 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
       resolveReviewerSandbox,
+      resolveWorkerNoShell,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -233,6 +245,18 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
     options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
     const changes = restoreSessions(roles, earlier, options.cwd);
+    // The stored worker shell policy governs the continuation, and the worker CLI must still
+    // enforce it (ADR 0247). This check runs before the held-session read and any probe turn.
+    options.workerNoShell = resolveWorkerNoShell(
+      earlierWorkerNoShell(earlier, options.continueFrom),
+      options.workerNoShell,
+    );
+    if (options.workerNoShell) {
+      const noShellRefusal = workerNoShellRefusal(roles.worker.kind);
+      if (noShellRefusal) {
+        throw Object.assign(new Error(noShellRefusal), { usage: true });
+      }
+    }
     await refuseHeldSessions(roles, { signal });
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
@@ -516,6 +540,7 @@ export async function main(
           testCmdTimeout: options.testCmdTimeout,
           reviewerSandbox,
           reportFormat: options.reportFormat,
+          workerNoShell: options.workerNoShell,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

@@ -164,6 +164,42 @@ export function resolveReportFormat(held, requested) {
 }
 
 /**
+ * The worker shell policy that the earlier run recorded in the transcript `options`. A transcript
+ * from before the option existed reads as off (ADR 0247).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {boolean}
+ */
+export function earlierWorkerNoShell(transcript, path) {
+  const held = transcript.options?.workerNoShell;
+  if (held === undefined || held === null) {
+    return false;
+  }
+  if (typeof held !== "boolean") {
+    throw new Error(
+      `--continue-from ${path} has an invalid workerNoShell option: ${JSON.stringify(held)}.`,
+    );
+  }
+  return held;
+}
+
+/**
+ * The worker shell policy of a continued run. An omitted flag keeps the policy that the earlier run
+ * stored, and an explicit flag on a run that stored none is a change (ADR 0247).
+ * @param {boolean} held the policy that the earlier run recorded
+ * @param {boolean} requested whether the new call names the flag
+ * @returns {boolean}
+ */
+export function resolveWorkerNoShell(held, requested) {
+  if (requested && !held) {
+    throw new Error(
+      `--worker-no-shell cannot be changed by --continue-from (the earlier run held: ${held}).`,
+    );
+  }
+  return held || requested;
+}
+
+/**
  * Gives a claude role the pre-assigned id that a crashed run saved outside the work tree. The
  * record is untrusted: it applies only when it binds to this transcript state, work tree, and run, the
  * role is a claude role with no id, and the id stays unconfirmed, so the ownership check of the

@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 1's rule that the headless `agent-loop` command and `agent-loop batch` take no such flag, replaced by [ADR 0247](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md). In force: the opt-in flag, the state field, and the later-call refusal of decision 1; the adapter enforcement and the refusal of an unproven worker CLI in decisions 2 and 3; the per-CLI mechanism of decision 4; and the tests of decision 5.
+
+## Superseded by
+
+[adr/0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) partially supersedes this ADR. The replaced part is decision 1's rule that only `agent-loop role dispatch` takes `--worker-no-shell`, and that the headless command and batch take no such flag. The flag is now an init field of `role dispatch`, the headless command, and `batch start`, and a batch stores the value in its settings and applies it to every item that runs a worker. The accepted worker CLIs, the per-CLI denial, the refusal of an unproven CLI, and the reviewer guard stay in force.
 
 Related: [ADR 0035: State that a Copilot worker cannot run shell commands and flag a denied call](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md) and [ADR 0141: Allow the Copilot write tool on a worker turn](0141-allow-the-copilot-write-tool-on-a-worker-turn.md), which set the worker-turn tool rules that this opt-in policy narrows for one run.
 
@@ -18,7 +24,7 @@ Each CLI already exposes a tool-restriction switch of its own. The candidates we
 
 ## Decision
 
-1. **One opt-in init flag.** `agent-loop role dispatch` takes `--worker-no-shell` on its init call (`src/role/args.mjs`). It is an init field: the state file records `workerNoShell: true`, an omitted flag on a later call keeps the stored policy, and a later call that names the flag on a run that holds it off is refused. A state file written before the field reads as off. The headless `agent-loop` command and `agent-loop batch` take no such flag.
+1. **One opt-in init flag.** `agent-loop role dispatch` takes `--worker-no-shell` on its init call (`src/role/args.mjs`). It is an init field: the state file records `workerNoShell: true`, an omitted flag on a later call keeps the stored policy, and a later call that names the flag on a run that holds it off is refused. A state file written before the field reads as off. ~~The headless `agent-loop` command and `agent-loop batch` take no such flag.~~ Superseded by [ADR 0247](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md): the headless command and `batch start` accept the flag, and a batch stores it in its settings.
 2. **The worker CLI enforces it.** On every worker turn of such a run, the adapter denies the built-in tools that let the model run a program or command of its choice, or that trigger a command the operator configured, through the CLI's own flag or config, and the denial never reaches the prompt. A tool whose only helper is a fixed program that the CLI chooses, with model data as arguments, is not a process-launch tool and is not denied. File read and edit tools and the MCP connector tools of the run keep their access, so the policy denies process launch only and adds no allowlist. A reviewer turn receives no denial and keeps its read-only guard.
 3. **Only a live-verified adapter is accepted.** Claude Code and Copilot CLI each take the denial below. OpenCode is refused: the installed CLI layers the operator's global, per-agent, and config-file permissions, and it appends each agent's rules after the global object, so a per-agent or config-file allow can grant the shell again after the runtime's global denial. The runtime cannot prove the denial then, and the probe below recorded the shell running under a per-agent allow. Codex and Antigravity (`agy`) have no verified shell denial. Init therefore refuses `--worker-no-shell` with `--worker codex`, `--worker agy`, or `--worker opencode`, and so does a worker CLI with no adapter that verifies one. The refusal names the CLI, writes no state file, and starts no child. An init with no `--worker` is refused too, because a review-only run dispatches no worker turn for the flag to restrict. There is no prompt-text fallback.
 4. **Per-CLI mechanism.**

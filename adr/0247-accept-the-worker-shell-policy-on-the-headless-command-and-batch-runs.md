@@ -1,0 +1,48 @@
+# 0247. Accept the worker shell policy on the headless command and batch runs
+
+## Status
+
+accepted
+
+Partially supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) (decision 1). ADR 0243 is `partially-superseded`, because only its rule that the headless command and batch take no such flag is replaced, and its other decisions hold. Both ADRs record the partial supersession.
+
+## Supersedes
+
+[adr/0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) partially supersedes this ADR, and this ADR partially supersedes it. The replaced part is decision 1's rule that the headless `agent-loop` command and `agent-loop batch` take no such flag. In force: the opt-in init flag, the state field, and the refusal of a later call that turns the policy on; the adapter enforcement and the refusal of a CLI whose denial is not proven; the per-CLI mechanism; and the tests of the adapter denial.
+
+## Date
+
+2026-12-14
+
+## Context
+
+ADR 0243 introduced `--worker-no-shell` on the interactive `role dispatch` init call, and it deliberately left the headless `agent-loop` command and `agent-loop batch` without the flag. A read-only verification task that runs headless or as a batch item therefore could not ask for the CLI-enforced denial. Issue #2302 asks for the same policy on both paths.
+
+The refusal of a worker CLI whose denial the runtime cannot prove lived in `src/role/args.mjs` beside the role parser, and it read `noShellAgents` in `src/agents/index.mjs`. A second copy in another parser would drift from that set as adapters gain a verified denial.
+
+## Decision
+
+1. **One shared refusal.** `workerNoShellRefusal` moves to `src/lib/worker-no-shell.mjs`, and the `role dispatch`, headless, and `batch start` parsers call it. It reads `noShellAgents` from `src/agents/index.mjs` and never copies the list, so a worker CLI that a later change adds to that set is accepted by all three parsers with no parser change. The `role dispatch` refusal text and behavior stay unchanged.
+2. **Headless command.** `agent-loop` takes `--worker-no-shell`. It refuses a worker CLI outside `noShellAgents` with the shared text before any transcript write, session record, work tree change, or child start. A headless run always names a worker CLI, so the missing-worker refusal of `role dispatch` has no case here. Every worker turn of the run carries the denial through the same adapter option that `role dispatch` sets, and a reviewer turn carries none. The transcript records `workerNoShell: true`; a `--continue-from` run keeps the stored value, and a continuation that names the flag on a run that stored none is refused before any turn.
+3. **Batch start.** `batch start` takes the flag and refuses the same worker CLIs before any batch state write or child start. The batch settings store `workerNoShell`, and `childArguments` passes `--worker-no-shell` to each child whose item runs a worker turn. A review-only item runs no worker turn, so its child receives no flag and the launch stays accepted. `batch resume` rebuilds the setting through the one stored-settings point, `storedBatchSettings`, and a batch state written before the field reads as off. A resume names no settings flag, so a stored value cannot be changed there; the headless continuation keeps the stored value and refuses a change, as the role path does.
+4. **Docs and help.** `--help`, the role, batch, and headless reference docs, and the orchestrator instructions state the flag on all three commands.
+
+## Consequences
+
+- An operator can run a read-only worker without a process launch on a headless run and on a batch item, not only on an interactive dispatch.
+- A batch of mixed items applies the policy only to the items that run a worker turn, so a review-only item of the same batch keeps its accepted launch.
+- A batch state written before this change holds no field, reads as off, and keeps that value on resume until a new batch start names the flag.
+- OpenCode remains refused, so a headless or batch run that needs a process-free OpenCode worker has no supported path. The refusal follows `noShellAgents`, so the change that verifies an OpenCode denial needs no parser change.
+- The policy still depends on a live probe of each CLI. The per-CLI limits, the tool classifications, and the unprobed surfaces recorded in ADR 0243 stay in force.
+
+## Links
+
+- [Issue #2302: Accept --worker-no-shell on the headless command and in batch runs](https://github.com/andromarces/agent-loops/issues/2302)
+- [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
+- Implementation: `workerNoShellRefusal` in `src/lib/worker-no-shell.mjs`, its callers in `src/role/args.mjs`, `src/cli.mjs`, and `src/batch/args.mjs`, the `workerNoShell` run input in `src/runtime.mjs`, the transcript field and its continuation check in `src/lib/transcript.mjs` and `src/lib/continuation.mjs`, and the batch settings, child arguments, and resume point in `src/batch/worker.mjs`, `src/batch/supervisor.mjs`, and `src/batch/cli.mjs`
+- Tests: `tests/cli.worker-no-shell.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/worker.test.mjs`, `tests/batch/cli.test.mjs`, `tests/batch/supervisor.scheduling.test.mjs`, and the unchanged `tests/role/index.worker-no-shell.test.mjs`
+- [ADR Index](README.md)
+
+## Authors
+
+Andro Marces

@@ -1377,6 +1377,31 @@ test("batch remove keeps a store while the work-tree root exists", async () => {
 });
 
 // Usefulness: remove needs one valid known batch id, so a missing, malformed, or foreign id is a
+// Usefulness: verifies a resume rebuilds the worker shell policy from the stored batch settings, so
+// a resumed batch keeps the value its start stored and a state written before the field reads as off
+// (ADR 0247).
+test("a resume keeps the stored worker shell policy", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const manifest = {
+    id: "b1",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: { loops: 1, maxSteps: 5, workerNoShell: true },
+  };
+  expect(storedBatchSettings(manifest).workerNoShell).toBe(true);
+  const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
+  expect(storedBatchSettings(legacy).workerNoShell).toBe(false);
+});
+
+// Usefulness: verifies a resume names no stored setting, so an explicit worker shell flag is an
+// unknown argument rather than a way to change the stored value (ADR 0247).
+test("a resume takes no --worker-no-shell", async () => {
+  const { code } = await runQuiet(["resume", "--batch", "known", "--worker-no-shell"]);
+  expect(code).toBe(2);
+});
+
 // usage refusal that touches no store (ADR 0205).
 test("batch remove requires a valid known batch id", async () => {
   const { dir } = await makeBatchStore();

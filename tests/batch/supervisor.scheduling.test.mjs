@@ -432,3 +432,26 @@ test("a missing or blank issue title falls back to the issue number", async () =
     await cleanupRepo();
   }
 });
+
+// Usefulness: verifies a batch start stores the worker shell policy and passes the denial to the
+// worker child, so a resumed or continued batch can keep the stored value (ADR 0247).
+test("a --worker-no-shell start stores the policy and passes it to the worker child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { workerNoShell: true });
+  const child = childDouble();
+  try {
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls[0].args).toContain("--worker-no-shell");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.workerNoShell).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});

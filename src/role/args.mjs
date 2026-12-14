@@ -1,7 +1,7 @@
 // Arguments of `agent-loop role`: parsing, and the refusal of a flag that belongs to another operation.
 // It also holds the checks that run at init, and the refusal of an init flag that a later call changes.
 import { resolve } from "node:path";
-import { noShellAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
+import { normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import {
   CHILD_ROLE_KINDS,
   ROLE_FLAG_BY_OPTION,
@@ -16,6 +16,7 @@ import {
 import { isFullSha } from "../lib/git-sha.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { normalizeLocalPath } from "../lib/local-files.mjs";
+import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { RoleError } from "./envelope.mjs";
 
 const INIT_FIELDS = [
@@ -131,22 +132,6 @@ export function validateInitFlags(args, agents = {}) {
     const noShellRefusal = workerNoShellRefusal(args.worker);
     if (noShellRefusal) throw new RoleError(noShellRefusal);
   }
-}
-
-/**
- * The refusal of `--worker-no-shell` for a worker CLI that cannot enforce it, or null. Only a CLI
- * whose adapter denies the shell after a live probe is accepted (ADR 0243), and a run without a
- * worker has no turn for the flag to restrict.
- */
-function workerNoShellRefusal(worker) {
-  if (worker === null) {
-    return "--worker-no-shell requires --worker: the flag restricts the worker CLI.";
-  }
-  const kind = normalizeAgent(worker);
-  if (noShellAgents.has(kind)) {
-    return null;
-  }
-  return `--worker-no-shell is not supported for --worker ${worker}: no verified shell denial exists for ${kind}. Use --worker claude or copilot.`;
 }
 
 /**

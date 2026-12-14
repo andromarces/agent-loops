@@ -991,6 +991,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         timeout: prepared.timeout,
         reviewerSandbox: prepared.reviewerSandbox,
         reportFormat: prepared.reportFormat,
+        workerNoShell: prepared.workerNoShell === true,
         roles: prepared.roles,
         ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
           ? {}
