@@ -119,6 +119,34 @@ test("opencode sends the no-shell agent entry on a worker turn and none without 
   });
 });
 
+// Usefulness: verifies a read-only worker turn of a --worker-no-shell run, such as the worker model
+// probe of a continued run, keeps the plan agent and adds the shell deny to its entry, so the probe
+// cannot run a shell command (ADR 0245, ADR 0247). Not redundant: the cases above set one flag each.
+test("opencode adds the shell deny to the read-only agent entry of a no-shell worker probe", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", readOnly: true, noShell: true });
+
+  expect(exec).toHaveBeenCalledWith(
+    "opencode",
+    ["run", "--standalone", "--format", "json", "--agent", "plan"],
+    {
+      cwd: "/dir",
+      input: "oc prompt",
+      timeout: undefined,
+      signal: undefined,
+      role: undefined,
+      turnEnd: true,
+      env: {
+        PWD: "/dir",
+        OPENCODE_CONFIG_CONTENT:
+          '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}',
+      },
+    },
+  );
+});
+
 // Usefulness: verifies the child environment names the turn directory as PWD, so OpenCode opens its
 // session in the run work tree even when the operator shell's inherited PWD names the main checkout
 // (issue #1678).

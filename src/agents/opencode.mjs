@@ -66,6 +66,11 @@ const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent
 // `subagent` deny is what keeps the shell out of reach of a delegated turn. The turn pins the
 // `build` agent, because an operator `default_agent` would otherwise select an agent that this
 // entry does not restrict. File read and edit tools and connector tools keep their access.
+// A read-only worker turn of a `--worker-no-shell` run, such as the worker model probe of a continued
+// run, keeps the plan agent and adds the shell deny to its entry (ADR 0247).
+const READONLY_NO_SHELL_CONFIG =
+  '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}';
+
 const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
 
 /**
@@ -99,10 +104,12 @@ export async function runOpenCode(state, prompt, options = {}) {
 
   if (readOnly) {
     args.push("--agent", "plan");
-    execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: READONLY_CONFIG };
+    execOptions.env = {
+      ...execOptions.env,
+      OPENCODE_CONFIG_CONTENT: noShell ? READONLY_NO_SHELL_CONFIG : READONLY_CONFIG,
+    };
   } else if (noShell) {
-    // The read-only branch above wins when both are set: a reviewer turn receives no denial
-    // (ADR 0243).
+    // A reviewer turn receives no denial (ADR 0243); only a worker turn sets the flag.
     args.push("--agent", "build");
     execOptions.env = { ...execOptions.env, OPENCODE_CONFIG_CONTENT: NO_SHELL_CONFIG };
   }
