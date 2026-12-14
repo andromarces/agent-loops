@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by: decision 8's read rule for a launching supervisor stop of a live child, replaced by [ADR 0253](0253-close-three-batch-loop-checkpoint-gaps.md).
+Superseded by [ADR 0253](0253-close-three-batch-loop-checkpoint-gaps.md) for decision 10's rule that the launching supervisor stop keeps a separate accounting read.
+In force: decisions 1 to 7 and 9, decision 8's other stop rules, and decision 10's offline-stop read rule and no-extra-write rule.
 
 ## Supersedes
 
@@ -19,6 +23,10 @@ failure. Every other read failure, and every loop end, keeps decision 10.
 
 Decision 1's rule that the batch summary holds one report per loop stays in force, and so do
 decisions 3, 4, 6 to 9, 12, and 13, decision 10's other rules, and decision 11's redaction rule.
+
+## Superseded by
+
+[ADR 0253: Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) partially supersedes this ADR. The replaced part in decision 8 is its read rule for a launching supervisor stop of a live child. The replaced part in decision 10 is its rule that this stop keeps a separate accounting read. Decision 10's offline-stop one-read rule stays in force, and so do decisions 1 to 7 and 9. Every other rule of decision 8 stays in force.
 
 ## Date
 

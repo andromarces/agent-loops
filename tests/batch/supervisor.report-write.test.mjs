@@ -316,10 +316,8 @@ test("a cancel after the attempt-count write restores the interrupted report", a
   }
 });
 
-// Usefulness: a cancel in the final control poll before spawn restores the prior attempt count and
-// report with the running status. Not redundant: the earlier rollback test cancels right after the
-// attempt-count write.
-test("a cancel in the final control poll restores the prior report", async () => {
+// Usefulness: pre-spawn poll cancel restores prior status, count, and report in one write. Not redundant: earlier rollback test cancels after count write.
+test("a cancel in the final control poll restores the prior status, count, and report", async () => {
   const { prepared, workTreeRoot } = await preparedLoop();
   const runsRoot = join(workTreeRoot, "runs");
   const first = childDouble({ hold: true });
@@ -365,6 +363,7 @@ test("a cancel in the final control poll restores the prior report", async () =>
       expect(result.created).toBe(true);
     };
     let removed = false;
+    const mark = writes.length;
     try {
       await runBatch({
         prepared: { ...prepared, resume: true },
@@ -390,8 +389,18 @@ test("a cancel in the final control poll restores the prior report", async () =>
     }
     expect(created).toBe(true);
     expect(removed).toBe(true);
+    const transitions = writes
+      .slice(mark)
+      .filter((write) => write.file === loopFile && write.before !== null)
+      .map((write) => ({ before: JSON.parse(write.before), after: JSON.parse(write.after) }));
+    const rollback = transitions.find(
+      (state) => state.before.status === "running" && state.after.status === "interrupted",
+    );
+    expect(rollback).toBeDefined();
+    expect(rollback.after.attempts).toBe(original.attempts);
+    expect(rollback.after.report).toEqual(original.report);
     const restored = await readLoop(runsRoot, prepared.id, 1);
-    expect(restored.status).toBe("running");
+    expect(restored.status).toBe("interrupted");
     expect(restored.attempts).toBe(original.attempts);
     expect(restored.report).toEqual(original.report);
   } finally {

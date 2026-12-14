@@ -26,6 +26,7 @@ import {
   noNotify,
   roots,
   waitForLaunch,
+  waitForStatus,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
 
@@ -263,6 +264,17 @@ function stopRequest(batchId) {
     item: 1,
     reason: "probe",
     keepClaim: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function setTaskRequest(batchId) {
+  return {
+    kind: "set-task",
+    batchId,
+    item: 1,
+    task: "new task",
+    source: { kind: "inline", name: null, at: new Date().toISOString() },
     createdAt: new Date().toISOString(),
   };
 }
@@ -506,6 +518,102 @@ test("a normal loop end reads its transcript once", async () => {
   expect(reads).toBe(1);
   expect(result.summary.loops[0].status).toBe("succeeded");
   expect(result.summary.loops[0].report.state).toBe("read");
+});
+
+// Usefulness: live-child stop reads once and stores its report read or unread. Not redundant: offline and recovery stops have read tests.
+test("a live-child stop reads the transcript once and stores its report", async () => {
+  for (const unreadable of [false, true]) {
+    const prepared = await preparedReportLoop();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const child = childDouble({ hold: true, steps: 2, pr: 42, abort: "The child failed." });
+    let reads = 0;
+    try {
+      const run = runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          readTranscript: async (file) => {
+            reads += 1;
+            if (unreadable) {
+              const error = new Error("synthetic read failure");
+              error.code = "EACCES";
+              throw error;
+            }
+            const text = await readFile(file, "utf8");
+            await removePath(file);
+            return text;
+          },
+        },
+      });
+      await waitForLaunch(child);
+      const created = await createControlRequest({
+        paths: batchPaths(runsRoot),
+        batchId: prepared.id,
+        record: stopRequest(prepared.id),
+      });
+      expect(created.created).toBe(true);
+      const stopped = await waitForStatus(runsRoot, prepared.id, 1, "stopped");
+      await run;
+      expect(reads).toBe(1);
+      expect(stopped.report.state).toBe(unreadable ? "unread" : "read");
+    } finally {
+      await removePath(prepared.workTreeRoot);
+    }
+  }
+});
+
+// Usefulness: live task replacement with unreadable steps stores the ended attempt report unread or read. Not redundant: other needs-owner tests cover other reasons.
+test("a live task replacement with unreadable steps stores the ended report", async () => {
+  for (const unreadable of [true, false]) {
+    const prepared = await preparedReportLoop();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const child = childDouble({ hold: true });
+    try {
+      const run = runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+          readTranscript: async () => {
+            if (unreadable) {
+              const error = new Error("synthetic read failure");
+              error.code = "EACCES";
+              throw error;
+            }
+            return JSON.stringify({
+              events: [{ type: "result", role: "worker", stepsUsed: null }, { type: "gate" }],
+              exitCode: 130,
+              error: "The child failed.",
+            });
+          },
+        },
+      });
+      await waitForLaunch(child);
+      const created = await createControlRequest({
+        paths: batchPaths(runsRoot),
+        batchId: prepared.id,
+        record: setTaskRequest(prepared.id),
+      });
+      expect(created.created).toBe(true);
+      const finalLoop = await waitForStatus(runsRoot, prepared.id, 1, "needs-owner");
+      await run;
+      expect(finalLoop.reason).toBe("unverified-steps");
+      expect(finalLoop.taskText).toBe("new task");
+      expect(finalLoop.report?.state ?? null).toBe(unreadable ? "unread" : "read");
+      if (!unreadable) expect(finalLoop.report.error).toBe("The child failed.");
+    } finally {
+      await removePath(prepared.workTreeRoot);
+    }
+  }
 });
 
 // Usefulness: every read error stores the shared unreadable reason in the loop report.

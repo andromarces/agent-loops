@@ -520,6 +520,18 @@ export function createLoopLauncher({
       return false;
     }
     loop = loops.get(issue);
+    const restorePreLaunch = () => ({
+      status: loop.status,
+      skipReason: loop.skipReason ?? null,
+      reason: loop.reason ?? null,
+      log: loop.log ?? null,
+      pid: loop.pid ?? null,
+      startTime: loop.startTime ?? null,
+      decisionAnswer: loop.decisionAnswer ?? null,
+      report: previousReport,
+      taskReplacementStopped: loop.taskReplacementStopped === true,
+      attempts: previousAttempts,
+    });
     const logPath = paths.log(batchId, issue, attempt);
     const cancelFile = paths.cancel(batchId, issue, attempt);
     const args = childArguments({
@@ -543,31 +555,18 @@ export function createLoopLauncher({
     });
     // A stop here starts no child, so every field returns to its pre-checkpoint value.
     if (isStopped()) {
-      await changeLoop(issue, {
-        status: loop.status,
-        skipReason: loop.skipReason ?? null,
-        reason: loop.reason ?? null,
-        log: loop.log ?? null,
-        pid: loop.pid ?? null,
-        startTime: loop.startTime ?? null,
-        decisionAnswer: loop.decisionAnswer ?? null,
-        report: previousReport,
-        taskReplacementStopped: loop.taskReplacementStopped === true,
-        attempts: previousAttempts,
-      });
+      await changeLoop(issue, restorePreLaunch());
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
     // A control that arrived during the status writes ends this launch before the child starts.
-    // A cancel with no control applied restores the prior report. A control that already settled
-    // the checkpoint keeps its own report field; the rollback writes only the attempt count, so the
-    // shared transition clears any report the control left.
+    // A control that already settled the checkpoint keeps its own status and report field.
+    // The rollback writes the attempt count only, so the shared transition clears any report the
+    // control left. A cancel with no control applied restores status, count, and report in one
+    // write.
     if (await flushControl(issue)) {
       const settled = loops.get(issue)?.status !== "running";
-      await changeLoop(issue, {
-        attempts: previousAttempts,
-        ...(settled ? {} : { report: previousReport }),
-      });
+      await changeLoop(issue, settled ? { attempts: previousAttempts } : restorePreLaunch());
       return false;
     }
     let child;

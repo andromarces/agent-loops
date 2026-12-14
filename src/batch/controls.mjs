@@ -265,6 +265,7 @@ export async function applyStopControl({
   initial = null,
   release = releaseClaim,
   patch = {},
+  transcript = undefined,
   readTranscriptFile = readTranscript,
 }) {
   const batchId = manifest.id;
@@ -329,7 +330,7 @@ export async function applyStopControl({
   };
   return changeLoop === null
     ? await updateLoop(runsRoot, batchId, item, (loop) => ({ ...loop, ...next }), { initial })
-    : await changeLoop(item, next);
+    : await changeLoop(item, next, { transcript });
 }
 
 /** The manifest item of one identity, or null. */
