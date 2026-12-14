@@ -1460,9 +1460,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const recordMainWorkTreeChangeStop = async (
     issue,
     loop,
-    { stepsUsed, remainingSteps, changed, ready, transcript, pr, prUndeclared },
+    { stepsUsed, remainingSteps, changed, ready, accounted, transcript, pr, prUndeclared },
   ) => {
-    if (!changed || changed.length === 0 || ready !== true) return false;
+    // The transcript must account for the checkpoint attempt, so an abort that a later attempt
+    // outlived never offers the decision again. `accounted` is the attempt accounting of
+    // `stepsFromRead` for this loop
+    // (adr/0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md).
+    if (!changed || changed.length === 0 || ready !== true || accounted !== true) return false;
     const options = {
       attempts: loop.attempts,
       reviewOnly: loop.mode === "review-only",
@@ -1565,6 +1569,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         remainingSteps,
         changed,
         ready,
+        accounted: steps.ok,
         transcript,
         pr: declaredPr,
         prUndeclared,
@@ -1922,13 +1927,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // gate, so the recorded abort continues on the same transcript and the same continuation path
       // as the fallback relaunch. Every other aborted loop passes through the shared stop.
       const ready = changed === null ? false : await workTreeReadyForOwnerDecision(loop);
-      const resumedMainWorkTree = ready && (await answeredMainWorkTreeChange(loop));
+      const resumedMainWorkTree = steps.ok && ready && (await answeredMainWorkTreeChange(loop));
       if (abort && !selectedFallback && !resumedMainWorkTree) {
         const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
           stepsUsed,
           remainingSteps,
           changed,
           ready,
+          accounted: steps.ok,
           transcript,
           pr: declared.declaredPr,
           prUndeclared: declared.prUndeclared,

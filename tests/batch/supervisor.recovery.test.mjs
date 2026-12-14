@@ -2848,3 +2848,90 @@ test("a recorded plain abort and exit 2 leave the checkpoint pull request unset"
     }
   }
 });
+
+// Usefulness: a crash between the launch attempt record and the child's transcript segment leaves a
+// transcript that does not account for the checkpoint attempt, so recovery offers no decision and
+// ends failed/aborted. Not redundant: no other case stops between the attempt record and the
+// transcript write.
+test("a launch crash before the transcript segment does not offer the decision", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = mainWorkTreeAbort();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({ status: "needs-owner", reason: "main-work-tree-changed" });
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: stopped.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    // Attempt 2 is recorded and starts, and the supervisor ends before it writes a segment.
+    let finishLaunch;
+    const held = new Promise((resolve) => {
+      finishLaunch = resolve;
+    });
+    const controller = new AbortController();
+    const spawn = async () => ({
+      pid: process.pid,
+      startTime: null,
+      done: held,
+      stop: async () => finishLaunch({ exitCode: 130 }),
+      kill: () => finishLaunch({ exitCode: 130 }),
+      hardKill: () => finishLaunch({ exitCode: 130 }),
+      close: () => {},
+    });
+    const resumeRun = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    const launched = await waitForStatus(runsRoot, prepared.id, 1, "running");
+    expect(launched.attempts).toBe(2);
+    controller.abort();
+    await resumeRun;
+    const crashed = await readLoop(runsRoot, prepared.id, 1);
+    expect(crashed).toMatchObject({ attempts: 2, transcript: stopped.transcript });
+    const raised = childDouble({ steps: 1 });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads(),
+        notifier: noNotify,
+        spawn: raised.spawn,
+        installSignal: false,
+      },
+    });
+    expect(raised.calls).toHaveLength(0);
+    const failed = await readLoop(runsRoot, prepared.id, 1);
+    expect(failed).toMatchObject({ status: "failed", reason: "aborted" });
+    expect(failed.decision).toBe(stopped.decision);
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
