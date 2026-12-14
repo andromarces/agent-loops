@@ -85,6 +85,9 @@ function initialState(args) {
     // An operator opt-in that denies the shell of every worker turn from the CLI's own
     // enforcement (ADR 0243). A run without the flag carries no field.
     ...(args.workerNoShell ? { workerNoShell: true } : {}),
+    // An operator opt-in that denies the browser access of every worker turn from the CLI's own
+    // enforcement (ADR 0244). A run without the flag carries no field.
+    ...(args.workerNoBrowser ? { workerNoBrowser: true } : {}),
     // Operator paths that join the copy, kept so the run records what it asked for.
     ...(args.copyLocalPaths.length > 0 ? { copyLocalPaths: normalizedLocalPaths(args) } : {}),
     // The mode of a Codex reviewer, `none` by default. A reviewer that is not Codex has none, so its
@@ -341,9 +344,11 @@ async function dispatchLocked(
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
       reportFormat,
-      // The worker turns of a `--worker-no-shell` run deny their shell tool. The state file is the
-      // only source, and only `init` writes it.
+      // The worker turns of a `--worker-no-shell` run deny their shell tool, and those of a
+      // `--worker-no-browser` run deny their browser tools. The state file is the only source, and
+      // only `init` writes it.
       workerNoShell: state.workerNoShell === true,
+      workerNoBrowser: state.workerNoBrowser === true,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       // A pre-assigned session id is written before the CLI starts. A crash during the turn

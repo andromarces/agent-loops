@@ -29,6 +29,7 @@ import {
 } from "../../src/prompts/orchestrator.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
+import { bodyLockCommandForms } from "../../src/prompts/rules.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
@@ -1487,9 +1488,21 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
+// A quotable body-lock render, so a lock-wording test reads the same rule on a checkout whose
+// own paths cannot be quoted in every shell.
+const QUOTABLE_BODY_LOCK = bodyLockCommandForms({
+  execPath: "/opt/node/bin/node",
+  cliPath: "/opt/agent-loop/src/cli.mjs",
+  platform: "linux",
+});
+
 // Usefulness: verifies the headless prompt states the shared issue-body lock rule and its limit (#2185).
 test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: QUOTABLE_BODY_LOCK,
+  });
   const startMarker = "\n- A worker that edits the body of a shared issue";
   const endMarker = "\n- A worker envelope carries sharedGitChanged";
   const start = prompt.indexOf(startMarker);
@@ -1564,7 +1577,11 @@ test("initialPrompt puts the shared issue-body rule in each worker prompt", () =
 // Usefulness: acceptance #2280 — the headless orchestrator rule names the append form for an
 // append-only edit, so the parent tells a worker to use it instead of a scratch restore script.
 test("the headless prompt names the append form for an append-only body edit", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: QUOTABLE_BODY_LOCK,
+  });
   const startMarker = "\n- A worker that edits the body of a shared issue";
   const endMarker = "\n- A worker envelope carries sharedGitChanged";
   const start = prompt.indexOf(startMarker);
@@ -1576,6 +1593,100 @@ test("the headless prompt names the append form for an append-only body edit", (
   expectRule(rule, /appends? only the lines/i, /does not already hold/i);
   expectRule(rule, /restores? a missing line/i, /CLI/i);
   expectRule(rule, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
+});
+
+// The shared-body rule slice of the headless prompt: the rule bullets run to the next top-level
+// bullet, so a term read from another rule fails here.
+function headlessBodyRule(prompt) {
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const endMarker = "\n- A worker envelope carries sharedGitChanged";
+  const start = prompt.indexOf(startMarker);
+  expect(start, "the headless prompt renders no shared-body rule").toBeGreaterThanOrEqual(0);
+  const end = prompt.indexOf(endMarker, start + startMarker.length);
+  expect(end, "the shared-body rule slice has no end").toBeGreaterThan(start);
+  return prompt.slice(start, end).replace(/\s+/g, " ");
+}
+
+// The two quoted paths of one rendered body-lock command: the Node binary and the CLI script.
+const bodyLockPaths = (command) => command.match(/"([^"]*)" "([^"]*)"/).slice(1);
+
+// Usefulness: acceptance #2301 — the production default of initialPrompt renders the body-lock
+// rule of this checkout: both command forms with the run's Node binary and CLI script when the
+// default paths quote in every shell, and the no-lock read-write-read fallback when they do not.
+test("the headless prompt default renders the body-lock rule of this checkout", () => {
+  const rule = headlessBodyRule(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
+  const forms = bodyLockCommandForms();
+  if (forms.append === null || forms.script === null) {
+    expectRule(rule, /read-write-read/i, /no lock/i, /concurrent writer/i);
+    expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
+    expect(rule).not.toContain("body-lock --repo");
+    return;
+  }
+  for (const { command } of forms.append) expect(rule).toContain(command);
+  for (const { command } of forms.script) expect(rule).toContain(command);
+  expect(forms.append.some(({ command }) => command.includes("--append <line>"))).toBe(true);
+  expect(forms.script.some(({ command }) => command.includes("-- <command>"))).toBe(true);
+  const [node, cli] = bodyLockPaths(forms.append[0].command);
+  const execPath =
+    process.platform === "win32" ? process.execPath.replaceAll("\\", "/") : process.execPath;
+  expect(node, "the rendered Node binary is the binary of this run").toBe(execPath);
+  expect(rule).toContain(`"${node}" "${cli}"`);
+  expectRule(rule, /worker prompt/i, /rendered command/i, /append form/i, /never/i);
+  expectRule(rule, /inside that one body-lock call/i, /shared issue/i, /right before the write/i);
+});
+
+// Usefulness: acceptance #2301 — the read-write-read fallback with the restore stays only where
+// the command cannot be rendered, so the parent never presents it as the locked path.
+test("the headless body-lock rule falls back to read-write-read with no lock", () => {
+  const prompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: bodyLockCommandForms({ cliPath: 'C:/bad"cli.mjs' }),
+  });
+  const rule = headlessBodyRule(prompt);
+  expectRule(rule, /read-write-read/i, /no lock/i, /concurrent writer/i);
+  expectRule(rule, /read-write-read/i, /right before the write/i);
+  expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
+  expectRule(rule, /append-only edit/i, /read-write-read/i);
+  expect(rule).not.toContain("body-lock --repo");
+  expect(rule).not.toMatch(/on PATH/);
+});
+
+// Usefulness: acceptance #2301 — the rendered command resolves on the Windows runner, whose temp
+// folder is an 8.3 short name, and on macOS, whose /var resolves to /private/var, so the parent
+// passes a command that runs on each.
+test("the headless body-lock command renders the runner path forms", () => {
+  const winRule = headlessBodyRule(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      bodyLock: bodyLockCommandForms({
+        execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+        cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+        platform: "win32",
+      }),
+    }),
+  );
+  expect(winRule).toContain(
+    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append <line>',
+  );
+  expect(winRule).toContain(
+    'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock',
+  );
+  const macRule = headlessBodyRule(
+    initialPrompt({
+      task: "Implement feature X",
+      maxSteps: 10,
+      bodyLock: bodyLockCommandForms({
+        execPath: "/private/var/folders/x/node",
+        cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
+        platform: "darwin",
+      }),
+    }),
+  );
+  expect(macRule).toContain(
+    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append <line>',
+  );
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies

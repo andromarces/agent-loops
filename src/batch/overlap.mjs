@@ -1,6 +1,7 @@
 // The changed-file overlap of a finished batch (adr/0176-report-batch-pull-requests-that-change-the-same-files.md,
-// adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md), and the base advance
-// that `batch status` reads live (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
+// adr/0177-read-the-undeclared-pull-request-in-the-batch-overlap-report.md,
+// adr/0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md), and the base
+// advance that `batch status` reads live (adr/0195-report-a-base-branch-advance-that-overlaps-a-loop-pull-request.md).
 // It only reports the groups. The opt-in trial merge merges and tests them separately.
 import { ghApi, pagedRead } from "../lib/checks/gh-api.mjs";
 import { isFullSha } from "../lib/git-sha.mjs";
@@ -312,30 +313,37 @@ export function groupEntries(entries) {
 }
 
 /**
- * Reads every changed-file list of the pull requests of the succeeded loops and returns the groups
- * that share at least one path, beside the pull requests whose list that read cannot prove
- * complete. `loops` holds loop records, and a loop without a succeeded status is not read. A
- * succeeded loop names its pull request as `pr`, else `prUndeclared`, the order that the merged
- * proof and `batch status` use; one with neither integer logs one warning through `warn` and is
- * left out of the comparison. A failed or incomplete read logs one warning through `warn` and
+ * Reads the changed-file list of every pull request that a loop recorded and returns the groups
+ * that share at least one path, beside the pull requests whose state or list that read cannot
+ * prove. A loop names its pull request as `pr`, else `prUndeclared`, the order that the merged
+ * proof and `batch status` use. A succeeded loop is read without a state read, and one with
+ * neither integer logs one warning through `warn` and is left out. A number that only a loop with
+ * another status records is read through the pull request state first: a closed or merged pull
+ * request stays out, an open one reads its file list, and a state read that fails names the number
+ * in `incomplete` with one warning. A number that both a succeeded and another loop record is read
+ * once, as the succeeded loop's pull request. A non-succeeded loop with no number is left out
+ * without a warning. A failed or incomplete file-list read logs one warning through `warn` and
  * leaves out only that pull request.
  * @param {{ loops: Array<object>, gh: Function, repo: string, warn?: (message: string) => void }} options
  * @returns {Promise<{ groups: Array<{ pulls: number[], paths: string[] }>, incomplete: number[] }>}
  */
 export async function overlapReportOf({ loops, gh, repo, warn = logWarn }) {
-  const numbers = [];
+  const succeeded = new Set();
+  const recorded = new Set();
   for (const loop of loops) {
-    if (loop.status !== "succeeded") continue;
     const pr = Number.isInteger(loop.pr) ? loop.pr : loop.prUndeclared;
-    if (Number.isInteger(pr)) {
-      numbers.push(pr);
-    } else {
-      warn(
-        `loop ${loop.issue ?? loop.key}: the succeeded loop names no pull request number, so the overlap read leaves it out`,
-      );
+    if (!Number.isInteger(pr)) {
+      if (loop.status === "succeeded") {
+        warn(
+          `loop ${loop.issue ?? loop.key}: the succeeded loop names no pull request number, so the overlap read leaves it out`,
+        );
+      }
+      continue;
     }
+    recorded.add(pr);
+    if (loop.status === "succeeded") succeeded.add(pr);
   }
-  const unique = [...new Set(numbers)].sort((a, b) => a - b);
+  const unique = [...recorded].sort((a, b) => a - b);
   // One pull request cannot overlap, and no read is needed to report that.
   if (unique.length < 2) return { groups: [], incomplete: [] };
   let location;
@@ -354,6 +362,16 @@ export async function overlapReportOf({ loops, gh, repo, warn = logWarn }) {
     return { groups: [], incomplete: unique };
   }
   const reads = await mapInBatches(unique, READ_BATCH_SIZE, async (pr) => {
+    if (!succeeded.has(pr)) {
+      let pull;
+      try {
+        pull = await openPullRequestOf(gh, repo, location, pr);
+      } catch (err) {
+        warn(`pull request ${pr}: the state read is incomplete: ${err?.message ?? err}`);
+        return { pr, paths: null };
+      }
+      if (pull === null) return { pr, paths: null, closed: true };
+    }
     try {
       return { pr, paths: await completePathsOf(gh, repo, location, pr) };
     } catch (err) {
@@ -363,7 +381,8 @@ export async function overlapReportOf({ loops, gh, repo, warn = logWarn }) {
   });
   const report = { groups: [], incomplete: [] };
   const entries = [];
-  for (const { pr, paths } of reads) {
+  for (const { pr, paths, closed } of reads) {
+    if (closed === true) continue;
     if (paths === null) report.incomplete.push(pr);
     else entries.push({ pr, paths, set: new Set(paths) });
   }

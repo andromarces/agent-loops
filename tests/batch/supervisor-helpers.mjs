@@ -43,6 +43,8 @@ export function fakeGh({
   openPulls = [],
   unreadablePulls = false,
   foreignPullsLink = false,
+  pullStates = new Map(),
+  unreadablePullStates = new Set(),
   repositoryIdentity = { nameWithOwner: "o/r", defaultBranch: "main" },
 } = {}) {
   return async (args) => {
@@ -223,6 +225,22 @@ export function fakeGh({
         stderr: "",
       };
     }
+    const pullState = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)$/.exec(args[1] ?? "");
+    if (args[0] === "api" && pullState !== null) {
+      const number = Number(pullState[1]);
+      if (unreadablePullStates.has(number)) {
+        return { status: 1, stdout: "", stderr: `no state for pull request ${number}` };
+      }
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          state: pullStates.get(number) ?? "open",
+          base: { ref: repositoryIdentity.defaultBranch },
+          head: { sha: "0".repeat(40) },
+        }),
+        stderr: "",
+      };
+    }
     const filePage = /\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(args[1] ?? "");
     if (args[0] === "api" && filePage !== null && args[2] === "--include") {
       const number = Number(filePage[1]);
@@ -309,6 +327,7 @@ export function childDouble({
   failedTurnTest = null,
   abort = null,
   reviewerRefusal = false,
+  mainWorkTreeChanged = null,
   beforeWrite = null,
 } = {}) {
   const calls = [];
@@ -337,7 +356,14 @@ export function childDouble({
       steps > 0
         ? [
             { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-            { type: "result", role: "worker", stepsUsed: steps },
+            {
+              type: "result",
+              role: "worker",
+              stepsUsed: steps,
+              ...(mainWorkTreeChanged === null
+                ? {}
+                : { result: { role: "worker", status: "ok", mainWorkTreeChanged } }),
+            },
           ]
         : [];
     if (reviewerRefusal) {

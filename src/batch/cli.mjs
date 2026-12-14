@@ -100,8 +100,8 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
-the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with an optional
---fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
+--worker-no-shell, the --<role>-model and --<role>-effort flags, and --fallback-reviewer <cli> with
+an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
 before any state write. A stored --reviewer-sandbox of read-only or workspace-write with a
 non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
@@ -113,6 +113,12 @@ normal reconcile and resume path. A second refusal, another abort, or no fallbac
 loop. A continued run keeps the reviewer CLI, model, and effort exactly, except after that stored
 refusal, when the reviewer CLI or model may change with its effort and starts a new session; an
 effort-only change stays refused. The change is recorded in cliChanges and modelChanges.
+
+--worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
+worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
+opencode, and refused before any state write for codex, agy, and any other worker CLI. A review-only
+item runs no worker turn, so its child receives no flag. The batch settings store the policy, and
+batch resume keeps the stored value; a resume takes no settings flag.
 
 --trial-merge trial-merges each overlap group on the base in a detached work tree.
 --trial-merge-all instead trial-merges every succeeded loop pull request head as one group in
@@ -142,7 +148,9 @@ or junction.
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
 A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-unresolved\`.
-Its status names the pull request and the next action.
+Its status names the pull request and the next action. A loop whose last worker turn reported a
+changed main work tree becomes \`needs-owner\` with reason \`main-work-tree-changed\` when its work
+tree is clean and its branch is pushed; \`resume\` continues the same transcript.
 
 \`batch status\` also reads the base advance of each loop that holds an open pull request.
 It reads the pull request through the REST pulls endpoint on the batch repository host.
@@ -480,6 +488,51 @@ async function runSetTaskCommand(argv, runsRoot) {
 }
 const readBatchFlag = (argv) => readIdFlag(argv, "--batch");
 
+/**
+ * The stored settings that a `batch resume` rebuilds from its manifest. A state written before a
+ * setting existed reads the value that setting had then, so a batch started before
+ * `--worker-no-shell` reads as off (ADR 0247).
+ */
+export function storedBatchSettings(manifest) {
+  const settings = manifest.settings ?? {};
+  return {
+    loops: settings.loops,
+    maxSteps: settings.maxSteps,
+    taskTemplate: settings.taskTemplate,
+    requireSpecification: settings.requireSpecification === true,
+    trialMerge: settings.trialMerge === true,
+    trialMergeAll: settings.trialMergeAll === true,
+    setupCmd: settings.setupCmd ?? null,
+    setupTimeout: settings.setupTimeout,
+    testCmd: settings.testCmd ?? null,
+    testCmdTimeout: settings.testCmdTimeout ?? null,
+    timeout: settings.timeout,
+    reviewerSandbox: settings.reviewerSandbox ?? null,
+    reportFormat: settings.reportFormat ?? "markdown",
+    workerNoShell: settings.workerNoShell === true,
+  };
+}
+
+/**
+ * Runs one stored batch again from its manifest. The `batch resume` command and a test take this
+ * entry, so both run the same steps in the same order: the manifest read and the stored-settings
+ * preparation, then the runs-root guard, then the sleep helper, then the launch. A preparation
+ * that fails therefore refuses before the helper and any child (ADR 0247).
+ * @param {{ runsRoot: string, id: string, deps?: object, gh?: Function, holdSleep?: boolean }} options
+ * @returns {Promise<{ exitCode: number, summary: object }>}
+ */
+export async function resumeBatch({ runsRoot, id, deps = {}, gh = runGh, holdSleep = false }) {
+  const manifest = await readManifest(runsRoot, id);
+  if (manifest === null) {
+    throw usage(`No batch ${id}.`);
+  }
+  const prepared = await preparedForResume(manifest);
+  prepared.resume = true;
+  await refuseRootInGitWorkTree(runsRoot, "runs root");
+  if (holdSleep) holdSleepAssertion();
+  return runBatch({ prepared, runsRoot, gh, deps });
+}
+
 async function preparedForResume(manifest) {
   const settings = manifest.settings ?? {};
   const roles = settings.roles ?? {};
@@ -491,19 +544,7 @@ async function preparedForResume(manifest) {
       items: Array.isArray(manifest.items) ? manifest.items : null,
       base: manifest.base,
       workTreeRoot: manifest.workTreeRoot,
-      loops: settings.loops,
-      maxSteps: settings.maxSteps,
-      taskTemplate: settings.taskTemplate,
-      requireSpecification: settings.requireSpecification === true,
-      trialMerge: settings.trialMerge === true,
-      trialMergeAll: settings.trialMergeAll === true,
-      setupCmd: settings.setupCmd ?? null,
-      setupTimeout: settings.setupTimeout,
-      testCmd: settings.testCmd ?? null,
-      testCmdTimeout: settings.testCmdTimeout ?? null,
-      timeout: settings.timeout,
-      reviewerSandbox: settings.reviewerSandbox ?? null,
-      reportFormat: settings.reportFormat ?? "markdown",
+      ...storedBatchSettings(manifest),
       orchestrator: roles.orchestrator?.kind ?? null,
       worker: roles.worker?.kind ?? null,
       reviewer: roles.reviewer?.kind ?? null,
@@ -747,15 +788,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
       if (id === null) {
         throw usage("Missing required --batch.");
       }
-      const manifest = await readManifest(runsRoot, id);
-      if (manifest === null) {
-        throw usage(`No batch ${id}.`);
-      }
-      const prepared = await preparedForResume(manifest);
-      prepared.resume = true;
-      await refuseRootInGitWorkTree(runsRoot, "runs root");
-      if (holdSleep) holdSleepAssertion();
-      const { exitCode, summary } = await runBatch({ prepared, runsRoot, gh: runGh });
+      const { exitCode, summary } = await resumeBatch({ runsRoot, id, holdSleep });
       console.log(JSON.stringify(summary, null, 2));
       return exitCode;
     }

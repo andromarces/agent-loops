@@ -21,10 +21,22 @@ import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { git } from "../../src/batch/git.mjs";
-import { batchPaths } from "../../src/batch/store.mjs";
+import { batchPaths, readManifest } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
+
+const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    holdSleepAssertion: () => {
+      sleepHelpers.calls += 1;
+      return null;
+    },
+  };
+});
 
 const slugRead = vi.hoisted(() => ({ fail: false }));
 vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
@@ -40,11 +52,11 @@ vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
   };
 });
 
-async function runQuiet(argv) {
+async function runQuiet(argv, options) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const code = await runBatchMain(argv);
+    const code = await runBatchMain(argv, options);
     return {
       code,
       out: log.mock.calls.map((call) => call.join(" ")).join("\n"),
@@ -62,6 +74,67 @@ test("a refused start exits 2", async () => {
   const { code, out } = await runQuiet(["start", "--issue", "1"]);
   expect(code).toBe(2);
   expect(out).toBe("");
+});
+
+// Usefulness: the batch start command refuses --worker-no-shell for codex and agy before
+// any repo read, batch store, or child. The parser refusal already held; this test covers the
+// command entry and the absent batch store, which the parser unit test does not (ADR 0247).
+test("a start with an unproven --worker-no-shell worker CLI writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-no-shell-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    for (const cli of ["codex", "agy"]) {
+      const { code, out, err } = await runQuiet([
+        "start",
+        "--repo",
+        join(runsRoot, "repo"),
+        "--issue",
+        "1",
+        "--orchestrator",
+        "codex",
+        "--worker",
+        cli,
+        "--reviewer",
+        "agy",
+        "--loops",
+        "1",
+        "--max-steps",
+        "1",
+        "--worker-no-shell",
+      ]);
+      expect(code).toBe(2);
+      expect(out).toBe("");
+      expect(err.flat().join("\n")).toContain(
+        `--worker-no-shell is not supported for --worker ${cli}`,
+      );
+    }
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
+// Usefulness: verifies a resume whose preparation fails refuses before the sleep helper and any
+// child, so a saved batch with a missing repository starts no process and writes no launch state
+// (ADR 0247).
+test("a resume with a failed preparation starts no sleep helper", async () => {
+  const { id } = await makeBatchStore();
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = removeRunsRoot;
+  sleepHelpers.calls = 0;
+  try {
+    const { code, err } = await runQuiet(["resume", "--batch", id], { holdSleep: true });
+    expect(code).toBe(2);
+    expect(err.flat().join("\n")).toContain("--repo is not a Git work tree");
+    expect(sleepHelpers.calls).toBe(0);
+    expect((await readManifest(removeRunsRoot, id)).status).toBe("completed");
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+  }
 });
 
 // Usefulness: both fallback reviewer refusals exit 2 before any state write, so no batch store is
@@ -1377,6 +1450,31 @@ test("batch remove keeps a store while the work-tree root exists", async () => {
 });
 
 // Usefulness: remove needs one valid known batch id, so a missing, malformed, or foreign id is a
+// Usefulness: verifies a resume rebuilds the worker shell policy from the stored batch settings, so
+// a resumed batch keeps the value its start stored and a state written before the field reads as off
+// (ADR 0247).
+test("a resume keeps the stored worker shell policy", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const manifest = {
+    id: "b1",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: { loops: 1, maxSteps: 5, workerNoShell: true },
+  };
+  expect(storedBatchSettings(manifest).workerNoShell).toBe(true);
+  const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
+  expect(storedBatchSettings(legacy).workerNoShell).toBe(false);
+});
+
+// Usefulness: verifies a resume names no stored setting, so an explicit worker shell flag is an
+// unknown argument rather than a way to change the stored value (ADR 0247).
+test("a resume takes no --worker-no-shell", async () => {
+  const { code } = await runQuiet(["resume", "--batch", "known", "--worker-no-shell"]);
+  expect(code).toBe(2);
+});
+
 // usage refusal that touches no store (ADR 0205).
 test("batch remove requires a valid known batch id", async () => {
   const { dir } = await makeBatchStore();

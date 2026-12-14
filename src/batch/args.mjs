@@ -5,6 +5,7 @@ import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
 import { normalizeAgent } from "../lib/agent-kinds.mjs";
+import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
   DEFAULT_SETUP_TIMEOUT,
   DEFAULT_TIMEOUT,
@@ -244,6 +245,7 @@ export function parseBatchArgs(argv) {
     fallbackReviewerEffort: null,
     loops: null,
     maxSteps: null,
+    workerNoShell: false,
   };
   for (const role of ROLE_KINDS) {
     options[role] = null;
@@ -327,6 +329,9 @@ export function parseBatchArgs(argv) {
         case "--fallback-reviewer-effort":
           options.fallbackReviewerEffort = read(flag);
           break;
+        case "--worker-no-shell":
+          options.workerNoShell = true;
+          break;
         default:
           return false;
       }
@@ -380,6 +385,12 @@ export function parseBatchArgs(argv) {
     pathRefusal: () => null,
   });
   if (refusal) throw usage(refusal);
+  // The worker CLI must enforce the denial itself, which only a live-probed adapter does
+  // (ADR 0243, ADR 0247). The refusal runs before any batch state write or child start.
+  if (options.workerNoShell) {
+    const noShellRefusal = workerNoShellRefusal(options.worker);
+    if (noShellRefusal) throw usage(noShellRefusal);
+  }
   refuseUnusableFallbackReviewer(options);
   const logged = new Set();
   for (const role of ROLE_KINDS) {

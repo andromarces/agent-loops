@@ -25,6 +25,7 @@ import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
+import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
 import { printHelp } from "./help.mjs";
 
 const ROLE_FLAGS = roleFlags(ROLES);
@@ -59,6 +60,7 @@ export function parseArgs(argv) {
     continueFrom: null,
     copyLocalFiles: true,
     workerNote: null,
+    workerNoShell: false,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -81,6 +83,10 @@ export function parseArgs(argv) {
 
         case "--worker-note":
           options.workerNote = readInline(arg);
+          return true;
+
+        case "--worker-no-shell":
+          options.workerNoShell = true;
           return true;
 
         case "--help":
@@ -111,6 +117,10 @@ export function parseArgs(argv) {
   });
   if (refusal) {
     throw new Error(refusal);
+  }
+  if (options.workerNoShell) {
+    const noShellRefusal = workerNoShellRefusal(options.worker);
+    if (noShellRefusal) throw new Error(noShellRefusal);
   }
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
@@ -197,14 +207,24 @@ function formatSummary(summary) {
  * @returns {Promise<{ earlierGate: object | null, earlierPr: number | null, reviewerSandbox: string | null } | null>}
  *   `null` after printing the refusal and setting `process.exitCode`.
  */
-async function loadContinuation({ options, roles, events, agents, signal, reviewerSandbox }) {
+async function loadContinuation({
+  options,
+  roles,
+  events,
+  agents,
+  signal,
+  reviewerSandbox,
+  startHoldSleep,
+}) {
   const [
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
       resolveReviewerSandbox,
+      resolveWorkerNoShell,
       restoreSessions,
       verifyResolvedModels,
     },
@@ -233,7 +253,22 @@ async function loadContinuation({ options, roles, events, agents, signal, review
     const heldFormat = earlierReportFormat(earlier, options.continueFrom);
     options.reportFormat = resolveReportFormat(heldFormat, options.reportFormat);
     const changes = restoreSessions(roles, earlier, options.cwd);
+    // The stored worker shell policy governs the continuation, and the worker CLI must still
+    // enforce it (ADR 0247). This check runs before the held-session read and any probe turn.
+    options.workerNoShell = resolveWorkerNoShell(
+      earlierWorkerNoShell(earlier, options.continueFrom),
+      options.workerNoShell,
+    );
+    if (options.workerNoShell) {
+      const noShellRefusal = workerNoShellRefusal(roles.worker.kind);
+      if (noShellRefusal) {
+        throw Object.assign(new Error(noShellRefusal), { usage: true });
+      }
+    }
     await refuseHeldSessions(roles, { signal });
+    // Every continuation refusal has passed, so the run may start a process. The sleep helper
+    // starts here, before the first child turn, the model probes included (ADR 0247).
+    startHoldSleep();
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
         runProbeTurn({
@@ -243,6 +278,7 @@ async function loadContinuation({ options, roles, events, agents, signal, review
           cwd: options.cwd,
           timeout: options.timeout,
           signal,
+          workerNoShell: options.workerNoShell,
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
@@ -385,7 +421,15 @@ export async function main(
   }
 
   // Taken once at the start of a headless run, and ended by the helper when this process ends.
-  if (holdSleep) holdSleepAssertion();
+  // A continuation takes it only after its stored-setting refusals pass, so a refused change starts
+  // no process. Every other run takes it here.
+  let sleepHeld = false;
+  const startHoldSleep = () => {
+    if (sleepHeld || !holdSleep) return;
+    sleepHeld = true;
+    holdSleepAssertion();
+  };
+  if (!options.continueFrom) startHoldSleep();
 
   setVerbose(options.verbose);
 
@@ -432,6 +476,7 @@ export async function main(
         agents,
         signal: controller.signal,
         reviewerSandbox,
+        startHoldSleep,
       });
       if (continuation === null) return;
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
@@ -516,6 +561,7 @@ export async function main(
           testCmdTimeout: options.testCmdTimeout,
           reviewerSandbox,
           reportFormat: options.reportFormat,
+          workerNoShell: options.workerNoShell,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

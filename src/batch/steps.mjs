@@ -125,6 +125,36 @@ export function transcriptAbortFromData(data, exitCode) {
 }
 
 /**
+ * The main work tree paths that the last worker turn of the final attempt reported, or null. Only
+ * the runtime-owned `mainWorkTreeChanged` field of the worker envelope counts, and the run must
+ * have ended aborted. The final attempt starts after the last `continued` event, so an earlier
+ * report, a later worker turn without the field, and a malformed record give null.
+ * @param {unknown} data the parsed transcript
+ * @param {number | null} exitCode the recorded exit code
+ * @returns {string[] | null} the reported paths, or null
+ */
+export function mainWorkTreeChangedFromData(data, exitCode) {
+  if (transcriptAbortFromData(data, exitCode) === null) return null;
+  let start = 0;
+  for (let index = data.events.length - 1; index >= 0; index -= 1) {
+    const event = data.events[index];
+    if (isJsonObject(event) && event.type === "continued") {
+      start = index + 1;
+      break;
+    }
+  }
+  for (let index = data.events.length - 1; index >= start; index -= 1) {
+    const event = data.events[index];
+    if (!isJsonObject(event) || event.type !== "result" || event.role !== "worker") continue;
+    const paths = event.result?.mainWorkTreeChanged;
+    if (!Array.isArray(paths)) return null;
+    const named = paths.filter((path) => typeof path === "string" && path !== "");
+    return named.length > 0 ? named : null;
+  }
+  return null;
+}
+
+/**
  * Reads the recorded exit code of a parsed transcript. `ok` is false for a malformed record, which
  * proves nothing about the last attempt. `proven` is true when the run ended with its `gate` event,
  * or when a nonzero exit carries an error text. The default `exitCode: 1` of a transcript written

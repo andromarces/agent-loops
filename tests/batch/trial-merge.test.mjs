@@ -5,7 +5,12 @@ import { execa } from "execa";
 import { afterAll, expect, test } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
-import { trialMergeGroupsOf } from "../../src/batch/trial-merge.mjs";
+import {
+  trialMergeGroupsOf,
+  trialMergeNotRunOf,
+  trialMergePlanOf,
+  trialMergeSkippedGroupsOf,
+} from "../../src/batch/trial-merge.mjs";
 
 const PASS = 'node -e "process.exit(0)"';
 const FAIL = 'node -e "process.exit(1)"';
@@ -73,6 +78,56 @@ async function workTreeRoot() {
 }
 
 const loop = (pr) => ({ status: "succeeded", pr });
+
+// Usefulness: issue #2300 keeps the trial merge to succeeded heads, so a group that holds one
+// succeeded head and one failed head runs no trial and names the group and the reason.
+test("a group with fewer than two succeeded heads is skipped with a reason", () => {
+  const groups = [
+    { pulls: [11, 12], paths: ["common.txt"] },
+    { pulls: [13, 14], paths: ["shared.txt"] },
+  ];
+  const loops = [
+    { status: "succeeded", pr: 11 },
+    { status: "succeeded", pr: 12 },
+    { status: "succeeded", pr: 13 },
+    { status: "failed", pr: 14 },
+  ];
+  const plan = trialMergePlanOf({ groups, loops });
+  expect(plan.groups).toEqual([{ pulls: [11, 12], paths: ["common.txt"] }]);
+  expect(plan.notRun).toBeNull();
+  expect(plan.skippedGroups).toEqual([
+    { pulls: [13, 14], reason: "fewer than two succeeded loop pull requests" },
+  ]);
+  expect(
+    trialMergeSkippedGroupsOf({
+      settings: { trialMerge: true },
+      status: "failed",
+      overlapGroups: groups,
+      loops,
+    }),
+  ).toEqual([{ pulls: [13, 14], reason: "fewer than two succeeded loop pull requests" }]);
+});
+
+// Usefulness: issue #2300 makes the no-result reason name the real cause when overlap groups exist
+// but none holds two succeeded heads, so it never reads as an empty overlap.
+test("overlap groups with no two succeeded heads name the reason no trial ran", () => {
+  const groups = [{ pulls: [13, 14], paths: ["shared.txt"] }];
+  const loops = [
+    { status: "succeeded", pr: 13 },
+    { status: "failed", pr: 14 },
+  ];
+  expect(
+    trialMergeNotRunOf({
+      settings: { trialMerge: true },
+      status: "failed",
+      overlapGroups: groups,
+      loops,
+    }),
+  ).toBe("no overlap group holds two succeeded loop pull requests");
+  expect(
+    trialMergeNotRunOf({ settings: { trialMerge: true }, status: "failed", overlapGroups: [] }),
+  ).toBe("no overlap group");
+});
 
 function conflictGroup() {
   return [{ pulls: [13, 14], paths: ["shared.txt"] }];

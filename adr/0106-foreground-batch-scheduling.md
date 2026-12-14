@@ -15,8 +15,14 @@ stopped loop and decision 7's terminal-claim rule for a stopped loop with `--kee
 ([ADR 0204](0204-stop-one-batch-loop-or-replace-its-task.md)). Decision 13's pushed-proof bullet
 is also partially superseded by
 [ADR 0210](0210-prove-a-push-from-an-open-pull-request.md): an open pull request proves the
-push only when the base read fails. Every other part of decision 13 stays in force. Every other
-decision, consequence, and acceptance check stays in force.
+push only when the base read fails. Every other part of decision 13 stays in force. Decision 10's
+sentence "A loop that ended 1, 2, or 4 is `failed`" and decision 12's rule that a loop ending on a
+nonzero headless exit is `failed` are also partially superseded by
+[ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md), for one aborted exit 1
+loop whose last worker turn reported a changed main work tree while its work tree is clean and its
+branch head is pushed: that loop stops `needs-owner` under reason `main-work-tree-changed`. Every
+other exit 1 and every exit 2 keeps those rules. Every other decision, consequence, and acceptance
+check stays in force.
 
 ## Superseded by
 
@@ -35,6 +41,8 @@ decision, consequence, and acceptance check stays in force.
 [adr/0114-report-an-exit-4-loop-as-needs-owner.md](0114-report-an-exit-4-loop-as-needs-owner.md) partially supersedes this ADR. The replaced parts are the exit 4 rule of decision 10's sentence "A loop that ended 1, 2, or 4 is `failed`". They also include the exit 4 part of decision 12's sentence that a loop ending on a nonzero headless exit is `failed`. They also include the `closed-by-open-pr` rule of decision 6, for a live `resume` answer that ignores an open pull request that the loop itself recorded.
 
 [adr/0115-batch-loop-final-report.md](0115-batch-loop-final-report.md) partially supersedes this ADR. The replaced part is decision 1's summary field list. The other sentences of decision 1 stay in force.
+
+[adr/0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) partially supersedes this ADR. The replaced parts are decision 10's sentence "A loop that ended 1, 2, or 4 is `failed`" and decision 12's rule that a loop ending on a nonzero headless exit is `failed`, for one case only: the aborted final attempt carries a non-empty `mainWorkTreeChanged` of its last worker turn, the loop work tree is clean, and its branch head is pushed. That loop stops `needs-owner` with reason `main-work-tree-changed`. Every other exit 1 and every exit 2 keeps decision 10 and decision 12, and every other decision, consequence, and acceptance check stays in force.
 
 [adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md](0117-state-the-held-lock-paused-rule-and-its-precedence.md) partially supersedes this ADR. The replaced part is the status rule of decision 1, which lists the exit codes only. A loop skipped for a held resume lock reports `paused` with reason `a loop is owned by another resume`, and a loop this resume examined keeps its `failed` or `needs-owner` precedence.
 

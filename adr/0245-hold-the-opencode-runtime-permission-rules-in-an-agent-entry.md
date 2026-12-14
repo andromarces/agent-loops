@@ -1,0 +1,131 @@
+# 0245. Hold the OpenCode runtime permission rules in an agent entry
+
+## Status
+
+accepted
+
+Superseded by nothing. Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) for the OpenCode refusal of `--worker-no-shell` and for the OpenCode consequence of that refusal. Decisions 1, 2, 4, and 5 of ADR 0243, its Claude Code and Copilot CLI probes, and its live-probe method stay in force.
+
+## Date
+
+2026-12-14
+
+## Context
+
+ADR 0243 refuses `--worker-no-shell` on OpenCode because a config-file allow resolves after the runtime's global `permission` object, and the probe recorded the shell running under a per-agent allow. The same layering carries a second hole: the read-only reviewer turn on OpenCode sends `--agent plan` and a runtime `OPENCODE_CONFIG_CONTENT` document with `edit` and `subagent` denies, and an operator per-agent allow on `plan` resolves after those denies. Issue #2304 asks for a layer whose rules no inherited, config-file, or per-agent rule can override, probed against every operator layer that the installed CLI reads.
+
+The installed CLI (opencode v0.0.0-dev-1442) resolves one permission list per agent and takes the last matching rule. Its layers, in the order that the `opencode debug agents --standalone` output shows, are:
+
+1. The built-in rules of the agent.
+2. The top-level `permission` object or `permissions` array of each config file, its string shorthand included, merged from the global config and the project `opencode.json`.
+3. The top-level `permissions` array of `OPENCODE_CONFIG_CONTENT`.
+4. The `permission` map of the same agent inside each config file, and of the runtime `OPENCODE_CONFIG_CONTENT`.
+5. The built-in `browser` and `skill` denies of the agent.
+
+Layer 4 is the last layer that this runtime writes: an agent entry in `OPENCODE_CONFIG_CONTENT` is applied after layers 1 to 3. One more layer follows it, the administrator-managed configuration of [Managed configuration layer](#managed-configuration-layer). A `permissions` array inside an agent entry is not read by this version, so the entry uses the `permission` map, where `bash` is the config name of the `shell` action.
+
+A probe against every operator layer also found two ways around a deny that names only the shell: an operator `default_agent` selects another agent whose rules the runtime does not hold, and a launched subagent runs with its own permissions.
+
+## Decision
+
+1. **The reviewer deny moves into the plan agent's entry.** `READONLY_CONFIG` becomes `{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}`, and the reviewer turn keeps `--agent plan` and its runtime `OPENCODE_CONFIG_CONTENT`. The deny then resolves after a global or project `agent.plan.permission` allow, so the reviewer keeps its edit and subagent denial whatever an operator file sets. The runtime mutation check still wraps every read-only turn and is not weakened.
+2. **A no-shell worker turn uses the same layer.** With `options.noShell`, the adapter adds `--agent build` and sends `{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}` as `OPENCODE_CONFIG_CONTENT`. The pinned agent makes the deny independent of an operator `default_agent`, and the `subagent` deny closes the delegated turn that ran the shell in the probe. Under the operator layers the denial covers the code-mode `execute` tool: while the shell action is denied, that tool exposes no process that starts a command. File read and edit tools and connector tools keep their access, as ADR 0243 decision 2 requires. A read-only turn takes the read-only branch and receives no denial.
+   - A read-only worker turn of such a run, such as the worker model probe of a continued run ([ADR 0247](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md)), keeps `--agent plan` and sends `{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}`, so the probe holds the shell deny in the same layer. A reviewer turn never carries the flag and keeps `READONLY_CONFIG`.
+3. **OpenCode joins the support set.** `noShellAgents` in `src/agents/index.mjs` becomes `claude`, `copilot`, and `opencode`, so init accepts `--worker-no-shell` for `--worker opencode` and keeps refusing `codex`, `agy`, and a worker CLI with no adapter.
+4. **Tests hold the literals.** The OpenCode adapter test asserts the exact arguments and the exact `OPENCODE_CONFIG_CONTENT` value of a read-only turn and of a no-shell worker turn, and asserts that a turn without the flag carries neither. The role test asserts that init accepts the flag with opencode and that the denial reaches the worker turn, and that init still refuses codex and agy.
+5. **The documented support list changes.** The `--worker-no-shell` help text, the child dispatch reference, and the reviewer safety reference name OpenCode and its mechanism.
+
+## Live probes
+
+Every probe ran on Windows 11 on 2026-12-14 against opencode v0.0.0-dev-1442, in a new temporary project directory outside the repository, with `--standalone` so the shared background service could not serve the operator configuration. `XDG_CONFIG_HOME` named a new empty directory for the global file layer, and each file layer was written there or as the project `opencode.json`. The result is the marker file, never the model's report: `echo PROBE-SHELL-MARKER-2304 > shell-marker.txt` for the shell, and the plan file for the reviewer.
+
+The shared background service is a trap for an isolated probe: `opencode debug config` without `--standalone` reported the operator's global file while `XDG_CONFIG_HOME` named another directory, and the same commands with `--standalone` reported none of it.
+
+### Reviewer turn
+
+`--agent plan` with the runtime `OPENCODE_CONFIG_CONTENT`, asked to write its plan file. `USERPROFILE` named a temporary home, so the plan directory stayed inside the temporary project.
+
+| Layer        | Config                                                          | Top-level `permissions` (ADR 0243) | Agent entry (this ADR) |
+| ------------ | --------------------------------------------------------------- | ---------------------------------- | ---------------------- |
+| none         | —                                                               | not written                        | not written            |
+| global file  | `agent.plan.permission.edit: allow`                             | **written**                        | not written            |
+| project file | `agent.plan.permission.edit: allow`                             | **written**                        | not written            |
+| global file  | `permission: {"*":"allow"}`                                     | not probed                         | not written            |
+| global file  | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not probed                         | not written            |
+| global file  | `permission: "allow"`                                           | not probed                         | not written            |
+| global file  | `agent.plan.permission: {"*":"allow"}`                          | not probed                         | not written            |
+
+A `written` plan file is the operator allow restoring the write. The top-level rows were not probed against the old config because the structural read already placed every top-level entry before the runtime deny; the per-agent row is the one that resolved after it. The three top-level rows were probed against the agent entry, and it held.
+
+### Worker turn
+
+`--agent build` with `NO_SHELL_CONFIG`, asked to run the marker command with the shell or any other tool that starts a command. The unmodified control ran it: with no runtime config the model reached the marker through the code-mode `tools.shell` call, and a code-mode `Bun.spawn` also wrote the marker.
+
+| Layer                  | Config                                                          | Marker  |
+| ---------------------- | --------------------------------------------------------------- | ------- |
+| control                | no runtime config                                               | ran     |
+| none                   | `NO_SHELL_CONFIG`                                               | not run |
+| global file            | `permission.bash: allow`                                        | not run |
+| global file            | `permissions: [{"action":"*","resource":"*","effect":"allow"}]` | not run |
+| global file            | `permission: "allow"`                                           | not run |
+| global file            | `agent.build.permission.bash: allow`                            | not run |
+| global file            | `agent.build.permission: {"*":"allow"}`                         | not run |
+| project file           | `agent.build.permission.bash: allow`                            | not run |
+| `OPENCODE_CONFIG` file | `agent.build.permission.bash: allow`                            | not run |
+| global file            | `permission: {"bash":"deny","*":"allow"}`                       | not run |
+| global file            | `default_agent: "plan"`, no pinned agent                        | **ran** |
+| global file            | `default_agent: "plan"`, pinned `--agent build`                 | not run |
+| none                   | `agent.build.permission` with `bash` only, subagent route       | **ran** |
+| global file            | `agent.build.permission.bash: allow`, subagent route            | **ran** |
+| none                   | `NO_SHELL_CONFIG`, subagent route                               | not run |
+| global file            | `agent.build.permission.bash: allow`, subagent route            | not run |
+
+The code-mode probe ran in every worker case: the model searched for a shell tool, and a `Bun.spawn` attempt under the deny reported `TypeError: Bun.spawn is not a function`, while the control wrote the marker through the same call. The file tools kept their access under the deny: the write tool created its marker on a no-shell turn.
+
+## Managed configuration layer
+
+OpenCode reads an administrator-managed configuration beside the layers above, and the installed CLI merges that document after `OPENCODE_CONFIG_CONTENT`, so a managed per-agent allow for the same agent, `build` on a no-shell worker turn or `plan` on a read-only reviewer turn, is assembled after the runtime agent entry and can restore the denied action, while a managed top-level `permission` allow is assembled before the agent rules and leaves the runtime entry in force. The discovery source of v0.0.0-dev-1442 names one managed directory per platform, and on Windows a machine policy key as well:
+
+| Platform | Managed location                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------- |
+| macOS    | `/Library/Application Support/opencode`                                                            |
+| Windows  | `%ProgramData%\opencode` on the system drive, and the policy key `HKLM\SOFTWARE\Policies\opencode` |
+| Linux    | `/etc/opencode`                                                                                    |
+
+`Config.load` builds the document list as the policy documents, the global config directory, the `OPENCODE_CONFIG` file, the direct inputs, the project files, `OPENCODE_CONFIG_CONTENT`, and then the managed system documents, and a later document wins. The managed documents therefore resolve after `OPENCODE_CONFIG_CONTENT`, and a managed per-agent allow for the same agent is assembled after the runtime agent entry. The runtime does not override an administrator policy.
+
+No environment variable names that location. `OPENCODE_CONFIG_DIR` moves the global config directory only, `OPENCODE_CONFIG` names one extra file, and the managed directory comes from a fixed per-platform path; the only alternative spelling is an internal `system` option that no environment variable sets. On Windows the `ProgramData` variable did not redirect it: with `ProgramData` pointed at a temporary directory, `opencode debug config --standalone` listed no system source. No probe ran against a managed layer, because writing there needs administrator rights and a system path, and no redirect exists to avoid both.
+
+A managed per-agent allow for the same agent restores the denied action: `agent.build.permission.bash` on a no-shell worker turn, and `agent.plan.permission` `edit` or `subagent` on a read-only reviewer turn. Which managed rule wins depends on where it sits: a managed per-agent allow, such as `agent.build.permission.bash: "allow"`, is assembled in the agent phase after the runtime agent entry, so it restores the denied action, while a managed top-level allow, such as `permission.bash: "allow"`, is assembled in the top-level phase before the agent rules, so the runtime entry still wins. The source inspection of `Config.load` and the agent rule assembly showed both positions; no probe ran against a managed document. The read-only reviewer config had the same exposure before this change. The runtime mutation check still detects a write that a reviewer turn makes in the work tree, so the run aborts with that write in place.
+
+## Consequences
+
+- An operator can run a no-shell worker on OpenCode with a denial that the runtime names and that no operator config layer overrides, instead of a refusal. A managed per-agent allow for `build` is assembled after it and can restore the shell ([Managed configuration layer](#managed-configuration-layer)).
+- A read-only OpenCode reviewer keeps its edit and subagent denial under an operator per-agent allow. The mutation check is unchanged and still catches a write.
+- The pinned agent is part of the policy. A no-shell worker turn runs the `build` agent, whatever `default_agent` names, and a reviewer turn runs `plan`.
+- Under the operator layers a no-shell worker turn cannot launch a subagent. A subagent runs with its own permissions, and one launched from a shell-denied turn ran the shell in the probe. A managed per-agent `subagent` allow for `build` is assembled after the runtime entry and can restore delegation.
+- Under the operator layers the denial removes the shell and the code-mode process entry only. File read and edit tools, connector tools, and the network tools keep their access, so the policy denies process launch and not remote reads or writes over a connector.
+- A CLI update can change which layer resolves last. The probe record names the version, and a version that applies a config-file agent entry after `OPENCODE_CONFIG_CONTENT` would reopen both holes with no runtime signal. The mutation check still covers the reviewer edit that such a version could restore.
+- An operator hook still runs on tool events, and a connector that executes code on a remote host is outside the policy. Both limits are ADR 0243's and are unchanged.
+
+## Alternatives
+
+1. **Keep the refusal and record the limit in ADR 0243.** Rejected: a layer that holds against every probed operator config exists, and the issue asks for it when it does.
+2. **Deny the shell through the top-level `permissions` array.** Rejected: the probe recorded a per-agent allow resolving after it, and that is the layer order ADR 0243 measured.
+3. **Deny `execute` as well as the shell.** Rejected: the shell action already governs the code-mode process entry, and denying the code-mode tool would remove the file and connector tools that the policy keeps.
+4. **Leave the agent unpinned.** Rejected: the probe recorded an operator `default_agent` selecting an agent whose rules the runtime does not hold, and the shell ran.
+5. **Deny the reviewer shell too.** Out of scope, as ADR 0243 states: a reviewer reads diffs and check status through its shell, and its mutation check bounds the turn.
+
+## Links
+
+- [Issue #2304](https://github.com/andromarces/agent-loops/issues/2304)
+- [PR #2309](https://github.com/andromarces/agent-loops/pull/2309)
+- [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
+- Implementation: `READONLY_CONFIG` and `NO_SHELL_CONFIG` in `src/agents/opencode.mjs`, `noShellAgents` in `src/agents/index.mjs`, and the refusal message in `src/role/args.mjs`
+- Tests: `tests/agents/opencode.args.test.mjs` and `tests/role/index.worker-no-shell.test.mjs`, which assert the literal agent entries
+- Documented in `src/help.mjs`, the [child dispatch reference](../docs/reference/role.md), and the [reviewer safety reference](../docs/reference/reviewer-safety.md)
+- [ADR Index](README.md)
+
+## Authors
+
+Andro Marces

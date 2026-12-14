@@ -9,6 +9,7 @@ import { git, pathIdentity } from "./git.mjs";
 
 const MERGE_IDENTITY = ["-c", "user.name=agent-loop", "-c", "user.email=agent-loop@localhost"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
+const SKIPPED_GROUP_REASON = "fewer than two succeeded loop pull requests";
 
 /** The pull request of one loop, declared first, else undeclared, or null. */
 function pullRequestOf(loop) {
@@ -30,15 +31,36 @@ function mergeOrderOf(group, loops) {
 
 /**
  * The groups the trial-merge step runs. With `all`, one group holds every succeeded loop pull
- * request in manifest order, with `allPulls: true`, whether or not paths overlap. Otherwise the
- * overlap groups are used. `notRun` names the reason no trial merge runs, or null.
+ * request in manifest order, with `allPulls: true`, whether or not paths overlap. Otherwise each
+ * overlap group runs on its succeeded loop pull requests only, and a group with fewer than two
+ * succeeded heads runs no trial. `notRun` names the reason no group runs, or null.
+ * `skippedGroups` lists each left-out group with its reason.
  * @param {{ groups: Array<{ pulls: number[], paths: string[] }>, loops: Array<object>,
  *   all?: boolean }} options
- * @returns {{ groups: Array<object>, notRun: string | null }}
+ * @returns {{ groups: Array<object>, notRun: string | null,
+ *   skippedGroups: Array<{ pulls: number[], reason: string }> }}
  */
 export function trialMergePlanOf({ groups, loops, all = false }) {
   if (!all) {
-    return { groups, notRun: groups.length === 0 ? "no overlap group" : null };
+    if (groups.length === 0) {
+      return { groups: [], notRun: "no overlap group", skippedGroups: [] };
+    }
+    const runnable = [];
+    const skippedGroups = [];
+    for (const group of groups) {
+      const pulls = mergeOrderOf(group, loops);
+      if (pulls.length < 2) {
+        skippedGroups.push({ pulls: group.pulls, reason: SKIPPED_GROUP_REASON });
+      } else {
+        runnable.push({ ...group, pulls });
+      }
+    }
+    return {
+      groups: runnable,
+      notRun:
+        runnable.length === 0 ? "no overlap group holds two succeeded loop pull requests" : null,
+      skippedGroups,
+    };
   }
   const pulls = [];
   for (const loop of loops) {
@@ -47,9 +69,42 @@ export function trialMergePlanOf({ groups, loops, all = false }) {
     if (Number.isInteger(pr) && !pulls.includes(pr)) pulls.push(pr);
   }
   if (pulls.length < 2) {
-    return { groups: [], notRun: "fewer than two succeeded loops hold a pull request" };
+    return {
+      groups: [],
+      notRun: "fewer than two succeeded loops hold a pull request",
+      skippedGroups: [],
+    };
   }
-  return { groups: [{ pulls, paths: [], allPulls: true }], notRun: null };
+  return {
+    groups: [{ pulls, paths: [], allPulls: true }],
+    notRun: null,
+    skippedGroups: [],
+  };
+}
+
+/**
+ * The stored overlap groups that a plain `--trial-merge` leaves out because fewer than two of
+ * their pull requests belong to succeeded loops, with the reason. Empty for `--trial-merge-all`,
+ * for no trial merge, and before the batch ends.
+ * @param {{ settings?: object, status?: string, overlapGroups?: Array<object>,
+ *   loops?: Array<object> }} state
+ * @returns {Array<{ pulls: number[], reason: string }>}
+ */
+export function trialMergeSkippedGroupsOf({
+  settings = {},
+  status,
+  overlapGroups = [],
+  loops = [],
+}) {
+  if (settings?.trialMergeAll === true || settings?.trialMerge !== true) return [];
+  if (!TRIAL_MERGE_ENDED.has(status)) return [];
+  const skipped = [];
+  for (const group of overlapGroups) {
+    if (mergeOrderOf(group, loops).length < 2) {
+      skipped.push({ pulls: group.pulls, reason: SKIPPED_GROUP_REASON });
+    }
+  }
+  return skipped;
 }
 
 // A batch in one of these states has ended, so a requested trial merge either ran or did not.

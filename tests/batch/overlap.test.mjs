@@ -23,6 +23,8 @@ function ghWith(
     afterBases = new Map(),
     repoFailure = false,
     url = "https://github.com/o/r",
+    states = new Map(),
+    stateFailure = new Set(),
   } = {},
 ) {
   const calls = [];
@@ -57,6 +59,16 @@ function ghWith(
       return json({
         headRefOid: afterHeads.get(pr) ?? headOf(pr),
         baseRefOid: afterBases.get(pr) ?? baseOf(pr),
+      });
+    }
+    const state = /^repos\/o\/r\/pulls\/(\d+)$/.exec(args[1] ?? "");
+    if (args[0] === "api" && state !== null && args.includes("--hostname")) {
+      const pr = Number(state[1]);
+      if (stateFailure.has(pr)) return failure;
+      return json({
+        state: states.get(pr) ?? "open",
+        base: { ref: "main" },
+        head: { sha: "0123456789abcdef0123456789abcdef01234567" },
       });
     }
     const page = /\/pulls\/(\d+)\/files\?per_page=100&page=(\d+)$/.exec(args[1] ?? "");
@@ -119,24 +131,25 @@ test("a chain of shared files forms one group with every common path", async () 
   });
 });
 
-// Usefulness: a batch with no common file reports no group, and a loop that did not succeed is
-// never read, so a failed loop cannot create a false group.
+// Usefulness: a batch with no common file reports no group, and a failed loop that names no pull
+// request number stays out with no read and no warning.
 test("a batch with no common file reports no group", async () => {
   const { gh, calls } = ghWith(
     new Map([
       [1, ["a.mjs"]],
       [2, ["b.mjs"]],
-      [3, ["a.mjs"]],
     ]),
   );
+  const warnings = [];
   const report = await overlapReportOf({
-    loops: [loop(1), loop(2), loop(3, "failed")],
+    loops: [loop(1), loop(2), { issue: 3, status: "failed", pr: null, prUndeclared: null }],
     gh,
     repo: "/repo",
-    warn: () => {},
+    warn: (message) => warnings.push(message),
   });
   expect(report).toEqual({ groups: [], incomplete: [] });
   expect(calls.some((call) => call.includes("pr view 3 "))).toBe(false);
+  expect(warnings).toEqual([]);
 });
 
 // Usefulness: a succeeded loop with no pull request number is named in a warning instead of
@@ -317,6 +330,71 @@ test("a repeated path is incomplete", async () => {
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain("11");
   expect(warnings[0]).toContain("incomplete");
+});
+
+// Usefulness: issue #2300 requires a failed loop's open pull request in the overlap report, so an
+// empty list never reads as no overlap while that pull request stays open.
+test("a failed loop's open pull request that shares a path forms one group", async () => {
+  const { gh } = ghWith(
+    new Map([
+      [11, ["src/shared.mjs"]],
+      [12, ["src/shared.mjs", "src/other.mjs"]],
+    ]),
+  );
+  const report = await overlapReportOf({
+    loops: [loop(11), loop(12, "failed")],
+    gh,
+    repo: "/repo",
+    warn: () => {},
+  });
+  expect(report).toEqual({
+    groups: [{ pulls: [11, 12], paths: ["src/shared.mjs"] }],
+    incomplete: [],
+  });
+});
+
+// Usefulness: a failed loop's pull request whose state read fails is named in `overlapIncomplete`,
+// so a failed read never reads as no overlap.
+test("a failed loop's unreadable pull request state is named incomplete", async () => {
+  const { gh } = ghWith(
+    new Map([
+      [11, ["src/shared.mjs"]],
+      [12, ["src/shared.mjs"]],
+    ]),
+    { stateFailure: new Set([12]) },
+  );
+  const warnings = [];
+  const report = await overlapReportOf({
+    loops: [loop(11), loop(12, "failed")],
+    gh,
+    repo: "/repo",
+    warn: (message) => warnings.push(message),
+  });
+  expect(report).toEqual({ groups: [], incomplete: [12] });
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("12");
+  expect(warnings[0]).toContain("incomplete");
+});
+
+// Usefulness: a closed or merged pull request of a failed loop stays out of the groups, so a
+// covered pull request does not read as open work.
+test("a closed or merged pull request of a failed loop stays out of the groups", async () => {
+  for (const state of ["closed", "merged"]) {
+    const { gh } = ghWith(
+      new Map([
+        [11, ["src/shared.mjs"]],
+        [12, ["src/shared.mjs"]],
+      ]),
+      { states: new Map([[12, state]]) },
+    );
+    const report = await overlapReportOf({
+      loops: [loop(11), loop(12, "failed")],
+      gh,
+      repo: "/repo",
+      warn: () => {},
+    });
+    expect(report).toEqual({ groups: [], incomplete: [] });
+  }
 });
 
 // Usefulness: every REST file-list read names the repository host, so an enterprise repository is

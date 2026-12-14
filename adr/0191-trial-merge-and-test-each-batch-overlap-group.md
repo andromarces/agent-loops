@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+The superseded part is decision 2's rule that each overlap group is trial-merged
+([ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)).
+Every other decision stays in force.
 
 ## Supersedes
 
@@ -10,6 +14,13 @@ This ADR partially supersedes [ADR 0176: Report batch pull requests that change 
 The replaced part is decision 10's clause that the batch never merges, combines, or tests the pull requests.
 The replaced part is also alternative 8, which rejects that step.
 Every other decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[adr/0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md)
+partially supersedes this ADR. The replaced part is decision 2's rule that each overlap group is
+trial-merged. A group with fewer than two succeeded loop pull requests runs no trial. Every other
+decision, consequence, and alternative stays in force.
 
 ## Date
 

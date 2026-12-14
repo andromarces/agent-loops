@@ -19,7 +19,12 @@ import { reserveAdrNumbers } from "./adr-numbers.mjs";
 import { removeEmptyDirectory } from "./audit-store.mjs";
 import { cleanupLoop } from "./cleanup.mjs";
 import { readGhJson } from "./gh-read.mjs";
-import { createOwnerDecisions, readAnswer, readDecision } from "./decisions.mjs";
+import {
+  createOwnerDecisions,
+  MAIN_WORK_TREE_CHANGED_REASON,
+  readAnswer,
+  readDecision,
+} from "./decisions.mjs";
 import {
   preflightItemEligibility,
   readPullRequestClosingNumbers,
@@ -28,13 +33,19 @@ import {
 import { loopSegment, preparedItems } from "./items.mjs";
 import { isIssueLoop, isSetupRetry, loopEntry, progress, queuedLoop } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
-import { trialMergeGroupsOf, trialMergeNotRunOf, trialMergePlanOf } from "./trial-merge.mjs";
+import {
+  trialMergeGroupsOf,
+  trialMergeNotRunOf,
+  trialMergePlanOf,
+  trialMergeSkippedGroupsOf,
+} from "./trial-merge.mjs";
 import { notify as defaultNotify } from "./notifier.mjs";
 import {
   createLoopWorkTree,
   createPrWorkTree,
   git as gitRead,
   identityEqual,
+  isWorkTreeCleanAndPushed,
   pathIdentity,
   planPrWorkTree,
   readWorkTreeGitState,
@@ -42,6 +53,7 @@ import {
 import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
 import {
+  mainWorkTreeChangedFromData,
   readTranscript,
   reviewerRefusalFromData,
   stepsFromRead,
@@ -159,6 +171,12 @@ function summaryOf(manifest, loops, skipped = new Map()) {
     overlapGroups: manifest.overlapGroups ?? [],
     loops: entries,
   });
+  const trialMergeSkippedGroups = trialMergeSkippedGroupsOf({
+    settings: manifest.settings,
+    status: manifest.status,
+    overlapGroups: manifest.overlapGroups ?? [],
+    loops: entries,
+  });
   return {
     batchId: manifest.id,
     status: manifest.status,
@@ -168,6 +186,7 @@ function summaryOf(manifest, loops, skipped = new Map()) {
       ? {}
       : { trialMergeGroups: manifest.trialMergeGroups }),
     ...(trialMergeNotRun === null ? {} : { trialMergeNotRun }),
+    ...(trialMergeSkippedGroups.length === 0 ? {} : { trialMergeSkippedGroups }),
     loops: entries.map((entry) => loopEntry(entry)),
   };
 }
@@ -991,6 +1010,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         timeout: prepared.timeout,
         reviewerSandbox: prepared.reviewerSandbox,
         reportFormat: prepared.reportFormat,
+        workerNoShell: prepared.workerNoShell === true,
         roles: prepared.roles,
         ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
           ? {}
@@ -1347,6 +1367,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     deps.createPrWorkTree ?? deps.createWorkTree ?? createPrWorkTree;
   const planTree = deps.planPrWorkTree ?? planPrWorkTree;
   const reconcile = deps.reconcileLoop ?? reconcileLoop;
+  const git = deps.git ?? gitRead;
+  const workTreeCleanAndPushed = deps.workTreeCleanAndPushed ?? isWorkTreeCleanAndPushed;
   const cleanupWorkTree = deps.cleanupLoop ?? cleanupLoop;
   const probeStartTime = deps.processStartTime ?? processStartTime;
   const verifyRecordedWorkTree = async (loop) => {
@@ -1431,6 +1453,57 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       : null;
   };
 
+  // The clean-and-pushed gate of a main work tree change stop. A failed or timed-out read answers
+  // false, so only a proven clean work tree with a pushed head offers the owner decision.
+  const workTreeReadyForOwnerDecision = (loop) =>
+    workTreeCleanAndPushed(loop.workTree, prepared.repo, { runner: git });
+
+  // Whether the applied answer of the loop answers the main work tree change decision itself. An
+  // answer to another decision never skips the gate or the stop.
+  const answeredMainWorkTreeChange = async (loop) => {
+    if (loop.decisionAnswer !== "resume" || typeof loop.decision !== "string") return false;
+    const read = await readDecision(runsRoot, id, loop.decision);
+    return read !== null && read.ok && read.decision.reason === MAIN_WORK_TREE_CHANGED_REASON;
+  };
+
+  // The one stop of an aborted loop whose last worker turn reported a changed main work tree. It
+  // records the owner decision only for a work tree that passed the gate, with the report of the
+  // finished attempt, and returns whether it recorded that state. Every other aborted loop keeps
+  // its failed reason.
+  const recordMainWorkTreeChangeStop = async (
+    issue,
+    loop,
+    { stepsUsed, remainingSteps, changed, ready, accounted, transcript, pr, prUndeclared },
+  ) => {
+    // The transcript must account for the checkpoint attempt, so an abort that a later attempt
+    // outlived never offers the decision again. `accounted` is the attempt accounting of
+    // `stepsFromRead` for this loop
+    // (adr/0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md).
+    if (!changed || changed.length === 0 || ready !== true || accounted !== true) return false;
+    const options = {
+      attempts: loop.attempts,
+      reviewOnly: loop.mode === "review-only",
+    };
+    const report =
+      transcript === undefined
+        ? await readLoopReport(loop.transcript, options)
+        : loopReportFromRead(transcript, options);
+    progress(`issue ${issue}: needs-owner (${MAIN_WORK_TREE_CHANGED_REASON})`);
+    await markNeedsOwner(issue, MAIN_WORK_TREE_CHANGED_REASON, {
+      evidence: `the main work tree changed during the last worker turn: ${changed.join(", ")}`,
+      extra: {
+        stepsUsed,
+        remainingSteps,
+        pid: null,
+        startTime: null,
+        report,
+        prUndeclared: recordedUndeclared(prUndeclared, loop),
+        ...(pr === undefined ? {} : { pr }),
+      },
+    });
+    return true;
+  };
+
   const finishChild = async (issue, exitCode, { interrupted: wasInterrupted }) => {
     let loop = await readLoop(runsRoot, id, issue);
     const transcript = await readLoopTranscript(loop.transcript);
@@ -1499,6 +1572,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await continueLoop(issue, loop, { fallbackReviewer: fallback });
         return;
       }
+      const changed = mainWorkTreeChangedFromData(
+        transcript.ok ? transcript.data : null,
+        exitCode ?? null,
+      );
+      // Every runtime-data condition comes before the work tree and remote reads, so a loop that
+      // fails one runs no read this stop adds.
+      const accounted = changed !== null && steps.ok;
+      const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
+      const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
+        stepsUsed,
+        remainingSteps,
+        changed,
+        ready,
+        accounted,
+        transcript,
+        pr: declaredPr,
+        prUndeclared,
+      });
+      if (stopped) return;
       await finishFailure(issue, loop, "aborted", {
         stepsUsed,
         remainingSteps,
@@ -1840,7 +1932,35 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         fallbackReviewer !== null &&
         abort !== null &&
         reviewerRefusalFromData(transcript.ok ? transcript.data : null) === "provider-safety";
-      if (abort && !selectedFallback) {
+      const changed =
+        abort === null
+          ? null
+          : mainWorkTreeChangedFromData(
+              transcript.ok ? transcript.data : null,
+              recordedExit.exitCode,
+            );
+      // Every runtime-data condition comes before the work tree and remote reads: the reported
+      // change, the transcript accounting of the current attempt, and the answer that names this
+      // decision. The reads run only when they all pass.
+      const accounted = changed !== null && steps.ok;
+      const answersThisStop = accounted && (await answeredMainWorkTreeChange(loop));
+      const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
+      // The owner answered the main work tree change decision and both conditions hold, so the
+      // recorded abort continues on the same transcript and the same continuation path as the
+      // fallback relaunch. Every other aborted loop passes through the shared stop.
+      const resumedMainWorkTree = ready && answersThisStop;
+      if (abort && !selectedFallback && !resumedMainWorkTree) {
+        const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
+          stepsUsed,
+          remainingSteps,
+          changed,
+          ready,
+          accounted,
+          transcript,
+          pr: declared.declaredPr,
+          prUndeclared: declared.prUndeclared,
+        });
+        if (stopped) return;
         await finishFailure(issue, loop, "aborted", {
           stepsUsed,
           remainingSteps,
@@ -1849,7 +1969,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         });
         return;
       }
-      if (!selectedFallback) {
+      if (!selectedFallback && !resumedMainWorkTree) {
         await finishFailure(issue, loop, `exit-${recordedExit.exitCode}`, {
           stepsUsed,
           remainingSteps,

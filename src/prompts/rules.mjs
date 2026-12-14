@@ -281,9 +281,25 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - ${NO_LOAD_GENERATORS}`;
 }
 
-const BODY_LOCK_APPEND_COMMAND = () =>
+// The two body-lock command forms. The worker rule and the headless parent prompt render them
+// through `bodyLockCommandForms`, so both name the Node binary and CLI script of the run.
+export const BODY_LOCK_APPEND_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
-const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+
+/**
+ * The body-lock command forms of one run: the append form and the script form, each a list per
+ * shell form. A list is null when a path cannot be quoted the same way in every shell
+ * (`cliCommandForms`). Every prompt renders its body-lock command from here, so the worker and the
+ * headless parent name the same Node binary and CLI script.
+ * @returns {{ append: Array<{ shell: string, command: string }> | null, script: Array<{ shell: string, command: string }> | null }}
+ */
+export function bodyLockCommandForms(options) {
+  return {
+    append: cliCommandForms(BODY_LOCK_APPEND_COMMAND, options),
+    script: cliCommandForms(BODY_LOCK_COMMAND, options),
+  };
+}
 
 /**
  * The shared-body edit rule of every worker turn (ADR 0208, ADR 0238). The whole edit runs inside
@@ -304,8 +320,7 @@ export function bodyLockRule(options) {
     "For any other edit, put the read to a file, the edit, the line compare, the write, and the re-read in a scratch script outside the repository and pass the script as the command of the one body-lock call.";
   const limit =
     "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.";
-  const appendForms = cliCommandForms(BODY_LOCK_APPEND_COMMAND, options);
-  const forms = cliCommandForms(BODY_LOCK_COMMAND, options);
+  const { append: appendForms, script: forms } = bodyLockCommandForms(options);
   if (appendForms === null || forms === null) {
     return `Run the body edit as a read-write-read: read the body to a file right before the write, compare the edited file with the first read, write it, and re-read it, then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths, so no lock is taken, an append-only edit takes the same read-write-read path, and a concurrent writer can still drop a line.`;
   }
