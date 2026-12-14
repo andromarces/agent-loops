@@ -1323,8 +1323,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
           continue;
         }
         try {
-          if (request.kind === "stop") await applyStopRequest(issue, request, { report: null });
-          else
+          if (request.kind === "stop") {
+            // A stop that settles an attempt with a recorded child stores that attempt's report.
+            // Only a loop with no recorded child for the current attempt stores no report.
+            await applyStopRequest(issue, request, loop.pid == null ? { report: null } : {});
+          } else
             await applyTaskRequest(issue, request, {
               relaunch: loop.status === "running" || launching.has(issue),
             });
@@ -2191,7 +2194,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     if (control !== null && control.ok) {
       if (control.request.kind === "stop") {
-        await applyStopRequest(issue, control.request, { report: null });
+        await applyStopRequest(issue, control.request, loop.pid == null ? { report: null } : {});
         await removeControl({ paths, batchId: id, item: issue });
         return;
       }

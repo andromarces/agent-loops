@@ -76,11 +76,15 @@ with them, and every terminal loop end does the same.
 7. **A task replacement clears the report of the attempt that ended first.** A replacement that
    requeues a running loop writes `report: null` on the live and the offline path, so the next
    attempt starts without it.
-8. **An offline stop of a running attempt reads the transcript once.** The same read builds the
-   report and the declared pull request. When the read yields an unread report and the checkpoint
-   holds a readable report, the stop keeps the stored report and logs the read failure. With no
-   stored report it stores the unread report, so the failure stays visible. A stop of a loop that is
-   not running ends no attempt, so it reads no transcript and stores no report.
+8. **A stop that settles an attempt with a recorded child stores its report.** An offline stop of
+   a running attempt reads the transcript once; the same read builds the report and the declared
+   pull request. When the read yields an unread report and the checkpoint holds a readable report,
+   the stop keeps the stored report and logs the read failure. With no stored report it stores the
+   unread report, so the failure stays visible. A supervisor-applied stop of a running checkpoint
+   whose recorded child is dead reads the transcript once and stores the attempt's report, read or
+   unread. A stop of a loop with no recorded child for the current attempt — the final pre-spawn
+   poll, a queued or requeued loop — reads no transcript and stores no report. The choice follows
+   the recorded child, not the code path.
 9. **A checkpoint `report: null` is not the summary's `missing` report object.** A checkpoint with
    `report: null` records that the state ends no attempt and holds no report. The batch summary and
    `batch status` render that checkpoint as the `missing` report object: `state: "missing"`,
