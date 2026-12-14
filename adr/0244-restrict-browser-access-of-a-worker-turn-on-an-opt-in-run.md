@@ -115,6 +115,7 @@ The list is the built-in tool names that the live calls reported on Copilot CLI 
 ## Links
 
 - [Issue #2303](https://github.com/andromarces/agent-loops/issues/2303)
+- [PR #2307](https://github.com/andromarces/agent-loops/pull/2307)
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - Implementation: `noBrowserAgents` in `src/agents/index.mjs`, `workerNoBrowserRefusal` in `src/role/args.mjs`, the `workerNoBrowser` state field in `src/role/dispatch.mjs`, the `noBrowser` adapter option in `src/child-turn.mjs`, `CLAUDE_NO_BROWSER_DENY_TOOLS` and `--no-chrome` in `src/agents/claude.mjs`, and the exclusion and server disable in `src/agents/copilot.mjs`
 - Tests: `tests/role/index.worker-no-browser.test.mjs`, `tests/agents/claude.test.mjs`, and `tests/agents/copilot.test.mjs`, which assert the literal denied names of each CLI
