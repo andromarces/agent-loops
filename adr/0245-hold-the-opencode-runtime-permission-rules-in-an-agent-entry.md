@@ -102,6 +102,7 @@ The code-mode probe ran in every worker case: the model searched for a shell too
 ## Links
 
 - [Issue #2304](https://github.com/andromarces/agent-loops/issues/2304)
+- [PR #2309](https://github.com/andromarces/agent-loops/pull/2309)
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
 - Implementation: `READONLY_CONFIG` and `NO_SHELL_CONFIG` in `src/agents/opencode.mjs`, `noShellAgents` in `src/agents/index.mjs`, and the refusal message in `src/role/args.mjs`
 - Tests: `tests/agents/opencode.args.test.mjs` and `tests/role/index.worker-no-shell.test.mjs`, which assert the literal agent entries
