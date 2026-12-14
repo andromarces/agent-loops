@@ -125,7 +125,7 @@ All 44 browser tool names from the Windows record resolved to functions. `Object
 
 The browser probe called `tools.websearch`, `tools.browser.tabs.list`, and `tools.read` in one Code Mode script. Every control and deny also read `PROBE-READ-MARKER-2314` from `marker.txt`.
 
-The `browser` namespace was denied in every case, controls included, under every operator allow layer, because the CLI built-in deny comes last. A `opencode debug agents --standalone` read used one global file with top-level browser allow. For `build` and `plan` without a runtime entry, the order ended with operator allows, then built-in `browser deny` and `skill browser deny`. With the build and plan runtime entries, the runtime denies sat before the same final built-in `browser deny`. This result does not show that the runtime entry caused the browser denial.
+The `browser` namespace was denied in every case, controls included, under every operator allow layer, because the CLI built-in deny comes last. An `opencode debug agents --standalone` read used one global file with top-level browser allow. For `build` and `plan` without a runtime entry, the order ended with operator allows, then built-in `browser deny` and `skill browser deny`. With the build and plan runtime entries, the runtime denies sat before the same final built-in `browser deny`. This result does not show that the runtime entry caused the browser denial.
 
 | Layer / operator grant                                       | Control without runtime deny                                                                       | Build entry with deny                                                                                     | Plan entry with deny |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------- |
@@ -140,6 +140,8 @@ The `browser` namespace was denied in every case, controls included, under every
 | `OPENCODE_CONFIG` file per-agent allows                      | `websearch` returned results. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | `websearch` returned `Unknown tool`. `browser.tabs.list` returned `Unknown tool`. `read` returned marker. | Same as build deny.  |
 
 The rerun global top-level build `websearch` control and deny used one identical script. The control returned 8 results, with first URL `https://docs.bswen.com/blog/2026-03-26-enable-websearch-opencode`. The deny returned `Unknown tool 'websearch'`.
+
+The rerun global top-level build delegation pair used one identical script. The control returned session create and prompt, automation create, update, pause, resume, and delete, and a running subagent. The deny returned `Unknown tool` for session create and prompt, subagent, and automation create, update, and resume.
 
 The `webfetch` probe set `experimental.full_codemode: false` plus the operator allow under each of the eight operator layers. Each control returned `WEBFETCH-MARKER-2314`. Each build and plan deny returned `Unknown tool 'webfetch'` and still read the marker. The baseline `none` case with default full Code Mode returned `Unknown tool 'webfetch'` in control and deny.
 
