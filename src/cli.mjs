@@ -265,10 +265,10 @@ async function loadContinuation({
         throw Object.assign(new Error(noShellRefusal), { usage: true });
       }
     }
-    // Every stored-setting refusal has passed, so the run may start a process. The sleep helper
-    // starts here, before the held-session read and the model probes (ADR 0247).
-    startHoldSleep();
     await refuseHeldSessions(roles, { signal });
+    // Every continuation refusal has passed, so the run may start a process. The sleep helper
+    // starts here, before the first child turn, the model probes included (ADR 0247).
+    startHoldSleep();
     await verifyResolvedModels(roles, {
       probe: (state, role) =>
         runProbeTurn({

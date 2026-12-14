@@ -21,10 +21,22 @@ import { tryStateLock as acquireStateLock } from "../../src/lib/state-lock.mjs";
 import { writeAudit } from "../../src/batch/audit-store.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { git } from "../../src/batch/git.mjs";
-import { batchPaths } from "../../src/batch/store.mjs";
+import { batchPaths, readManifest } from "../../src/batch/store.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { deadPid } from "../process-helpers.mjs";
+
+const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../../src/lib/sleep-assertion.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    holdSleepAssertion: () => {
+      sleepHelpers.calls += 1;
+      return null;
+    },
+  };
+});
 
 const slugRead = vi.hoisted(() => ({ fail: false }));
 vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
@@ -40,11 +52,11 @@ vi.mock("../../src/lib/checks/gh-api.mjs", async (importOriginal) => {
   };
 });
 
-async function runQuiet(argv) {
+async function runQuiet(argv, options) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const code = await runBatchMain(argv);
+    const code = await runBatchMain(argv, options);
     return {
       code,
       out: log.mock.calls.map((call) => call.join(" ")).join("\n"),
@@ -102,6 +114,26 @@ test("a start with an unproven --worker-no-shell worker CLI writes no state", as
     if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
     else process.env.AGENT_LOOP_RUNS_ROOT = previous;
     await removePath(runsRoot);
+  }
+});
+
+// Usefulness: verifies a resume whose preparation fails refuses before the sleep helper and any
+// child, so a saved batch with a missing repository starts no process and writes no launch state
+// (ADR 0247).
+test("a resume with a failed preparation starts no sleep helper", async () => {
+  const { id } = await makeBatchStore();
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = removeRunsRoot;
+  sleepHelpers.calls = 0;
+  try {
+    const { code, err } = await runQuiet(["resume", "--batch", id], { holdSleep: true });
+    expect(code).toBe(2);
+    expect(err.flat().join("\n")).toContain("--repo is not a Git work tree");
+    expect(sleepHelpers.calls).toBe(0);
+    expect((await readManifest(removeRunsRoot, id)).status).toBe("completed");
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
   }
 });
 

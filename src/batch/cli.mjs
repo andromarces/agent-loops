@@ -513,17 +513,21 @@ export function storedBatchSettings(manifest) {
 
 /**
  * Runs one stored batch again from its manifest. The `batch resume` command and a test take this
- * entry, so the stored settings, the worker shell policy included, are rebuilt once (ADR 0247).
- * @param {{ runsRoot: string, id: string, deps?: object, gh?: Function }} options
+ * entry, so both run the same steps in the same order: the manifest read and the stored-settings
+ * preparation, then the runs-root guard, then the sleep helper, then the launch. A preparation
+ * that fails therefore refuses before the helper and any child (ADR 0247).
+ * @param {{ runsRoot: string, id: string, deps?: object, gh?: Function, holdSleep?: boolean }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}
  */
-export async function resumeBatch({ runsRoot, id, deps = {}, gh = runGh }) {
+export async function resumeBatch({ runsRoot, id, deps = {}, gh = runGh, holdSleep = false }) {
   const manifest = await readManifest(runsRoot, id);
   if (manifest === null) {
     throw usage(`No batch ${id}.`);
   }
   const prepared = await preparedForResume(manifest);
   prepared.resume = true;
+  await refuseRootInGitWorkTree(runsRoot, "runs root");
+  if (holdSleep) holdSleepAssertion();
   return runBatch({ prepared, runsRoot, gh, deps });
 }
 
@@ -782,13 +786,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
       if (id === null) {
         throw usage("Missing required --batch.");
       }
-      const manifest = await readManifest(runsRoot, id);
-      if (manifest === null) {
-        throw usage(`No batch ${id}.`);
-      }
-      await refuseRootInGitWorkTree(runsRoot, "runs root");
-      if (holdSleep) holdSleepAssertion();
-      const { exitCode, summary } = await resumeBatch({ runsRoot, id });
+      const { exitCode, summary } = await resumeBatch({ runsRoot, id, holdSleep });
       console.log(JSON.stringify(summary, null, 2));
       return exitCode;
     }

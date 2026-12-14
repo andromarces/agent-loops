@@ -4,6 +4,26 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 
 // Counts the sleep-helper starts, so a refusal can prove it started none.
 const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
+// A held-session refusal, switched on only by its own case.
+const heldSessions = vi.hoisted(() => ({
+  refuse: false,
+  id: "99999999-1111-4222-8333-444444444444",
+}));
+vi.mock("../src/lib/command-line.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    refuseHeldSessions: (roles, deps = {}) =>
+      heldSessions.refuse
+        ? real.refuseHeldSessions(roles, {
+            ...deps,
+            readProcessCommands: async () => [
+              { pid: 4242, command: `claude -p --resume ${heldSessions.id}` },
+            ],
+          })
+        : Promise.resolve(),
+  };
+});
 vi.mock("../src/lib/sleep-assertion.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -33,6 +53,7 @@ import { createWithContinueRepo } from "./git-helpers.mjs";
 
 afterEach(() => {
   gitDouble.answer = null;
+  heldSessions.refuse = false;
 });
 
 const withContinueRepo = createWithContinueRepo(gitDouble);
@@ -308,5 +329,39 @@ test("a refused --continue-from policy change starts no sleep helper or state", 
       { holdSleep: true },
     );
     expect(sleepHelpers.calls).toBe(1);
+  });
+});
+
+// Usefulness: verifies a held-session refusal on --continue-from starts no sleep helper, child, or
+// transcript, so every continuation refusal precedes the first process (ADR 0247).
+test("a held-session refusal on --continue-from starts no sleep helper or state", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const path = join(repo, "held.json");
+    const transcript = JSON.parse(probeTranscript(repo, {}));
+    transcript.roles.worker.sessionId = heldSessions.id;
+    await writeFile(path, JSON.stringify(transcript));
+    heldSessions.refuse = true;
+    sleepHelpers.calls = 0;
+    const calls = [];
+    await main(
+      [
+        ...BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "2",
+        "--continue-from",
+        path,
+        "--transcript",
+        transcriptPath,
+      ],
+      agents([ABORT, ABORT], [JSON_REPLY], calls),
+      { holdSleep: true },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(errorText(errorSpy)).toContain("is held by process 4242");
+    expect(sleepHelpers.calls).toBe(0);
+    expect(calls).toEqual([]);
+    await expect(readFile(transcriptPath, "utf8")).rejects.toThrow();
   });
 });
