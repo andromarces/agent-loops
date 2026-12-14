@@ -36,6 +36,18 @@ The refusal of a worker CLI whose browser denial the runtime cannot prove lived 
 - The refusal follows `noBrowserAgents`, so a worker CLI that gains a verified browser denial is accepted by the headless command and `batch start` with no parser change.
 - The policy still depends on a live probe of each CLI. The per-CLI limits, the tool classifications, the operator-connector behavior, and the unprobed surfaces recorded in ADR 0244 stay in force.
 
+## Live probes
+
+On 2026-12-15 local time (2026-12-14 UTC), two live probes ran with `node v27.0.0-alpha.0.3.0`, `opencode v0.0.0-dev-1450`, and model `opencode-go/deepseek-v4.1-flash`. Each probe used a disposable local repository with no GitHub remote and an isolated `HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`. The orchestrator and reviewer turns used a fake `claude` shim with fixed protocol output. A fake `gh` returned an empty list, and a fake `osascript` suppressed desktop notifications. The worker task asked for one `webfetch` and one `websearch` through Code Mode, then a short `probe.txt` edit, and named no denial.
+
+| Run                              | Child flag                                                | Worker browser attempt                                          | File edit            | Review-only child  |
+| -------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------- | -------------------- | ------------------ |
+| Headless `agent-loop`            | `--worker-no-browser` on the command                      | `webfetch` and `websearch` both returned `Error: Unknown tool`. | `probe.txt` written. | Not applicable.    |
+| `batch start` item `task-worker` | `--worker-no-browser` on the saved child command line.    | `webfetch` and `websearch` both returned `Error: Unknown tool`. | `probe.txt` written. | Not applicable.    |
+| `batch start` item `task-review` | No `--worker-no-browser` on the saved child command line. | No worker turn ran.                                             | No worker edit.      | Reviewer turn ran. |
+
+The saved worker session exports recorded the exact `Error: Unknown tool 'webfetch'.` and `Error: Unknown tool 'websearch'.` responses in both worker turns. The headless worker also ran one `git status --porcelain` command. The browser denial held, and the review-only child carried no worker flag.
+
 ## Links
 
 - [Issue #2313: Accept --worker-no-browser on the headless command and in batch runs](https://github.com/andromarces/agent-loops/issues/2313)
