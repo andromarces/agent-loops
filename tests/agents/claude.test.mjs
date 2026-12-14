@@ -1555,4 +1555,59 @@ test("claude passes no shell denial without the policy", async () => {
 
   const args = vi.mocked(exec).mock.calls.at(-1)[1];
   expect(args).not.toContain("--disallowedTools");
+  expect(args).not.toContain("--no-chrome");
+});
+
+// The literal browser deny list of the installed CLI, written out here rather than read from the
+// source, so removing either name from the adapter fails this test.
+const BROWSER_DENIED_TOOLS = ["WebFetch", "WebSearch"];
+
+// Usefulness: verifies each built-in browser-access tool of the installed CLI reaches the deny and
+// the Chrome integration is switched off on a first and on a resumed worker turn, so a later turn
+// cannot reach the network through a browser tool (ADR 0244).
+test("claude denies every browser tool on first and resumed worker turns", async () => {
+  for (const sessionId of [null, "sess-resumed"]) {
+    vi.mocked(exec).mockImplementationOnce(async (_command, argv) => {
+      const first = argv.indexOf("--session-id");
+      return {
+        stdout: JSON.stringify({
+          session_id: first === -1 ? "sess-resumed" : argv[first + 1],
+          result: "ok",
+        }),
+        stderr: "",
+      };
+    });
+
+    const state = { kind: "claude", sessionId, model: null, effort: null };
+    await runClaude(state, "test prompt", { cwd: "/path", readOnly: false, noBrowser: true });
+
+    const args = vi.mocked(exec).mock.calls.at(-1)[1];
+    const deny = args[args.indexOf("--disallowedTools") + 1];
+    expect(deny.split(",")).toEqual(BROWSER_DENIED_TOOLS);
+    expect(args).toContain("--no-chrome");
+    expect(args).not.toContain("--allowedTools");
+    expect(args).not.toContain("--tools");
+  }
+});
+
+// Usefulness: verifies the two opt-in policies combine into one deny that keeps both literal sets,
+// and that the browser policy still switches Chrome off (ADR 0244).
+test("claude combines the shell and browser denials on a worker turn", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({ session_id: "s1", result: "ok" }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "test prompt", {
+    cwd: "/path",
+    readOnly: false,
+    noShell: true,
+    noBrowser: true,
+  });
+
+  const args = vi.mocked(exec).mock.calls.at(-1)[1];
+  const deny = args[args.indexOf("--disallowedTools") + 1];
+  expect(deny.split(",")).toEqual([...DENIED_TOOLS, ...BROWSER_DENIED_TOOLS]);
+  expect(args).toContain("--no-chrome");
 });

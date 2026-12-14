@@ -41,9 +41,10 @@ Collect these before the first dispatch:
   `workspace-write`; with no flag the reviewer runs with no sandbox); the
   operator supplies it, and no turn sets it
 - the worker process-launch policy, when the operator turns it on
-  (`--worker-no-shell`); the operator supplies it, and no turn sets it. The
-  headless command and `batch start` take the same flag, and a batch applies
-  it to each item that runs a worker.
+  (`--worker-no-shell`), and the worker browser-access policy, when the operator
+  turns it on (`--worker-no-browser`); the operator supplies them, and no turn
+  sets them. The headless command and `batch start` take `--worker-no-shell`
+  too, and a batch applies it to each item that runs a worker.
 
 ## Resolving the CLI
 
@@ -119,9 +120,9 @@ A run that set `--reviewer-sandbox` at init needs no flag on a later
 dispatch: the state file holds the mode. A later dispatch that names another
 mode is refused.
 
-A run that set `--worker-no-shell` at init needs no flag on a later dispatch:
-the state file holds the policy, and a later dispatch that names the flag on a
-run that holds it off is refused.
+A run that set `--worker-no-shell` or `--worker-no-browser` at init needs no
+flag on a later dispatch: the state file holds each policy, and a later
+dispatch that names a flag on a run that holds it off is refused.
 
 Read the JSON envelope on stdout. The envelope is one JSON line, with no indent.
 

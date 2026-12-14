@@ -1,7 +1,7 @@
 // Arguments of `agent-loop role`: parsing, and the refusal of a flag that belongs to another operation.
 // It also holds the checks that run at init, and the refusal of an init flag that a later call changes.
 import { resolve } from "node:path";
-import { normalizeAgent, supportedAgents } from "../agents/index.mjs";
+import { noBrowserAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
 import {
   CHILD_ROLE_KINDS,
   ROLE_FLAG_BY_OPTION,
@@ -132,6 +132,26 @@ export function validateInitFlags(args, agents = {}) {
     const noShellRefusal = workerNoShellRefusal(args.worker);
     if (noShellRefusal) throw new RoleError(noShellRefusal);
   }
+  if (args.workerNoBrowser) {
+    const noBrowserRefusal = workerNoBrowserRefusal(args.worker);
+    if (noBrowserRefusal) throw new RoleError(noBrowserRefusal);
+  }
+}
+
+/**
+ * The refusal of `--worker-no-browser` for a worker CLI that cannot enforce it, or null. Only a
+ * CLI whose adapter denies the browser tools after a live probe is accepted (ADR 0244), and a run
+ * without a worker has no turn for the flag to restrict.
+ */
+function workerNoBrowserRefusal(worker) {
+  if (worker === null) {
+    return "--worker-no-browser requires --worker: the flag restricts the worker CLI.";
+  }
+  const kind = normalizeAgent(worker);
+  if (noBrowserAgents.has(kind)) {
+    return null;
+  }
+  return `--worker-no-browser is not supported for --worker ${worker}: no verified browser denial exists for ${kind}. Use --worker claude or copilot.`;
 }
 
 /**
@@ -208,6 +228,13 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
   if (args.workerNoShell && state.workerNoShell !== true) {
     throw new RoleError(
       `--worker-no-shell cannot be changed after init (state holds: ${JSON.stringify(state.workerNoShell ?? null)}).`,
+    );
+  }
+  // The browser policy is fixed at init too, so a later call cannot turn it on. An absent field
+  // counts as off, which a state written before the flag existed also reads as.
+  if (args.workerNoBrowser && state.workerNoBrowser !== true) {
+    throw new RoleError(
+      `--worker-no-browser cannot be changed after init (state holds: ${JSON.stringify(state.workerNoBrowser ?? null)}).`,
     );
   }
   // The copy runs once at init, so a later call cannot turn it off. A state file
@@ -322,6 +349,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     reviewerSandbox: null,
     reportFormat: null,
     workerNoShell: false,
+    workerNoBrowser: false,
     verbose: false,
     timeoutProvided: false,
     help: false,
@@ -385,6 +413,10 @@ export function parseRoleArgsWithOperations(argv, operations) {
 
         case "--worker-no-shell":
           args.workerNoShell = true;
+          return true;
+
+        case "--worker-no-browser":
+          args.workerNoBrowser = true;
           return true;
 
         case "--no-copy-local-files":
