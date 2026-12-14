@@ -88,6 +88,7 @@ Andro Marces
 ## Links
 
 - [Issue #2311: Keep the stored batch loop report attached to the attempt that produced it](https://github.com/andromarces/agent-loops/issues/2311)
+- [PR #2316: Keep the stored batch loop report attached to the attempt that produced it](https://github.com/andromarces/agent-loops/pull/2316)
 - [ADR 0115: Report each loop's final report in the batch summary](0115-batch-loop-final-report.md)
 - Implementation:
   - Shared checkpoint write: `changeLoop` in `src/batch/supervisor.mjs`
