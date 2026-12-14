@@ -279,6 +279,27 @@ export async function readWorkTreeGitState(workTree, { runner = git, env } = {})
   return { branch, head, status };
 }
 
+/**
+ * Whether the loop work tree is clean and its branch head is pushed. The status read asks for every
+ * untracked file explicitly, and the local head is compared with the head that `ls-remote` reports
+ * for the branch. A read that fails, times out, or finds no remote branch answers false, so an
+ * unproven state never offers a resume.
+ * @returns {Promise<boolean>}
+ */
+export async function isWorkTreeCleanAndPushed(workTree, repo, { runner = git } = {}) {
+  if (!workTree?.path || typeof workTree.branch !== "string") return false;
+  const status = await runner(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+  if (status.timedOut === true || status.exitCode !== 0 || status.stdout !== "") return false;
+  const head = await runner(["rev-parse", "HEAD"], workTree.path);
+  if (head.timedOut === true || head.exitCode !== 0 || head.stdout === "") return false;
+  const remote = await runner(
+    ["ls-remote", "--heads", "origin", `refs/heads/${workTree.branch}`],
+    repo,
+  );
+  if (remote.timedOut === true || remote.exitCode !== 0 || remote.stdout === "") return false;
+  return remote.stdout.split(/\s+/)[0] === head.stdout;
+}
+
 /** Fetches one branch from `origin` and returns its remote head, or null when it does not exist. */
 export async function fetchRemoteBranch(repo, branch) {
   const fetched = await git(["fetch", "origin", branch], repo);
