@@ -43,8 +43,8 @@ Collect these before the first dispatch:
 - the worker process-launch policy, when the operator turns it on
   (`--worker-no-shell`), and the worker browser-access policy, when the operator
   turns it on (`--worker-no-browser`); the operator supplies them, and no turn
-  sets them. The headless command and `batch start` take `--worker-no-shell`
-  too, and a batch applies it to each item that runs a worker.
+  sets them. The headless command and `batch start` take both flags too, and a
+  batch applies each to each item that runs a worker.
 
 ## Resolving the CLI
 

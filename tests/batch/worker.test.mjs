@@ -437,3 +437,41 @@ test("a review-only child gets no --worker-no-shell", () => {
 
   expect(args).not.toContain("--worker-no-shell");
 });
+
+// Usefulness: verifies the batch worker browser policy reaches a worker item's child, so the loop
+// applies the denial that a role dispatch applies (ADR 0249).
+test("a worker child receives --worker-no-browser", () => {
+  const args = childArguments({
+    prepared: { ...prepared, workerNoBrowser: true },
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: "run.json", pr: null },
+  });
+
+  expect(args).toContain("--worker-no-browser");
+});
+
+// Usefulness: verifies a review-only item runs no worker turn, so its child receives no browser
+// denial and the launch stays accepted (ADR 0249).
+test("a review-only child gets no --worker-no-browser", () => {
+  const args = childArguments({
+    prepared: { ...prepared, workerNoBrowser: true },
+    loop: {
+      remainingSteps: 5,
+      kind: "pr",
+      issue: "pr-7",
+      number: 7,
+      mode: "review-only",
+      pr: 7,
+      head: "a",
+    },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+
+  expect(args).not.toContain("--worker-no-browser");
+});

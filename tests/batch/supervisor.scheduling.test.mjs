@@ -530,3 +530,101 @@ test("a review-only item of a --worker-no-shell start gets no flag", async () =>
     await cleanupRepo();
   }
 });
+
+// Usefulness: verifies a batch start stores the worker browser policy and passes the denial to the
+// worker child, so a resumed or continued batch can keep the stored value (ADR 0249).
+test("a --worker-no-browser start stores the policy and passes it to the worker child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { workerNoBrowser: true });
+  const child = childDouble();
+  try {
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(child.calls[0].args).toContain("--worker-no-browser");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.workerNoBrowser).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: the resume command keeps the stored worker browser policy and gives it to the
+// relaunched child, covering the resume command path and the child it launches (ADR 0249).
+test("a resumed batch child receives the stored worker browser policy", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { workerNoBrowser: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+
+    const resumed = childDouble();
+    const { exitCode } = await resumeBatch({
+      runsRoot,
+      id: prepared.id,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: resumed.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    expect(resumed.calls).toHaveLength(1);
+    expect(resumed.calls[0].args).toContain("--worker-no-browser");
+    expect((await readManifest(runsRoot, prepared.id)).settings.workerNoBrowser).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a review-only item of a --worker-no-browser start receives no denial and its launch
+// stays accepted, while a worker item of the same start receives it (ADR 0249).
+test("a review-only item of a --worker-no-browser start gets no flag", async () => {
+  const repo = await batchRepo();
+  const items = [
+    { key: 1, kind: "issue", number: 1, mode: "review-only", task: null },
+    { key: 2, kind: "issue", number: 2, mode: "work-first", task: null },
+  ];
+  const prepared = await preparedFor(repo, [1, 2], { items, workerNoBrowser: true });
+  const child = childDouble();
+  try {
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const { exitCode } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: child.spawn, installSignal: false },
+    });
+    expect(exitCode).toBe(0);
+    const reviewOnly = child.calls.find((call) => call.cwd.endsWith("issue-1"));
+    const work = child.calls.find((call) => call.cwd.endsWith("issue-2"));
+    expect(reviewOnly).toBeDefined();
+    expect(work).toBeDefined();
+    expect(reviewOnly.args[reviewOnly.args.indexOf("--mode") + 1]).toBe("review-only");
+    expect(reviewOnly.args).not.toContain("--worker-no-browser");
+    expect(work.args).toContain("--worker-no-browser");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.settings.workerNoBrowser).toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});

@@ -106,6 +106,8 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * `workerNoShell`: deny the built-in process-launch tools of every worker turn through the worker
  * CLI's own flag or config (ADR 0243, ADR 0247). Only a worker turn receives the option, so a
  * reviewer turn keeps its own guard. The CLI must enforce the denial, which the parser checks.
+ * `workerNoBrowser`: deny the built-in browser tools of every worker turn through the worker CLI's
+ * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
@@ -140,6 +142,9 @@ export async function runLoop(options) {
     // The worker shell policy of the run (ADR 0243, ADR 0247). Every worker turn then denies its
     // shell tool through the adapter, and no reviewer turn receives the option.
     workerNoShell = false,
+    // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
+    // browser tools through the adapter, and no reviewer turn receives the option.
+    workerNoBrowser = false,
     mode = null,
     continued = false,
     earlierGate = null,
@@ -446,6 +451,7 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         reportFormat,
         workerNoShell,
+        workerNoBrowser,
         localFilesCopied: copiedLocalFiles,
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
