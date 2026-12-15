@@ -3,7 +3,13 @@ import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import {} from "../../src/lib/log.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
-import { parseFindings, selectAuditMessage } from "../../src/batch/audit-prompts.mjs";
+import {
+  parseFindings,
+  parseMatches,
+  parseMergedFindings,
+  selectAuditMessage,
+  validateMatches,
+} from "../../src/batch/audit-prompts.mjs";
 import { textEvent } from "./opencode-helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -299,14 +305,14 @@ const findingsDocument = (count) =>
 const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
 const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
 
-async function runOpenCodeAudit(messages) {
+async function runOpenCodeAudit(messages, parse = parseFindings) {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: messages.map((text, i) => textEvent(text, "msg-" + (i + 1))).join("\n"),
     stderr: "",
   });
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
   await runOpenCode(state, "oc prompt", { cwd: "/dir", separateMessages: true });
-  return selectAuditMessage(state.assistantMessages);
+  return selectAuditMessage(state.assistantMessages, parse);
 }
 
 // Usefulness: verifies an opencode audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
@@ -348,6 +354,38 @@ test("opencode audit turn parses findings whose body holds a Conclusion line bef
 test("opencode audit turn rejects a reply with no findings document in any message", async () => {
   const response = await runOpenCodeAudit(["Working on it.", "No findings document here."]);
   expect(parseFindings(response)).toBeNull();
+});
+// Usefulness: verifies a opencode match phase selects the last message that parses as a match document, so a match document survives a late acknowledgment.
+test("opencode match phase parses a match document before a late acknowledgment", async () => {
+  const doc = JSON.stringify({ matches: [{ id: 0, existingIssue: 7 }] });
+  const response = await runOpenCodeAudit(
+    ["```json\n" + doc + "\n```", "Noted the late event."],
+    parseMatches,
+  );
+  expect(parseMatches(response)).toEqual([{ id: 0, existingIssue: 7 }]);
+});
+
+// Usefulness: verifies a opencode merge phase selects the last message that parses as a valid merge document with sources, so it survives a plain findings recap.
+test("opencode merge phase parses a merge document before a findings recap", async () => {
+  const doc = JSON.stringify({
+    findings: [{ title: "t", body: "b", evidence: "e", sources: [0] }],
+  });
+  const response = await runOpenCodeAudit(
+    ["```json\n" + doc + "\n```", fencedFindings(1)],
+    parseMergedFindings,
+  );
+  expect(parseMergedFindings(response)).toEqual([
+    { sources: [0], title: "t", body: "b", evidence: "e", existingIssue: null },
+  ]);
+});
+
+// Usefulness: verifies a opencode match phase with no match document in any message falls back to the final message, so validation refuses the reply as before.
+test("opencode match phase refuses a reply with no match document in any message", async () => {
+  const response = await runOpenCodeAudit(
+    ["Working on it.", "No match document here."],
+    parseMatches,
+  );
+  expect(validateMatches(parseMatches(response), [0], [7])).toBeNull();
 });
 
 // Usefulness: verifies a json record split across the parts of one identified message joins and

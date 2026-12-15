@@ -5,7 +5,13 @@ import { expect, test, vi } from "vite-plus/test";
 import { runCopilot } from "../../src/agents/copilot.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
-import { parseFindings, selectAuditMessage } from "../../src/batch/audit-prompts.mjs";
+import {
+  parseFindings,
+  parseMatches,
+  parseMergedFindings,
+  selectAuditMessage,
+  validateMatches,
+} from "../../src/batch/audit-prompts.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
 import { cleanRepoGit } from "../git-helpers.mjs";
@@ -541,7 +547,7 @@ const findingsDocument = (count) =>
 const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
 const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
 
-async function runCopilotAudit(messages) {
+async function runCopilotAudit(messages, parse = parseFindings) {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
       ...messages.map((content) =>
@@ -553,7 +559,7 @@ async function runCopilotAudit(messages) {
   });
   const state = { kind: "copilot", sessionId: "s-1", model: null, effort: null };
   await runCopilot(state, "p", { cwd: "/dir", separateMessages: true });
-  return selectAuditMessage(state.assistantMessages);
+  return selectAuditMessage(state.assistantMessages, parse);
 }
 
 // Usefulness: verifies a copilot audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
@@ -595,6 +601,38 @@ test("copilot audit turn parses findings whose body holds a Conclusion line befo
 test("copilot audit turn rejects a reply with no findings document in any message", async () => {
   const response = await runCopilotAudit(["Working on it.", "No findings document here."]);
   expect(parseFindings(response)).toBeNull();
+});
+// Usefulness: verifies a copilot match phase selects the last message that parses as a match document, so a match document survives a late acknowledgment.
+test("copilot match phase parses a match document before a late acknowledgment", async () => {
+  const doc = JSON.stringify({ matches: [{ id: 0, existingIssue: 7 }] });
+  const response = await runCopilotAudit(
+    ["```json\n" + doc + "\n```", "Noted the late event."],
+    parseMatches,
+  );
+  expect(parseMatches(response)).toEqual([{ id: 0, existingIssue: 7 }]);
+});
+
+// Usefulness: verifies a copilot merge phase selects the last message that parses as a valid merge document with sources, so it survives a plain findings recap.
+test("copilot merge phase parses a merge document before a findings recap", async () => {
+  const doc = JSON.stringify({
+    findings: [{ title: "t", body: "b", evidence: "e", sources: [0] }],
+  });
+  const response = await runCopilotAudit(
+    ["```json\n" + doc + "\n```", fencedFindings(1)],
+    parseMergedFindings,
+  );
+  expect(parseMergedFindings(response)).toEqual([
+    { sources: [0], title: "t", body: "b", evidence: "e", existingIssue: null },
+  ]);
+});
+
+// Usefulness: verifies a copilot match phase with no match document in any message falls back to the final message, so validation refuses the reply as before.
+test("copilot match phase refuses a reply with no match document in any message", async () => {
+  const response = await runCopilotAudit(
+    ["Working on it.", "No match document here."],
+    parseMatches,
+  );
+  expect(validateMatches(parseMatches(response), [0], [7])).toBeNull();
 });
 
 // Usefulness: verifies a late assistant message with no closing block does not replace the earlier block of the turn (issue #449).

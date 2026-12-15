@@ -201,6 +201,7 @@ async function defaultRunTurn({
   timeout,
   signal,
   sandboxMode = null,
+  messageParser = parseFindings,
 }) {
   const state = { kind, model, effort, sessionId: null };
   const response = await withMutationCheck(
@@ -225,7 +226,7 @@ async function defaultRunTurn({
       }),
     { signal },
   );
-  return selectAuditMessage(state.assistantMessages ?? [response]);
+  return selectAuditMessage(state.assistantMessages ?? [response], messageParser);
 }
 
 async function readIssueList({ gh, repo, withBody = false }) {
@@ -521,6 +522,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           model: reviewer.model,
           effort: reviewer.effort,
           roleName: "reviewer",
+          messageParser: parseFindings,
           prompt: auditReviewerPrompt({
             prompt: auditPrompt({
               revision: state.revision,
@@ -660,6 +662,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             cwd: state.workTree.path,
             timeout: state.settings.timeout,
             signal,
+            messageParser: parseMatches,
           });
           const parsed = parseMatches(response);
           const validated = validateMatches(
@@ -714,6 +717,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             cwd: state.workTree.path,
             timeout: state.settings.timeout,
             signal,
+            messageParser: parseMatches,
           });
           const parsed = parseMatches(response);
           const validated = validateMatches(
@@ -754,6 +758,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             cwd: state.workTree.path,
             timeout: state.settings.timeout,
             signal,
+            messageParser: parseMergedFindings,
           });
           const parsed = parseMergedFindings(response);
           const validated = validateMergedFindings(

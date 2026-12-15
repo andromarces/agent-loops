@@ -2,7 +2,13 @@ import { expect, test, vi } from "vite-plus/test";
 import { runCodex } from "../../src/agents/codex.mjs";
 import { ExecError, exec } from "../../src/lib/exec.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
-import { parseFindings, selectAuditMessage } from "../../src/batch/audit-prompts.mjs";
+import {
+  parseFindings,
+  parseMatches,
+  parseMergedFindings,
+  selectAuditMessage,
+  validateMatches,
+} from "../../src/batch/audit-prompts.mjs";
 
 // `exec` is replaced by the cases. The turn directory removal is answered in this process, so no
 // `turn-tmpdir-remove.mjs` child starts per turn.
@@ -371,7 +377,7 @@ const findingsDocument = (count) =>
 const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
 const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
 
-async function runCodexAudit(messages) {
+async function runCodexAudit(messages, parse = parseFindings) {
   const events = [
     { type: "thread.started", thread_id: "th-1" },
     ...messages.map((text) => ({
@@ -384,7 +390,7 @@ async function runCodexAudit(messages) {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: events, stderr: "" });
   const state = { kind: "codex", sessionId: null, model: null, effort: null };
   await runCodex(state, "p", { cwd: "/dir", separateMessages: true });
-  return selectAuditMessage(state.assistantMessages);
+  return selectAuditMessage(state.assistantMessages, parse);
 }
 
 // Usefulness: verifies a codex audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
@@ -426,6 +432,35 @@ test("codex audit turn parses findings whose body holds a Conclusion line before
 test("codex audit turn rejects a reply with no findings document in any message", async () => {
   const response = await runCodexAudit(["Working on it.", "No findings document here."]);
   expect(parseFindings(response)).toBeNull();
+});
+// Usefulness: verifies a codex match phase selects the last message that parses as a match document, so a match document survives a late acknowledgment.
+test("codex match phase parses a match document before a late acknowledgment", async () => {
+  const doc = JSON.stringify({ matches: [{ id: 0, existingIssue: 7 }] });
+  const response = await runCodexAudit(
+    ["```json\n" + doc + "\n```", "Noted the late event."],
+    parseMatches,
+  );
+  expect(parseMatches(response)).toEqual([{ id: 0, existingIssue: 7 }]);
+});
+
+// Usefulness: verifies a codex merge phase selects the last message that parses as a valid merge document with sources, so it survives a plain findings recap.
+test("codex merge phase parses a merge document before a findings recap", async () => {
+  const doc = JSON.stringify({
+    findings: [{ title: "t", body: "b", evidence: "e", sources: [0] }],
+  });
+  const response = await runCodexAudit(
+    ["```json\n" + doc + "\n```", fencedFindings(1)],
+    parseMergedFindings,
+  );
+  expect(parseMergedFindings(response)).toEqual([
+    { sources: [0], title: "t", body: "b", evidence: "e", existingIssue: null },
+  ]);
+});
+
+// Usefulness: verifies a codex match phase with no match document in any message falls back to the final message, so validation refuses the reply as before.
+test("codex match phase refuses a reply with no match document in any message", async () => {
+  const response = await runCodexAudit(["Working on it.", "No match document here."], parseMatches);
+  expect(validateMatches(parseMatches(response), [0], [7])).toBeNull();
 });
 
 // Usefulness: verifies a late agent message with no closing block does not replace the earlier block of the turn (issue #449).
