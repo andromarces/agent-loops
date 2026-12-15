@@ -1456,9 +1456,9 @@ test.each([
   },
 );
 
-// Usefulness: verifies a canceled full turn counts the task delivered and keeps pending rules despite a saved-prompt signal.
+// Usefulness: verifies an adapter cancel with a saved prompt clears pending rules, sends one task copy, and uses a delta next.
 test.each(["worker", "reviewer"])(
-  "a canceled %s full turn ignores a saved-prompt signal for pending rules",
+  "a canceled %s full turn with a saved-prompt signal sends a delta and one task copy",
   async (roleName) => {
     gitDouble.answer = cleanRepoGit;
     const repo = await createCleanRepoDir();
@@ -1489,6 +1489,11 @@ test.each(["worker", "reviewer"])(
         reportFormat: "markdown",
       }).catch((err) => ({ thrown: err }));
       expect(first.thrown?.isCanceled).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "saved",
+        pendingFullRules: false,
+        taskSentTo: "saved",
+      });
       const next = await runChild({
         agents: { fake: agent },
         role,
@@ -1499,9 +1504,11 @@ test.each(["worker", "reviewer"])(
         reportFormat: "markdown",
       });
       expect(next.status).toBe("ok");
-      expect(calls[1]).toContain(fullRuleMarker(roleName));
-      expect(calls[1]).not.toContain("The first-turn rules still hold.");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
       expect(calls[1]).not.toContain("Task A");
+      if (roleName === "reviewer") expect(calls[1]).toContain(RESUMED_REVIEW_RULE);
     } finally {
       gitDouble.answer = null;
       await removePath(repo);
@@ -1565,6 +1572,69 @@ test.each(["worker", "reviewer"])(
       expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
       expect(calls[1]).toContain("The first-turn rules still hold.");
       expect(calls[1]).not.toContain(fullRuleMarker(roleName));
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed turn canceled during failed evidence counts the task delivered and keeps pending rules.
+test.each(["worker", "reviewer"])(
+  "a failed %s turn canceled during failed evidence counts the task delivered and keeps pending rules",
+  async (roleName) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    const post = gitAbortingPostTurn(controller);
+    gitDouble.answer = post.git;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "codex-session";
+            post.arm();
+            throw new Error("provider failed");
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(post.fired).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "codex-session",
+        pendingFullRules: true,
+        taskSentTo: "codex-session",
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain(fullRuleMarker(roleName));
+      expect(calls[1]).not.toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain("Task A");
     } finally {
       gitDouble.answer = null;
       await removePath(repo);

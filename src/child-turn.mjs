@@ -230,8 +230,8 @@ export async function runChild(options) {
   const readOnly = !isWorker;
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
-  // A failed full turn whose adapter reports the saved prompt also clears it, and a later cancel
-  // does not restore it.
+  // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
+  // restore it. Any other cancel keeps pending full rules.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
   role.pendingFullRules = carriedReplaced || role.pendingFullRules === true;
@@ -243,10 +243,12 @@ export async function runChild(options) {
   const firstTurn = role.sessionId === null || role.pendingFullRules;
   let fullRulesCarried = firstTurn;
   let savedPromptDelivered = false;
-  // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
-  // carrying the task ran in, so one comparison with the current session id answers every path:
-  // a first turn, a rerun, a resume after a cancel, and a replacement all read it the same way. A
-  // canceled turn counts as delivered, so a dropped prompt leaves that conversation without the task.
+  let failedTurn = null;
+  // The init task goes to each conversation once, except after a Codex failure that saved the
+  // prompt without a signal. Recovery can resend the task after that exception. `taskSentTo` names
+  // the conversation of the last counted task. One comparison with the current session id covers a
+  // first turn, a rerun, a resume, and a replacement. A saved-prompt signal counts the task sent,
+  // and any cancel counts it delivered.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
@@ -255,6 +257,23 @@ export async function runChild(options) {
   // That conversation received the whole prompt, so its id is the one recorded.
   const recordTaskSent = () => {
     if (role.sessionId !== null) role.taskSentTo = role.sessionId;
+  };
+  // A failed or canceled turn settles in one order. A saved-prompt signal counts the task sent,
+  // clears pending full rules, and marks the prompt delivered. Otherwise any cancel counts the
+  // task delivered and keeps pending full rules. A plain failure keeps both pending.
+  const settleFailedTurn = (canceled) => {
+    if (failedTurn === null) return;
+    const { turnTask, savedPrompt } = failedTurn;
+    failedTurn = null;
+    delete role.failedTurnSavedPrompt;
+    if (savedPrompt) {
+      role.pendingFullRules = false;
+      delete role.conversationReplaced;
+      savedPromptDelivered = true;
+      if (turnTask !== null) recordTaskSent();
+    } else if (canceled && turnTask !== null) {
+      recordTaskSent();
+    }
   };
   // The mode reaches the reviewer turn only. `readOnly` stays true there, so the mutation check
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
@@ -298,40 +317,28 @@ export async function runChild(options) {
   // this turn: the failed resume ran no model turn, and the single rerun bounds the extra cost
   // (ADR 0016).
 
-  // A canceled adapter error counts as delivered and keeps pending full rules, even when the
-  // adapter set the saved-prompt flag. Otherwise a failed full turn whose adapter reports the
-  // saved prompt counts as delivered, clears pending full rules, and marks the prompt delivered.
-  // A turn that fails otherwise counts only when `countFailure` is true. Callers set it false for a
-  // full rule dispatch, a recovery turn, and a missing-session rerun.
-  const invokeWithTask = async (first, buildPrompt, { countFailure = true } = {}) => {
+  const invokeWithTask = async (first, buildPrompt) => {
     if (first) role.pendingFullRules = true;
     savedPromptDelivered = false;
+    failedTurn = null;
+    delete role.failedTurnSavedPrompt;
     const turnTask = taskFor(first);
-    let counted = countFailure;
     try {
       const response = await invokeRole(buildPrompt(first, turnTask));
-      counted = true;
+      failedTurn = null;
+      delete role.failedTurnSavedPrompt;
+      if (turnTask !== null) recordTaskSent();
       return response;
     } catch (err) {
-      const canceled = readProp(err, "isCanceled") === true;
-      if (canceled) counted = true;
-      else if (first && role.failedTurnSavedPrompt === true) {
-        counted = true;
-        role.pendingFullRules = false;
-        delete role.conversationReplaced;
-        savedPromptDelivered = true;
-      }
+      failedTurn = { turnTask, savedPrompt: role.failedTurnSavedPrompt === true };
       throw err;
-    } finally {
-      delete role.failedTurnSavedPrompt;
-      if (turnTask !== null && counted) recordTaskSent();
     }
   };
 
   const runTurn = async (buildPrompt) => {
     const resumedId = role.sessionId;
     try {
-      return await invokeWithTask(firstTurn, buildPrompt, { countFailure: !firstTurn });
+      return await invokeWithTask(firstTurn, buildPrompt);
     } catch (err) {
       if (!resumedId || !readProp(err, "sessionMissing")) {
         throw err;
@@ -340,7 +347,7 @@ export async function runChild(options) {
       role.sessionId = null;
       delete role.sessionUnconfirmed;
       fullRulesCarried = true;
-      return invokeWithTask(true, buildPrompt, { countFailure: false });
+      return invokeWithTask(true, buildPrompt);
     }
   };
 
@@ -352,17 +359,17 @@ export async function runChild(options) {
     if (role.conversationReplaced && isWorker) {
       const beforePreamble = replacementSeen;
       try {
-        await invokeWithTask(
-          true,
-          (first, turnTask) => workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
-          { countFailure: false },
+        await invokeWithTask(true, (first, turnTask) =>
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
         );
         if (replacementSeen === beforePreamble) {
           role.pendingFullRules = false;
           delete role.conversationReplaced;
         }
       } catch (err) {
-        if (readProp(err, "isCanceled")) {
+        const canceled = Boolean(readProp(err, "isCanceled"));
+        settleFailedTurn(canceled);
+        if (canceled) {
           throw err;
         }
         if (!savedPromptDelivered) role.pendingFullRules = true;
@@ -387,18 +394,15 @@ export async function runChild(options) {
         cwd,
         roleName,
         () =>
-          invokeWithTask(
-            true,
-            (first, turnTask) =>
-              reviewerPrompt({
-                prompt: TASK_ONLY_REVIEW,
-                pr: reviewerPr ?? pr,
-                sandboxMode: sandbox,
-                task: turnTask,
-                requiredCheckSourceUnreadable,
-                reportFormat,
-              }),
-            { countFailure: false },
+          invokeWithTask(true, (first, turnTask) =>
+            reviewerPrompt({
+              prompt: TASK_ONLY_REVIEW,
+              pr: reviewerPr ?? pr,
+              sandboxMode: sandbox,
+              task: turnTask,
+              requiredCheckSourceUnreadable,
+              reportFormat,
+            }),
           ),
         { signal },
       );
@@ -771,6 +775,7 @@ export async function runChild(options) {
   } catch (err) {
     const isCanceled = readProp(err, "isCanceled");
     if (isFatalTurnError(err)) {
+      settleFailedTurn(Boolean(isCanceled));
       if (isCanceled) {
         logError(`${roleName} canceled by signal`);
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
@@ -821,9 +826,11 @@ export async function runChild(options) {
     try {
       throwIfCanceled(signal, roleName);
     } catch (canceled) {
+      settleFailedTurn(true);
       carryTurnEvidence(canceled, { testRun, ...failedEvidence });
       throw canceled;
     }
+    settleFailedTurn(false);
     // An adapter marks a failure the provider is expected to clear.
     const transient = readProp(err, "transient");
     // An adapter marks a provider refusal that the same prompt cannot clear, such as a safety
