@@ -399,6 +399,85 @@ test("resultPrompt sends a null report response once as raw", () => {
   expect(prompt).toContain(`\n${JSON.stringify(payload)}\n\n`);
 });
 
+// Usefulness: verifies a worker outside-block exception sends raw with the full response, and a report with no pointer sends no raw.
+test("resultPrompt sends raw for a worker outside-block exception", () => {
+  const exceptionResponse = [
+    "The runner holds no failing line.",
+    "",
+    "The gate shows every job green.",
+    "",
+    "Conclusion: done",
+    "Why: the evidence above",
+    "Blockers: none",
+  ].join("\n");
+  const exceptionReport = { conclusion: "done", why: "the evidence above", blockers: "none" };
+  const withException = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: exceptionResponse,
+      report: exceptionReport,
+      reportOutsideBlockException: true,
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  const payloadOf = (prompt) =>
+    JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
+  expect(payloadOf(withException).raw).toBe(exceptionResponse);
+  expect(withException.split(JSON.stringify(exceptionResponse)).length - 1).toBe(1);
+  expect(withException).not.toContain('"response"');
+  const noPointer = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "Conclusion: done\nWhy: ok\nBlockers: none",
+      report: { conclusion: "done", why: "ok", blockers: "none" },
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(payloadOf(noPointer)).not.toHaveProperty("raw");
+});
+
+// Usefulness: verifies reviewer accept and reject results render different headless prompts with the right verdict in both formats.
+test("resultPrompt carries the reviewer verdict in both report formats", () => {
+  const report = { conclusion: "done", why: "ok", blockers: "none" };
+  const markdown = (verdict) => ({
+    role: "reviewer",
+    status: "ok",
+    response: `Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: ${verdict}`,
+    report,
+  });
+  const json = (verdict) => ({
+    role: "reviewer",
+    status: "ok",
+    response: "raw response",
+    report,
+    verdict,
+  });
+  const payloadOf = (prompt) =>
+    JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
+  for (const reportFormat of ["markdown", "json"]) {
+    const make = reportFormat === "markdown" ? markdown : json;
+    const accept = resultPrompt({
+      result: make("accept"),
+      stepsUsed: 1,
+      maxSteps: 3,
+      reportFormat,
+    });
+    const reject = resultPrompt({
+      result: make("reject"),
+      stepsUsed: 1,
+      maxSteps: 3,
+      reportFormat,
+    });
+    expect(payloadOf(accept).verdict, reportFormat).toBe("accept");
+    expect(payloadOf(reject).verdict, reportFormat).toBe("reject");
+    expect(accept, reportFormat).not.toBe(reject);
+  }
+});
+
 // Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {

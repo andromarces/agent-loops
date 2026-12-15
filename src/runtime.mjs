@@ -508,6 +508,7 @@ export async function runLoop(options) {
       result,
       stepsUsed,
       maxSteps,
+      reportFormat,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
       orchestratorKind: orchestrator?.kind ?? null,

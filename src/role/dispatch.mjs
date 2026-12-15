@@ -15,7 +15,7 @@ import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
-import { parseVerdict } from "../lib/report.mjs";
+import { resultVerdictForFormat } from "../lib/report.mjs";
 import {
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
@@ -950,24 +950,11 @@ function recordTurn(state, roleName, result, at) {
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
-    verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
+    verdict:
+      ok && roleName === "reviewer" ? resultVerdictForFormat(result, state.reportFormat) : null,
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
-}
-
-/**
- * The reviewer verdict of a run: the validated value in a json run, and the Markdown verdict line in
- * a markdown run (ADR 0190, decision 6).
- * @param {{ reportFormat?: "markdown" | "json" }} state
- * @param {{ response?: string, verdict?: string | null }} result
- * @returns {"accept" | "reject" | "unknown" | null}
- */
-function resultVerdict(state, result) {
-  if (state.reportFormat === "json") {
-    return result.verdict ?? null;
-  }
-  return parseVerdict(result.response);
 }
 
 /**
@@ -989,9 +976,9 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
   return pr ? { ...result, workTree: { ...result.workTree, pr } } : result;
 }
 
-// Builds the envelope for one dispatched turn. When the closing block does not
-// parse, `raw` carries the whole response. A bounded tail can drop the head of a
-// long block, and with it the text the report was meant to preserve.
+// Builds the envelope for one dispatched turn. `raw` carries the whole response when the closing
+// block does not parse or a worker outside-block exception matches. A bounded tail can drop the
+// head of a long block, and with it the text the report was meant to preserve.
 function dispatchPayload(roleName, result, reportFormat = "markdown") {
   if (result.status !== "ok") {
     return {
@@ -1038,11 +1025,10 @@ function dispatchPayload(roleName, result, reportFormat = "markdown") {
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {
-    payload.verdict =
-      reportFormat === "json" ? (result.verdict ?? null) : parseVerdict(result.response);
+    payload.verdict = resultVerdictForFormat(result, reportFormat);
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
-  if (!report) {
+  if (!report || result.reportOutsideBlockException) {
     payload.raw = result.response;
   }
   return payload;

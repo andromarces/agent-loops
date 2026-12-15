@@ -764,9 +764,20 @@ function textBeforeBlock(response, block = closingBlock(response, { unlabeled: t
  * @param {{ exception?: boolean }} [options]
  * @returns {string[]}
  */
-export function outsideBlockReportLabels(response, report, { exception = true } = {}) {
+export function outsideBlockReportLabels(response, report, options = {}) {
+  return outsideBlockReportMatch(response, report, options).labels;
+}
+
+/**
+ * Returns the outside-block label names and whether the documented worker exception matched.
+ * @param {string} response
+ * @param {ReturnType<typeof parseReportBlock>} report
+ * @param {{ exception?: boolean }} [options]
+ * @returns {{ labels: string[], exception: boolean }}
+ */
+export function outsideBlockReportMatch(response, report, { exception = true } = {}) {
   if (!report) {
-    return [];
+    return { labels: [], exception: false };
   }
   const { retried } = chosenReport(response);
   const text = retried ? withoutNamedBlankLines(response) : response;
@@ -777,16 +788,19 @@ export function outsideBlockReportLabels(response, report, { exception = true } 
     pointsOutsideBlock(masked.get(key) ?? report[key]),
   ).map(([, label]) => label);
   if (labels.length === 0) {
-    return [];
+    return { labels: [], exception: false };
   }
   const before = textBeforeBlock(text, block);
   if (before.trim() === "") {
-    return [];
+    return { labels: [], exception: false };
   }
   if (labels.length > 1 || !exception) {
-    return labels;
+    return { labels, exception: false };
   }
-  return hasQuotedText(before) || paragraphCount(before) >= 2 ? [] : labels;
+  if (hasQuotedText(before) || paragraphCount(before) >= 2) {
+    return { labels: [], exception: true };
+  }
+  return { labels, exception: false };
 }
 
 // A task value that a correct report can also hold, so it names no copied label.
@@ -1654,6 +1668,19 @@ function hasDroppedList(lines) {
  */
 export function parseVerdict(response) {
   return verdictFrom(closingBlock(response));
+}
+
+/**
+ * Returns the validated JSON verdict or the parsed Markdown verdict line for `reportFormat`.
+ * @param {{ response?: string, verdict?: string | null }} result
+ * @param {"markdown" | "json"} [reportFormat]
+ * @returns {"accept" | "reject" | "unknown" | null}
+ */
+export function resultVerdictForFormat(result, reportFormat = "markdown") {
+  if (reportFormat === "json") {
+    return result.verdict ?? null;
+  }
+  return parseVerdict(result.response);
 }
 
 /**

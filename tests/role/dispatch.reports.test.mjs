@@ -854,6 +854,30 @@ test("worker dispatch names a report label that points above the closing block",
   expect((await readRepoState(repo)).lastResult.reportOutsideBlockLabels).toEqual(["Why"]);
 });
 
+// Usefulness: verifies a worker outside-block exception sends the full response as raw in the envelope and state.
+test("worker dispatch sends raw for an outside-block exception", async () => {
+  const repo = await newCleanRepo();
+  const reply = [
+    "The runner environment holds no failing line.",
+    "",
+    "The gate listing shows every job green.",
+    "",
+    "Conclusion: the required check failed",
+    "Why: the evidence above",
+    "Blockers: none",
+  ].join("\n");
+  const worker = recordingAdapter([async () => reply]);
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.report).not.toBeNull();
+  expect(result.payload).not.toHaveProperty("reportOutsideBlockLabels");
+  expect(result.payload.raw).toBe(reply);
+  expect((await readRepoState(repo)).lastResult.reportOutsideBlockException).toBe(true);
+});
+
 // Usefulness: verifies the first dispatch and a later dispatch of one run both name each label
 // copied from the stored task (issue #1914).
 test("worker dispatch names each label copied from the init task on both turns", async () => {

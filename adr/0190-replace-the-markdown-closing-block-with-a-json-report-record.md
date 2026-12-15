@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by [ADR 0194: Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the sentence "The OpenCode pass also covers a record split across parts." in decision 11 is replaced. The test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs` meets the split-record check. Every other part stays in force: the five-CLI pass gate of decision 11, including the worker, accept, and reject turns, and decisions 1 to 10 and 12.
+Superseded by [ADR 0194: Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the sentence "The OpenCode pass also covers a record split across parts." in decision 11 is replaced. The test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs` meets the split-record check. Every other part stays in force: the five-CLI pass gate of decision 11, with its worker, accept, and reject turns. Decisions 1 to 9, 11, and 12 and the `state.lastResult` part of decision 10 stay in force. The headless result prompt part of decision 10 is superseded by [ADR 0262](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md).
 
 Superseded by [ADR 0262: Send one copy of each child report](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md): the headless result prompt part of decision 10 is replaced. The `state.lastResult` part of decision 10 stays in force.
 
