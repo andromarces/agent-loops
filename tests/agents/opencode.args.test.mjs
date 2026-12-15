@@ -89,10 +89,7 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
   );
 });
 
-// Usefulness: verifies a --worker-no-shell worker turn pins the build agent and sends its literal
-// runtime config. That config denies shell, subagent, session, and automation actions under
-// operator layers (ADR 0243, ADR 0245, ADR 0259). Not redundant: the read-only case covers the
-// reviewer turn.
+// Usefulness: verifies the no-shell worker config pins build and denies shell, subagent, session, and automation actions (ADR 0245, ADR 0259).
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 

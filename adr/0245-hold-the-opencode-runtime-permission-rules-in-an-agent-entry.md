@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by: decision 2's worker-turn permission list, replaced by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md). In force: decisions 1, 3, 4, and 5, and the layer, managed limit, and read-only entry of decision 2.
 
-Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) for the OpenCode refusal of `--worker-no-shell` and for the OpenCode consequence of that refusal. Decisions 1, 2, 4, and 5 of ADR 0243, its Claude Code and Copilot CLI probes, and its live-probe method stay in force.
+Supersedes [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) for the OpenCode refusal. The replaced part covers the OpenCode consequence of that refusal. Decisions 1, 2, 4, and 5 of ADR 0243, its Claude Code and Copilot CLI probes, and its live-probe method stay in force.
 
 ## Superseded by
 

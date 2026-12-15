@@ -58,14 +58,15 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // read-only commands such as `git diff`.
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 
-// A worker turn of a `--worker-no-shell` run pins the `build` agent in a runtime agent entry.
-// The entry denies `bash`, `subagent`, `opencode_session_create`, `opencode_session_prompt`,
-// `automation_create`, `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
-// OpenCode applies that entry after operator layers, and only a managed per-agent allow is assembled
-// after it (ADR 0245).
+// For a worker turn of a `--worker-no-shell` run, the adapter passes `--agent build`.
+// The same turn passes a runtime agent entry in `OPENCODE_CONFIG_CONTENT` that denies `bash`,
+// `subagent`, `opencode_session_create`, `opencode_session_prompt`, `automation_create`,
+// `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
 // `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
 // Delegated turns and automations can run outside this entry, so those denies keep the shell out of
 // reach (ADR 0250, ADR 0259).
+// ADR 0245 records the later rule assembly, and only a managed allow for the same agent restores a
+// deny.
 // File read and edit tools and connector tools keep access, and a read-only worker turn keeps the
 // plan agent with its shell deny (ADR 0247).
 const READONLY_NO_SHELL_CONFIG =
