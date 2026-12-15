@@ -886,8 +886,9 @@ test("a review-only pull request item succeeds with its verdict", async () => {
         role: "reviewer",
         result: {
           status: "ok",
-          response: "Conclusion: no.\n\nVerdict: reject",
+          response: "record",
           report: { notes: "one finding" },
+          verdict: "reject",
         },
       },
     ],

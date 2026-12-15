@@ -90,7 +90,7 @@ export const BYTE_COUNT_TIMING_CLAUSE = new RegExp(
 // covered where it runs, in `--require-accept refuses a finish that relies on a worker Checks line`
 // in tests/role/finish.abort.test.mjs.
 const REVIEWER_GATE_SENTENCE =
-  /[^.!?]*(?:reviewer'?s? checks line[^.!?]*gate input|gate input[^.!?]*reviewer'?s? checks line)[^.!?]*[.!?]/i;
+  /[^.!?]*(?:reviewer'?s? checks (?:line|value)[^.!?]*gate input|gate input[^.!?]*reviewer'?s? checks (?:line|value))[^.!?]*[.!?]/i;
 
 /** Asserts the text states the reviewer-Checks gate rule. */
 export function expectReviewerGateRule(text) {

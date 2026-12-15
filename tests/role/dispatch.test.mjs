@@ -40,11 +40,11 @@ import {
   newRunRepo,
   readRepoState,
   recordingAdapter,
-  REPORT,
   repos,
   setup,
   stdinPrompt,
   withRepo,
+  ACCEPT,
 } from "./helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { CLEAN_REPO_HEAD, createTempRepo, gitWhileDotGitExists } from "../git-helpers.mjs";
@@ -679,7 +679,7 @@ test("reviewer dispatch exposes the parsed verdict in the payload", async () => 
   const reviewer = recordingAdapter([]);
   reviewer.run = async (state) => {
     state.sessionId = "rev-9";
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
   const args = withRepo(dispatchArgv([], "reviewer"), repo);
@@ -693,7 +693,7 @@ test("reviewer dispatch exposes the parsed verdict in the payload", async () => 
     conclusion: "done",
     why: "tests pass",
     blockers: "none",
-    checks: null,
+    checks: "npm test",
     notes: null,
     deferred: null,
   });

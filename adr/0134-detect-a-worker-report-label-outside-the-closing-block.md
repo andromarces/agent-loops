@@ -14,6 +14,8 @@ Decisions 2, 3, 5, and 6 stay in force. Decision 3 stays in force for a worker t
 
 This ADR records the second choice of issue #1907: an envelope field names the label, and the parent dispatches one restatement turn.
 
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced part is decision 1: its function name and its Markdown-block reading. The record check reads the report values, and the text before the tagged opening line is the outside text. Decisions 2, 3, 5, and 6 stay in force.
+
 ## Date
 
 2026-11-13

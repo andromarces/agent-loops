@@ -15,7 +15,6 @@ import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
-import { parseVerdict } from "../lib/report.mjs";
 import {
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
@@ -72,8 +71,7 @@ function initialState(args) {
     parentSession: args.parentSession,
     maxSteps: args.maxSteps ?? DEFAULT_MAX_STEPS,
     timeout: args.timeoutProvided ? args.timeout : DEFAULT_TIMEOUT,
-    // The report format of every child turn. A state written before the option existed reads as
-    // markdown (ADR 0190, decision 5).
+    // The report format of every child turn.
     reportFormat: args.reportFormat ?? "json",
     stepsUsed: 0,
     lifecycle: "active",
@@ -270,9 +268,9 @@ async function dispatchLocked(
     rejectInitFlagChanges(args, state);
   }
 
-  // A stored format other than markdown or json is refused before any turn, and a legacy state
-  // reads as markdown. The value is read once, so every reader of this dispatch sees one format.
-  const reportFormat = storedReportFormat(state);
+  // A stored markdown format, a state with no stored format, and any other invalid value are
+  // refused before any turn.
+  storedReportFormat(state);
   const roleName = args.role;
 
   // The flag is the only source of the command, on every dispatch, a resume
@@ -343,7 +341,6 @@ async function dispatchLocked(
       // the finish gates stay unchanged (ADR 0185).
       reviewerPr: reviewerPrOf(state, roleName),
       reviewerSandbox: storedReviewerSandbox(state),
-      reportFormat,
       // The worker turns of a `--worker-no-shell` run deny their shell tool, and those of a
       // `--worker-no-browser` run deny their browser tools. The state file is the only source, and
       // only `init` writes it.
@@ -425,7 +422,7 @@ async function dispatchLocked(
     // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
     // detected reviewer mutation with a cancel still halts the run.
     if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
-    const payload = dispatchPayload(roleName, evidence, reportFormat);
+    const payload = dispatchPayload(roleName, evidence);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
@@ -473,11 +470,7 @@ async function dispatchLocked(
     exitCode: result.status === "ok" ? 0 : 1,
     payload: withBudget(
       withSparseCheckout(
-        withLocalFiles(
-          dispatchPayload(roleName, result, reportFormat),
-          localFiles,
-          localFilesDiffer,
-        ),
+        withLocalFiles(dispatchPayload(roleName, result), localFiles, localFilesDiffer),
         sparseCheckout,
       ),
       state,
@@ -950,24 +943,19 @@ function recordTurn(state, roleName, result, at) {
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
-    verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
+    verdict: ok && roleName === "reviewer" ? resultVerdict(result) : null,
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
 }
 
 /**
- * The reviewer verdict of a run: the validated value in a json run, and the Markdown verdict line in
- * a markdown run (ADR 0190, decision 6).
- * @param {{ reportFormat?: "markdown" | "json" }} state
- * @param {{ response?: string, verdict?: string | null }} result
+ * The reviewer verdict of a run: the validated value beside the report.
+ * @param {{ verdict?: string | null }} result
  * @returns {"accept" | "reject" | "unknown" | null}
  */
-function resultVerdict(state, result) {
-  if (state.reportFormat === "json") {
-    return result.verdict ?? null;
-  }
-  return parseVerdict(result.response);
+function resultVerdict(result) {
+  return result.verdict ?? null;
 }
 
 /**
@@ -992,7 +980,7 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
 // Builds the envelope for one dispatched turn. When the closing block does not
 // parse, `raw` carries the whole response. A bounded tail can drop the head of a
 // long block, and with it the text the report was meant to preserve.
-function dispatchPayload(roleName, result, reportFormat = "markdown") {
+function dispatchPayload(roleName, result) {
   if (result.status !== "ok") {
     return {
       role: roleName,
@@ -1038,8 +1026,7 @@ function dispatchPayload(roleName, result, reportFormat = "markdown") {
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {
-    payload.verdict =
-      reportFormat === "json" ? (result.verdict ?? null) : parseVerdict(result.response);
+    payload.verdict = result.verdict ?? null;
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
   if (!report) {

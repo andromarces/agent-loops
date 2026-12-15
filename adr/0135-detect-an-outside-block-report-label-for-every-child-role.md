@@ -11,6 +11,8 @@ This ADR is partially superseded by [ADR 0139: Name no outside-block label witho
 
 Decisions 1, 3, 4, and 5 stay in force. Decision 2's worker exception and its reviewer rule stay in force.
 
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 1's function name and decision 5's repair-turn sentence. The record check reads the report values for every role. Decisions 2, 3, 4, and 6 stay in force, and decision 5's other rules stay in force.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0134: Detect a worker report label that points outside the closing block](0134-detect-a-worker-report-label-outside-the-closing-block.md). The replaced parts are:

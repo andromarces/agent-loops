@@ -418,7 +418,7 @@ test("batch start and audit start --help print usage and exit 0", async () => {
     expect(code).toBe(0);
     expect(out).toContain("agent-loop batch");
     if (argv[0] === "start") {
-      expect(out).toContain("--report-format markdown|json");
+      expect(out).toContain("--report-format json");
       expect(out).toContain("default json");
     }
     expect(err).toEqual([]);

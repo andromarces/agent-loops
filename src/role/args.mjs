@@ -31,15 +31,16 @@ const INIT_FIELDS = [
 ];
 
 /**
- * The report format that a run state records. A state written before the option existed reads as
- * `markdown` (ADR 0190, decision 5). A present value other than `markdown` or `json` is refused,
- * and the refusal names the value.
- * @throws {RoleError} when the field is present and is not a report format
+ * The report format that a run state records. A `markdown` state, and a state with no stored
+ * format, are refused with the format named, because no stored format reads as `markdown`.
+ * @throws {RoleError} when the field is absent, `markdown`, or not a report format
  */
 export function storedReportFormat(state) {
   const format = state.reportFormat;
-  if (format === undefined || format === null) {
-    return "markdown";
+  if (format === undefined || format === null || format === "markdown") {
+    throw new RoleError(
+      "State file field reportFormat is markdown (or absent, which reads as markdown): a markdown state cannot be resumed.",
+    );
   }
   if (!REPORT_FORMATS.includes(format)) {
     throw new RoleError(
@@ -174,7 +175,7 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
       `--reviewer-sandbox cannot be changed after init (state holds: ${heldSandbox}).`,
     );
   }
-  // A legacy state with no report format reads as markdown, so an explicit markdown is no change.
+  // A state with no report format reads as markdown and is refused by storedReportFormat below.
   // A damaged field is refused on every operation that reads the state; abort passes
   // `reportFormat` in `allowed`, because it runs no child turn.
   let heldReportFormat;

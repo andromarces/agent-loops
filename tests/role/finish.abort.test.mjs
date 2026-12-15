@@ -323,27 +323,24 @@ test("finish and abort reject changed init flags", async () => {
   expect(state.mode).toBe("work-first");
 });
 
-const ACCEPT_NO_CHECKS = "Conclusion: done\nWhy: tests pass\nBlockers: none\nVerdict: accept";
-const WORKER_WITH_CHECKS = "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+const ACCEPT_NO_CHECKS =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "done", why: "tests pass", blockers: "none", verdict: "accept" }) +
+  "\n```";
+const WORKER_WITH_CHECKS =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "done", why: "tests pass", blockers: "none", checks: "npm test" }) +
+  "\n```";
 const REJECT =
-  "Conclusion: no\nWhy: broken\nBlockers: missing test\nChecks: npm test\nVerdict: reject";
-const BOLD_ONLY_SPLIT =
-  "Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: accept\n**Checks:** tests passed";
-const ALL_BOLD_SPLIT =
-  "**Conclusion:** done\n**Why:** ok\n**Blockers:** none\n**Checks:** tests passed\nVerdict: accept";
-
-async function dispatchUnidentifiedReviewer(repo, reply) {
-  const reviewer = recordingAdapter([]);
-  reviewer.run = async (state) => {
-    state.sessionId = "rev-multi";
-    state.multiPartUnidentified = true;
-    return reply;
-  };
-  return executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
-    agents: { fake1: recordingAdapter([]), fake2: reviewer },
-    stdin: stdinPrompt,
-  });
-}
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "no",
+    why: "broken",
+    blockers: "missing test",
+    checks: "npm test",
+    verdict: "reject",
+  }) +
+  "\n```";
 
 async function dispatchWorker(repo, reply) {
   return executeRoleCommand(withRepo(dispatchArgv([]), repo), {
@@ -427,81 +424,6 @@ test("--require-accept follows the latest reviewer verdict", async () => {
   expect((await readRepoState(repo)).lifecycle).toBe("finished");
 });
 
-// Usefulness: verifies --require-accept accepts a reviewer Verdict line directly above Conclusion (issue #1793).
-test("--require-accept accepts a Verdict line above the closing block", async () => {
-  await setup();
-  const repo = await useCleanRepo();
-  await initWorkerRun(repo);
-  await dispatchReviewer(
-    repo,
-    "Verdict: accept\n\nConclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test",
-  );
-
-  const result = await finishCall(repo, ["--require-accept"]);
-  expect(result.exitCode).toBe(0);
-  expect((await readRepoState(repo)).lifecycle).toBe("finished");
-});
-
-// Usefulness: verifies interactive --require-accept accepts a reviewer report with a deeper list
-// level, so the finish closes on the first reviewer turn (issue #1917).
-test("--require-accept accepts a reviewer report with a deeper list level", async () => {
-  await setup();
-  const repo = await useCleanRepo();
-  await initWorkerRun(repo);
-  await dispatchReviewer(
-    repo,
-    [
-      "Conclusion: the state passes.",
-      "Why: the tests pass.",
-      "Blockers: none",
-      "Checks: npm test",
-      "Notes:",
-      "- Step one:",
-      "  - Decision one:",
-      "    - Accept the helper.",
-      "    - Add the test.",
-      "  - Decision two:",
-      "    - Keep the name.",
-      "- Step two",
-      "Deferred: none",
-      "Verdict: accept",
-    ].join("\n"),
-  );
-
-  const result = await finishCall(repo, ["--require-accept"]);
-  expect(result.exitCode).toBe(0);
-  expect((await readRepoState(repo)).lifecycle).toBe("finished");
-});
-
-// Usefulness: verifies interactive --require-accept accepts a second dash list and its prose line (issue #2005).
-test("--require-accept accepts a reviewer report with a second dash list", async () => {
-  await setup();
-  const repo = await useCleanRepo();
-  await initWorkerRun(repo);
-  await dispatchReviewer(
-    repo,
-    [
-      "Conclusion: the state passes.",
-      "Why:",
-      "- **Tests:** pass",
-      "- **Lint:** clean",
-      "",
-      "Evidence:",
-      "",
-      "- **1:** the parser folds",
-      "- **2:** the prompt states it",
-      "",
-      "Blockers: none",
-      "Checks: npm test",
-      "Verdict: accept",
-    ].join("\n"),
-  );
-
-  const result = await finishCall(repo, ["--require-accept"]);
-  expect(result.exitCode).toBe(0);
-  expect((await readRepoState(repo)).lifecycle).toBe("finished");
-});
-
 // A `git` answer that reports a cancel for a call that carries an aborted signal, as execa does,
 // and answers as `cleanRepoGit` otherwise.
 const cancelAwareGit = (command, args, options) =>
@@ -569,43 +491,22 @@ test("--require-accept refuses an accept with no Why label and names Why", async
   await setup();
   const repo = await useCleanRepo();
   await initWorkerRun(repo);
-  const noWhy = "Conclusion: done\nBlockers: none\nChecks: npm test\nVerdict: accept";
+  const noWhy =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "done",
+      blockers: "none",
+      checks: "npm test",
+      verdict: "accept",
+    }) +
+    "\n```";
 
-  // The one repair turn repeats the unparseable block, so this turn keeps its null report.
   const refusedReview = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
-    agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([noWhy, noWhy]) },
+    agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([noWhy]) },
     stdin: stdinPrompt,
   });
   expect(refusedReview.payload.report).toBeNull();
   expect(refusedReview.payload.reportMissingLabels).toEqual(["Why"]);
-  const refused = await finishCall(repo, ["--require-accept"]);
-  expect(refused.exitCode).toBe(1);
-  expect(refused.payload.error).toContain("Checks");
-  expect((await readRepoState(repo)).lifecycle).toBe("active");
-
-  await dispatchReviewer(repo, ACCEPT);
-  const accepted = await finishCall(repo, ["--require-accept"]);
-  expect(accepted.exitCode).toBe(0);
-  expect((await readRepoState(repo)).lifecycle).toBe("finished");
-});
-
-// Usefulness: verifies the interactive gate stays closed for a parsed report without Conclusion.
-test("--require-accept refuses an accept with prose and no Conclusion label", async () => {
-  await setup();
-  const repo = await useCleanRepo();
-  await initWorkerRun(repo);
-  const noConclusion = [
-    "The state passes.",
-    "**Count.** one turn.",
-    "Why: changes match the task.",
-    "Blockers: none.",
-    "Checks: npm test",
-    "Verdict: accept",
-  ].join("\n");
-
-  const refusedReview = await dispatchReviewer(repo, noConclusion);
-  expect(refusedReview.payload.report).not.toBeNull();
-  expect(refusedReview.payload.verdict).toBe("unknown");
   const refused = await finishCall(repo, ["--require-accept"]);
   expect(refused.exitCode).toBe(1);
   expect(refused.payload.error).toContain("Verdict: accept");
@@ -646,26 +547,6 @@ test("--require-accept refuses an accept with no Checks line", async () => {
   expect(result.exitCode).toBe(1);
   expect(result.payload.error).toContain("Checks");
 });
-
-// Usefulness: verifies interactive --require-accept refuses a bold-only report from a multi-part
-// unidentified turn, so the shared fail-closed report reaches the finish gate (issue #1483).
-test.each([
-  ["plain labels with a bold Checks line", BOLD_ONLY_SPLIT],
-  ["all bold labels", ALL_BOLD_SPLIT],
-])(
-  "--require-accept refuses a bold-only report across unidentified parts: %s",
-  async (_name, reply) => {
-    await setup();
-    const repo = await useCleanRepo();
-    await initWorkerRun(repo);
-    await dispatchUnidentifiedReviewer(repo, reply);
-
-    const result = await finishCall(repo, ["--require-accept"]);
-    expect(result.exitCode).toBe(1);
-    expect(result.payload.error).toContain("Checks");
-    expect((await readRepoState(repo)).lifecycle).toBe("active");
-  },
-);
 
 // Usefulness: verifies --require-accept refuses when the reviewed snapshot is
 // not exact, because a null-hash entry has no content identity (issue #218).

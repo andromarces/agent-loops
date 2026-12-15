@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { runCopilot } from "../../src/agents/copilot.mjs";
 import { exec } from "../../src/lib/exec.mjs";
-import { parseReportBlock, parseVerdict } from "../../src/lib/report.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
 import { cleanRepoGit } from "../git-helpers.mjs";
@@ -479,12 +479,16 @@ test.each([
   }
 });
 
-const BLOCK = [
-  "Conclusion: done.",
-  "Why: tests pass.",
-  "Blockers: none",
-  "Checks: pnpm test, passed.",
-].join("\n");
+const BLOCK =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done.",
+    why: "tests pass.",
+    blockers: "none",
+    checks: "pnpm test, passed.",
+    verdict: "accept",
+  }) +
+  "\n```";
 
 // Usefulness: verifies a late assistant message with no closing block does not replace the earlier block of the turn (issue #449).
 test("copilot returns the earlier closing block when the last message holds none", async () => {
@@ -506,7 +510,7 @@ test("copilot returns the earlier closing block when the last message holds none
 // Usefulness: verifies a final malformed reject block wins over an earlier accept, so the parent sees it as raw and never an accept (issue #449).
 test("copilot keeps a final unparseable reject block over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const reject = "Conclusion: no.\nWhy: bugs.\nBlockers: see below\n* one\n* two\nVerdict: reject";
+  const reject = '```agent-loop-report\n{"conclusion":"no","verdict":"reject"}';
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
       JSON.stringify({ type: "assistant.message", data: { content: accept } }),
@@ -520,14 +524,14 @@ test("copilot keeps a final unparseable reject block over an earlier accept bloc
   const response = await runCopilot(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(reject);
-  expect(parseReportBlock(response)).toBeNull();
-  expect(parseVerdict(response)).not.toBe("accept");
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
+  expect(parseReportRecord(response, { reviewer: true }).verdict).not.toBe("accept");
 });
 
 // Usefulness: verifies a final spaceless numbered report that the parser cannot read still wins over an earlier accept and surfaces as raw (issue #449).
 test("copilot keeps a final spaceless numbered report over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const numbered = "1.Conclusion: no.\n2.Why: bugs.\n3.Blockers: one\n4.Verdict: reject";
+  const numbered = "```agent-loop-report\n{not json}\n```";
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
       JSON.stringify({ type: "assistant.message", data: { content: accept } }),
@@ -541,13 +545,14 @@ test("copilot keeps a final spaceless numbered report over an earlier accept blo
   const response = await runCopilot(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(numbered);
-  expect(parseVerdict(response)).not.toBe("accept");
+  expect(parseReportRecord(response, { reviewer: true }).verdict).not.toBe("accept");
 });
 
 // Usefulness: verifies a final report whose labels follow letters in list items still wins over an earlier accept and surfaces as raw (issue #449).
 test("copilot keeps a final letter-prefixed list report over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const lettered = "a.Conclusion: ok.\nb.Why: w.\nc.Blockers: none\na) Verdict: accept";
+  const lettered =
+    '```agent-loop-report\n{"conclusion":"ok.","why":"w.","blockers":"none","verdict":"accept","extra":"x"}\n```';
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
       JSON.stringify({ type: "assistant.message", data: { content: accept } }),
@@ -561,7 +566,7 @@ test("copilot keeps a final letter-prefixed list report over an earlier accept b
   const response = await runCopilot(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(lettered);
-  expect(parseVerdict(response)).toBe("unknown");
+  expect(parseReportRecord(response, { reviewer: true }).verdict).toBeNull();
 });
 
 // Usefulness: verifies the reviewer-only Codex sandbox input changes no copilot invocation, so the opt-in reaches Codex alone (issue #421).

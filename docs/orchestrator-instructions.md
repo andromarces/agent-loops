@@ -188,36 +188,30 @@ Example reviewer envelope:
     `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
     A successful change starts a new session with the init task, and the worker session, the step
     count, and the turn history stay.
-- In a `markdown` run, `verdict` is `accept`, `reject`, or `unknown` when the
-  required `Verdict:` line is missing or malformed. Treat `unknown` as not accepted. Process success never
+- A reviewer record holds `verdict` as a key, `accept` or `reject`. A missing or unreadable
+  record yields no accept. Treat a missing verdict as not accepted. Process success never
   implies acceptance.
-  - A `json` reviewer record holds `verdict` as a key.
-- In a `markdown` run, an unparseable block takes one repair turn in the same
-  session. A failed repair leaves `report`
+- A null record takes no repair turn. It leaves `report`
   null and `raw` with the response, and the report is not accepted. A missing
-  required label adds `reportMissingLabels`, which names each and holds no
+  required key adds `reportMissingLabels`, which names each and holds no
   response text. A missing or non-string adapter response ends `status: "error"`, not
   `ok` with `report: null`.
-  - A `json` null record takes no repair turn. It carries
-    `reportRepairOutcome: "not-run"` and `raw`.
-  - When the repair does not recover the block, `reportRepairOutcome` names
-    `failed`, `null`, or `mismatched`, and holds no response text. The field
-    states the cause.
+  - A null record carries `reportRepairOutcome: "not-run"` and `raw`.
   - A `report: null` envelope gets a `role dispatch` turn of the same role
-    for the closing block and labels in order, and no new work. Never use
+    for the report record and keys in order, and no new work. Never use
     `raw` as the report, and never read a verdict from it. Key the rule on
     `report: null`, never on the child CLI. See
     [Closing block list rules](orchestrator/closing-block.md).
-  - A worker or reviewer report that points at text outside the closing block adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-block).
-  - A worker or reviewer report whose value equals an init task label value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
+  - A worker or reviewer report that points at text outside the report record adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the report record. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-block).
+  - A worker or reviewer report whose value equals an init task record value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the report record. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
 - `report.checks` names the commands that ran in that child turn and their
   results, for a worker turn and for a reviewer turn alike. It is reported
   evidence from the child, not proof that a command ran, so it never replaces
   the runtime `reviewed` fields.
 - `report.notes` holds non-blocking findings the next turn does not need to act
   on. `report.deferred` holds items found but left out of scope.
-- The `Checks`, `Notes`, and `Deferred` labels are optional: an omitted label yields `null`, and
-  the block still parses. List folding and unparseable shapes are in
+- The `checks`, `notes`, and `deferred` keys are optional: an omitted key yields `null`, and
+  the record still parses. The record shape is in
   [Closing block list rules](orchestrator/closing-block.md).
 
 A reviewer envelope carries `reviewed`, the runtime-owned identity of the state
@@ -552,8 +546,8 @@ of this file.
 
 - [Init task delivery](orchestrator/task-delivery.md): read it when a turn reports a replacement
   conversation, a missing session, a cancel, or a task-only turn.
-- [Closing block list rules](orchestrator/closing-block.md): read it when a child report holds a
-  list, or when `report` is null and `raw` carries the response.
+- [Closing block list rules](orchestrator/closing-block.md): read it when `report` is null,
+  when `reportMissingLabels` is present, or when a repair outcome is present.
 - [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when a reviewer
   or worker envelope carries `inheritedTmpdirEntries`, or a reviewer envelope carries
   `packageStoreEntries`.

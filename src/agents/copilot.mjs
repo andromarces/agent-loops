@@ -238,7 +238,7 @@ export async function runCopilot(state, prompt, options = {}) {
     logWarn(`Copilot reported session ${returnedId}, not the pre-assigned ${sessionId}`);
   }
 
-  return closingText(messages, options.reportFormat);
+  return closingText(messages);
 }
 
 function findResultEvent(events) {

@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import {
-  acceptanceFailureForFormat,
+  acceptanceFailure,
   copiedTaskReportRecordLabels,
   hasDuplicateJsonKeys,
   hasReportRecordAttempt,
@@ -302,7 +302,7 @@ test("copiedTaskReportRecordLabels compares a task record and falls back to Mark
   expect(copiedTaskReportRecordLabels(report, task)).toEqual(["Conclusion"]);
   expect(
     copiedTaskReportRecordLabels(report, "Conclusion: the task conclusion\nWhy: x\nBlockers: none"),
-  ).toEqual(["Conclusion"]);
+  ).toEqual([]);
   expect(
     copiedTaskReportRecordLabels(report, record({ conclusion: "x", why: "y", blockers: "none" })),
   ).toEqual([]);
@@ -310,11 +310,11 @@ test("copiedTaskReportRecordLabels compares a task record and falls back to Mark
 
 // Usefulness: verifies a json accept needs a non-empty checks value and a non-accept verdict fails
 // the verdict check (ADR 0190, decision 2).
-test("acceptanceFailureForFormat requires an accept with non-empty checks", () => {
-  expect(acceptanceFailureForFormat("json", "", { checks: "  " }, "accept")).toBe("checks");
-  expect(acceptanceFailureForFormat("json", "", { checks: null }, "accept")).toBe("checks");
-  expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "reject")).toBe("verdict");
-  expect(acceptanceFailureForFormat("json", "", { checks: "t" }, "accept")).toBeNull();
+test("acceptanceFailure requires an accept with non-empty checks", () => {
+  expect(acceptanceFailure({ checks: "  " }, "accept")).toBe("checks");
+  expect(acceptanceFailure({ checks: null }, "accept")).toBe("checks");
+  expect(acceptanceFailure({ checks: "t" }, "reject")).toBe("verdict");
+  expect(acceptanceFailure({ checks: "t" }, "accept")).toBeNull();
 });
 
 // Usefulness: verifies the tagged opening line must sit at column 0, so leading indentation never

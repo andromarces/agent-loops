@@ -9,7 +9,6 @@ import {
   liveDataRule,
   probeCopyRule,
   processRule,
-  reportBlock,
   REQUIRE_CI_GATE_SENTENCE,
   secretFileRule,
   tempPathRule,
@@ -18,25 +17,11 @@ import {
   unnamedHostRule,
 } from "./rules.mjs";
 
-// Same closing block as reportBlock, with the verdict line inside it so the
-// model treats it as part of the mandatory block, not an optional extra. The
-// block already carries the Checks line, so the reviewer does not repeat it, and
-// the reviewer Checks line stays the only one a gate reads. The parent reads only
-// this block, so each blocker must stand inside it. Deferred excludes the
-// reviewer's own blockers and read-only rule.
-const reviewerReportBlock = `${reportBlock}
-
-State each blocker concretely in the Blockers line. Never refer to text outside the block, for example "the defects above". The reader sees only the block.
-
-Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in Blockers.
-
-Verdict: accept or reject. One word, nothing else on the line.`;
-
 // The same record as `jsonReportBlock`, with the reviewer verdict field and the acceptance evidence
 // rule inside it (ADR 0190, decisions 2 and 4).
 const reviewerJsonReportBlock = `${jsonReportBlock}
 
-A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accept needs a non-empty \`checks\` value. State no other \`Verdict:\` line outside the record.`;
+A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accept needs a non-empty \`checks\` value. State no other \`Verdict:\` line outside the record. State each blocker concretely in \`blockers\`. Never refer to text outside the record, for example "the defects above". The reader sees only the record. Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in \`blockers\`.`;
 
 // A run whose required-check status is unreadable or absent must not accept on a targeted test
 // run alone. No CI result backs that run.
@@ -258,7 +243,7 @@ const sandboxNotes = {
  * `pr` names the run's PR and adds the PR body accuracy check when set.
  * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
  * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
- * `testRun` adds the operator test-command result, and `reportFormat` selects the report shape.
+ * `testRun` adds the operator test-command result.
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
@@ -271,7 +256,6 @@ export function reviewerPrompt({
   task = null,
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
-  reportFormat = "markdown",
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -298,7 +282,7 @@ ${testSlotRule()}
 
 ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
-${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
+${reviewerJsonReportBlock}
 
 ${initTaskBlock(task)}Instructions:
 ${prompt}

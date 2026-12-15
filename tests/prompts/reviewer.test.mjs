@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
-import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
+import { PR_BODY_SCOPE, jsonReportBlock, testSlotRule } from "../../src/prompts/rules.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
@@ -35,20 +35,24 @@ test("reviewer prompt keeps the read-only guard and requires the closing report 
   const prompt = reviewerPrompt({ prompt: "check the tests" });
   expect(prompt).toContain(FILE_CHANGE_RULE);
   expect(prompt).toContain("check the tests");
-  expect(prompt).toContain("Conclusion:");
-  expect(prompt).toContain("Why:");
-  expect(prompt).toContain("Blockers:");
-  expect(prompt).toContain("Checks:");
-  expect(prompt).toContain("Notes:");
-  expect(prompt).toContain("Deferred:");
+  expect(prompt).toContain(`conclusion`);
+  expect(prompt).toContain(`why`);
+  expect(prompt).toContain(`blockers`);
+  expect(prompt).toContain(`checks`);
+  expect(prompt).toContain(`notes`);
+  expect(prompt).toContain(`deferred`);
 });
 
 // Usefulness: verifies the reviewer prompt states that a table makes the block unparseable.
 // It also keeps the rule that tabular data goes in `- ` items (issue #1359).
-test("reviewer prompt states that the closing block holds no Markdown table", () => {
-  const prompt = reviewerPrompt({ prompt: "check the tests" }).replace(/\s+/g, " ");
-  expect(prompt).toContain("The block holds no Markdown table: a table makes it unparseable.");
-  expect(prompt).toContain("Put tabular data in `- ` items, one row per item.");
+// Usefulness: verifies first-turn and resumed reviewer prompts render only the tagged json record rule copy.
+test("reviewer prompts render only the json record rule copy", () => {
+  for (const resumed of [false, true]) {
+    const prompt = reviewerPrompt({ prompt: "check the tests", resumed });
+    expect(prompt).toContain(jsonReportBlock);
+    expect(prompt).toContain("A reviewer record also holds");
+    expect(prompt).not.toContain("End your response with this block, kept short.");
+  }
 });
 
 // Usefulness: verifies the reviewer block carries exactly one Checks line, so
@@ -56,7 +60,7 @@ test("reviewer prompt states that the closing block holds no Markdown table", ()
 // after the worker block gained one (issue #310).
 test("reviewer prompt carries one Checks line", () => {
   const prompt = reviewerPrompt({ prompt: "check the tests" });
-  expect(prompt.split("Checks:")).toHaveLength(2);
+  expect(prompt.split("A reviewer record also holds")).toHaveLength(2);
 });
 
 // Usefulness: verifies every reviewer prompt traces a changed input, flag, or code path through
@@ -254,7 +258,7 @@ const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/
 // one would drop a scoping line placed after one.
 const reviewerScopeOf = (prompt) => {
   const start = prompt.indexOf("Review scope");
-  const end = prompt.indexOf("End your response with this block");
+  const end = prompt.indexOf("End your response with one report record");
   return prompt.slice(start, end < 0 ? undefined : end).trimEnd();
 };
 
@@ -613,10 +617,12 @@ test.each([
 test("reviewer prompt requires each blocker stated inside the Blockers line", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    'State each blocker concretely in the Blockers line. Never refer to text outside the block, for example "the defects above". The reader sees only the block.',
+    'State each blocker concretely in `blockers`. Never refer to text outside the record, for example "the defects above". The reader sees only the record.',
   );
-  expect(prompt.indexOf("State each blocker")).toBeGreaterThan(prompt.indexOf("Deferred:"));
-  expect(prompt.split("Blockers:")).toHaveLength(2);
+  expect(prompt.indexOf("State each blocker")).toBeGreaterThan(
+    prompt.indexOf("End your response with one report record"),
+  );
+  expect(prompt.split("State each blocker")).toHaveLength(2);
 });
 
 // Usefulness: verifies the reviewer prompt keeps its own blockers and the read-only rule out of
@@ -625,7 +631,7 @@ test("reviewer prompt requires each blocker stated inside the Blockers line", ()
 test("reviewer prompt keeps its blockers and the read-only rule out of Deferred", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in Blockers.",
+    "Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in `blockers`.",
   );
 });
 
@@ -633,7 +639,9 @@ test("reviewer prompt keeps its blockers and the read-only rule out of Deferred"
 // does not leak into the worker closing block (issue #1102).
 test("worker closing block does not carry the reviewer Deferred exclusion", () => {
   const prompt = workerPrompt("do the task", true);
-  expect(prompt).toContain('Deferred: items found but left out of scope, or "none".');
+  expect(prompt).toContain(
+    "The object holds `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`.",
+  );
   expect(prompt).not.toContain("Deferred never holds your own blockers");
 });
 

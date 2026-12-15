@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 This ADR partially supersedes [ADR 0136: Keep the init task label lines out of the child report](0136-keep-the-init-task-label-lines-out-of-the-child-report.md). The superseded parts are:
 
@@ -10,7 +10,9 @@ This ADR partially supersedes [ADR 0136: Keep the init task label lines out of t
 - The third consequence's rule that a plain task quotation still parses as a block with the prompt rule as the mitigation.
 - Alternative 3's rejection of an envelope field for the copied label.
 
-Decision 6 stays in force: the #1615 repair keeps the original label content, so a repaired value still fails the match.
+Decision 6 of ADR 0136 is superseded with decision 4 of this ADR by ADR 0267, because no repair turn remains.
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 1's Markdown task reading, decision 4, and the repair and split-guard parts of the fifth consequence. Decisions 2, 3, and 5 to 10 stay in force.
 
 ## Date
 

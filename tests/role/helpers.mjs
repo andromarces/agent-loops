@@ -9,8 +9,12 @@ import { removePath } from "../fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir, createTempRepo } from "../git-helpers.mjs";
 import { prGateGh } from "../gh-doubles.mjs";
 
-export const REPORT = "Conclusion: done\nWhy: tests pass\nBlockers: none";
-export const WORKER_REPLY = `${REPORT}\nContinuing next turn.`;
+export const REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "done", why: "tests pass", blockers: "none" }) +
+  "\n```";
+
+export const WORKER_REPLY = REPORT;
 
 /**
  * Records adapter calls and replays queued replies; assigns a session id once.
@@ -46,8 +50,8 @@ export const INIT_OVERRIDES_NO_FORMAT = [
   "fake2",
 ];
 
-// Most role tests use Markdown fixtures, so they name the format instead of reading the default.
-export const INIT_OVERRIDES = [...INIT_OVERRIDES_NO_FORMAT, "--report-format", "markdown"];
+// Role tests use tagged JSON record fixtures.
+export const INIT_OVERRIDES = [...INIT_OVERRIDES_NO_FORMAT, "--report-format", "json"];
 
 export function dispatchArgv(overrides = [], role = "worker") {
   return ["dispatch", "--role", role, "--cwd", "<repo>", ...overrides];
@@ -146,7 +150,25 @@ export async function startRun(options = {}) {
 
 export const GATE_SUMMARY = { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" };
 export const ACCEPT =
-  "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test\nVerdict: accept";
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: "npm test",
+    verdict: "accept",
+  }) +
+  "\n```";
+export const REJECT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+    checks: "npm test",
+    verdict: "reject",
+  }) +
+  "\n```";
 export const REVIEW_ONLY_OVERRIDES = [
   "--task",
   "Review only.",

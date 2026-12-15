@@ -279,7 +279,7 @@ test.each(["read-only", "workspace-write"])(
     const earlier = {
       task: "long task",
       cwd: resolve(ws.repo),
-      options: { reviewerSandbox: mode },
+      options: { reviewerSandbox: mode, reportFormat: "json" },
       roles: {
         orchestrator: { kind: "claude", model: null, effort: null, sessionId: "o-1" },
         worker: { kind: "agy", model: null, effort: null, sessionId: "w-1" },
@@ -349,7 +349,7 @@ test("a continuation without a refusal keeps exit 1 for a non-Codex switch", asy
   const earlier = {
     task: "long task",
     cwd: resolve(ws.repo),
-    options: { reviewerSandbox: "read-only" },
+    options: { reviewerSandbox: "read-only", reportFormat: "json" },
     roles: {
       orchestrator: { kind: "claude", model: null, effort: null, sessionId: "o-1" },
       worker: { kind: "agy", model: null, effort: null, sessionId: "w-1" },

@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0194: Accept the OpenCode split-record test in place of a live run](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md): the sentence "The OpenCode pass also covers a record split across parts." in decision 11 is replaced. The test "opencode joins a json record split across identified parts" in `tests/agents/opencode.stream.test.mjs` meets the split-record check. Every other part stays in force: the five-CLI pass gate of decision 11, including the worker, accept, and reject turns, and decisions 1 to 10 and 12.
 
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 5, the otherwise-Markdown clause of decision 9, and the side-by-side and markdown-repair clauses of the Consequences. Decisions 1 to 4, 6 to 8, and 10 to 12 stay in force.
+
 ## Supersedes
 
 This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.

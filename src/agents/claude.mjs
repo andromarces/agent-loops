@@ -287,7 +287,7 @@ export async function runClaude(state, prompt, options = {}) {
   delete state.sessionUnconfirmed;
   setUsage(state, resultEvent);
 
-  return reportText(resultEvent?.result ?? "", options.reportFormat);
+  return reportText(resultEvent?.result ?? "");
 }
 
 function findSessionId(parsed) {

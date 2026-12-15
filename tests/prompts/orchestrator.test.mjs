@@ -125,7 +125,7 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   // Every child turn closes with a report block, and the block requires
   // conclusion, why, and blockers while checks, notes, and deferred are optional.
-  expectRule(prompt, /report block/i, /child turn/i);
+  expectRule(prompt, /report record/i, /child turn/i);
   expectRule(prompt, /conclusion/i, /\bwhy\b/i, /\bblockers\b/i, /required/i);
   expectRule(prompt, /\bchecks\b/i, /\bnotes\b/i, /\bdeferred\b/i, /optional/i);
   // A deferred item is carried forward. It leaves the list when a later worker
@@ -190,12 +190,12 @@ test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
 // Usefulness: verifies every orchestrator kind renders the reviewer label order, Conclusion first and Verdict last (issue #1816).
 test("every orchestrator kind states the reviewer label order", () => {
   const rule =
-    "When a reviewer prompt names the closing block labels, keep the preamble order: `Conclusion:` first, then `Why:`, `Blockers:`, `Checks:`, `Notes:`, `Deferred:`, and `Verdict:` last. No label line sits above `Conclusion:`.";
+    "When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` last.";
   for (const orchestratorKind of ["claude", "codex", "agy", "opencode", "copilot", null]) {
     const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, orchestratorKind });
     expect(prompt, String(orchestratorKind)).toContain(rule);
-    expect(prompt.indexOf("Conclusion:"), String(orchestratorKind)).toBeLessThan(
-      prompt.indexOf("Verdict:"),
+    expect(prompt.indexOf(`conclusion`), String(orchestratorKind)).toBeLessThan(
+      prompt.indexOf(`verdict`),
     );
   }
 });
@@ -235,7 +235,7 @@ test("a Claude orchestrator prompt states the plan-mode guard", () => {
 // interactive instructions state that rule on `report.checks` instead, so this
 // pattern guards the headless prompt only. The subject stays open (`every`,
 // `each`) so a reword of the subject does not break the rule.
-const EVERY_CHILD_TURN_CHECKS = /child turn[^.]*checks line/i;
+const EVERY_CHILD_TURN_CHECKS = /child turn[^.]*checks value/i;
 
 // Usefulness: verifies the headless parent knows every child turn reports its
 // commands, and that only the reviewer Checks line gates, so a reported worker
@@ -371,8 +371,8 @@ test("the headless prompt asks for the closing block alone when report is null",
     /report: null/,
     /run_worker or run_reviewer/i,
     /same role/i,
-    /closing block/i,
-    /labels in order/i,
+    /report record/i,
+    /keys in order/i,
     /no new work/i,
   );
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
@@ -397,24 +397,16 @@ test("the headless prompt asks for the closing block alone when report is null",
   expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
 });
 
-// Usefulness: verifies a json run's null-report follow-up asks for the JSON record, not Markdown labels.
-test("the headless prompt asks for the JSON record after a null report in a json run", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expect(prompt).toContain(
-    "In a `json` run, the follow-up asks for the JSON record of the previous turn.",
-  );
-});
-
 // Usefulness: verifies the headless prompt names the outside-block field for both roles and its
 // restatement turn (issue #1910).
 test("the headless prompt states the outside-block report label rule", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expectRule(prompt, /reportOutsideBlockLabels/, /closing block/i);
+  expectRule(prompt, /reportOutsideBlockLabels/, /report record/i);
   expectRule(prompt, /worker or reviewer report/i);
   expectRule(
     prompt,
     /dispatch one turn of the same role/i,
-    /named result inside the closing block/i,
+    /named result inside the report record/i,
   );
 });
 

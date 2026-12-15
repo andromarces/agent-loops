@@ -1,9 +1,8 @@
 import { access } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
-import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
-import { bodyLockRule } from "../../src/prompts/rules.mjs";
+import { bodyLockRule, jsonReportBlock } from "../../src/prompts/rules.mjs";
 import { bodyRestoreRule, workerPrompt } from "../../src/prompts/worker.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
@@ -16,37 +15,6 @@ import {
   expectRule,
 } from "./orchestrator-helpers.mjs";
 
-// A label line at column 0, for example
-// `Checks: the commands that ran and their results, or "none". One line.`
-const LABEL_LINE = /^([A-Z][A-Za-z]*):\s/;
-
-// The closing block template the prompt renders: the lines from the
-// `Conclusion:` label through `Deferred:`, including the blank line between
-// label groups. Label text in the role bullets or in the task cannot stand in
-// for a label the block dropped.
-function closingBlockTemplate(prompt) {
-  const lines = prompt.split("\n");
-  const start = lines.findIndex((line) => /^Conclusion:\s/.test(line));
-  const end = lines.findLastIndex((line) => line.startsWith("Deferred:"));
-  if (start === -1 || end < start) {
-    throw new Error("the worker prompt renders no closing block template");
-  }
-  return lines.slice(start, end + 1).join("\n");
-}
-
-// A worker response written to the closing block: each label line holds the
-// value the caller supplies, and every other line of the template is kept as
-// written, so the sample parses under the same rules the prompt describes.
-function workerResponse(block, values = {}) {
-  return block
-    .split("\n")
-    .map((line) => {
-      const label = LABEL_LINE.exec(line)?.[1];
-      return label ? `${label}: ${values[label] ?? `${label} value.`}` : line;
-    })
-    .join("\n");
-}
-
 // Usefulness: verifies the first worker turn asks for the closing report block
 // (conclusion, why, blockers) plus the optional notes and deferred labels, so
 // the orchestrator receives reasoning and out-of-scope items, not only an
@@ -54,43 +22,11 @@ function workerResponse(block, values = {}) {
 test("first worker turn requires the closing report block", () => {
   const prompt = workerPrompt("do the task", true);
   expect(prompt).toContain("do the task");
-  expect(prompt).toContain("Conclusion:");
-  expect(prompt).toContain("Why:");
-  expect(prompt).toContain("Blockers:");
-  expect(prompt).toContain("Notes:");
-  expect(prompt).toContain("Deferred:");
-});
-
-// Usefulness: acceptance #1601: a Claude worker put the reasons under an unlabeled `Verification:` heading, so the first-turn preamble names `Why:` as their place.
-test("first worker turn puts the reasons under Why and not another heading", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "Put the reasons under `Why:`, never under another heading such as `Verification:`.",
-  );
-});
-
-// Usefulness: acceptance #1613 item 1: a Claude worker on a later turn put the reasons in prose
-// and bold-lead lists, so the block parsed to null for the missing `Why:` label. Every later turn
-// now repeats the rule that #1601 pinned for the first turn.
-test("later worker turns put the reasons under Why and not another heading", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "Put the reasons under `Why:`, never under another heading such as `Verification:`.",
-  );
-});
-
-// Usefulness: verifies a worker response written to the closing block the
-// prompt renders carries a Checks value the parser reads into report.checks, so
-// a worker reports the commands it ran and their results instead of leaving the
-// orchestrator with a null checks field. The sample comes from the block alone,
-// so a reword of the block keeps the assertion and a Checks label the block
-// drops or renames fails it even when the word appears elsewhere in the prompt
-// (issue #310, issue #318).
-test("a worker response written to the prompt block parses a Checks value", () => {
-  const block = closingBlockTemplate(workerPrompt("do the task", true));
-  const report = parseReportBlock(workerResponse(block, { Checks: "pnpm test passed" }));
-  expect(report).not.toBeNull();
-  expect(report.checks).toBe("pnpm test passed");
+  expect(prompt).toContain(`conclusion`);
+  expect(prompt).toContain(`why`);
+  expect(prompt).toContain(`blockers`);
+  expect(prompt).toContain(`notes`);
+  expect(prompt).toContain(`deferred`);
 });
 
 // The commit instruction on the supplied branch, with BRANCH standing in for the
@@ -193,40 +129,10 @@ test("first worker turn keeps the closing block as the last message", () => {
   );
 });
 
-// Usefulness: verifies requirement "a later worker turn states the closing block format" (issue
-// #1118): a Claude worker drifted from the block on turns 4 to 10 of one run and returned a null
-// report, and the first-turn preamble is far back in that conversation. The reviewer prompt repeats
-// the block on every turn.
-test("later worker turns state the closing block format", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false);
-  const block = closingBlockTemplate(prompt);
-  expect(prompt).toContain("A bold heading line that groups a dash list");
-  const report = parseReportBlock(workerResponse(block, { Deferred: "none" }));
-  expect(report).not.toBeNull();
-  expect(report.deferred).toBe("none");
-});
-
-// Usefulness: verifies issue #2156 — a resumed Claude worker turn dropped Conclusion and Why
-// although the prompt still carried the long block. The resumed turn now restates the label order
-// from the first-turn template before the block, so the labels come first and in one order.
-test("a resumed worker turn restates the closing block labels in order", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  const lead = "This turn continues an earlier worker session.";
-  expect(prompt).toContain(lead);
-  const restatement = prompt.slice(prompt.indexOf(lead));
-  const labels = ["`Conclusion:`", "`Why:`", "`Blockers:`", "`Checks:`", "`Notes:`", "`Deferred:`"];
-  let previous = -1;
-  for (const label of labels) {
-    const at = restatement.indexOf(label);
-    expect(at, `${label} is absent or out of order`).toBeGreaterThan(previous);
-    previous = at;
-  }
-});
-
 // Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
 // order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
 test("a resumed worker turn restates the json report record keys in order", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json");
+  const prompt = workerPrompt("fix the reviewer finding", false);
   // Read only the restatement line, so the keys in the template below cannot satisfy the check.
   const restatement = prompt
     .split("\n")
@@ -248,86 +154,6 @@ test("a worker turn rerun as a first turn gets no resumed restatement", () => {
   const prompt = workerPrompt("do the task", true);
   expect(prompt).toContain("You are the implementation agent (worker)");
   expect(prompt).not.toContain("This turn continues an earlier worker session.");
-});
-
-// Usefulness: verifies the issue #1380 rule reaches the first worker turn and every later one. A
-// Claude worker indented a list under a label and repeated the label, so the block parsed to null.
-// The later turn repeats reportBlock, so the next prompt to that child carries the rule again.
-test("worker turns repeat the indented-list and single-label rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("Each label appears once");
-    expect(prompt).toContain(
-      "An indented dash list directly under a label with no parent item above it makes the block unparseable",
-    );
-  }
-});
-
-// Usefulness: verifies the issue #1386 rule reaches the first worker turn and every later one. A
-// Claude worker wrote a bold-lead paragraph with its own dash list between `Why:` and `Blockers:`,
-// and the block parsed to null. The later turn repeats reportBlock, so the next prompt to that
-// child carries the rule again (issue #1118).
-test("worker turns repeat the bold-lead paragraph rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("A paragraph holds a bold lead and more prose on the same line.");
-    expect(prompt).toContain(
-      "Under a `Label:` line, its own dash list between two labels makes the block unparseable: put the paragraph and its list under one label.",
-    );
-  }
-});
-
-// Usefulness: verifies the issue #1532 rule reaches the first worker turn and every later one. A
-// Claude worker quoted the PR body text between `Why:` and `Blockers:`, and the block parsed to
-// null. The later turn repeats reportBlock, so the next prompt to that child carries the rule again.
-test("worker turns repeat the quoted-text placement rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Put quoted or multi-paragraph text before the closing block, not inside it",
-    );
-    expect(prompt).toContain("refer to it from one label with a short line");
-  }
-});
-
-// Usefulness: verifies a worker prompt states that a table makes the block unparseable.
-// It checks the first and later turns, and keeps the tabular-data rule (issue #1359).
-test("worker turns state that the closing block holds no Markdown table", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("The block holds no Markdown table: a table makes it unparseable.");
-    expect(prompt).toContain("Put tabular data in `- ` items, one row per item.");
-  }
-});
-
-// Usefulness: verifies requirement "a later worker turn names `Conclusion:` as the required first
-// line of the block and keeps requested values inside it" (issue #1179): a Claude worker opened
-// three later turns with a prose sentence, wrote no `Conclusion:` line, and put `PR number:` and
-// `Pushed head SHA:` lines after `Deferred:`, so each report parsed to null. The block template alone
-// did not prevent that.
-test("later worker turns name Conclusion as the required first line of the block", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`.",
-  );
-  expect(prompt).toContain(
-    "State a requested value, such as a head SHA or a PR number, inside a label line of the block, never on a line of its own.",
-  );
-  expect(prompt).not.toContain("A response with no `Conclusion:` line has no block.");
-});
-
-// Usefulness: verifies requirement "the worker preamble states that Conclusion and Why come first"
-// (issue #2069). Both the first turn and a later one carry the order rule, and neither claims a
-// response without a Conclusion line has no block. The parser reads plain prose above the first label as
-// the conclusion, so that claim is false.
-test("worker turns state that Conclusion and Why come first", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`.",
-    );
-    expect(prompt).not.toContain("A response with no `Conclusion:` line has no block.");
-  }
 });
 
 // Usefulness: verifies requirement "a worker states each result the parent needs inside the closing
@@ -1094,13 +920,12 @@ test("worker turns skip the closingIssuesReferences read on a non-default PR bas
 
 // Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
 // no JSON record instructions, so the Markdown prompt keeps its rendering (ADR 0190).
-test("the first Markdown worker prompt carries each report rule once", () => {
-  const prompt = workerPrompt("do the task", true, "task text");
-  const count = (needle) => prompt.split(needle).length - 1;
-
-  expect(count("The block must open with the `Conclusion:` line")).toBe(1);
-  expect(count("Put the reasons under `Why:`")).toBe(1);
-  expect(count("End your response with this block, kept short.")).toBe(1);
-  expect(prompt).not.toContain("agent-loop-report");
-  expect(prompt).not.toContain('"verdict"');
+// Usefulness: verifies first-turn and resumed worker prompts render only the tagged json record rule copy.
+test("worker prompts render only the json record rule copy", () => {
+  for (const firstTurn of [true, false]) {
+    const prompt = workerPrompt("do the task", firstTurn);
+    expect(prompt).toContain(jsonReportBlock);
+    expect(jsonReportBlock).not.toContain("Each label appears once");
+    expect(prompt).not.toContain("End your response with this block, kept short.");
+  }
 });

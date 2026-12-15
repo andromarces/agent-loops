@@ -64,57 +64,6 @@ test("boundedDetail never exceeds a limit shorter than the ellipsis", () => {
   }
 });
 
-const CLOSING = "Conclusion: c.\nWhy: w.\nBlockers: none";
-
-// Usefulness: pins the selection rule the Codex and Copilot adapters share (issue #449): the last message that holds a closing block attempt wins, parseable or not, and a turn with none keeps the last message.
-test("lastClosingMessage picks the last message with a closing block attempt, else the last message", () => {
-  const first = `a\n${CLOSING}`;
-  const second = `b\n${CLOSING.replace("c.", "later")}`;
-
-  expect(lastClosingMessage([first, "late"])).toBe(first);
-  expect(lastClosingMessage([first, second, "late"])).toBe(second);
-  expect(lastClosingMessage([first, "Conclusion: only"])).toBe("Conclusion: only");
-  expect(lastClosingMessage([first, "Blockers:\n- x"])).toBe("Blockers:\n- x");
-  expect(lastClosingMessage([first, "**Verdict**: reject"])).toBe("**Verdict**: reject");
-  expect(lastClosingMessage([first, "The conclusion is none yet."])).toBe(first);
-  expect(lastClosingMessage(["x", "y"])).toBe("y");
-});
-
-// Usefulness: verifies a final plain heading report replaces an earlier colon report, so the last
-// closing block wins whatever its label form (issue #1989).
-test("lastClosingMessage picks a final plain heading report", () => {
-  const stale = "Conclusion: stale\nWhy: stale\nBlockers: none";
-  const fresh = "Conclusion\nfresh\n\nWhy\nfresh\n\nBlockers\nnone";
-
-  expect(lastClosingMessage([stale, fresh])).toBe(fresh);
-});
-
-// Usefulness: verifies an all-bold report with no colon labels governs as the plain heading report
-// does, so a later acknowledgment message does not replace it (issue #2020 review).
-test("lastClosingMessage picks an all-bold heading report over a later acknowledgment", () => {
-  const report =
-    "**Conclusion**\nThe run landed.\n\n**Why**\nThe tests passed.\n\n**Blockers**\nnone";
-  const plain = report
-    .replaceAll("**Conclusion**", "Conclusion")
-    .replaceAll("**Why**", "Why")
-    .replaceAll("**Blockers**", "Blockers");
-  const acknowledgment = "Acknowledged.";
-
-  expect(lastClosingMessage([report, acknowledgment])).toBe(report);
-  expect(lastClosingMessage([plain, acknowledgment])).toBe(plain);
-});
-
-// Usefulness: verifies a later message with only fenced or prose lone label lines is no attempt, so
-// the completed report still governs (issue #1989).
-test("lastClosingMessage keeps the report before a later non-closing lone label line", () => {
-  const report = "Conclusion: done\nWhy: ok\nBlockers: none";
-  const fenced = "The run printed:\n```\nChecks\n- a\n```";
-  const prose = "I read the labels:\n\nChecks\n\nThe gate is green.";
-
-  expect(lastClosingMessage([report, fenced])).toBe(report);
-  expect(lastClosingMessage([report, prose])).toBe(report);
-});
-
 // Usefulness: pins the exec options every adapter passes for a turn, so an absent env or spawn hook never reaches `exec` as an explicit undefined that changes its behavior.
 test("turnExecOptions maps turn options to exec options and omits an absent env and spawn hook", () => {
   const onTurnChild = () => {};
@@ -175,11 +124,11 @@ const JSON_REPORT =
 // Usefulness: verifies a json run selects the last message that holds an unfenced tagged record,
 // and a later Markdown-style line is no attempt (ADR 0190, decision 7).
 test("lastClosingMessage selects by the json record attempt", () => {
-  expect(lastClosingMessage(["late", JSON_REPORT], "json")).toBe(JSON_REPORT);
-  expect(lastClosingMessage([JSON_REPORT, "late"], "json")).toBe(JSON_REPORT);
-  expect(lastClosingMessage([JSON_REPORT, "Conclusion: not a record"], "json")).toBe(JSON_REPORT);
+  expect(lastClosingMessage(["late", JSON_REPORT])).toBe(JSON_REPORT);
+  expect(lastClosingMessage([JSON_REPORT, "late"])).toBe(JSON_REPORT);
+  expect(lastClosingMessage([JSON_REPORT, "Conclusion: not a record"])).toBe(JSON_REPORT);
   const malformed = "```agent-loop-report\n{";
-  expect(lastClosingMessage([JSON_REPORT, malformed], "json")).toBe(malformed);
+  expect(lastClosingMessage([JSON_REPORT, malformed])).toBe(malformed);
 });
 
 const INDENTED_JSON_REPORT =
@@ -190,16 +139,14 @@ const INDENTED_JSON_REPORT =
 // Usefulness: verifies the json adapter selection keeps an indented tag at its column, so it never
 // becomes a record through the shared output path (ADR 0190, decision 1).
 test("closingText keeps an indented json tag out of the record", () => {
-  expect(lastClosingMessage([INDENTED_JSON_REPORT], "json")).toBe(INDENTED_JSON_REPORT);
-  expect(closingText([INDENTED_JSON_REPORT], "json")).toBe(INDENTED_JSON_REPORT);
-  expect(parseReportRecord(closingText([INDENTED_JSON_REPORT], "json")).report).toBeNull();
+  expect(lastClosingMessage([INDENTED_JSON_REPORT])).toBe(INDENTED_JSON_REPORT);
+  expect(closingText([INDENTED_JSON_REPORT])).toBe(INDENTED_JSON_REPORT);
+  expect(parseReportRecord(closingText([INDENTED_JSON_REPORT])).report).toBeNull();
 });
 
 // Usefulness: verifies the adapter text helper keeps json indentation and keeps the Markdown trim
 // for every Markdown prompt and turn (ADR 0190, decision 1).
-test("reportText keeps json indentation and trims markdown text", () => {
-  expect(reportText("   ```agent-loop-report\n{}\n```", "json")).toBe(
-    "   ```agent-loop-report\n{}\n```",
-  );
-  expect(reportText("  text  ", "markdown")).toBe("text");
+test("reportText keeps leading whitespace and trims the end", () => {
+  expect(reportText("   ```agent-loop-report\n{}\n```")).toBe("   ```agent-loop-report\n{}\n```");
+  expect(reportText("  text  ")).toBe("  text");
 });

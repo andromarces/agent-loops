@@ -127,16 +127,19 @@ export function resolveReviewerSandbox({ earlier, nextKind, requested, path }) {
 }
 
 /**
- * The report format that the earlier run recorded in the transcript `options`. A transcript from
- * before the option existed reads as `markdown` (ADR 0190, decision 5).
+ * The report format that the earlier run recorded in the transcript `options`. A `markdown`
+ * transcript, and a transcript with no stored format, are refused with the format named, because
+ * no stored format reads as `markdown`.
  * @param {{ options?: object }} transcript
  * @param {string} path the transcript path, for the refusal text
- * @returns {"markdown" | "json"}
+ * @returns {"json"}
  */
 export function earlierReportFormat(transcript, path) {
   const format = transcript.options?.reportFormat;
-  if (format === undefined || format === null) {
-    return "markdown";
+  if (format === undefined || format === null || format === "markdown") {
+    throw new Error(
+      `--continue-from ${path} has a markdown reportFormat option: a markdown transcript cannot be continued.`,
+    );
   }
   if (!REPORT_FORMATS.includes(format)) {
     throw new Error(
@@ -147,12 +150,10 @@ export function earlierReportFormat(transcript, path) {
 }
 
 /**
- * The report format of a continued run. A legacy transcript reads as `markdown`, so an explicit
- * `markdown` flag is no change. A different explicit value keeps the change refusal (ADR 0190,
- * decision 5).
- * @param {"markdown" | "json"} held the format that the earlier run recorded
- * @param {"markdown" | "json" | null} requested the format that the new call named
- * @returns {"markdown" | "json"}
+ * The report format of a continued run. A different explicit value keeps the change refusal.
+ * @param {"json"} held the format that the earlier run recorded
+ * @param {"json" | null} requested the format that the new call named
+ * @returns {"json"}
  */
 export function resolveReportFormat(held, requested) {
   if (requested !== null && requested !== held) {

@@ -205,7 +205,6 @@ export async function runOpenCode(state, prompt, options = {}) {
       requestedSessionId,
       execOptions,
       startedAt,
-      reportFormat: options.reportFormat,
     });
     if (!signal?.aborted) return text;
   } catch (err) {
@@ -299,11 +298,7 @@ function providerErrorCode(error) {
 }
 
 /** Validates the stream of a turn whose child exited 0, records its session, usage, and model, and returns its text. */
-async function settleTurn(
-  state,
-  events,
-  { requestedSessionId, execOptions, startedAt, reportFormat },
-) {
+async function settleTurn(state, events, { requestedSessionId, execOptions, startedAt }) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
   const sessionId = asSessionId(firstSessionId(events));
@@ -339,7 +334,7 @@ async function settleTurn(
   const textEvents = events.filter(
     (event) => event.type === "text" && typeof event.part?.text === "string",
   );
-  const text = joinTextParts(textEvents, reportFormat);
+  const text = joinTextParts(textEvents);
   if (hasMultipleUnidentifiedParts(textEvents)) {
     state.multiPartUnidentified = true;
   }
@@ -354,7 +349,7 @@ async function settleTurn(
   const models = kept ? await exportedModels(confirmedId, events, execOptions, startedAt) : [];
   recordResolvedModel(state, models, requestedSessionId, confirmedId);
 
-  return reportText(text, reportFormat);
+  return reportText(text);
 }
 
 /**

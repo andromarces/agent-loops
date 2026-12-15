@@ -47,7 +47,7 @@ const INIT_FLAGS = [
   "--reviewer",
   "fake2",
   "--report-format",
-  "markdown",
+  "json",
 ];
 
 const NO_BROWSER_FLAG = "--worker-no-browser";

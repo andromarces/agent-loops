@@ -11,9 +11,10 @@ import {
   newCleanRunRepo,
   readRepoState,
   recordingAdapter,
-  REPORT,
   stdinPrompt,
   withRepo,
+  ACCEPT,
+  REJECT,
 } from "./helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -46,7 +47,7 @@ test("state keeps one turn per dispatch across later dispatches", async () => {
   const reviewer = recordingAdapter([]);
   reviewer.run = async (state) => {
     state.sessionId = "rev-1";
-    return `${REPORT}\nVerdict: reject`;
+    return REJECT;
   };
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
 
@@ -106,7 +107,7 @@ test("turn entries exclude the report and response text", async () => {
   const worker = recordingAdapter([]);
   worker.run = async (state) => {
     state.sessionId = "sess-text";
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: { fake1: worker, fake2: recordingAdapter([]) },

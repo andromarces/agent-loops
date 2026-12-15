@@ -341,19 +341,19 @@ const SHARED_PARENT_RULES = [
     expectRule(text, /verified/, /reviewed`? identifies no change/i, /what the reviewer checked/i),
   // Issue #1910: a worker or reviewer report that points outside the block names its label, and
   // the parent asks for that result inside the block.
-  (text) => expectRule(text, /reportOutsideBlockLabels/, /closing block/i),
+  (text) => expectRule(text, /reportOutsideBlockLabels/, /report record/i),
   (text) => expectRule(text, /worker or reviewer report/i),
   (text) =>
     expectRule(
       text,
       /dispatch one turn of the same role/i,
-      /named result inside the closing block/i,
+      /named result inside the report record/i,
     ),
   // Issue #1914: a report value equal to an init task label value names its label.
   // The parent asks for the copied result restated inside the block.
   (text) => expectRule(text, /reportCopiedTaskLabels/, /init task/i),
   (text) =>
-    expectRule(text, /dispatch one turn of the same role/i, /copied result/i, /closing block/i),
+    expectRule(text, /dispatch one turn of the same role/i, /copied result/i, /report record/i),
 ];
 
 // Usefulness: verifies the removed re-check leaves no documentation rule, and the field is stated
@@ -1844,11 +1844,11 @@ test("the instructions name the outside-block report label field", async () => {
     expectRule(text, /reportOutsideBlockLabels/, /label/, /response text/i);
   }
   expectRule(core, /worker or reviewer report/i);
-  expectRule(core, /dispatch one turn of the same role/i, /named result inside the closing block/i);
+  expectRule(core, /dispatch one turn of the same role/i, /named result inside the report record/i);
   expectRule(detail, /reviewer envelope/i, /dispatch one reviewer turn/i);
   expectRule(detail, /heuristic/i);
   expectRule(detail, /worker exception/i, /no label/i);
-  expectRule(detail, /reviewer turn has no exception/i, /text outside the block/i);
+  expectRule(detail, /reviewer turn has no exception/i, /text outside the (?:block|record)/i);
   expectRule(detail, /quoted text/i, /two paragraphs/i);
 });
 
@@ -1872,8 +1872,8 @@ test("the instructions ask for the closing block alone when report is null", asy
       /report: null/,
       /`role dispatch`/,
       /same role/i,
-      /closing block/i,
-      /labels in order/i,
+      /report record/i,
+      /keys in order/i,
       /no new work/i,
     );
     expectRule(text, /never uses? `raw`/i, /report/i, /verdict/i);
@@ -1906,7 +1906,7 @@ test("the instructions name the copied task value field", async () => {
   const detail = await readFile(join(referenceSectionsDir, "closing-block.md"), "utf8");
   for (const text of [core, detail]) {
     expectRule(text, /reportCopiedTaskLabels/, /init task/i);
-    expectRule(text, /copied result/i, /closing block/i);
+    expectRule(text, /copied result/i, /report record/i);
   }
   expectRule(core, /holds no response text/i);
   expectRule(detail, /no comparison value/i, /none/i);

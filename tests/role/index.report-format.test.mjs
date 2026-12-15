@@ -74,21 +74,6 @@ test("a run with no report format stores json", async () => {
   expect(worker.recorded[0].prompt).toContain("agent-loop-report");
 });
 
-// Usefulness: verifies an explicit markdown init still stores and uses markdown after the default switch.
-test("--report-format markdown is stored and used", async () => {
-  const repo = await newCleanRunRepo(gitDouble);
-  const worker = recordingAdapter([JSON_REPLY]);
-  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
-
-  const result = await executeRoleCommand(
-    withRepo(dispatchArgv([...INIT_OVERRIDES_NO_FORMAT, "--report-format", "markdown"]), repo),
-    deps,
-  );
-  expect(result.exitCode).toBe(0);
-  expect((await readRepoState(repo)).reportFormat).toBe("markdown");
-  expect(worker.recorded[0].prompt).toContain("Conclusion: one or two sentences.");
-});
-
 // Usefulness: verifies --resume-interrupted keeps the stored format, because it reads the same state
 // file and never accepts a new choice.
 test("--resume-interrupted keeps the stored report format", async () => {
@@ -119,29 +104,11 @@ test("--resume-interrupted keeps the stored report format", async () => {
   expect((await readRepoState(repo)).reportFormat).toBe("json");
 });
 
-// Usefulness: verifies a state written before the option existed reads as markdown, so the
-// behavior is unchanged for every legacy state.
-test("a state with no report format reads as markdown", async () => {
-  const repo = await newCleanRunRepo(gitDouble);
-  const worker = recordingAdapter([]);
-  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
-
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
-  const paths = statePaths({ cwd: repo });
-  const state = await readState(paths.stateFile);
-  delete state.reportFormat;
-  await writeState(paths.stateFile, state);
-
-  const next = await executeRoleCommand(withRepo(dispatchArgv(), repo), deps);
-  expect(next.exitCode).toBe(0);
-  expect(worker.recorded[1].prompt).toContain("Conclusion: one or two sentences.");
-});
-
 // Usefulness: verifies an unknown format is refused at parse time, so no run starts under a format
 // the runtime cannot read.
 test("an unknown --report-format value is refused", () => {
   expect(() => parseRoleArgs(["dispatch", "--report-format", "yaml"])).toThrow(
-    "--report-format must be one of markdown, json, got: yaml",
+    "--report-format must be one of json, got: yaml",
   );
 });
 
@@ -192,27 +159,6 @@ test("a json reviewer turn records its verdict and the finish gate accepts it", 
   expect((await readRepoState(repo)).lifecycle).toBe("finished");
 });
 
-// Usefulness: verifies a legacy state with no stored format accepts an explicit markdown choice,
-// because markdown is the effective stored value (ADR 0190, decision 5).
-test("a state with no report format accepts an explicit markdown choice", async () => {
-  const repo = await newCleanRunRepo(gitDouble);
-  const worker = recordingAdapter([]);
-  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
-
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
-  const paths = statePaths({ cwd: repo });
-  const state = await readState(paths.stateFile);
-  delete state.reportFormat;
-  await writeState(paths.stateFile, state);
-
-  const next = await executeRoleCommand(
-    withRepo(dispatchArgv(["--report-format", "markdown"]), repo),
-    deps,
-  );
-  expect(next.exitCode).toBe(0);
-  expect(worker.recorded[1].prompt).toContain("Conclusion: one or two sentences.");
-});
-
 // Usefulness: verifies a stored format other than markdown or json is refused with the value
 // named, instead of being read as markdown (ADR 0190, decision 5).
 test("an invalid stored report format is refused with the value", async () => {
@@ -229,4 +175,45 @@ test("an invalid stored report format is refused with the value", async () => {
   const next = await executeRoleCommand(withRepo(dispatchArgv(), repo), deps);
   expect(next.exitCode).toBe(1);
   expect(next.payload.error).toContain("yaml");
+});
+
+// Usefulness: verifies --report-format markdown is refused, so no run starts under the removed format.
+test("--report-format markdown is refused", () => {
+  expect(() => parseRoleArgs(["dispatch", "--report-format", "markdown"])).toThrow(
+    "--report-format must be one of json, got: markdown",
+  );
+});
+
+// Usefulness: verifies a stored markdown state is refused on dispatch with the format named.
+test("a markdown state is refused with the format named", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
+  const paths = statePaths({ cwd: repo });
+  const state = await readState(paths.stateFile);
+  state.reportFormat = "markdown";
+  await writeState(paths.stateFile, state);
+  const next = await executeRoleCommand(withRepo(dispatchArgv(), repo), deps);
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toContain("markdown");
+});
+
+// Usefulness: verifies --resume-interrupted refuses a state with no stored format, naming markdown.
+test("--resume-interrupted refuses a state with no stored format", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
+  const paths = statePaths({ cwd: repo });
+  const state = await readState(paths.stateFile);
+  delete state.reportFormat;
+  state.lifecycle = "dispatched";
+  await writeState(paths.stateFile, state);
+  const next = await executeRoleCommand(
+    withRepo(dispatchArgv(["--resume-interrupted"]), repo),
+    deps,
+  );
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toContain("markdown");
 });

@@ -13,13 +13,6 @@ import {
   outsideReportRecordLabels,
   parseReportRecord,
 } from "./lib/report-record.mjs";
-import {
-  copiedTaskReportLabels,
-  missingRequiredReportLabels,
-  outsideBlockReportLabels,
-  repairedReportMatches,
-  reportForResult,
-} from "./lib/report.mjs";
 import { isFatalTurnError, reviewedState, withMutationCheck } from "./lib/snapshot.mjs";
 import { reportLateChangedPaths, runTestCmd } from "./lib/test-cmd.mjs";
 import {
@@ -36,7 +29,6 @@ import {
 import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { addKeptPids, checkKeptPids } from "./lib/turn-end-kept.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
-import { closingBlockRepairPrompt } from "./prompts/rules.mjs";
 import { workerPrompt } from "./prompts/worker.mjs";
 
 // Default time bound of the whole post-turn shared Git read, which takes no turn signal.
@@ -179,9 +171,6 @@ export async function runChild(options) {
     // The reviewer-only sandbox mode ("none", "read-only", or "workspace-write"). No other role
     // receives it, and null passes none (ADR 0019, ADR 0038).
     reviewerSandbox = null,
-    // The report format of the run: "markdown" or "json" (ADR 0190, decision 5). An absent value
-    // reads as "markdown".
-    reportFormat = "markdown",
     // The worker shell policy of the run (ADR 0243). A worker turn then denies its shell tool
     // through the adapter, and no reviewer turn receives the option.
     workerNoShell = false,
@@ -261,7 +250,6 @@ export async function runChild(options) {
       opts: {
         cwd,
         readOnly,
-        reportFormat,
         ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
         ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
         ...(sandbox ? { sandbox } : {}),
@@ -332,7 +320,7 @@ export async function runChild(options) {
       preamblePending = true;
       try {
         await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, null),
         );
         preamblePending = false;
       } catch (err) {
@@ -370,7 +358,6 @@ export async function runChild(options) {
                 sandboxMode: sandbox,
                 task: turnTask,
                 requiredCheckSourceUnreadable,
-                reportFormat,
               }),
             { countFailure: false },
           ),
@@ -396,7 +383,7 @@ export async function runChild(options) {
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
   const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote);
+    workerPrompt(prompt, first, turnTask, {}, workerNote);
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
@@ -425,66 +412,9 @@ export async function runChild(options) {
     return status;
   };
 
-  // Declared before the closing-block repair closure that assigns it, and outside the try so a turn
-  // that fails after the command ran still reports what the runtime saw (ADR 0017).
+  // Declared outside the try so a turn that fails after the command ran still reports what the
+  // runtime saw (ADR 0017).
   let keepReplacedMark = false;
-
-  /**
-   * Runs the one closing-block repair turn that follows a null report. The turn
-   * stays in the same session and asks for formatting only, so it repeats no work. A reviewer
-   * repair runs under its own mutation check. Returns the repaired response and report on a match.
-   * A repair that fails, runs in a lost or replaced session, returns no string, still parses to
-   * null, or does not match the original response returns only its outcome: `failed`, `null`, or
-   * `mismatched`. The caller keeps the original response and its evidence on every outcome but a
-   * match. A cancel ends the turn on the fatal error path.
-   */
-  const repairClosingBlock = async (originalResponse) => {
-    const sessionId = role.sessionId;
-    logWarn(`${roleName}: the closing block did not parse; taking one repair turn`);
-    let repairedResponse;
-    try {
-      repairedResponse = isReviewer
-        ? await withMutationCheck(
-            cwd,
-            roleName,
-            () => invokeRole(closingBlockRepairPrompt({ reviewer: true })),
-            { signal },
-          )
-        : await invokeRole(closingBlockRepairPrompt());
-    } catch (err) {
-      if (isFatalTurnError(err)) throw err;
-      // A cancel that lands with a handled repair failure still ends the turn as a cancel.
-      throwIfCanceled(signal, roleName);
-      logWarn(`${roleName}: the closing-block repair turn failed: ${errorLine(err)}`);
-      return { outcome: "failed" };
-    }
-    throwIfCanceled(signal, roleName);
-    if (
-      role.conversationReplaced === true ||
-      (sessionId !== null && role.sessionId !== sessionId)
-    ) {
-      logWarn(`${roleName}: the closing-block repair ran in a lost or replaced conversation`);
-      role.conversationReplaced = true;
-      keepReplacedMark = true;
-      return { outcome: "failed" };
-    }
-    if (typeof repairedResponse !== "string") {
-      logWarn(`${roleName}: the closing-block repair returned no string response`);
-      return { outcome: "failed" };
-    }
-    const report = reportForResult(repairedResponse, role.multiPartUnidentified === true);
-    if (report === null) {
-      logWarn(`${roleName}: the closing-block repair still did not parse`);
-      return { outcome: "null" };
-    }
-    if (
-      !repairedReportMatches(originalResponse, repairedResponse, report, { reviewer: isReviewer })
-    ) {
-      logWarn(`${roleName}: the closing-block repair does not match the original response`);
-      return { outcome: "mismatched" };
-    }
-    return { outcome: "recovered", response: repairedResponse, report };
-  };
 
   // Declared outside the try so a turn that fails after the command ran still
   // reports what the runtime read and the work tree change it saw (ADR 0017), and so a failed
@@ -594,7 +524,6 @@ export async function runChild(options) {
                   task: turnTask,
                   scratchDir,
                   requiredCheckSourceUnreadable,
-                  reportFormat,
                 }),
               );
             },
@@ -617,9 +546,7 @@ export async function runChild(options) {
     if (isReviewer && role.conversationReplaced && !signal?.aborted) {
       await sendTaskToReplacement();
     }
-    // Read after the last child call before the closing-block repair, the task-only turn included.
-    // A repair turn runs after these reads, so an entry that it creates stays unseen (ADR 0094,
-    // ADR 0095).
+    // Read after the last child call, the task-only turn included.
     const [localSourceChangedInTurn, advisory] = await settleInOrder([
       evidence.localSourceChangedInTurn,
       evidence.advisory,
@@ -642,39 +569,13 @@ export async function runChild(options) {
       );
     }
     let report;
-    // A json run stores the reviewer verdict beside the report, so a reader takes the validated value
-    // and never parses the response with the Markdown parser (ADR 0190, decision 6).
-    let verdict = null;
-    let reportRepairOutcome = null;
-    let reportMissingLabels = [];
-    if (reportFormat === "json") {
-      const parsed = parseReportRecord(response, { reviewer: isReviewer });
-      report = parsed.report;
-      verdict = isReviewer ? parsed.verdict : null;
-      reportMissingLabels = parsed.missingLabels;
-      // An unreadable record takes no repair turn: the parent reads `raw` and dispatches another
-      // turn of the same role (ADR 0190, decision 8).
-      if (report === null) {
-        reportRepairOutcome = "not-run";
-      }
-    } else {
-      report = reportForResult(response, multiPartUnidentified);
-      // A null report gets one repair turn in the same session. A repair that succeeds replaces the
-      // response and the report; any other outcome leaves the original response in `raw` and names
-      // the outcome, so the parent can tell a failed, null, or mismatched repair apart.
-      if (report === null) {
-        const repaired = await repairClosingBlock(response);
-        if (repaired.report) {
-          response = repaired.response;
-          report = repaired.report;
-        } else {
-          reportRepairOutcome = repaired.outcome;
-        }
-      }
-      // A null report names every required label it lacks, so the parent and the log carry no
-      // response text beyond `raw`.
-      reportMissingLabels = report === null ? missingRequiredReportLabels(response) : [];
-    }
+    // The reviewer verdict is stored beside the report, so a reader takes the validated value.
+    const parsed = parseReportRecord(response, { reviewer: isReviewer });
+    report = parsed.report;
+    const verdict = isReviewer ? parsed.verdict : null;
+    const reportMissingLabels = parsed.missingLabels;
+    // An unreadable record takes no repair turn: the parent reads `raw` and dispatches another
+    // turn of the same role.
     if (reportMissingLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
@@ -684,11 +585,7 @@ export async function runChild(options) {
     // that result. The worker keeps its exception, and the reviewer names
     // the pointer. A response with no text outside the block names no label.
     const outsideBlockLabels =
-      report === null
-        ? []
-        : reportFormat === "json"
-          ? outsideReportRecordLabels(response, report, { exception: isWorker })
-          : outsideBlockReportLabels(response, report, { exception: isWorker });
+      report === null ? [] : outsideReportRecordLabels(response, report, { exception: isWorker });
     if (outsideBlockLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
@@ -697,10 +594,7 @@ export async function runChild(options) {
     // A parsed report names each label whose value equals the value of the same label in the init
     // task. The task reaches every turn as its own input, so a later turn of the conversation keeps
     // the comparison.
-    const copiedTaskLabels =
-      reportFormat === "json"
-        ? copiedTaskReportRecordLabels(report, task)
-        : copiedTaskReportLabels(report, task, response);
+    const copiedTaskLabels = copiedTaskReportRecordLabels(report, task);
     if (copiedTaskLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
@@ -711,11 +605,10 @@ export async function runChild(options) {
       status: "ok",
       response,
       report,
-      ...(reportFormat === "json" && isReviewer ? { verdict } : {}),
+      ...(isReviewer ? { verdict } : {}),
       ...(reportMissingLabels.length > 0 ? { reportMissingLabels } : {}),
-      // A null report names why its one repair turn did not recover it. The field holds one outcome
-      // word, never response text.
-      ...(report === null ? { reportRepairOutcome: reportRepairOutcome ?? "not-run" } : {}),
+      // A null report takes no repair turn. The field holds one outcome word, never response text.
+      ...(report === null ? { reportRepairOutcome: "not-run" } : {}),
       // The field holds label names only, never response text.
       ...(outsideBlockLabels.length > 0 ? { reportOutsideBlockLabels: outsideBlockLabels } : {}),
       // The field holds label names only, never task or response text.

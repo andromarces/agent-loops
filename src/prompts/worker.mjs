@@ -11,8 +11,6 @@ import {
   probeCopyRule,
   processRule,
   redRunRule,
-  reportBlock,
-  reportLabelOrder,
   secretFileRule,
   targetedRunRule,
   tempPathRule,
@@ -137,19 +135,6 @@ const longSuiteRule =
 const ciWaitRule =
   "Never wait for CI with an unbounded command, such as `gh pr checks --watch`. The run waits for the required checks outside the worker turn with `role wait-checks`, where the run permits it. A worker that must read CI, for example for a flaky check, uses a bounded read.";
 
-// `Verification:` is not a report label, so reasons placed there leave the required `Why:` label
-// absent, and the report parses to null. A prose or bold-lead list repeats the omission, so every
-// turn carries the rule.
-const reasonsUnderWhyRule =
-  "Put the reasons under `Why:`, never under another heading such as `Verification:`.";
-
-// With no `Conclusion:` line, the runtime takes the nearest plain prose line above the first report
-// label as `Conclusion`; a bold-lead narration paragraph alone supplies none, and the report is null.
-// The order rule names both `Conclusion:` and `Why:`, because the block reads them first and a
-// worker wrote them after the other labels (issue #2069).
-const conclusionFirstRule =
-  "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`. State a requested value, such as a head SHA or a PR number, inside a label line of the block, never on a line of its own.";
-
 // A later turn resumes the same session and gets no preamble, so it never learns which temporary
 // directory is current. Creation can fail and leave the inherited directory, so the directory can
 // change between turns, and a reused temporary path can name one that is already gone.
@@ -167,21 +152,16 @@ const laterTurnTempRemovalRule =
 const turnArtifactRule =
   "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
 
-// A resumed turn restates the labels and their order in one sentence before the block, because a
-// child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The
+// A resumed turn restates the keys and their order in one sentence before the record, because a
+// child can drop `conclusion` and `why` even when the long block follows (issue #2156). The
 // order comes from the first-turn template, so the sentence adds no second copy of the rule.
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
-const resumedReportLead = (reportFormat) => {
-  const body =
-    reportFormat === "json"
-      ? `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
-          jsonReportKeys.map((key) => `\`${key}\``),
-        )}`
-      : `the closing block, with the labels in this order: ${listWithAnd(
-          reportLabelOrder.map((label) => `\`${label}:\``),
-        )}`;
+const resumedReportLead = () => {
+  const body = `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
+    jsonReportKeys.map((key) => `\`${key}\``),
+  )}`;
   return `This turn continues an earlier worker session. End your response with ${body}.`;
 };
 
@@ -189,39 +169,23 @@ const resumedReportLead = (reportFormat) => {
  * Builds a worker turn prompt. `firstTurn` adds the full preamble. A later turn gets a shorter
  * prompt with the rules that its conversation still needs. `task` adds the init task block.
  * `slotOptions` overrides the Node and CLI paths of the slot rules, as `testSlotRule`
- * accepts. `reportFormat` selects the report prompt: the Markdown block for `markdown`, and the
- * tagged JSON record for `json` (ADR 0190, decision 5). A resumed turn restates the report label
- * order from the same template, and a first turn or a rerun as a first turn carries no restatement.
+ * accepts. A resumed turn restates the report keys from the same template, and a first turn or
+ * a rerun as a first turn carries no restatement.
  */
 export function workerPrompt(
   prompt,
   firstTurn = false,
   task = null,
   slotOptions = {},
-  reportFormat = "markdown",
   workerNote = null,
 ) {
-  const reportRules =
-    reportFormat === "json"
-      ? jsonReportBlock
-      : `${conclusionFirstRule}
-
-${reasonsUnderWhyRule}
-
-${reportBlock}`;
-  const markdownBullets =
-    reportFormat === "json"
-      ? ""
-      : `- ${reasonsUnderWhyRule}
-- ${conclusionFirstRule}
-`;
-  const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
+  const reportRules = jsonReportBlock;
   if (!firstTurn) {
     // A later turn can commit and push a fix with no preamble yet. So it repeats the push,
     // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
     // temporary-removal, and closing-block rules. It repeats the closing block because a worker
-    // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
-    // its first line, and the lead restates the label order before the block (issue #2156).
+    // drifts from it as the conversation grows, and the lead restates the key order before the
+    // block (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
 ${fullSuiteRule(slotOptions)}
@@ -238,7 +202,7 @@ ${laterTurnTempRemovalRule}
 
 ${turnArtifactRule}
 
-${resumedReportLead(reportFormat)}
+${resumedReportLead()}
 
 ${reportRules}`);
   }
@@ -280,9 +244,9 @@ Your role:
 - ${processRule}
 - ${secretFileRule}
 - If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.
-${markdownBullets}- You do NOT decide when the loop ends.
+- You do NOT decide when the loop ends.
 
-${firstReportRules}
+${reportRules}
 
 ${initTaskBlock(task)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 

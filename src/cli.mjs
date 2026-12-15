@@ -507,8 +507,7 @@ export async function main(
       ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
-    // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
-    // record reads as markdown (ADR 0190, decision 5).
+    // A fresh run with no flag uses json. A continuation kept the earlier value.
     options.reportFormat ??= "json";
     const transcript = createTranscriptWriter({
       options,

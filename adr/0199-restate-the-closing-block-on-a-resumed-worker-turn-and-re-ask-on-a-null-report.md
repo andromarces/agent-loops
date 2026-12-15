@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 1's label restatement, decision 2's reportLabelOrder source, decision 5's closing-block wording, and decision 8, and the consequences that restate them. Decisions 3, 4, 6, and 7 stay in force.
 
 ## Date
 

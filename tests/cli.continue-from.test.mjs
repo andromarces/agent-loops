@@ -76,8 +76,33 @@ const CONTINUE_BASE = [
   "--task",
   "long task",
   "--report-format",
-  "markdown",
+  "json",
 ];
+
+const jsonRecord = (value) => "```agent-loop-report\n" + JSON.stringify(value) + "\n```";
+
+const WORKER_OK = jsonRecord({ conclusion: "worker ok", why: "ok", blockers: "none" });
+const REVIEWER_OK = jsonRecord({
+  conclusion: "reviewer ok",
+  why: "ok",
+  blockers: "none",
+  checks: "t",
+  verdict: "accept",
+});
+const ACCEPT_RECORD = jsonRecord({
+  conclusion: "ok.",
+  why: "ok.",
+  blockers: "none.",
+  checks: "t",
+  verdict: "accept",
+});
+const REJECT_RECORD = jsonRecord({
+  conclusion: "no.",
+  why: "no.",
+  blockers: "none.",
+  checks: "t",
+  verdict: "reject",
+});
 
 const CONTINUE_ROLES = ["--orchestrator", "codex", "--worker", "claude", "--reviewer", "agy"];
 
@@ -102,8 +127,8 @@ function sessionAgents(orchReplies, seen) {
   return {
     codex: adapter("codex", () => orchReplies[orchCall++]),
     // Parsed closing blocks, so these cases take no repair turn.
-    claude: adapter("claude", () => "Conclusion: worker ok\nWhy: ok\nBlockers: none"),
-    agy: adapter("agy", () => "Conclusion: reviewer ok\nWhy: ok\nBlockers: none"),
+    claude: adapter("claude", () => WORKER_OK),
+    agy: adapter("agy", () => REVIEWER_OK),
   };
 }
 
@@ -186,7 +211,7 @@ test("a pre-assigned session id reaches the transcript before the turn and --con
     next.claude = {
       async run(state) {
         resumed = { sessionId: state.sessionId, unconfirmed: state.sessionUnconfirmed };
-        return "worker ok";
+        return WORKER_OK;
       },
     };
     await main(
@@ -295,13 +320,13 @@ test(
     const origExitCode = process.exitCode;
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      const accept = "Conclusion: ok.\nWhy: ok.\nBlockers: none.\nChecks: t\nVerdict: accept";
+      const accept = ACCEPT_RECORD;
       const reviewerCalls = [];
       const agents = (orchReplies, reviewerReply) => {
         let call = 0;
         return {
           codex: { run: async () => orchReplies[call++] },
-          claude: { run: async () => "worker ok" },
+          claude: { run: async () => WORKER_OK },
           agy: {
             run: async () => {
               reviewerCalls.push(reviewerReply);
@@ -360,15 +385,15 @@ test(
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const reject = "Conclusion: no.\nWhy: no.\nBlockers: none.\nChecks: t\nVerdict: reject";
-      const accept = "Conclusion: ok.\nWhy: ok.\nBlockers: none.\nChecks: t\nVerdict: accept";
+      const reject = REJECT_RECORD;
+      const accept = ACCEPT_RECORD;
       const reviewerReplies = [reject, accept];
       let reviewerCalls = 0;
       const agents = (orchReplies) => {
         let call = 0;
         return {
           codex: { run: async () => orchReplies[call++] },
-          claude: { run: async () => "worker ok" },
+          claude: { run: async () => WORKER_OK },
           agy: { run: async () => reviewerReplies[reviewerCalls++] },
         };
       };
@@ -421,9 +446,9 @@ test(
   CONTINUE_AFTER_EDIT_TIMEOUT_MS,
 );
 
-const GATE_ACCEPT = "Conclusion: ok.\nWhy: ok.\nBlockers: none.\nChecks: t\nVerdict: accept";
+const GATE_ACCEPT = ACCEPT_RECORD;
 
-const GATE_REJECT = "Conclusion: no.\nWhy: no.\nBlockers: none.\nChecks: t\nVerdict: reject";
+const GATE_REJECT = REJECT_RECORD;
 
 const RUN_WORKER = JSON.stringify({ action: "run_worker", prompt: "w" });
 
@@ -444,7 +469,7 @@ async function continueWithEditedRecord({ extra, gh, replies, mutate }) {
       let call = 0;
       return {
         codex: { run: async () => orchReplies[call++] },
-        claude: { run: async () => "worker ok" },
+        claude: { run: async () => WORKER_OK },
         agy: { run: async () => GATE_ACCEPT },
       };
     };
@@ -526,7 +551,7 @@ async function continueAfterEdit({ firstOrch, reviewerReplies, tamper }) {
       let call = 0;
       return {
         codex: { run: async () => orchReplies[call++] },
-        claude: { run: async () => "worker ok" },
+        claude: { run: async () => WORKER_OK },
         agy: { run: async () => reviewerReplies[reviewerCalls++] ?? GATE_ACCEPT },
       };
     };
@@ -1118,7 +1143,7 @@ test("--continue-from rewrites a large written transcript with every earlier eve
       JSON.stringify({
         task: "long task",
         cwd: repo,
-        options: { maxSteps: 1 },
+        options: { maxSteps: 1, reportFormat: "json" },
         roles: { orchestrator: role("codex"), worker: role("claude"), reviewer: role("agy") },
         events,
         exitCode: 2,
@@ -1147,6 +1172,42 @@ test("--continue-from rewrites a large written transcript with every earlier eve
     expect(after.events[count - 1].index).toBe(count - 1);
     expect(after.events[count].type).toBe("continued");
     expect(after.events.length).toBeGreaterThan(count + 1);
+  });
+});
+
+// Usefulness: verifies --continue-from refuses a markdown transcript with the format named, so no session resumes under the removed format.
+test("--continue-from refuses a markdown transcript and a transcript with no format", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const role = (kind) => ({ kind, model: null, effort: null, sessionId: "s" });
+    for (const options of [{ reportFormat: "markdown" }, {}]) {
+      await writeFile(
+        transcriptPath,
+        JSON.stringify({
+          task: "long task",
+          cwd: repo,
+          options,
+          roles: { orchestrator: role("codex"), worker: role("claude"), reviewer: role("agy") },
+          events: [],
+          exitCode: 2,
+        }),
+        "utf8",
+      );
+      const seen = { codex: [], claude: [], agy: [] };
+      await main(
+        [
+          ...CONTINUE_BASE,
+          "--cwd",
+          repo,
+          "--continue-from",
+          transcriptPath,
+          "--transcript",
+          transcriptPath,
+        ],
+        sessionAgents([FINISH], seen),
+      );
+      expect(process.exitCode).toBe(1);
+      expect(seen.codex).toHaveLength(0);
+    }
   });
 });
 

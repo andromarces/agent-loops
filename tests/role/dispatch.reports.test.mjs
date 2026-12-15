@@ -20,6 +20,7 @@ import {
   stdinPrompt,
   withRepo,
   WORKER_REPLY,
+  ACCEPT,
 } from "./helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createLinkedWorkTree, roleReadsGit } from "../git-helpers.mjs";
@@ -93,80 +94,21 @@ test("worker dispatch reports the work tree state from after the turn", async ()
   expect(state.lastResult.workTree.head).toMatch(/^[0-9a-f]{40}$/);
 });
 
-// Usefulness: verifies acceptance "a repaired closing block is parsed and stored as the result
-// report, and the original step stays charged" (issue #1615). The envelope carries the repaired
-// report, and the repair runs as a second invocation inside the single charged step.
-test("a null worker report is repaired inside one charged step", async () => {
+// Usefulness: verifies a null record takes no repair turn, so one invalid reply stays in raw with outcome not-run and one charged step.
+test("a null worker report takes no repair turn", async () => {
   const repo = await newCleanRepo();
   const invalid = "Conclusion: done\nWhy: tests pass";
-  const repaired =
-    "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: none\nNotes: none\nDeferred: none";
-  const worker = recordingAdapter([invalid, repaired]);
-
+  const worker = recordingAdapter([invalid]);
   const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: { fake1: worker, fake2: recordingAdapter([]) },
     stdin: stdinPrompt,
   });
-
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.report).toEqual({
-    conclusion: "done",
-    why: "tests pass",
-    blockers: "none",
-    checks: "none",
-    notes: "none",
-    deferred: "none",
-  });
-  expect(result.payload).not.toHaveProperty("raw");
-  expect(result.payload).not.toHaveProperty("reportRepairOutcome");
-  expect(worker.recorded).toHaveLength(2);
-  expect(worker.recorded[1].incomingSessionId).toBe("sess-1");
-  expect((await readRepoState(repo)).stepsUsed).toBe(1);
-});
-
-// Usefulness: verifies acceptance "a failed repair leaves the result not accepted, with the
-// original response in raw" (issue #1615). The step stays charged and the envelope carries no
-// repaired report.
-test("a failed worker report repair leaves the original raw and the step charged", async () => {
-  const repo = await newCleanRepo();
-  const invalid = "Conclusion: done\nWhy: tests pass";
-  const worker = recordingAdapter([invalid, invalid]);
-
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-
   expect(result.exitCode).toBe(0);
   expect(result.payload.report).toBeNull();
   expect(result.payload.raw).toBe(invalid);
-  expect(result.payload.reportMissingLabels).toEqual(["Blockers"]);
-  expect(result.payload.reportRepairOutcome).toBe("null");
-  expect(worker.recorded).toHaveLength(2);
+  expect(result.payload.reportRepairOutcome).toBe("not-run");
+  expect(worker.recorded).toHaveLength(1);
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
-});
-
-// Usefulness: verifies acceptance "when the repair does not recover the block, the envelope names
-// the repair outcome, with no response text" (issue #2015). A moved word makes the restatement
-// mismatch, so the payload names the outcome and keeps the original response in raw.
-test("a mismatched worker repair names the outcome in the envelope", async () => {
-  const repo = await newCleanRepo();
-  const invalid = "Conclusion: done\nWhy: tests pass\nChecks: npm test failed\nNotes: to run";
-  const moved =
-    "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test failed to run\nNotes:";
-  const worker = recordingAdapter([invalid, moved]);
-
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.report).toBeNull();
-  expect(result.payload.raw).toBe(invalid);
-  expect(result.payload.reportMissingLabels).toEqual(["Blockers"]);
-  expect(result.payload.reportRepairOutcome).toBe("mismatched");
-  expect((await readRepoState(repo)).lastResult.reportRepairOutcome).toBe("mismatched");
 });
 
 // Usefulness: verifies requirement "a worker turn whose adapter returns no string response fails"
@@ -663,7 +605,19 @@ test("reviewer dispatch carries the optional Checks, Notes, and Deferred labels"
   const reviewer = recordingAdapter([]);
   reviewer.run = async (state) => {
     state.sessionId = "rev-notes";
-    return `${REPORT}\nChecks: npm test\nNotes: tidy the helper later\nDeferred: migrate the legacy path\nVerdict: accept`;
+    return (
+      "```agent-loop-report\n" +
+      JSON.stringify({
+        conclusion: "done",
+        why: "tests pass",
+        blockers: "none",
+        checks: "npm test",
+        notes: "tidy the helper later",
+        deferred: "migrate the legacy path",
+        verdict: "accept",
+      }) +
+      "\n```"
+    );
   };
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
   const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
@@ -678,137 +632,6 @@ test("reviewer dispatch carries the optional Checks, Notes, and Deferred labels"
   });
 });
 
-// Usefulness: verifies each parser case below reaches the envelope through `raw` at the dispatch
-// seam instead of being dropped, so the next turn still sees the text (issues #229, #240, #243, #249).
-test.each([
-  {
-    name: "an ordered list that two blank lines separate from its empty label",
-    extra: "\nNotes:\n\n\n1. item one\n2. item two",
-    expected: "item one",
-  },
-  {
-    name: "a decorated label",
-    extra: "\nNotes: tidy\n**Deferred**: migrate the legacy path",
-    expected: "migrate the legacy path",
-  },
-  {
-    name: "a spaceless bullet under a label with a value",
-    extra: "\nDeferred: later\n-migrate the legacy path",
-    expected: "migrate the legacy path",
-  },
-  {
-    name: "a list under the Blockers label",
-    extra: "\nBlockers: see below\n* real blocker",
-    expected: "real blocker",
-  },
-  {
-    name: "a list under a shadowed earlier label",
-    extra: "\nNotes: first pass\n- dropped item\nNotes: second pass",
-    expected: "dropped item",
-  },
-])("worker dispatch carries $name into raw", async ({ extra, expected }) => {
-  const repo = await newCleanRepo();
-
-  const worker = recordingAdapter([]);
-  worker.run = async (state) => {
-    state.sessionId = "sess-raw";
-    return `${REPORT}${extra}`;
-  };
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.report).toBeNull();
-  expect(result.payload.raw).toContain(expected);
-});
-
-// Usefulness: verifies a null report names every required label it lacks in the envelope, the
-// state file, and the warning (issue #1520). It names no response text. The first case is the
-// reviewer report that starts at Why, where no Conclusion line and no prose line before it exist.
-// Another case is comment shape B from the issue, without its Blockers line.
-test.each([
-  {
-    name: "a block that starts at Why",
-    response: "Why: tests pass\nBlockers: none\nChecks: npm test",
-    labels: ["Conclusion"],
-    warning: "lacks the required label Conclusion",
-    absent: null,
-  },
-  {
-    name: "a block without Why",
-    response: [
-      "The parser change lands with the new test.",
-      "",
-      "Step 2 of the issue is only partly met, because the reviewer reads the old path.",
-      "",
-      "Blockers: none",
-      "Checks: pnpm test",
-      "Notes: none",
-      "Deferred: none",
-    ].join("\n"),
-    labels: ["Why"],
-    warning: "lacks the required label Why",
-    absent: null,
-  },
-  {
-    name: "a folded list under Why",
-    response: "Conclusion: done\nWhy:\n- tests pass\nChecks: npm test",
-    labels: ["Blockers"],
-    warning: "lacks the required label Blockers",
-    absent: "Why",
-  },
-  {
-    name: "a block without Conclusion and Blockers",
-    response: "Why: tests pass\nChecks: npm test",
-    labels: ["Conclusion", "Blockers"],
-    warning: "lacks the required labels Conclusion, Blockers",
-    absent: null,
-  },
-  {
-    name: "issue #1520 comment shape B without Blockers",
-    response: [
-      "The worker pushed the fix, and the checks are still pending.",
-      "",
-      "**Why:** the report keeps every field and the path safety holds.",
-      "",
-      "Checks: pnpm test passed",
-      "Notes: none",
-      "Deferred: nothing",
-    ].join("\n"),
-    labels: ["Blockers"],
-    warning: "lacks the required label Blockers",
-    absent: null,
-  },
-])(
-  "worker dispatch names every required label missing from $name",
-  async ({ response, labels, warning, absent }) => {
-    const repo = await newCleanRepo();
-    // The one repair turn repeats the same unparseable response, so the original stays in `raw`.
-    const worker = recordingAdapter([async () => response, async () => response]);
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-        agents: { fake1: worker, fake2: recordingAdapter([]) },
-        stdin: stdinPrompt,
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.payload.report).toBeNull();
-      expect(result.payload.raw).toBe(response);
-      expect(result.payload.reportMissingLabels).toEqual(labels);
-      expect((await readRepoState(repo)).lastResult.reportMissingLabels).toEqual(labels);
-      const logs = errorSpy.mock.calls.map((call) => call.join(" ")).join("\n");
-      expect(logs).toContain(warning);
-      if (absent !== null) expect(logs).not.toContain(absent);
-      expect(logs).not.toContain("tests pass");
-    } finally {
-      errorSpy.mockRestore();
-    }
-  },
-);
-
-// Usefulness: verifies a parsed report carries no missing-label field, so the field marks only a
-// null report that a required label caused (issue #1520).
 test("worker dispatch omits reportMissingLabels for a parsed report", async () => {
   const repo = await newCleanRepo();
   const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
@@ -835,14 +658,17 @@ test("worker dispatch omits reportOutsideBlockLabels for a report with no pointe
 // above the block (issue #1907).
 test("worker dispatch names a report label that points above the closing block", async () => {
   const repo = await newCleanRepo();
-  const reply = [
-    "The runner environment holds no `SUBFAILED` line.",
-    "",
-    "Conclusion: the required check failed",
-    "Why: the inference above, from the runner env",
-    "Blockers: none",
-    "Checks: pnpm test",
-  ].join("\n");
+  const reply =
+    "The runner environment holds no line." +
+    "\n\n" +
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "the required check failed",
+      why: "the inference above, from the runner env",
+      blockers: "none",
+      checks: "pnpm test",
+    }) +
+    "\n```";
   const worker = recordingAdapter([async () => reply]);
   const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
     agents: { fake1: worker, fake2: recordingAdapter([]) },
@@ -858,12 +684,15 @@ test("worker dispatch names a report label that points above the closing block",
 // copied from the stored task (issue #1914).
 test("worker dispatch names each label copied from the init task on both turns", async () => {
   const repo = await newCleanRepo();
-  const task = [
-    "Conclusion: TASK-LABEL-CONCLUSION-1914",
-    "Why: TASK-LABEL-WHY-1914",
-    "Blockers: none",
-    "Checks: TASK-LABEL-CHECKS-1914",
-  ].join("\n");
+  const task =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "TASK-LABEL-CONCLUSION-1914",
+      why: "TASK-LABEL-WHY-1914",
+      blockers: "none",
+      checks: "TASK-LABEL-CHECKS-1914",
+    }) +
+    "\n```";
   const worker = recordingAdapter([async () => task, async () => task]);
   const first = await executeRoleCommand(
     withRepo(dispatchArgv(["--task", task, ...INIT_OVERRIDES.slice(2)]), repo),
@@ -895,15 +724,18 @@ test("worker dispatch names each label copied from the init task on both turns",
 // because a reviewer turn has no exception (issue #1910).
 test("reviewer dispatch names a report label that points above the closing block", async () => {
   const repo = await newCleanRepo();
-  const reply = [
-    "> The diff holds no write.",
-    "",
-    "Conclusion: the fix passes",
-    "Why: the check above",
-    "Blockers: none",
-    "Checks: npm test",
-    "Verdict: accept",
-  ].join("\n");
+  const reply =
+    "> The diff holds no write." +
+    "\n\n" +
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "the fix passes",
+      why: "the check above",
+      blockers: "none",
+      checks: "npm test",
+      verdict: "accept",
+    }) +
+    "\n```";
   const reviewer = recordingAdapter([async () => reply]);
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
   const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
@@ -914,175 +746,6 @@ test("reviewer dispatch names a report label that points above the closing block
   expect(result.payload.report).not.toBeNull();
   expect(result.payload.reportOutsideBlockLabels).toEqual(["Why"]);
   expect((await readRepoState(repo)).lastResult.reportOutsideBlockLabels).toEqual(["Why"]);
-});
-
-// Usefulness: verifies issue #1520 comment shape A keeps every parsed field and carries no reportMissingLabels.
-test("worker dispatch keeps every field for issue #1520 comment shape A", async () => {
-  const repo = await newCleanRepo();
-  const reply = [
-    "The worker pushed the fix, and the checks are still pending.",
-    "",
-    "**Why:**",
-    "- **Rule:** the report keeps every field",
-    "- **Path safety:** nothing outside the work tree changed",
-    "",
-    "**Blockers:** none",
-    "",
-    "**Checks:** pnpm test passed",
-    "**Notes:** none",
-    "**Deferred:** nothing",
-  ].join("\n");
-  const worker = recordingAdapter([async () => reply]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.payload.report).toEqual({
-    conclusion: "The worker pushed the fix, and the checks are still pending.",
-    why: "**Rule:** the report keeps every field; **Path safety:** nothing outside the work tree changed",
-    blockers: "none",
-    checks: "pnpm test passed",
-    notes: "none",
-    deferred: "nothing",
-  });
-  expect(result.payload).not.toHaveProperty("reportMissingLabels");
-});
-
-// Usefulness: verifies issue #1520 comment shape B with a text Why keeps every parsed field and no reportMissingLabels.
-test("worker dispatch keeps every field for issue #1520 comment shape B with a text Why", async () => {
-  const repo = await newCleanRepo();
-  const reply = [
-    "The worker pushed the fix, and the checks are still pending.",
-    "",
-    "**Why:** the report keeps every field and the path safety holds.",
-    "",
-    "Blockers: none",
-    "",
-    "Checks: pnpm test passed",
-    "Notes: none",
-    "Deferred: nothing",
-  ].join("\n");
-  const worker = recordingAdapter([async () => reply]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.payload.report).toEqual({
-    conclusion: "The worker pushed the fix, and the checks are still pending.",
-    why: "the report keeps every field and the path safety holds.",
-    blockers: "none",
-    checks: "pnpm test passed",
-    notes: "none",
-    deferred: "nothing",
-  });
-  expect(result.payload).not.toHaveProperty("reportMissingLabels");
-});
-
-// Usefulness: verifies issue #1520 comment shape B with a bullet Why keeps every parsed field and no reportMissingLabels.
-test("worker dispatch keeps every field for issue #1520 comment shape B with a bullet Why", async () => {
-  const repo = await newCleanRepo();
-  const reply = [
-    "The worker pushed the fix, and the checks are still pending.",
-    "",
-    "**Why:**",
-    "- **Rule:** the report keeps every field",
-    "- **Path safety:** nothing outside the work tree changed",
-    "",
-    "Blockers: none",
-    "",
-    "Checks: pnpm test passed",
-    "Notes: none",
-    "Deferred: nothing",
-  ].join("\n");
-  const worker = recordingAdapter([async () => reply]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.payload.report).toEqual({
-    conclusion: "The worker pushed the fix, and the checks are still pending.",
-    why: "**Rule:** the report keeps every field; **Path safety:** nothing outside the work tree changed",
-    blockers: "none",
-    checks: "pnpm test passed",
-    notes: "none",
-    deferred: "nothing",
-  });
-  expect(result.payload).not.toHaveProperty("reportMissingLabels");
-});
-
-// Usefulness: verifies the issue #1585 envelope yields a report and no reportMissingLabels, a boundary no other test checks.
-test("worker dispatch reads the issue #1585 bold heading labels", async () => {
-  const repo = await newCleanRepo();
-  const reply = [
-    "The worker pushed the fix and opened PR #56.",
-    "",
-    "**Conclusion**",
-    "- **PR:** open",
-    "- **Script:** ran",
-    "",
-    "**Why**",
-    "- **Red first:** the test failed before the fix",
-    "- **Tests:** the targeted file passed",
-    "",
-    "Blockers: none",
-    "",
-    "Checks: pnpm test",
-    "Notes: none",
-    "Deferred: none",
-  ].join("\n");
-  const worker = recordingAdapter([async () => reply]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.payload.report).toEqual({
-    conclusion: "**PR:** open; **Script:** ran",
-    why: "**Red first:** the test failed before the fix; **Tests:** the targeted file passed",
-    blockers: "none",
-    checks: "pnpm test",
-    notes: "none",
-    deferred: "none",
-  });
-  expect(result.payload).not.toHaveProperty("reportMissingLabels");
-});
-
-// Usefulness: verifies the issue #1989 envelope yields a report and no reportMissingLabels, a boundary no other test checks.
-test("worker dispatch reads the issue #1989 plain heading labels", async () => {
-  const repo = await newCleanRepo();
-  const reply = [
-    "Conclusion",
-    "The worker pushed the fix and opened PR #56.",
-    "",
-    "Why",
-    "The new test failed before the parser change.",
-    "",
-    "Blockers",
-    "none",
-    "",
-    "Checks",
-    "- pnpm exec vp test run tests/lib/report.test.mjs",
-    "- pnpm lint",
-    "",
-    "Notes",
-    "No non-blocking finding.",
-    "",
-    "Deferred",
-    "none",
-  ].join("\n");
-  const worker = recordingAdapter([async () => reply]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-  expect(result.payload.report).toEqual({
-    conclusion: "The worker pushed the fix and opened PR #56.",
-    why: "The new test failed before the parser change.",
-    blockers: "none",
-    checks: "pnpm exec vp test run tests/lib/report.test.mjs; pnpm lint",
-    notes: "No non-blocking finding.",
-    deferred: "none",
-  });
-  expect(result.payload).not.toHaveProperty("reportMissingLabels");
 });
 
 // Usefulness: verifies a plain report from a multi-part unidentified turn keeps its fields, so
@@ -1103,48 +766,6 @@ test("worker dispatch keeps a plain report across unidentified parts", async () 
   expect(result.payload.report).toMatchObject({ conclusion: "done", why: "tests pass" });
 });
 
-// Usefulness: verifies a bold-only report from a multi-part unidentified turn fails closed into
-// raw, so the parser's bold support cannot accept that stream (issue #1483).
-test("worker dispatch fails closed for a bold-only report across unidentified parts", async () => {
-  const repo = await newCleanRepo();
-  const response = "**Conclusion:** done\n**Why:** ok\n**Blockers:** none";
-  // The one repair turn repeats the bold-only multi-part shape, so the fail-closed rule still
-  // leaves the original response in `raw`.
-  const boldOnlyMultiPart = async (state) => {
-    state.multiPartUnidentified = true;
-    return response;
-  };
-  const worker = recordingAdapter([boldOnlyMultiPart, boldOnlyMultiPart]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-
-  expect(result.payload.report).toBeNull();
-  expect(result.payload.raw).toBe(response);
-});
-
-// Usefulness: verifies the same bold-only report in one part keeps its parsed fields, so the
-// fail-closed rule applies only to multi-part unidentified turns (issue #1483).
-test("worker dispatch keeps a bold-only report from one unidentified part", async () => {
-  const repo = await newCleanRepo();
-  const response = "**Conclusion:** done\n**Why:** ok\n**Blockers:** none";
-  const worker = recordingAdapter([async () => response]);
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
-
-  expect(result.payload.report).toEqual({
-    conclusion: "done",
-    why: "ok",
-    blockers: "none",
-    checks: null,
-    notes: null,
-    deferred: null,
-  });
-});
-
 // Usefulness: verifies the dispatch seam when the closing block does not parse
 // — the payload carries a null report and the raw response, so a caller can
 // still inspect what the child returned instead of guessing.
@@ -1163,34 +784,8 @@ test("reviewer dispatch exposes a null report and the raw response when the bloc
   });
   expect(result.exitCode).toBe(0);
   expect(result.payload.report).toBeNull();
-  expect(result.payload.verdict).toBe("unknown");
+  expect(result.payload.verdict).toBeNull();
   expect(result.payload.raw).toContain("looks fine");
-});
-
-// Usefulness: verifies a Verdict line above Conclusion reaches the dispatch envelope as accept (issue #1793).
-test("reviewer dispatch reads a Verdict line directly above the closing block", async () => {
-  const repo = await newCleanRepo();
-  const verdictAbove = [
-    "Verdict: accept",
-    "",
-    "Conclusion: the state passes.",
-    "Why: changes match the task.",
-    "Blockers: none.",
-    "Checks: npm test",
-  ].join("\n");
-
-  const reviewer = recordingAdapter([]);
-  reviewer.run = async (state) => {
-    state.sessionId = "rev-verdict-above";
-    return verdictAbove;
-  };
-  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
-  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
-    agents: { fake1: recordingAdapter([]), fake2: reviewer },
-    stdin: stdinPrompt,
-  });
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.verdict).toBe("accept");
 });
 
 // Usefulness: verifies a closing block longer than the old 2000-character bound
@@ -1251,9 +846,9 @@ test("reviewer dispatch carries shellDenied only for the turn that had it", asyn
     (state) => {
       state.sessionId = "rev-denied";
       state.shellDenied = true;
-      return `${REPORT}\nVerdict: accept`;
+      return ACCEPT;
     },
-    `${REPORT}\nVerdict: accept`,
+    ACCEPT,
   ]);
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
   const deps = { agents: { fake1: recordingAdapter([]), fake2: reviewer }, stdin: stdinPrompt };
