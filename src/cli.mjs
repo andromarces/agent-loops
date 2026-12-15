@@ -136,10 +136,11 @@ export function parseArgs(argv) {
     throw new Error("--worker-note must not be blank.");
   }
   // A review-only run dispatches no worker, so it takes no PR declaration, gate, compare, or
-  // worker note. One shared check states those refusals for a mode named by a flag here and
-  // for a restored mode on a continuation. `initRefusal` also refuses the declaration, which
-  // keeps the role path unchanged.
-  const reviewOnlyRefusal = reviewOnlyFlagRefusal(options);
+  // worker note. One shared check states those refusals for a mode named by a flag here;
+  // on a continuation the same check runs in `loadContinuation` after the mode is resolved,
+  // so a differing flag is refused naming both modes first. `initRefusal` also refuses the
+  // declaration on every non-continuation path, which keeps the role path unchanged.
+  const reviewOnlyRefusal = options.continueFrom === null ? reviewOnlyFlagRefusal(options) : null;
   if (reviewOnlyRefusal) {
     throw new Error(reviewOnlyRefusal);
   }

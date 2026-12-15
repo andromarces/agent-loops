@@ -282,17 +282,9 @@ test("--worker-note refuses a run without --continue-from", () => {
 
 // Usefulness: review-only dispatches no worker, so a worker note has no receiver.
 test("--worker-note refuses review-only mode", () => {
-  expect(() =>
-    parseArgs([
-      ...BASE,
-      "--mode",
-      "review-only",
-      "--continue-from",
-      "transcript.json",
-      "--worker-note",
-      "note",
-    ]),
-  ).toThrow("--worker-note is not accepted in review-only mode.");
+  expect(() => parseArgs([...BASE, "--mode", "review-only", "--worker-note", "note"])).toThrow(
+    "--worker-note is not accepted in review-only mode.",
+  );
 });
 
 // Usefulness: a blank worker note would reach the worker as an empty statement.
@@ -308,18 +300,9 @@ test("--worker-note refuses a blank value", () => {
 // compare-head refusal.
 test("review-only flag combinations keep their first refusal", () => {
   const reviewOnly = ["--mode", "review-only"];
-  expect(() =>
-    parseArgs([
-      ...BASE,
-      ...reviewOnly,
-      "--pr",
-      "42",
-      "--worker-note",
-      "note",
-      "--continue-from",
-      "transcript.json",
-    ]),
-  ).toThrow("--pr declares PR work, which needs the --require-ci gate");
+  expect(() => parseArgs([...BASE, ...reviewOnly, "--pr", "42", "--worker-note", "note"])).toThrow(
+    "--pr declares PR work, which needs the --require-ci gate",
+  );
   expect(() =>
     parseArgs([...BASE, ...reviewOnly, "--worker-note", "note", "--require-accept"]),
   ).toThrow("--worker-note is not accepted in review-only mode.");

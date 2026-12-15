@@ -133,6 +133,17 @@ test("initRefusal refuses an orphan model and skips the task check on request", 
   );
 });
 
+// Usefulness: verifies a headless continuation defers the review-only --pr refusal past init,
+// so mode resolution can refuse a differing flag first naming both modes; a caller with no
+// continuation keeps the parse-time refusal.
+test("initRefusal defers the review-only PR refusal on a continuation", () => {
+  expect(
+    initRefusal({ ...validInit, mode: "review-only", pr: 5, continueFrom: "run.json" }, initConfig),
+  ).toBeNull();
+  expect(initRefusal({ ...validInit, mode: "review-only", pr: 5 }, initConfig)).toBe(
+    "--pr declares PR work, which needs the --require-ci gate; review-only rejects that gate.",
+  );
+});
 // Usefulness: acceptance (#1186) — walkFlags is the one flag loop, so its value, boolean, unknown
 // and stop outcomes are what the CLI, role, and install parsers all inherit.
 test("walkFlags hands each flag to its handler and enforces the value rules", () => {

@@ -1417,6 +1417,112 @@ test("a restored review-only mode refuses the PR flags", async () => {
     }
   });
 });
+// Usefulness: verifies a differing --mode flag is refused naming both modes even when a
+// review-only PR flag would also refuse, so mode resolution runs before every such refusal
+// on a continuation, for a recorded mode and for none.
+test("a continuation refuses a differing mode flag before the review-only flag refusals", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const flagCases = [
+      ["--pr", "42"],
+      ["--require-accept"],
+      ["--require-ci", "42"],
+      ["--compare-head", "42"],
+      ["--worker-note", "note"],
+    ];
+    const seeds = [
+      [{ reportFormat: "json", mode: "work-first" }, "work-first"],
+      [{ reportFormat: "json" }, "none"],
+    ];
+    for (const [options, held] of seeds) {
+      for (const flags of flagCases) {
+        await seedModeTranscript(repo, transcriptPath, options);
+        const before = await readFile(transcriptPath, "utf8");
+        errorSpy.mockClear();
+        const seen = { codex: [], claude: [], agy: [] };
+        await main(
+          [
+            ...CONTINUE_BASE,
+            "--cwd",
+            repo,
+            "--mode",
+            "review-only",
+            "--continue-from",
+            transcriptPath,
+            "--transcript",
+            transcriptPath,
+            ...flags,
+          ],
+          sessionAgents([FINISH], seen),
+        );
+        expect(process.exitCode).toBe(1);
+        expect(seen.codex).toHaveLength(0);
+        const error = errorSpy.mock.calls.flat().join("\n");
+        expect(error).toContain("--mode review-only cannot be changed by --continue-from");
+        expect(error).toContain("(the earlier run held: " + held + ")");
+        expect(await readFile(transcriptPath, "utf8")).toBe(before);
+      }
+    }
+  });
+});
+
+// Usefulness: verifies an explicit equal --mode and a restored mode give the same refusal
+// for the same flags, so the wording never depends on how the mode arrived.
+test("an explicit equal mode and a restored mode refuse the same flags the same way", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const cases = [
+      [
+        ["--pr", "42"],
+        "--pr declares PR work, which needs the --require-ci gate; review-only rejects that gate.",
+      ],
+      [
+        ["--require-accept"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--require-ci", "42"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--compare-head", "42"],
+        "--compare-head compares a PR head, and review-only has no PR work; review-only accepts a flagless finish.",
+      ],
+      [["--worker-note", "note"], "--worker-note is not accepted in review-only mode."],
+      [
+        ["--require-ci", "42", "--compare-head", "42"],
+        "--compare-head cannot be combined with --pr or --require-ci",
+      ],
+    ];
+    for (const [flags, message] of cases) {
+      for (const modeArgs of [[], ["--mode", "review-only"]]) {
+        await seedModeTranscript(repo, transcriptPath, {
+          reportFormat: "json",
+          mode: "review-only",
+        });
+        const before = await readFile(transcriptPath, "utf8");
+        errorSpy.mockClear();
+        const seen = { codex: [], claude: [], agy: [] };
+        await main(
+          [
+            ...CONTINUE_BASE,
+            "--cwd",
+            repo,
+            ...modeArgs,
+            "--continue-from",
+            transcriptPath,
+            "--transcript",
+            transcriptPath,
+            ...flags,
+          ],
+          sessionAgents([FINISH], seen),
+        );
+        expect(process.exitCode).toBe(1);
+        expect(seen.codex).toHaveLength(0);
+        expect(errorSpy.mock.calls.flat().join("\n")).toContain(message);
+        expect(await readFile(transcriptPath, "utf8")).toBe(before);
+      }
+    }
+  });
+});
 async function expectEarlierEventsSurvive(ctx, linkRole) {
   const repo = await createCleanRepoDir();
   gitDouble.answer = cleanRepoGit;

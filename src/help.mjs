@@ -420,8 +420,9 @@ Options:
                                 run_worker action, and refuses a finish until a reviewer
                                 turn has run, whatever that turn returned. With
                                 --continue-from, an omitted --mode keeps the mode the
-                                earlier transcript recorded, another value is refused,
-                                and a restored review-only run refuses the same flags.
+                                earlier transcript recorded and another value is
+                                refused first; the flags above are refused after that
+                                resolution, for a named or restored review-only mode.
                                 Off by
                                 default, so a run without the flag keeps the current
                                 behavior. A repeated --mode takes the last value, as
