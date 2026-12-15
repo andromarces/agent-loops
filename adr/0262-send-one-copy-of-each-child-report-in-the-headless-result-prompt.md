@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts of decision 10 are the headless result prompt part and the interactive `raw` rule for the worker outside-block exception. The interactive envelope now sends `raw` beside `report` for that worker exception only. The `state.lastResult` part stays in force. The interactive envelope still sends `raw` only when `report` is null.
+This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts of decision 10 are the headless result prompt part and the interactive `raw` rule for the worker outside-block exception. The interactive envelope now sends `raw` beside `report` for that worker exception only. The `state.lastResult` part stays in force. The interactive envelope still sends `raw` when `report` is null.
 
 ## Date
 
