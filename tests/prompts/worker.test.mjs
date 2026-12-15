@@ -650,8 +650,9 @@ function expectRereadRule(text) {
     /failed re-read/i,
   );
   expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(text, /restore runs only after/i, /re-read that passed the check/i);
-  expectRule(text, /re-adds only the items/i, /first read held/i, /valid re-read/i);
+  expect(text).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+  );
 }
 
 // The five re-read and restore sentences of the shared-body rule.
@@ -767,8 +768,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
       /0-byte re-read file/i,
     );
     expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-    expectRule(prompt, /restore runs only after/i, /re-read that passed the check/i);
-    expectRule(prompt, /re-adds only the items/i, /first read held/i, /valid re-read/i);
+    expect(prompt).toContain(
+      "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+    );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
@@ -803,8 +805,9 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     /0-byte re-read file/i,
   );
   expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(prompt, /restore runs only after/i, /re-read that passed the check/i);
-  expectRule(prompt, /re-adds only the items/i, /first read held/i, /valid re-read/i);
+  expect(prompt).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+  );
   expectRule(prompt, /no lock/i, /concurrent writer/i);
   expect(prompt).not.toContain("agent-loop body-lock");
   expect(prompt).not.toMatch(/on PATH/);

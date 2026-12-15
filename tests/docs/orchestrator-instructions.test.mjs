@@ -2231,8 +2231,9 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     /0-byte re-read file/i,
   );
   expectRule(core, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(core, /restore runs only after/i, /re-read that passed the check/i);
-  expectRule(core, /re-adds only the items/i, /first read held/i, /valid re-read/i);
+  expect(core).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+  );
   const listing = core.slice(
     core.indexOf("## Reference sections"),
     core.indexOf("## Several runs"),
@@ -2395,8 +2396,9 @@ test("the body-lock reference requires a valid re-read before a restore", async 
     /0-byte re-read file/i,
   );
   expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(text, /restore runs only after/i, /re-read that passed the check/i);
-  expectRule(text, /re-adds only the items/i, /first read held/i, /valid re-read/i);
+  expect(text).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+  );
 });
 
 // Usefulness: acceptance #2280 — the body-lock reference names the append mode for an append-only
@@ -2453,8 +2455,9 @@ test("the shared tracking reference names the append form for a body edit", asyn
   const coreRule = core.slice(coreStart, core.indexOf("## Loop policy", coreStart));
   expectRule(coreRule, /not append-only/i, /re-read/i);
   expectRule(coreRule, /failed re-read/i, /restore nothing/i, /report/i);
-  expectRule(coreRule, /restore runs only after/i, /passed the check/i);
-  expectRule(coreRule, /re-adds only the items/i, /valid re-read/i);
+  expect(coreRule).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
+  );
 });
 
 // Usefulness: issue #2335 — the core instructions name body-diff for an edit that is not append-only.

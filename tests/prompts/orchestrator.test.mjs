@@ -2009,10 +2009,11 @@ describe("continued run prompt", () => {
   // dispatch a reviewer the runtime no longer requires (#393).
   test("states the restore instead of the reset when the gate was restored", () => {
     const prompt = initialPrompt({ ...base, continued: true, gateRestored: true });
-    expect(prompt).toContain("The work tree is the state that the earlier run last reviewed.");
-    expect(prompt).toContain("the runtime restored that run's completion gate state.");
-    expect(prompt).toContain("A reviewer accept it recorded still counts.");
-    expect(prompt).toContain("A finish needs no new reviewer turn unless the state changes.");
+    expect(prompt).toContain("The work tree is the state the earlier run last reviewed.");
+    expect(prompt).toContain("So the runtime restored that run's completion gate state.");
+    expect(prompt).toContain(
+      "A reviewer accept it recorded still counts: with it, a finish needs no new reviewer turn unless the state changes.",
+    );
     expect(prompt).not.toContain("carries over no reviewer accept");
   });
 });
