@@ -1,5 +1,10 @@
 import { defaultAgents, runAgent } from "./agents/index.mjs";
-import { byteLength, clearRoleSession, throwIfCanceled } from "./agents/shared.mjs";
+import {
+  byteLength,
+  clearRoleSession,
+  settleSessionPromptBytes,
+  throwIfCanceled,
+} from "./agents/shared.mjs";
 import { readCheckpoint } from "./lib/checkpoint.mjs";
 import { settleInOrder } from "./lib/map-in-batches.mjs";
 import { errorLine, firstErrorLine, readableErrorText, readProp } from "./lib/error-message.mjs";
@@ -101,6 +106,7 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
   } finally {
     // The child turn ended, so the identity reads that follow start fresh.
     clearGitIdentityReads();
+    settleSessionPromptBytes(state);
     // An orchestrator turn has no result to carry the flag (ADR 0035), so it keeps none. A child
     // turn leaves it for `runChild`, which reads it and clears it.
     if (roleName === "orchestrator") delete state.shellDenied;
@@ -420,7 +426,7 @@ export async function runChild(options) {
     const response = await runTurn(buildPrompt, before);
     preamblePending = false;
     if (role.conversationReplaced) {
-      role.sessionPromptBytes = lastPromptBytes;
+      settleSessionPromptBytes(role, lastPromptBytes);
     }
     if (role.conversationReplaced && isWorker) {
       delete role.conversationReplaced;
@@ -929,7 +935,7 @@ export async function runChild(options) {
     await evidence.stop();
     if (!keepReplacedMark) delete role.conversationReplaced;
     // The next dispatch resumes only a stored session, so a missing id carries no sum.
-    if (!role.sessionId) role.sessionPromptBytes = 0;
+    settleSessionPromptBytes(role);
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }

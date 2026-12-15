@@ -272,3 +272,71 @@ test("an orchestrator replacement sum counts both replacement-session prompts", 
     Buffer.byteLength(orchestrator.recorded[2], "utf8");
   expect(orchestratorRole.sessionPromptBytes).toBe(sum);
 });
+
+// Usefulness: verifies a first-call orchestrator replacement starts its sum in the new session.
+test("an orchestrator first-call replacement starts the sum in the new session", async () => {
+  const orchestrator = {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push(prompt);
+      state.sessionId ??= "orch-session";
+      state.conversationReplaced = true;
+      return FINISH;
+    },
+  };
+  const orchestratorRole = { kind: "orch", sessionId: null, sessionPromptBytes: 5000 };
+  const result = await runLoop({
+    task: "Task first replacement",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    roles: {
+      orchestrator: orchestratorRole,
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: {
+      orch: orchestrator,
+      work: { async run() {} },
+      rev: { async run() {} },
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(orchestrator.recorded).toHaveLength(1);
+  expect(orchestratorRole.sessionPromptBytes).toBe(
+    Buffer.byteLength(orchestrator.recorded[0], "utf8"),
+  );
+});
+
+// Usefulness: verifies an orchestrator launch failure stores a zero prompt-byte sum.
+test("an orchestrator launch failure stores a zero prompt-byte sum", async () => {
+  const orchestrator = {
+    async run() {
+      throw Object.assign(new Error("spawn failed"), { code: "ENOENT" });
+    },
+  };
+  const orchestratorRole = { kind: "orch", sessionId: null };
+  await expect(
+    runLoop({
+      task: "Task launch failure",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      reportFormat: "markdown",
+      roles: {
+        orchestrator: orchestratorRole,
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: {
+        orch: orchestrator,
+        work: { async run() {} },
+        rev: { async run() {} },
+      },
+    }),
+  ).rejects.toThrow("spawn failed");
+  expect(orchestratorRole.sessionId).toBeNull();
+  expect(orchestratorRole.sessionPromptBytes).toBe(0);
+});

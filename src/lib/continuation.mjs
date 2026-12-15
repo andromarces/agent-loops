@@ -58,7 +58,9 @@ export async function readContinuation(path) {
         (earlier.lastReport === null ||
           typeof earlier.lastReport !== "object" ||
           Array.isArray(earlier.lastReport))) ||
-      (earlier.lastReportAt !== undefined && typeof earlier.lastReportAt !== "string")
+      (earlier.lastReportAt !== undefined && typeof earlier.lastReportAt !== "string") ||
+      (earlier.lastReportOrder !== undefined &&
+        (!Number.isSafeInteger(earlier.lastReportOrder) || earlier.lastReportOrder < 0))
     ) {
       throw new Error(`--continue-from ${path} has an invalid ${role} role.`);
     }
@@ -92,6 +94,7 @@ function childReportsFromEvents(events) {
     const entry = {
       report: event.result.report,
       at: typeof event.at === "string" ? event.at : null,
+      order: index,
     };
     if (!byRole[event.role]) {
       byRole[event.role] = entry;
@@ -116,16 +119,21 @@ export function latestChildReportFromTranscript(transcript) {
     .map((role) => ({
       report: transcript?.roles?.[role]?.lastReport,
       at: transcript?.roles?.[role]?.lastReportAt,
+      order: transcript?.roles?.[role]?.lastReportOrder,
     }))
     .filter((entry) => isReportObject(entry.report));
   if (candidates.length === 0) {
     return null;
   }
   const timed = candidates.filter((entry) => typeof entry.at === "string" && entry.at !== "");
-  if (timed.length === 0) {
-    return candidates[0].report;
+  if (timed.length > 0) {
+    return timed.sort((left, right) => left.at.localeCompare(right.at)).at(-1).report;
   }
-  return timed.sort((left, right) => left.at.localeCompare(right.at)).at(-1).report;
+  const ordered = candidates.filter((entry) => Number.isSafeInteger(entry.order));
+  if (ordered.length > 0) {
+    return ordered.sort((left, right) => left.order - right.order).at(-1).report;
+  }
+  return candidates[0].report;
 }
 
 /**
@@ -466,6 +474,7 @@ export function restoreSessions(roles, earlier, cwd) {
     const eventReport = eventReports[role];
     const lastReport = eventReport?.report ?? earlier.roles[role].lastReport;
     const lastReportAt = eventReport?.at ?? earlier.roles[role].lastReportAt;
+    const lastReportOrder = eventReport?.order ?? earlier.roles[role].lastReportOrder;
     if (
       isReportObject(lastReport) &&
       ["conclusion", "blockers", "deferred"].every(
@@ -481,9 +490,15 @@ export function restoreSessions(roles, earlier, cwd) {
       } else {
         delete roles[role].lastReportAt;
       }
+      if (Number.isSafeInteger(lastReportOrder) && lastReportOrder >= 0) {
+        roles[role].lastReportOrder = lastReportOrder;
+      } else {
+        delete roles[role].lastReportOrder;
+      }
     } else {
       delete roles[role].lastReport;
       delete roles[role].lastReportAt;
+      delete roles[role].lastReportOrder;
     }
   }
   return changes.modelChanges === undefined && changes.cliChanges === undefined ? null : changes;

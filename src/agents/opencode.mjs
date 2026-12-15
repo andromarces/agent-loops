@@ -84,6 +84,7 @@ const CONTEXT_LIMIT_PATTERNS = [
   /too many tokens/i,
   /token limit exceeded/i,
 ];
+const NO_BODY_OVERFLOW = /^4(?:00|13)\s*(status code)?\s*\(no body\)/i;
 const CONTEXT_LIMIT_EXCLUSIONS = [
   /^(throttling error|service unavailable):/i,
   /rate limit/i,
@@ -374,6 +375,7 @@ function isContextLimitError(error) {
     clientScoped &&
     (codes.includes("context_length_exceeded") ||
       codes.includes("model_context_window_exceeded") ||
+      NO_BODY_OVERFLOW.test(message) ||
       (status !== 429 &&
         !codes.includes("throttlingexception") &&
         !CONTEXT_LIMIT_EXCLUSIONS.some((pattern) => pattern.test(text)) &&
@@ -394,6 +396,10 @@ function openCodeErrorCodes(error) {
     error.data?.error?.code,
     body?.error?.code,
     body?.code,
+    body?.__type,
+    body?.exception?.type,
+    body?.headers?.[":exception-type"]?.value,
+    error.http?.headers?.["x-amzn-errortype"],
   ]) {
     if (typeof value === "string") {
       codes.push(value);

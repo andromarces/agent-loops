@@ -820,11 +820,15 @@ function recordRoleSession(target, source) {
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
   }
-  // The summed prompt bytes of the current session survive a later dispatch process (ADR 0255).
-  if (Number.isSafeInteger(source.sessionPromptBytes) && source.sessionPromptBytes >= 0) {
+  // The summed prompt bytes belong to the session that the next dispatch resumes (ADR 0255).
+  if (
+    source.sessionId &&
+    Number.isSafeInteger(source.sessionPromptBytes) &&
+    source.sessionPromptBytes >= 0
+  ) {
     target.sessionPromptBytes = source.sessionPromptBytes;
   } else {
-    delete target.sessionPromptBytes;
+    target.sessionPromptBytes = 0;
   }
 }
 

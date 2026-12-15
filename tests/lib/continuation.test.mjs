@@ -1076,3 +1076,28 @@ test("restoreSessions carries event reports for a later continuation", () => {
     "worker later",
   );
 });
+
+// Usefulness: verifies event order selects the latest report when the events hold no timestamps.
+test("restoreSessions orders event reports without timestamps", () => {
+  const next = roles();
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.reviewer.lastReportOrder).toBe(0);
+  expect(next.worker.lastReportOrder).toBe(1);
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
+  );
+});

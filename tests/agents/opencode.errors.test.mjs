@@ -1032,3 +1032,648 @@ test("opencode records contextTokens from the last step", async () => {
 
   expect(state.contextTokens).toBe(230);
 });
+
+const PINNED_OVERFLOW = [
+  { name: "max tokens allowed", message: "tokens in request more than max tokens allowed" },
+  {
+    name: "requested token count",
+    message: "Requested token count exceeds the model's maximum context length of 131072 tokens.",
+  },
+  {
+    name: "DeepInfra input length",
+    message: "Requested input length 600010 exceeds maximum input length 131071",
+  },
+  {
+    name: "input length context",
+    message: "Input length (265330) exceeds model's maximum context length (262144).",
+  },
+  {
+    name: "maximum allowed input length",
+    message: "Input length 131393 exceeds the maximum allowed input length of 131040 tokens.",
+  },
+  {
+    name: "input tokens longer",
+    message: "The input (516368 tokens) is longer than the model's context length (262144 tokens).",
+  },
+  {
+    name: "input longer trace id",
+    message:
+      "The input is longer than the model's context length trace_id: 39d8c3a5c6c91dbc8dd9055f0b37e084",
+  },
+  {
+    name: "configured context size",
+    message: "Prompt has 5,958,968 tokens, but the configured context size is 256,000 tokens",
+  },
+  { name: "range input length", message: "Range of input length should be [1, 129024]" },
+  { name: "too many tokens", message: "Too many tokens" },
+  {
+    name: "inputs max new tokens",
+    message:
+      "Input validation error: `inputs` tokens + `max_new_tokens` must be <= 131073. Given: 600035 `inputs` tokens and 16 `max_new_tokens`",
+  },
+  { name: "token limit exceeded", message: "Token limit exceeded" },
+  { name: "prompt exceeds max length", message: "Prompt exceeds max length" },
+  { name: "input too long selected", message: "The input is too long for the selected model." },
+  {
+    name: "text request too large",
+    message: "This text request is too large for the model's configured input limit.",
+  },
+  { name: "Tencent 400003", message: "[400003] Input tokens exceed the model context limit." },
+  {
+    name: "input tokens context limit",
+    message: "The number of input tokens exceeds the model's context limit.",
+  },
+  {
+    name: "litellm context",
+    message:
+      "litellm.ContextWindowExceededError: litellm.BadRequestError: litellm._pre_call_checks: Context Window exceeded for given call. No models have context window large enough for this call.",
+  },
+  { name: "400 no body", message: "400 status code (no body)", status: 400 },
+  { name: "413 no body", message: "413 status code (no body)", status: 413 },
+  { name: "Z.ai Prompt 超长", message: "Prompt 超长", status: 400 },
+  { name: "Z.ai Prompt too long", message: "Prompt too long", status: 400 },
+  {
+    name: "Z.ai labelled prompt too long",
+    message: "[1261][Prompt too long][2026092913]",
+    status: 400,
+  },
+  {
+    name: "Workers AI 413",
+    message:
+      "AiError: Ai: The estimated number of input and maximum output tokens (900047) exceeded this model context window limit (32000).",
+    status: 413,
+  },
+  {
+    name: "Amazon Nova tokens",
+    message:
+      "The model returned the following errors: Input Tokens Exceeded: Number of input tokens exceeds maximum length. Please update the input to try again.",
+  },
+  {
+    name: "Cohere prompt overflow",
+    message:
+      "too many tokens: size limit exceeded by 168512 tokens. Try using shorter or fewer inputs. The limit for this model is 132000 tokens.",
+    status: 400,
+    rawBody: JSON.stringify({ error_type: "TOO_MANY_TOKENS" }),
+  },
+  {
+    name: "buried raw body",
+    message: "Request failed",
+    rawBody: JSON.stringify({
+      error: { message: "This model's maximum context length is 40960 tokens" },
+    }),
+  },
+  {
+    name: "validation exception prompt too long",
+    message: "prompt is too long",
+    status: 400,
+    data: { code: "ValidationException" },
+  },
+];
+
+const PINNED_NOT_OVERFLOW = [
+  {
+    name: "Anthropic request too large",
+    message: '{"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}',
+    status: 400,
+  },
+  { name: "request too large", message: "request too large", status: 413 },
+  { name: "upstream entity too large", message: "upstream request entity too large", status: 502 },
+  {
+    name: "decoded body",
+    message: "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes",
+    status: 400,
+  },
+  {
+    name: "message size",
+    message: "The message size (30037042 bytes) exceeds 30.000MB limit.",
+    status: 400,
+  },
+  {
+    name: "request body too large",
+    message: "request body too large, must be less than 20MB",
+    status: 400,
+  },
+  { name: "request size limit", message: "Request size exceeds the limit of 20MB", status: 400 },
+  {
+    name: "request bodies max",
+    message:
+      "Request bodies must be at most 64 MiB. Please reduce the length of the messages or attachments.",
+    status: 413,
+    rawBody: JSON.stringify({ error: { code: "context_length_exceeded" } }),
+  },
+  { name: "request maximum size", message: "Request exceeds the maximum size", status: 400 },
+  {
+    name: "Groq ITPM 413",
+    message:
+      "Request too large for model `qwen/qwen3.8-27b` on input tokens per minute (ITPM): Limit 7000, Requested 7362, please reduce your message size and try again.",
+    status: 413,
+  },
+  {
+    name: "Copilot timeout hint",
+    message: "Timed out reading request body. Try again, or use a smaller request size.",
+    status: 408,
+  },
+  {
+    name: "Copilot timeout code",
+    message: "Request Timeout",
+    status: 408,
+    rawBody: JSON.stringify({
+      error: { code: "user_request_timeout", message: "Request Timeout" },
+    }),
+  },
+  {
+    name: "Copilot timeout hint no code",
+    message: "Timed out reading request body. Try again, or use a smaller request size.",
+    status: 408,
+  },
+  { name: "plain 408", message: "Request Timeout", status: 408 },
+  {
+    name: "rate limit throttle",
+    message: "Throttling error: Too many tokens, please wait before trying again.",
+  },
+  { name: "rate limit exceeded", message: "Rate limit exceeded, please retry after 30 seconds." },
+  { name: "too many requests", message: "Too many requests. Please slow down." },
+  { name: "request rate increased", message: "Request rate increased too quickly" },
+  { name: "rate limit retry", message: "Rate limit exceeded, please try again later" },
+  { name: "too many requests slow", message: "Too many requests, please slow down" },
+  {
+    name: "json too many requests",
+    message: '{"type":"error","error":{"type":"too_many_requests"}}',
+  },
+  {
+    name: "json rate limit code",
+    message: '{"type":"error","error":{"code":"rate_limit_exceeded"}}',
+  },
+  {
+    name: "json nested rate limit",
+    message: '{"code":"bad_request","error":{"code":"rate_limit_exceeded"}}',
+  },
+  {
+    name: "json unknown rate limit",
+    message: '{"type":"error","error":{"code":"unknown","type":"too_many_requests"}}',
+  },
+  { name: "json resource exhausted", message: '{"code":"resource_exhausted"}' },
+  { name: "json service unavailable", message: '{"code":"service_unavailable"}' },
+  { name: "json slow down", message: '{"code":"slow_down"}' },
+  {
+    name: "server capacity",
+    message:
+      "The model is currently at capacity due to high demand. Please try again in a few minutes, or use a higher service tier for priority processing.",
+  },
+  { name: "try again", message: "Try again" },
+  { name: "retry shortly", message: "Please retry your request shortly." },
+  { name: "retry request", message: "You can retry the request." },
+  { name: "try request again", message: "Try your request again." },
+  { name: "temporary capacity", message: "The service is temporarily at capacity." },
+  { name: "overloaded", message: "The model is overloaded." },
+  { name: "service unavailable", message: "Service unavailable" },
+  { name: "internal server error", message: "Internal server error" },
+  { name: "server busy", message: "The server is busy." },
+  { name: "provider returned error", message: "Provider returned error" },
+  { name: "resource exhausted text", message: "ResourceExhausted" },
+  { name: "upstream connection failed", message: "Upstream connection failed" },
+  { name: "buffer limit retry", message: "Exceeded request buffer limit while retrying upstream" },
+  {
+    name: "provider request failed body",
+    message: "Provider request failed",
+    rawBody: "Please try again later.",
+  },
+  { name: "auth priority", message: "Invalid credentials, try again", status: 401 },
+  { name: "quota priority", message: "Quota exceeded, try again", status: 429 },
+  { name: "rate priority", message: "Rate limit exceeded, try again" },
+  {
+    name: "invalid request priority",
+    message: "Upstream request failed: validation failed",
+    status: 400,
+  },
+  { name: "try again status 200", message: "Try again", status: 200 },
+  {
+    name: "azure filter",
+    message: "The response was filtered",
+    status: 400,
+    rawBody: JSON.stringify({ error: { code: "content_filter" } }),
+  },
+  {
+    name: "openai policy",
+    message: "Invalid prompt: your prompt was flagged as potentially violating our usage policy.",
+    status: 400,
+    rawBody: JSON.stringify({ error: { code: "invalid_prompt" } }),
+  },
+  { name: "anthropic policy", message: "Output blocked by content filtering policy", status: 400 },
+  {
+    name: "openrouter policy",
+    message: "Your input was flagged",
+    status: 403,
+    rawBody: JSON.stringify({ error: { code: "content_policy_violation" } }),
+  },
+  {
+    name: "openrouter responses policy",
+    message: "Your input was flagged",
+    rawBody: JSON.stringify({ response: { error: { code: "image_content_policy_violation" } } }),
+  },
+  {
+    name: "openrouter refusal",
+    message: "Claude refused to respond",
+    rawBody: JSON.stringify({ error: { error_type: "refusal" } }),
+  },
+  {
+    name: "cyber policy",
+    message: "This content was flagged for possible cybersecurity risk.",
+    status: 400,
+    rawBody: JSON.stringify({ error: { code: "cyber_policy" } }),
+  },
+  {
+    name: "alibaba inspection",
+    message: "Input data may contain inappropriate content.",
+    status: 400,
+    rawBody: JSON.stringify({ code: "DataInspectionFailed" }),
+  },
+  {
+    name: "xai moderation",
+    message: "Generated video rejected by content moderation.",
+    status: 400,
+    rawBody: JSON.stringify({ code: "imagine:content-moderated" }),
+  },
+  {
+    name: "minimax moderation",
+    message: "video description contains sensitive content (1026)",
+    status: 422,
+  },
+  {
+    name: "newapi word filter",
+    message: "Internal server error. Please try again later.",
+    status: 500,
+    rawBody: JSON.stringify({ error: { code: "sensitive_words_detected" } }),
+  },
+  {
+    name: "openai moderation",
+    message: "Your request was rejected by the safety system.",
+    status: 400,
+    rawBody: JSON.stringify({ error: { code: "moderation_blocked" } }),
+  },
+  {
+    name: "zen policy label",
+    message: "Upstream request failed: [content_filter] The response was filtered",
+    status: 400,
+  },
+  {
+    name: "gemini terms",
+    message: "Request rejected in accordance with our terms of use and policies.",
+    status: 403,
+  },
+  { name: "invalid prompt schema", message: "validation errors for ResponsesRequest", status: 200 },
+  {
+    name: "unknown content policy id",
+    message: "Provider request failed with HTTP 400",
+    status: 400,
+    rawBody: JSON.stringify({ error: { message: "Unknown parameter: content_policy_id" } }),
+  },
+  { name: "transient 408", message: "HTTP 408", status: 408 },
+  { name: "transient 409", message: "HTTP 409", status: 409 },
+  { name: "remaining 400", message: "HTTP 400", status: 400 },
+  { name: "remaining 404", message: "HTTP 404", status: 404 },
+  { name: "remaining 418", message: "HTTP 418", status: 418 },
+  { name: "remaining 422", message: "HTTP 422", status: 422 },
+  { name: "remaining 451", message: "HTTP 451", status: 451 },
+  { name: "payment required", message: "Payment Required", status: 402 },
+  { name: "zen quota go", message: "Go usage limit exceeded", status: 429 },
+  {
+    name: "zen quota budget",
+    message: "A budget policy for this model has been reached.",
+    status: 429,
+  },
+  { name: "zen quota free", message: "Rate limit exceeded. Please try again later.", status: 429 },
+  { name: "zen quota credit", message: "Credit limit exceeded.", status: 402 },
+  { name: "zen quota funds", message: "Insufficient account funds", status: 402 },
+  { name: "zen quota invoice", message: "Account invoice is overdue", status: 402 },
+  { name: "zen quota account", message: "Account budget exceeded", status: 429 },
+  {
+    name: "zai balance",
+    message: "Insufficient balance or no resource package. Please recharge.",
+    status: 429,
+  },
+  {
+    name: "zai usage limit",
+    message: "Usage limit reached for 5 hours. Your limit will reset at 2026-10-01 00:00:00",
+    status: 429,
+  },
+  {
+    name: "zai package expired",
+    message: "Your GLM Coding Plan package has expired and is temporarily unavailable.",
+    status: 429,
+  },
+  {
+    name: "zai weekly limit",
+    message: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-01 00:00:00",
+    status: 429,
+  },
+  {
+    name: "zai plan model",
+    message: "Your current subscription plan does not yet include access to glm-5",
+    status: 429,
+  },
+  {
+    name: "zai enterprise expired",
+    message: "Your enterprise package has expired. Please contact your enterprise administrator.",
+    status: 429,
+  },
+  {
+    name: "zai sensitive",
+    message: "System detected potentially unsafe or sensitive content in input or generation.",
+    status: 400,
+  },
+  { name: "zai throttle", message: "Rate limit reached for requests", status: 429 },
+  {
+    name: "zai overload",
+    message: "The service may be temporarily overloaded, please try again later",
+    status: 429,
+  },
+  {
+    name: "bedrock tok throttle",
+    message: "Too many tokens, please wait before trying again.",
+    status: 429,
+  },
+  {
+    name: "bedrock day throttle",
+    message: "Too many tokens per day, please wait before trying again.",
+    status: 429,
+  },
+  {
+    name: "cerebras rate",
+    message: "Tokens per minute limit exceeded - too many tokens processed.",
+    status: 429,
+  },
+  {
+    name: "token per minute",
+    message: "Token limit reached: too many tokens per minute for this model.",
+    status: 429,
+  },
+  {
+    name: "request rate exhausted",
+    message: "User 10s request rate limit exhausted (3 of 3).",
+    status: 429,
+  },
+  {
+    name: "throttling data",
+    message: "Token limit exceeded",
+    status: 429,
+    data: { code: "ThrottlingException" },
+  },
+  {
+    name: "throttling raw body",
+    message: "Token limit exceeded",
+    status: 429,
+    rawBody: '{"__type":"com.amazonaws.bedrock#ThrottlingException"}',
+  },
+  {
+    name: "throttling exception body",
+    message: "Too many tokens, please try again later",
+    rawBody: '{"exception":{"type":"throttlingException"}}',
+  },
+  {
+    name: "substituted server openai",
+    message: "Upstream request failed: Model is unavailable.",
+    status: 400,
+    rawBody: JSON.stringify({ error: { type: "server_error" } }),
+  },
+  {
+    name: "substituted server anthropic",
+    message: "Upstream request failed: Model is unavailable.",
+    status: 400,
+    rawBody: JSON.stringify({ error: { type: "api_error" } }),
+  },
+  { name: "nested quota", message: '{"code":"bad_request","error":{"code":"usage_not_included"}}' },
+  { name: "nested server", message: '{"code":"bad_request","error":{"code":"server_error"}}' },
+  {
+    name: "nested invalid",
+    message: '{"code":"bad_request","error":{"type":"invalid_request_error"}}',
+  },
+  { name: "unrecognized kv", message: '{"error":{"message":"no_kv_space"}}' },
+  { name: "unrecognized numeric code", message: '{"type":"error","error":{"code":123}}' },
+  { name: "unrecognized text", message: "network error" },
+  {
+    name: "raw overloaded",
+    message: "Request failed",
+    rawBody: '{"type":"error","error":{"type":"overloaded_error","message":"Try again"}}',
+  },
+  {
+    name: "raw quota",
+    message: "Request failed",
+    rawBody: '{"error":{"code":"insufficient_quota","message":"Request failed"}}',
+  },
+  {
+    name: "raw auth",
+    message: "Request failed",
+    rawBody:
+      '{"type":"response.failed","response":{"error":{"code":"authentication_error","message":"Denied"}}}',
+  },
+  {
+    name: "raw 429",
+    message: "Request failed",
+    rawBody: '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Try again"}}',
+  },
+  {
+    name: "raw throttling",
+    message: "Request failed",
+    rawBody: '{"exception":{"type":"throttlingException","details":{"message":"Try again"}}}',
+  },
+  {
+    name: "data auth",
+    message: "Request failed",
+    status: 400,
+    rawBody: '{"message":"Request failed"}',
+    data: { error: { code: "authentication_error" } },
+  },
+  {
+    name: "invalid api key google",
+    message: "API key not valid. Please pass a valid API key.",
+    status: 400,
+  },
+  {
+    name: "invalid api key xai",
+    message: "Incorrect API key provided.",
+    status: 400,
+    rawBody: '{"code":"invalid-argument","error":"Incorrect API key provided."}',
+  },
+  {
+    name: "nested quota code",
+    message: "Request failed",
+    rawBody: '{"error":{"code":"insufficient_quota"}}',
+  },
+  {
+    name: "nested model not found",
+    message: "Unknown Model",
+    rawBody: '{"type":"response.failed","response":{"error":{"code":"model_not_found"}}}',
+  },
+  {
+    name: "nested permission",
+    message: "Package expired",
+    rawBody: '{"type":"response.failed","response":{"error":{"code":"permission_denied"}}}',
+  },
+  {
+    name: "throttling http header",
+    message: "Token limit exceeded",
+    status: 429,
+    http: {
+      headers: { "x-amzn-errortype": "ThrottlingException:http://internal.amazon.com/coral/" },
+    },
+  },
+  {
+    name: "media too many images",
+    message: "Invalid data for image - reason too many images in request (max 32)",
+    status: 400,
+  },
+  { name: "media images count", message: "Too many images in request: 35 > 30", status: 400 },
+  {
+    name: "media request contains",
+    message:
+      "Upstream request failed: [invalid_request_error] request contains 52 images, exceeding the maximum of 50 allowed per request",
+    status: 400,
+  },
+  {
+    name: "media total images",
+    message: "Total number of images exceeds the maximum allowed of 20.",
+    status: 400,
+  },
+  {
+    name: "media at most images",
+    message: "At most 8 image(s) may be provided in one prompt.",
+    status: 400,
+  },
+  {
+    name: "media image count limit",
+    message:
+      "Upstream request failed: [invalid_parameter] Image count exceeds limit: 101 (max: 100)",
+    status: 400,
+  },
+  {
+    name: "media exceeded images",
+    message: "Exceeded maximum number of images (50) allowed in the request.",
+    status: 400,
+  },
+  {
+    name: "media too many images max",
+    message:
+      "Upstream request failed: [invalid_request_error] .messages[24]: Too many images: max 600 images per request, got 601",
+    status: 400,
+  },
+  {
+    name: "media input image count",
+    message:
+      "The request failed because the number of the input image (54) exceeds the limit (50).",
+    status: 400,
+  },
+  {
+    name: "media turn adds images",
+    message:
+      "Upstream request failed: [bad_request] This turn adds 111 images; this model takes at most 4 new images per turn.",
+    status: 400,
+  },
+  {
+    name: "media too many pdfs",
+    message: "Upstream request failed: [invalid_request_error] Too many PDFs in request: 6 > 3",
+    status: 400,
+  },
+  {
+    name: "media one video",
+    message:
+      "Upstream request failed: [too_many_videos] A request may include one video, earlier messages included.",
+    status: 400,
+  },
+  {
+    name: "media too much media",
+    message: "Too much media: 0 document pages + 102 images > 100",
+    status: 400,
+  },
+  {
+    name: "media images documents",
+    message: "too many images and documents: 104 + 1 > 100",
+    status: 400,
+  },
+  { name: "media too much", message: "too much media", status: 400 },
+  {
+    name: "non-media pdf pages",
+    message: "PDF has 501 pages, which exceeds the 100-page limit.",
+    status: 400,
+  },
+  {
+    name: "non-media image pixels",
+    message: "Image total pixels exceeds maximum allowed size (5242880px), actual: 5529600px",
+    status: 400,
+  },
+  {
+    name: "non-media patches",
+    message:
+      "The image you provided requires 47628 patches after processing, exceeding the limit of 30000.",
+    status: 400,
+  },
+  {
+    name: "non-media image size",
+    message: "messages.12.content.1.image.source.base64: image exceeds 10 MB maximum",
+    status: 400,
+  },
+  {
+    name: "non-media image 5mb",
+    message: "Image exceeds the maximum image size of 5MB",
+    status: 400,
+  },
+  {
+    name: "non-media dimensions",
+    message: "image exceeds the maximum allowed image dimensions of 8000x8000 pixels",
+    status: 400,
+  },
+  {
+    name: "non-media image tokens",
+    message: "The number of image tokens (9000) exceeds the maximum allowed",
+    status: 400,
+  },
+  { name: "non-media pdf pages max", message: "too many PDF pages: max 100", status: 400 },
+  {
+    name: "non-media generation limit",
+    message: "You've reached your image generation limit.",
+    status: 400,
+  },
+  {
+    name: "non-media daily limit",
+    message: "You have reached your daily limit of 10 images.",
+    status: 400,
+  },
+  {
+    name: "non-media output tokens",
+    message: "Model supports at most 8192 output tokens",
+    status: 400,
+  },
+];
+
+function pinnedError(fixture) {
+  return {
+    type: "provider.invalid",
+    message: fixture.message,
+    ...(fixture.status === undefined ? {} : { status: fixture.status }),
+    ...(fixture.rawBody === undefined ? {} : { response: { body: fixture.rawBody } }),
+    ...(fixture.data === undefined ? {} : { data: fixture.data }),
+    ...(fixture.http === undefined ? {} : { http: fixture.http }),
+  };
+}
+
+// Usefulness: verifies every pinned context-overflow fixture maps to context-limit.
+test("opencode matches every pinned context-overflow fixture", async () => {
+  for (const fixture of PINNED_OVERFLOW) {
+    const error = await rejectTurnWith({
+      exitCode: 1,
+      stdout: errorEvent(pinnedError(fixture)),
+    });
+    expect(error.errorKind, fixture.name).toBe("context-limit");
+  }
+});
+
+// Usefulness: verifies every pinned non-overflow fixture stays outside context-limit.
+test("opencode matches every pinned non-overflow fixture", async () => {
+  for (const fixture of PINNED_NOT_OVERFLOW) {
+    const error = await rejectTurnWith({
+      exitCode: 1,
+      stdout: errorEvent(pinnedError(fixture)),
+    });
+    expect(error.errorKind, fixture.name).toBeUndefined();
+  }
+});

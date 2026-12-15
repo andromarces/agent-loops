@@ -1,5 +1,10 @@
 import { defaultAgents } from "./agents/index.mjs";
-import { clearRoleSession, throwIfCanceled } from "./agents/shared.mjs";
+import {
+  byteLength,
+  clearRoleSession,
+  settleSessionPromptBytes,
+  throwIfCanceled,
+} from "./agents/shared.mjs";
 import { checkpointReport, readCheckpoint } from "./lib/checkpoint.mjs";
 import { checkpointBlock } from "./prompts/rules.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
@@ -605,7 +610,7 @@ function createOrchestratorAdapter({
             }
           },
           { signal: opts.signal },
-        );
+        ).finally(() => settleSessionPromptBytes(state));
       };
       // The mark of a canceled run reaches a continued run, whose first prompt is `instructions`,
       // so no turn needs a carried mark. `instructionsPending` is true while a replaced
@@ -639,10 +644,14 @@ function createOrchestratorAdapter({
           if (recovered === null) throw err;
           response = recovered;
         }
-        if (state.conversationReplaced && p !== instructions) {
+        // A cancel in the post-turn snapshot keeps the replaced mark for the next turn.
+        throwIfCanceled(opts.signal, "orchestrator");
+        if (state.conversationReplaced) {
           delete state.conversationReplaced;
-          if (!contextLimitRetryUsed) {
-            state.sessionPromptBytes = Buffer.byteLength(p, "utf8");
+          if (p === instructions) {
+            settleSessionPromptBytes(state, byteLength(p));
+          } else if (!contextLimitRetryUsed) {
+            settleSessionPromptBytes(state, byteLength(p));
             instructionsPending = true;
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",
