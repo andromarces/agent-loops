@@ -124,8 +124,8 @@ test("runChild renders body-edit rules for a PR or an issue task on the first tu
   }
 });
 
-// Usefulness: a session whose first turn had the gate closed carries the rules once on the first resumed turn after the gate opens, then never again in that session.
-test("runChild sends body-edit rules once on the resumed turn after the gate opens", async () => {
+// Usefulness: a session whose first turn had the gate closed carries the rules on the resumed turn after the gate opens; that turn ends ok, so later resumed turns in that session carry none.
+test("runChild sends body-edit rules on the resumed turn after the gate opens", async () => {
   const agent = scripted([REPORT, REPORT, REPORT]);
   const role = { kind: "fake", sessionId: null };
   const [first, second, third] = await runWorkerTurns(agent, role, [{}, { pr: 42 }, { pr: 42 }]);
@@ -156,7 +156,7 @@ test("runChild sends body-edit rules once on the resumed turn after the gate ope
 });
 
 // Usefulness: a session whose first turn had the gate open carries no rules in a resumed delta while the gate stays open, because the full turn removed the mark.
-test("runChild never sends body-edit rules in a delta after a gate-open first turn", async () => {
+test("runChild carries no body-edit rules in a delta after a gate-open first turn while the gate stays open", async () => {
   const agent = scripted([REPORT, REPORT]);
   const role = { kind: "fake", sessionId: null };
   await runWorkerTurns(agent, role, [{ pr: 42 }, { pr: 42 }]);
@@ -303,4 +303,27 @@ test("runChild removes the mark on a full turn whose gate is open", async () => 
   expect(agent.recorded[2].prompt).not.toContain(BODY_MARKER);
   expect(agent.recorded[2].prompt).not.toContain("body-diff");
   expect(deltaBlock(agent.recorded[2].prompt)).not.toContain(BODY_MARKER);
+});
+
+// Usefulness: a first turn that fails and keeps no session id leaves no body-edit mark on the role, because the mark belongs to a session.
+test("runChild leaves no body-edit mark when a first turn fails keeping no session id", async () => {
+  const agent = {
+    recorded: [],
+    async run(_state, prompt) {
+      this.recorded.push({ prompt });
+      throw new Error("first turn failed");
+    },
+  };
+  const role = { kind: "fake", sessionId: null };
+  const result = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+  });
+  expect(result.status).toBe("error");
+  expect(agent.recorded[0].prompt).not.toContain(BODY_MARKER);
+  expect(role.sessionId).toBeNull();
+  expect(role.bodyEditRulesPending).toBeUndefined();
 });

@@ -422,8 +422,8 @@ test("a reviewer turn reads no PR", async () => {
   expect(result.payload.workTree).toBeUndefined();
 });
 
-// Usefulness: issue #2358 — a worker-opened PR opens the gate inside one session, so the next resumed turn carries the rules once and the one after does not, with no session reset.
-test("a worker-opened PR sends the rules once on the next resumed turn in the same session", async () => {
+// Usefulness: issue #2358 — a worker-opened PR opens the gate inside one session, so the next resumed turn carries the rules and the turn after does not (that carrying turn ended ok), with no session reset.
+test("a worker-opened PR sends the rules on the next resumed turn in the same session", async () => {
   const repo = await newRunRepo();
   // The remote section goes into the config in process, so this case starts no git command itself.
   await appendFile(

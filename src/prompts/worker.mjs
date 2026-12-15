@@ -228,7 +228,7 @@ export function workerPrompt(
     // The resumed conversation holds the first-turn rules. The delta restates the report record
     // because a worker drifts from it as the conversation grows. The lead also names the
     // record keys in order (issue #2156). A resumed turn that carries the pending mark with the
-    // gate open also carries the body-edit rules once, from the same builder as a full turn.
+    // gate open also carries the body-edit rules, from the same builder as a full turn.
     const pendingBodyEditRules =
       bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
     return escapeLineSeparators(`${prompt}

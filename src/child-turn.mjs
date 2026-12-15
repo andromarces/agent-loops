@@ -353,7 +353,16 @@ export async function runChild(options) {
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
           ...(sandbox ? { sandbox } : {}),
-          ...(onSessionAssigned ? { onSessionAssigned } : {}),
+          ...(onSessionAssigned
+            ? {
+                // A withdrawn id ends the session the mark belongs to, so the mark goes before
+                // the caller checkpoint writes the null id.
+                onSessionAssigned: async (id) => {
+                  if (!id) delete role.bodyEditRulesPending;
+                  await onSessionAssigned(id);
+                },
+              }
+            : {}),
           ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
           ...(onTurnChild ? { onTurnChild } : {}),
           ...(onTurnEvidence ? { onTurnEvidence } : {}),
@@ -928,6 +937,9 @@ export async function runChild(options) {
     await evidence.stop();
     // The next dispatch resumes only a stored session, so a missing id carries no sum.
     settleSessionPromptBytes(role);
+    // A role with no session id has no mark: a first turn that failed keeping no id, or a
+    // withdrawn id, leaves none for the final write.
+    if (!role.sessionId) delete role.bodyEditRulesPending;
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }
