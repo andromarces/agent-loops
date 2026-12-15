@@ -1,6 +1,6 @@
 # Waiting for required checks
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when a required check fails on a known flaky test. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
 
 ## Waiting for required checks
 
@@ -300,7 +300,7 @@ The hold covers no workflow that runs only on `push`. That workflow never holds 
 
 The command reads the files of the PR and the workflow files of the base branch. It reads them once per head, as for `noCheckSource` below, and you read none of them. A `pull_request` trigger with no filter holds, whether it is a bare key, an empty map, a string, or a list entry.
 
-A `branches` list that names the base branch, a `branches-ignore` list that omits it, a `paths-ignore` list that leaves a PR file uncovered, and any `types` list hold. A pattern is settled only when it holds letters, digits, `_`, `.`, `-`, `@`, `/`, and `*`, so a `!`, `?`, `+`, or `[...]` pattern holds. A text with a syntax error, a second document, a tag, an anchor, or an alias holds. A failed read holds the pass and the next poll reads again.
+A `branches` list that names the base branch, a `branches-ignore` list that omits it, and a `paths-ignore` list that leaves a PR file uncovered hold. A pattern is settled only when it holds letters, digits, `_`, `.`, `-`, `@`, `/`, and `*`, so a `!`, `?`, `+`, or `[...]` pattern holds. A text with a syntax error, a second document, a tag, an anchor, or an alias holds. A failed read holds the pass and the next poll reads again.
 
 The `--all` wait also asks once whether any source can report a check for the PR
 head. It asks when the first read lists no check, no `--expect` name is set, and the
