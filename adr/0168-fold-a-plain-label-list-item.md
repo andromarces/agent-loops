@@ -58,6 +58,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #2013](https://github.com/andromarces/agent-loops/issues/2013)
 - [Issue #2016](https://github.com/andromarces/agent-loops/issues/2016)
 - [PR #2014: Fold a closing-block list item that opens with a plain label name](https://github.com/andromarces/agent-loops/pull/2014)

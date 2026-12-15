@@ -62,6 +62,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #1910](https://github.com/andromarces/agent-loops/issues/1910)
 - [PR #1911](https://github.com/andromarces/agent-loops/pull/1911)
 - [ADR 0134: Detect a worker report label that points outside the closing block](0134-detect-a-worker-report-label-outside-the-closing-block.md)

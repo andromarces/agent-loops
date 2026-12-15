@@ -66,6 +66,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #2005](https://github.com/andromarces/agent-loops/issues/2005)
 - [PR #2007: Fold a second dash list and a prose line under one label](https://github.com/andromarces/agent-loops/pull/2007)
 - [ADR 0140: Fold every closing-block list level](0140-fold-every-closing-block-list-level.md)

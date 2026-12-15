@@ -69,6 +69,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #1914](https://github.com/andromarces/agent-loops/issues/1914)
 - [PR #1915](https://github.com/andromarces/agent-loops/pull/1915)
 - [ADR 0094: Repair a null child closing block once in the same session](0094-repair-a-null-child-closing-block.md), related as the #1615 repair turn

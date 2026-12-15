@@ -59,6 +59,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #2149](https://github.com/andromarces/agent-loops/issues/2149)
 - [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 11
 - Code: src/lib/report-record.mjs, src/lib/args.mjs, src/lib/continuation.mjs, src/lib/gate.mjs, src/prompts/worker.mjs, src/prompts/reviewer.mjs, src/child-turn.mjs, src/role/dispatch.mjs, src/batch/report.mjs

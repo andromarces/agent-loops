@@ -82,6 +82,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #2078](https://github.com/andromarces/agent-loops/issues/2078)
 - [PR #2079: Fold a continuation line after one blank line into its closing-block item](https://github.com/andromarces/agent-loops/pull/2079)
 - [ADR 0140: Fold every closing-block list level](0140-fold-every-closing-block-list-level.md)

@@ -85,6 +85,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #1615](https://github.com/andromarces/agent-loops/issues/1615)
 - [PR #1618](https://github.com/andromarces/agent-loops/pull/1618)
 - [ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md)

@@ -94,6 +94,8 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+
 - [Issue #2130](https://github.com/andromarces/agent-loops/issues/2130)
 - [Pull request #2131](https://github.com/andromarces/agent-loops/pull/2131)
 - [Pull request #2132](https://github.com/andromarces/agent-loops/pull/2132)
