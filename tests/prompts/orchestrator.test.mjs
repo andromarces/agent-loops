@@ -29,6 +29,7 @@ import {
 } from "../../src/prompts/orchestrator.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
+import { bodyLockCommandForms } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -152,11 +153,16 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   // Reviewer Deferred items go into deferred.
   // Deferred holds out-of-scope items in every mode.
   // Open holds unresolved in-scope findings.
-  expectRule(prompt, /review-only[^.!?]{0,80}\bblockers/i, /go into open/i);
-  expectRule(prompt, /review-only[^.!?]{0,80}\bnotes/i, /go into notes/i);
-  expectRule(prompt, /reviewer[^.!?]{0,40}\bdeferred[^.!?]{0,40}\bgo into deferred/i);
-  expectRule(prompt, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
-  expectRule(prompt, /\bopen\b/i, /unresolved/i, /in-scope/i);
+  const reviewOnly = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    mode: "review-only",
+  });
+  expectRule(reviewOnly, /review-only[^.!?]{0,80}\bblockers/i, /go into open/i);
+  expectRule(reviewOnly, /review-only[^.!?]{0,80}\bnotes/i, /go into notes/i);
+  expectRule(reviewOnly, /reviewer[^.!?]{0,40}\bdeferred[^.!?]{0,40}\bgo into deferred/i);
+  expectRule(reviewOnly, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
+  expectRule(reviewOnly, /\bopen\b/i, /unresolved/i, /in-scope/i);
 });
 
 // Usefulness: verifies the headless prompt tells the parent to carry a criterion that the
@@ -372,35 +378,28 @@ test("resultPrompt carries the null report of a parse miss", () => {
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expectRule(
-    prompt,
-    /report: null/,
-    /run_worker or run_reviewer/i,
-    /same role/i,
-    /closing block/i,
-    /labels in order/i,
-    /no new work/i,
-  );
+  expectRule(prompt, /report: null/, /run_worker or run_reviewer/i, /same role/i);
+  expectRule(prompt, /previous closing block/i, /labels in order/i, /no new work/i);
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
   // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
+  expectRule(prompt, /reviewer follow-up/i, /restated verdict/i, /exact snapshot/i);
   expectRule(
     prompt,
-    /reviewer follow-up/i,
-    /reviewed/,
     /both/i,
-    /reviewed\.exact: true/i,
-    /same `reviewed\.head` and `reviewed\.digest`/i,
     /null-report reviewer turn/i,
+    /follow-up result/i,
+    /reviewed\.exact: true/i,
   );
+  expectRule(prompt, /same `reviewed\.head` and `reviewed\.digest`/i);
+  expectRule(prompt, /otherwise/i, /restated verdict as void/i);
   expectRule(
     prompt,
-    /differ|absent/i,
-    /restated verdict as void/i,
-    /full run_reviewer turn/i,
-    /current state/i,
+    /exact value is not true/i,
+    /head or digest differs/i,
+    /reviewed state is absent/i,
   );
-  expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
+  expectRule(prompt, /full run_reviewer turn/i, /current state/i);
 });
 
 // Usefulness: verifies a json run's null-report follow-up asks for the JSON record, not Markdown labels.
@@ -836,6 +835,28 @@ test("a review-only run states the review-only mapping", () => {
     const prompt = initialPrompt({ task: "T", maxSteps: 10, mode, pr: 42, requireCi: 42 });
     expect(prompt).toContain(`This run is ${mode}`);
     expect(prompt).toContain("--require-ci 42");
+  }
+});
+
+// Usefulness: verifies review-only omits worker dispatch and other modes omit review-only summary rules.
+test("each mode renders only its own dispatch and summary rules", () => {
+  const base = { task: "T", maxSteps: 10 };
+  const reviewOnly = initialPrompt({ ...base, mode: "review-only" });
+  expect(reviewOnly).not.toContain('"action": "run_worker"');
+  expect(reviewOnly).not.toContain("Dispatch worker");
+  expect(reviewOnly).not.toContain("run_worker and run_reviewer actions allow only");
+  expect(reviewOnly).toContain(
+    "In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.",
+  );
+  for (const mode of ["work-first", "review-first", null]) {
+    const prompt = initialPrompt({ ...base, mode });
+    expect(prompt, String(mode)).toContain('"action": "run_worker"');
+    expect(prompt, String(mode)).toContain("1. Dispatch worker:");
+    expect(prompt, String(mode)).toContain(
+      "The run_worker and run_reviewer actions allow only action and prompt.",
+    );
+    expect(prompt, String(mode)).not.toContain("In review-only mode");
+    expect(prompt, String(mode)).not.toMatch(/Blockers go into open/);
   }
 });
 
@@ -1535,40 +1556,70 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
-// Usefulness: verifies the first prompt sends the shared-body edit rule to the worker prompt and holds no shell command.
-test("initialPrompt states the worker prompt carries the body-lock commands", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+// Usefulness: verifies the first prompt matches the locked and no-lock worker body rules with no shell command.
+test("initialPrompt matches the locked and no-lock body rules without a shell command", () => {
   const startMarker = "\n- A worker that edits the body of a shared issue";
-  const start = prompt.indexOf(startMarker);
-  expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
-  const next = prompt.indexOf("\n- ", start + startMarker.length);
-  const rule = prompt.slice(start, next === -1 ? undefined : next).replace(/\s+/g, " ");
+  const bodyRule = (prompt) => {
+    const start = prompt.indexOf(startMarker);
+    expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
+    const next = prompt.indexOf("\n- ", start + startMarker.length);
+    return prompt.slice(start, next === -1 ? undefined : next).replace(/\s+/g, " ");
+  };
+  const lockedPrompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const locked = bodyRule(lockedPrompt);
   expectRule(
-    rule,
+    locked,
     /shared issue or pull request/i,
     /one body-lock call/i,
     /repository and number/i,
   );
-  expectRule(rule, /worker prompt/i, /body-lock commands/i, /append form/i);
-  expectRule(rule, /read/i, /compare/i, /write/i, /re-read/i, /restore/i);
-  expectRule(rule, /same-machine limit/i);
-  for (const forbidden of [
-    "gh issue edit",
-    "gh pr edit",
-    "wc -c",
-    "node -e",
-    "gh pr view",
-    "gh issue view",
-    "--body-file",
-    "--append",
-    "body-lock --repo",
-    "2>/dev/null",
-    "2>nul",
-    "$?",
-    "%ERRORLEVEL%",
-    "$LASTEXITCODE",
-  ]) {
-    expect(prompt, forbidden).not.toContain(forbidden);
+  expectRule(locked, /worker prompt/i, /body-lock commands/i, /append form/i);
+  expectRule(locked, /read/i, /compare/i, /write/i, /re-read/i, /restore/i);
+  expectRule(locked, /same-machine limit/i);
+  expect(locked).not.toMatch(/read-write-read/i);
+  expect(locked).not.toMatch(/no lock is taken/i);
+  expect(locked).not.toMatch(/cannot render/i);
+
+  const fallbackPrompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: bodyLockCommandForms({ cliPath: "C:/Users/x/100% done/agent-loops/src/cli.mjs" }),
+  });
+  const fallback = bodyRule(fallbackPrompt);
+  expectRule(fallback, /read-write-read/i);
+  expectRule(fallback, /cannot render/i, /no lock is taken/i);
+  expectRule(fallback, /append-only edit/i, /same read-write-read path/i);
+  expectRule(fallback, /concurrent writer/i, /still drop a line/i);
+  expectRule(fallback, /worker prompt/i, /restore/i);
+  expect(fallback).not.toMatch(/one body-lock call/i);
+  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/append form/i);
+
+  for (const prompt of [lockedPrompt, fallbackPrompt]) {
+    for (const forbidden of [
+      "gh issue edit",
+      "gh pr edit",
+      "wc -c",
+      "node -e",
+      "gh pr view",
+      "gh issue view",
+      "--body-file",
+      "--append",
+      "body-lock --repo",
+      "git push",
+      "git commit",
+      "git status",
+      "git add",
+      "git diff",
+      "git worktree",
+      "2>/dev/null",
+      "2>nul",
+      "$?",
+      "%ERRORLEVEL%",
+      "$LASTEXITCODE",
+    ]) {
+      expect(prompt, forbidden).not.toContain(forbidden);
+    }
   }
 });
 
@@ -2289,15 +2340,22 @@ describe("a shared prompt rule keeps one wording on every surface", () => {
   });
 });
 
-// Usefulness: verifies requirement "the headless prompt states the named-refspec push rule of the
-// interactive instructions" (issue #1226): without it a compliant worker runs a plain `git push`,
-// which under `push.default=matching` pushes a shared local default branch.
-test("initialPrompt tells the worker to push only with a named refspec", () => {
+// Usefulness: verifies the first prompt delegates the named-refspec push rule to the worker prompt with no command.
+test("initialPrompt delegates the named-refspec push rule to the worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "The worker pushes only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
+    "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
-  expect(prompt).toContain("`push.default=matching`");
+  expect(prompt).toContain(
+    "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
+  );
+  expect(prompt).not.toContain("git push");
+  expect(prompt).not.toContain("push.default=matching");
+  const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(worker).toContain(
+    "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
+  );
+  expect(worker).toContain("`push.default=matching`");
 });
 
 // Usefulness: verifies the headless wait bound follows the turn --timeout the run
@@ -2413,7 +2471,7 @@ test("conditional field rules render only in a result prompt that carries the fi
     [
       "sharedGitChanged",
       ["core.hooksPath"],
-      /A worker envelope carries sharedGitChanged only when/,
+      /A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree/,
     ],
     ["mainWorkTreeChanged", ["file.txt"], /For mainWorkTreeChanged, stop the run/],
     [
@@ -2496,19 +2554,21 @@ test("initialPrompt renders only the chosen report format follow-up rules", () =
   const base = { task: "Implement feature X", maxSteps: 10 };
   const markdown = initialPrompt({ ...base, reportFormat: "markdown" });
   expect(markdown).toContain(
-    "asks only for the closing block of the previous turn, with the labels in order",
+    "That turn asks only for the previous closing block, with its labels in order and no new work.",
   );
   expect(markdown).not.toMatch(/JSON record|tagged JSON/);
 
   const json = initialPrompt({ ...base, reportFormat: "json" });
-  expect(json).toContain("asks only for the JSON record of the previous turn");
+  expect(json).toContain(
+    "That turn asks only for the JSON record of the previous turn, with no new work.",
+  );
   expect(json).not.toContain("closing report block");
-  expect(json).not.toContain("closing block of the previous turn");
+  expect(json).not.toContain("previous closing block");
   expect(json).not.toContain("closing block labels");
 });
 
-// Usefulness: verifies the first prompt holds no worker shell command and points to the worker prompt rule.
-test("initialPrompt holds no worker shell command for a shared body edit", () => {
+// Usefulness: verifies the first prompt holds no worker shell command, git push included.
+test("initialPrompt holds no worker shell command", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   for (const command of [
     "gh issue edit",
@@ -2518,7 +2578,16 @@ test("initialPrompt holds no worker shell command for a shared body edit", () =>
     "gh pr view",
     "gh issue view",
     "--body-file",
+    "--append",
     "body-lock --repo",
+    "git push",
+    "git push -u",
+    "git commit",
+    "git status",
+    "git add",
+    "git diff",
+    "git worktree",
+    "agent-loop role wait-checks --pr",
   ]) {
     expect(prompt, command).not.toContain(command);
   }

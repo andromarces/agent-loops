@@ -281,8 +281,8 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - ${NO_LOAD_GENERATORS}`;
 }
 
-// The two body-lock command forms. The worker rule and the headless parent prompt render them
-// through `bodyLockCommandForms`, so both name the Node binary and CLI script of the run.
+// The two body-lock command forms. The worker prompt renders them through `bodyLockCommandForms`,
+// so both name the Node binary and CLI script of the run.
 export const BODY_LOCK_APPEND_COMMAND = () =>
   "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
 export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
@@ -290,8 +290,8 @@ export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number
 /**
  * The body-lock command forms of one run: the append form and the script form, each a list per
  * shell form. A list is null when a path cannot be quoted the same way in every shell
- * (`cliCommandForms`). Every prompt renders its body-lock command from here, so the worker and the
- * headless parent name the same Node binary and CLI script.
+ * (`cliCommandForms`). The worker prompt renders its body-lock command from here. The headless
+ * parent prompt points to the worker prompt without carrying a command.
  * @returns {{ append: Array<{ shell: string, command: string }> | null, script: Array<{ shell: string, command: string }> | null }}
  */
 export function bodyLockCommandForms(options) {

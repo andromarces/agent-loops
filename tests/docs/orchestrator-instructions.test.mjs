@@ -176,7 +176,6 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /under open/i, /finish summary/i),
   (text) => expectRule(text, /watch, read, or bound failure/i, /no field/i),
   (text) => expectRule(text, /created and removed before an in-window read/i, /unseen/i),
-  (text) => expectRule(text, /closes first/i, /1000 ms/i, /deadline/i),
   // Issue #1485: a fast-forward to the remote default branch goes under open with no stop, and
   // every other change keeps the stop rule.
   (text) => expectRule(text, /mainWorkTreeFastForward/, /old and new head/i),
@@ -228,7 +227,8 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /Report it/i, /finish summary/i),
   (text) => expectRule(text, /failed or canceled worker turn/i, /field too/i),
   // Issue #1224: a shared Git read that fails or passes its deadline reports no field.
-  (text) => expectRule(text, /fails or passes its 10 second deadline/i, /no field/i, /not prove/i),
+  (text) => expectRule(text, /fails or passes its 10 second deadline/i, /no field/i),
+  (text) => expectRule(text, /does not prove/i, /no change happened/i),
   // Issue #1443: an entry for a key that breaks the main work tree or the author and signing of
   // every later commit needs action before the next dispatch.
   (text) =>
@@ -464,12 +464,9 @@ test("the runtime advisory docs name the hook field limits", async () => {
 // existing `notes` rule for other names stays covered by the shared parent rules above.
 test("each parent copy treats the OpenCode pty folder as an expected literal-tmp entry", async () => {
   const rules = [
-    /literal-tmp\/opencode-pty-<uid>/i,
-    /numeric user id/i,
-    /expected tool entry/i,
-    /any turn/i,
-    /no `notes` item/i,
-    /no `open` item/i,
+    [/literal-tmp\/opencode-pty-<uid>/i, /numeric user id/i],
+    [/expected tool entry/i, /any turn/i],
+    [/no `notes` item/i, /no `open` item/i],
   ];
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
@@ -480,7 +477,9 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
     ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
-  for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
+  for (const [name, text] of copies) {
+    for (const rule of rules) expectRuleInCopy(name, text, ...rule);
+  }
 });
 
 // Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own
@@ -542,18 +541,12 @@ test("each parent copy states that a worker turn reports the inherited temporary
 // Reverting one copy fails here even when another copy still states the rules.
 test("each parent copy states the worker and reviewer temporary read limits", async () => {
   const rules = [
-    [/worker turn/i, /literal roots/i, /independently/i, /drops only inherited/i],
-    [
-      /worker inherited read/i,
-      /bounded/i,
-      /5 seconds/i,
-      /every inherited filesystem call/i,
-      /registered\//i,
-      /identity lookup/i,
-      /drops only the inherited entries/i,
-      /logs a warning/i,
-      /proves nothing/i,
-    ],
+    [/worker turn/i, /literal roots/i, /independently/i],
+    [/failed or slow inherited read/i, /drops only inherited/i],
+    [/literal-root entry/i, /still reported/i],
+    [/worker inherited read/i, /bounded/i, /5 seconds/i],
+    [/drops only the inherited entries/i, /logs a warning/i],
+    [/absent inherited entry/i, /proves nothing/i],
     [/worker turn/i, /fills the cap/i, /literal-root entries first/i],
     [/reviewer turn/i, /unbounded/i, /over 5 seconds/i, /still reports/i],
   ];

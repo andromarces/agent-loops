@@ -67,8 +67,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     field names the entries, relative to the parent of the recorded `storeDir`, such as
     `v11/projects/<hash>`, `v11/links/<package>`, or `v11/index.db`, redacted like the test command
     output, and never their content, at most 20. It is advisory: the store is shared with
-    other processes, so the runtime cannot attribute a change to the turn, and it does not revert
-    one. The runtime reads names, sizes, and times only, never file content, within 5 seconds and
+    other processes, so the runtime cannot attribute a change and does not revert one. The runtime reads names, sizes, and times only, never file content, within 5 seconds and
     10,000 entries per directory, the store root included, and the read stops at that bound: no file
     system call starts after it. A store that it cannot read within the bound carries no field. The
     recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or
