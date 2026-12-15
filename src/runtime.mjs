@@ -543,7 +543,6 @@ export async function runLoop(options) {
       reportFormat,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
-      reportFormat,
       mode,
       orchestratorKind: orchestrator?.kind ?? null,
       timeout,
