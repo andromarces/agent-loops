@@ -12,6 +12,7 @@ import {
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
+import { resultVerdictForFormat } from "../lib/report.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
 import { CHILD_EXIT_CEILING_MS, DEFAULT_WAIT_SECONDS } from "../lib/checks/check-wait.mjs";
@@ -180,7 +181,7 @@ const INHERITED_TMPDIR_RULE = [
   "- A reviewer or worker envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too. The field also covers a literal system temporary directory during the turn. A worker turn reads the literal roots independently of the inherited directory. A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the inherited entries and logs a warning.",
   "- An absent inherited entry then proves nothing. The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`.",
   "- A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
-  "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
+  "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX, and macOS adds the resolved getconf DARWIN_USER_TEMP_DIR root. A failed or empty read of that macOS root drops only that root and logs one warning. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
   "- The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable. A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.",
   "- An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it. Every reviewer or worker turn that read the directories before it started carries the field, a failed, halted, or canceled turn too. The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user.",
   "- A reviewer Notes line never makes an entry safe to delete. Another process can hold a matching name.",
@@ -943,10 +944,18 @@ export function resultPrompt({
   const payload = {
     role: result.role,
     status: result.status,
-    ...(result.status === "ok" ? { response: result.response } : { error: result.error }),
-    // The interactive envelope carries the parsed report. The headless parent keys the
-    // closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(result.status === "ok" ? {} : { error: result.error }),
+    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
+    // turn on `report: null` instead of the response text (issue #2156).
     ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
+    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
+    ...(result.status === "ok" && (!result.report || result.reportOutsideBlockException)
+      ? { raw: result.response }
+      : {}),
+    // A reviewer result carries the verdict from the validated record or the response line.
+    ...(result.status === "ok" && result.role === "reviewer"
+      ? { verdict: resultVerdictForFormat(result, reportFormat) }
+      : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.
     // They also carry the PR check status, the evidence fields (ADR 0017), and a refused
@@ -975,7 +984,7 @@ export function resultPrompt({
   return escapeLineSeparators(
     `
 Role execution result:
-${JSON.stringify(payload, null, 2)}
+${JSON.stringify(payload)}
 ${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPrNumber === null ? "" : `\n${undeclaredPrNote(undeclaredPrNumber, { orchestratorKind, timeout, waitCommand })}\n`}${fieldRules.length === 0 ? "" : `\n${fieldRules.join("\n")}\n`}
 ${nextActionTail(mode)}
 `.trim(),

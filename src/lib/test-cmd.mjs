@@ -20,6 +20,16 @@ export const testCmdInput = (command, timeoutSeconds) =>
 const CAPTURE_WINDOW_BYTES = 16 * 1024;
 export const TAIL_CHARS = 8 * 1024;
 
+/**
+ * Returns a test-run result for reporting. A passing run omits `tail`, and every other run keeps
+ * its full tail.
+ */
+export function testRunForModel(testRun) {
+  if (testRun?.status !== "pass") return testRun;
+  const { tail: _tail, ...rest } = testRun;
+  return rest;
+}
+
 // The clause of a canceled or timed-out summary that states what the kill reaches.
 const KILL_CLAUSE =
   "the runtime killed the command's own process group on POSIX or its process tree on Windows, and an orphan that left it can survive";

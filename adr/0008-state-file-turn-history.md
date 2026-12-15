@@ -12,6 +12,8 @@ Partially superseded by [ADR 0084: Charge no step for a first Codex turn that a 
 
 Partially superseded by [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md). The superseded part is decision 1's entry shape, which gains the provider `refusal` class on a failed turn.
 
+Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md). The superseded part is decision 1's entry shape, which gains `errorKind: "context-limit"` on a failed context-limit turn.
+
 The rest of the entry shape, the status values, the append points, the recovery entry, decision 5's recovery accounting and no-truncation rule, decisions 3, 4, 6 to 10, and every other consequence stay in force.
 
 ## Date
@@ -134,4 +136,5 @@ Andro Marces
 - [PR #325: feat: keep a per-run turn history in the state file (#312)](https://github.com/andromarces/agent-loops/pull/325)
 - Implementation: `recordTurn` in `src/role/dispatch.mjs`; tests in `tests/role/index.turn-history.test.mjs`; documented in `docs/orchestrator-instructions.md` and [Interactive child dispatch](../docs/reference/role.md#interactive-child-dispatch-agent-loop-role)
 - [ADR 0007: Concurrent role runs from one parent session](0007-concurrent-session-runs.md)
+- Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)
 - [ADR Index](README.md)

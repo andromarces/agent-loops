@@ -20,8 +20,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   - On macOS the usual inherited directory is under `/var/folders` when `TMPDIR` is set. The
     report follows `os.tmpdir()`, the inherited directory, whatever path it names, and it also
     reads the literal system temporary directories that differ from it. The literal roots are
-    `/tmp` and `/private/tmp` on POSIX, and there are none on Windows, where a Git Bash `/tmp`
-    resolves to the inherited directory.
+    `/tmp` and `/private/tmp` on POSIX, and macOS adds the resolved `getconf DARWIN_USER_TEMP_DIR`
+    root. A failed or empty read of that macOS root drops only that root and logs one warning. There
+    are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory.
   - A literal root that resolves to the inherited directory while that directory is read too is
     left out of the extra read, and a new entry there is reported once as an inherited entry. One
     write gives one name. A root that holds the inherited directory, as with

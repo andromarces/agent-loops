@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decisions 1 and 2's rendering of a resumed reviewer prompt as the full prompt plus one paragraph. The re-read paragraph stays, and the first turn, missing-session rerun, and task-only turn stay in force.
 
 ## Date
 

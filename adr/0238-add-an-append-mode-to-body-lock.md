@@ -2,7 +2,20 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it, and every other decision stays in force.
+
+Decision 7's rule that every render path carries the body-edit rules is superseded by
+[ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). The body-edit rules now
+render only for a PR run or an issue task. The duplicate restore copy is removed. Every other
+decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[ADR 0256: Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR. The replaced part is decision 7's rule that the resumed worker prompt states the append form.
+
+[ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

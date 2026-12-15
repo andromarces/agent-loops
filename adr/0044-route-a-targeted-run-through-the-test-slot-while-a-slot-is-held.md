@@ -10,6 +10,8 @@ Superseded by [ADR 0099: Let a targeted run include tests that read a changed no
 
 Partially superseded by [ADR 0138: Run one test command at a time in the child test-run rule](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md). ADR 0138 replaces decision 6's bar list: it adds a bar on concurrent copies of a test run and a background test run. Every other part of decision 6 remains in force.
 
+Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 4's rule that each worker and reviewer turn states the test slot rule. Full turns keep the rule, and every other part stays in force.
+
 ## Date
 
 2026-10-18
