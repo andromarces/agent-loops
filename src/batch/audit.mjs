@@ -11,7 +11,7 @@ import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { logError, logInfo } from "../lib/log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
-import { reviewerPrompt } from "../prompts/reviewer.mjs";
+import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
 import { usage } from "./args.mjs";
 import {
   auditPaths,
@@ -25,7 +25,8 @@ import {
 } from "./audit-store.mjs";
 import {
   auditPrompt,
-  consolidationPrompt,
+  consolidationCalls,
+  mergeConsolidations,
   parseFindings,
   validateConsolidation,
 } from "./audit-prompts.mjs";
@@ -484,7 +485,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           model: reviewer.model,
           effort: reviewer.effort,
           roleName: "reviewer",
-          prompt: reviewerPrompt({
+          prompt: auditReviewerPrompt({
             prompt: auditPrompt({
               revision: state.revision,
               base: state.base,
@@ -573,37 +574,58 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     }
 
     if (state.consolidation.status !== "succeeded") {
-      state = {
+      const running = {
         ...state,
         status: "running",
         pauseReason: null,
         reason: null,
         consolidation: { ...state.consolidation, status: "running", error: null },
       };
-      await writeState(runsRoot, state);
+      const runningChanged =
+        state.status !== running.status ||
+        state.pauseReason !== running.pauseReason ||
+        state.reason !== running.reason ||
+        state.consolidation.status !== running.consolidation.status ||
+        state.consolidation.error !== running.consolidation.error;
+      if (runningChanged) {
+        state = running;
+        await writeState(runsRoot, state);
+      }
       const successes = state.reviewers.filter((reviewer) => reviewer.status === "succeeded");
       try {
-        const response = await runTurn({
-          kind: state.settings.worker.kind,
-          model: state.settings.worker.model,
-          effort: state.settings.worker.effort,
-          roleName: "worker",
-          prompt: consolidationPrompt({
-            auditId: state.id,
-            revision: state.revision,
-            findings: successes.flatMap((reviewer) =>
-              reviewer.findings.map((finding) => ({ reviewer: reviewer.kind, finding })),
-            ),
-            issues: state.existingIssues,
-            focus: state.focus ?? null,
-          }),
-          cwd: state.workTree.path,
-          timeout: state.settings.timeout,
-          signal,
+        const calls = consolidationCalls({
+          auditId: state.id,
+          revision: state.revision,
+          findings: successes.flatMap((reviewer) =>
+            reviewer.findings.map((finding) => ({ reviewer: reviewer.kind, finding })),
+          ),
+          issues: state.existingIssues,
+          focus: state.focus ?? null,
         });
-        const parsed = parseFindings(response);
-        const consolidated = validateConsolidation(parsed, state.existingIssues);
-        if (consolidated === null) {
+        const documents = [];
+        for (const call of calls) {
+          const response = await runTurn({
+            kind: state.settings.worker.kind,
+            model: state.settings.worker.model,
+            effort: state.settings.worker.effort,
+            roleName: "worker",
+            prompt: call.prompt,
+            cwd: state.workTree.path,
+            timeout: state.settings.timeout,
+            signal,
+          });
+          const parsed = parseFindings(response);
+          const consolidated = validateConsolidation(parsed, call.issues);
+          if (consolidated === null) {
+            throw new Pause(
+              "consolidation-invalid",
+              "the consolidation returned an invalid issue set",
+            );
+          }
+          documents.push(consolidated);
+        }
+        const merged = mergeConsolidations(documents, state.existingIssues);
+        if (merged === null) {
           throw new Pause(
             "consolidation-invalid",
             "the consolidation returned an invalid issue set",
@@ -611,7 +633,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         }
         state = {
           ...state,
-          consolidation: { status: "succeeded", error: null, findings: consolidated },
+          consolidation: { status: "succeeded", error: null, findings: merged },
         };
       } catch (err) {
         if (err?.isCanceled || signal?.aborted) throw err;

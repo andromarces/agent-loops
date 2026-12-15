@@ -1468,3 +1468,184 @@ test("status writes nothing", async () => {
   expect(summary.status).toBe("created");
   expect(after.mtimeMs).toBe(before.mtimeMs);
 });
+
+// Builds one issue list with padded titles that exceed the consolidation prompt bound.
+function paddedIssues(count, padding = 60) {
+  return Array.from({ length: count }, (_, index) => ({
+    number: index + 1,
+    title: `Issue ${String(index + 1).padStart(4, "0")} ${"x".repeat(padding)}`,
+    state: index % 2 === 0 ? "OPEN" : "CLOSED",
+    url: `https://example/${index + 1}`,
+  }));
+}
+
+// Usefulness: acceptance item two: an over-bound issue list runs in bounded calls and covers every issue.
+test("an over-bound consolidation splits issues into bounded calls", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = paddedIssues(999, 60);
+  const gh = fakeGh({ issues });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return fenced({ findings: [{ title: "One finding", body: "Body", evidence: "a.mjs:1" }] });
+    }
+    workerPrompts.push(request.prompt);
+    return fenced({ findings: [] });
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(workerPrompts.length).toBeGreaterThan(1);
+  for (const prompt of workerPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+    expect(prompt).toContain("One finding");
+  }
+  const joined = workerPrompts.join("\n");
+  for (const issue of issues) {
+    expect(joined).toContain(`#${issue.number} [${issue.state}] ${issue.title}`);
+  }
+});
+
+// Usefulness: acceptance item two: over-bound findings split too, and every finding meets every issue.
+test("an over-bound consolidation splits findings and compares every finding with every issue", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const findings = [1, 2, 3].map((index) => ({
+    title: `Huge finding ${index}`,
+    body: `Body ${index} ${"y".repeat(25_000)}`,
+    evidence: "e",
+  }));
+  const issues = paddedIssues(200, 55);
+  const gh = fakeGh({ issues });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude" ? fenced({ findings }) : fenced({ findings: [] });
+    }
+    workerPrompts.push(request.prompt);
+    return fenced({ findings: [] });
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(workerPrompts.length).toBeGreaterThan(1);
+  for (const prompt of workerPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+  }
+  for (const finding of findings) {
+    for (const issue of issues) {
+      const pair = `${finding.title} #${issue.number} [`;
+      expect(
+        workerPrompts.some(
+          (prompt) =>
+            prompt.includes(finding.title) && prompt.includes(`#${issue.number} [${issue.state}]`),
+        ),
+        pair,
+      ).toBe(true);
+    }
+  }
+});
+
+// Usefulness: acceptance item two: a match in any group links the issue and cross-call duplicates merge.
+test("a match in one consolidation group links the issue and cross-group duplicates merge", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = paddedIssues(999, 60);
+  const gh = fakeGh({ issues });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({
+            findings: [{ title: "Shared finding", body: "Body", evidence: "a.mjs:1" }],
+          })
+        : fenced({ findings: [] });
+    }
+    workerPrompts.push(request.prompt);
+    const matched = request.prompt.includes("#7 [OPEN]");
+    return fenced({
+      findings: [
+        {
+          title: "Shared finding",
+          body: matched ? "Matched body" : "Unmatched body",
+          evidence: "a.mjs:1",
+          existingIssue: matched ? 7 : null,
+        },
+      ],
+    });
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(workerPrompts.length).toBeGreaterThan(1);
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
+  expect(summary.issues).toHaveLength(1);
+  expect(summary.issues[0].number).toBe(7);
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.consolidation.findings).toHaveLength(1);
+  expect(stored.consolidation.findings[0].existingIssue).toBe(7);
+});
+
+// Usefulness: acceptance item three: the audit reviewer prompt drops closing-block and PR-review rules.
+test("an audit reviewer prompt carries no closing block and no PR review rule", async () => {
+  const prepared = await preparedAudit({
+    reviewers: [
+      { kind: "codex", model: null, effort: null },
+      { kind: "claude", model: null, effort: null },
+    ],
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: { codex: fenced({ findings: [] }), claude: fenced({ findings: [] }) },
+    consolidations: [fenced({ findings: [] })],
+  });
+  await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  const codex = turns.calls.find((call) => call.roleName === "reviewer" && call.kind === "codex");
+  const prompt = codex.prompt;
+  for (const absent of [
+    "Review scope, in addition to the task below",
+    "gh pr checks",
+    "End your response with this block",
+    "Conclusion:",
+    "Why:",
+    "Blockers:",
+    "Checks:",
+    "Notes:",
+    "Deferred:",
+    "Verdict:",
+    "Trace each changed input",
+  ]) {
+    expect(prompt, absent).not.toContain(absent);
+  }
+  expect(prompt).toContain("Do not change a tracked file");
+  expect(prompt).toContain("A test, build, or probe follows these rules:");
+  expect(prompt).toContain("Sandbox note, supplied by the runtime:");
+  expect(prompt).toContain("no sandbox");
+  expect(prompt).toContain("Never read, print, or quote `.env`");
+  expect(prompt).toContain("Never stop, kill, or signal a process");
+  expect(prompt).toContain("Run a targeted test file through the test slot wrapper");
+  expect(prompt).toContain("Do not write to GitHub or any remote");
+});

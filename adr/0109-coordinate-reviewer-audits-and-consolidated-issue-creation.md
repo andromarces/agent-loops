@@ -11,6 +11,13 @@ partially-superseded
 
 Every other decision, consequence, and acceptance check stays in force.
 
+[adr/0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md) partially supersedes this ADR. These parts are replaced:
+
+- Decision 4's rule that an audit reviewer turn uses the existing reviewer prompt with its required-check rule.
+- Decision 6's rule that one consolidation worker runs one turn over every finding and every issue.
+
+Every other decision, consequence, and acceptance check stays in force.
+
 [adr/0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md](0119-start-a-batch-from-the-frozen-issue-set-of-a-finished-audit.md) partially supersedes this ADR. The replaced part is decision 13's deferred entry "Automatic selection of the issues that an audit creates for a following batch, or automatic chaining of an audit into a batch start". The explicit selection is now defined; automatic chaining of an audit into a batch start stays deferred.
 
 [adr/0118-remove-a-finished-audit-work-tree-and-store.md](0118-remove-a-finished-audit-work-tree-and-store.md)
