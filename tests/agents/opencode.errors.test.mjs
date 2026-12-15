@@ -929,3 +929,1020 @@ test("opencode does not mark a connection reset on exit code 143", async () => {
 
   expect(caught.transient).toBeUndefined();
 });
+
+// Usefulness: verifies an OpenCode context-overflow error maps to the context-limit error kind.
+test("opencode marks a terminal context-overflow error as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      status: 400,
+    }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies a 429 too-many-tokens reply stays throttling and not a context limit.
+test("opencode does not mark a 429 too-many-tokens reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.rate-limit",
+      message: "Too many tokens processed",
+      status: 429,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
+// Usefulness: verifies empty HTTP 400 and 413 replies are context overflow.
+test("opencode marks empty 400 and 413 replies as context-limit", async () => {
+  for (const [message, status] of [
+    ["400 status code (no body)", 400],
+    ["413 status code (no body)", 413],
+  ]) {
+    const error = await rejectTurnWith({
+      exitCode: 1,
+      stdout: errorEvent({ type: "provider.invalid", message, status }),
+    });
+    expect(error.errorKind).toBe("context-limit");
+  }
+});
+
+// Usefulness: verifies a 413 payload-too-large reply stays payload-too-large even with a context code.
+test("opencode does not mark a 413 payload-too-large reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      code: "context_length_exceeded",
+      message: "payload too large: request entity too large",
+      status: 413,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
+// Usefulness: verifies a DeepInfra input overflow maps to the context-limit error kind.
+test("opencode marks a DeepInfra input overflow as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      message: "requested input length 300000 exceeds maximum input length 200000",
+      status: 400,
+    }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies the remaining pinned overflow patterns map to the context-limit kind.
+test.each([
+  ["input length", "input (300000 tokens) is longer than the model's context length"],
+  ["range", "range of input length should be [1, 200000]"],
+  ["configured size", "prompt has 300000 tokens, but the configured context size is 200000 tokens"],
+  ["only tokens", "context length is only 200000 tokens"],
+])("opencode marks the pinned %s overflow pattern as context-limit", async (_name, message) => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({ type: "provider.invalid", message, status: 400 }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies a server error that carries overflow text stays outside the client branch.
+test("opencode does not mark a 500 overflow-shaped reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.internal",
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      status: 500,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
+// Usefulness: verifies OpenCode records the last step token count as current context use.
+test("opencode records contextTokens from the last step", async () => {
+  const stdout = [
+    JSON.stringify({ type: "step_start", sessionID: "sess-oc", part: { type: "step-start" } }),
+    stepFinishEvent({ input: 100, output: 10, reasoning: 0, cacheRead: 20, cost: 0.01 }),
+    JSON.stringify({ type: "step_start", sessionID: "sess-oc", part: { type: "step-start" } }),
+    stepFinishEvent({ input: 200, output: 20, reasoning: 0, cacheRead: 30, cost: 0.02 }),
+    textEvent("final reply"),
+  ].join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout, stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir" });
+
+  expect(state.contextTokens).toBe(230);
+});
+
+const PINNED_OVERFLOW = [
+  {
+    name: "ContextOverflow 1",
+    message: "Upstream request failed: [400003] Input tokens exceed the model context limit.",
+    status: 400,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: [400003] Input tokens exceed the model context limit."}}',
+  },
+  {
+    name: "ContextOverflow 2",
+    message: "Prompt 超长",
+    status: 400,
+    rawBody: '{"error":{"code":"1261","message":"Prompt 超长"}}',
+  },
+  {
+    name: "ContextOverflow 3",
+    message: "Prompt too long",
+    status: 400,
+    rawBody: '{"error":{"code":"1261","message":"Prompt too long"}}',
+  },
+  {
+    name: "ContextOverflow 4",
+    message: "[1261][Prompt too long][2026092913]",
+    status: 400,
+    rawBody:
+      '{"type":"error","error":{"type":"invalid_request_error","code":"1261","message":"[1261][Prompt too long][2026092913]"}}',
+  },
+  {
+    name: "ContextOverflow 5",
+    message: "prompt is too long",
+    status: 400,
+    data: { code: "ValidationException" },
+  },
+  {
+    name: "ContextOverflow 6",
+    message:
+      "AiError: Ai: The estimated number of input and maximum output tokens (900047) exceeded this model context window limit (32000). (17851589-f2e6-405d-b67c-5550e52ee1c1)",
+    status: 413,
+    rawBody:
+      '{"errors":[{"message":"AiError: Ai: The estimated number of input and maximum output tokens (900047) exceeded this model context window limit (32000). (17851589-f2e6-405d-b67c-5550e52ee1c1)","code":5021}],"success":false,"result":{},"messages":[]}',
+  },
+  {
+    name: "ContextOverflow 7",
+    message:
+      "The model returned the following errors: Input Tokens Exceeded: Number of input tokens exceeds maximum length. Please update the input to try again.",
+    rawBody:
+      '{"headers":{":exception-type":{"type":"string","value":"validationException"},":content-type":{"type":"string","value":"application/json"},":message-type":{"type":"string","value":"exception"}},"body":"{\\"message\\":\\"The model returned the following errors: Input Tokens Exceeded: Number of input tokens exceeds maximum length. Please update the input to try again.\\"}"}',
+  },
+  {
+    name: "ContextOverflow 8",
+    message:
+      "too many tokens: size limit exceeded by 168512 tokens. Try using shorter or fewer inputs. The limit for this model is 132000 tokens.",
+    status: 400,
+    rawBody:
+      '{"error_type":"TOO_MANY_TOKENS","message":"too many tokens: size limit exceeded by 168512 tokens. Try using shorter or fewer inputs. The limit for this model is 132000 tokens."}',
+  },
+  {
+    name: "ContextOverflow 9",
+    message: "Request failed",
+    rawBody: '{"error":{"message":"This model\'s maximum context length is 40960 tokens"}}',
+  },
+];
+
+const PINNED_NOT_OVERFLOW = [
+  {
+    name: "PayloadTooLarge 1",
+    message: '{"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}',
+    status: 400,
+  },
+  { name: "PayloadTooLarge 2", message: "request too large", status: 413 },
+  { name: "PayloadTooLarge 3", message: "upstream request entity too large", status: 502 },
+  {
+    name: "PayloadTooLarge 4",
+    message: "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes",
+    status: 400,
+  },
+  {
+    name: "PayloadTooLarge 5",
+    message: "The message size (30037042 bytes) exceeds 30.000MB limit.",
+    status: 400,
+  },
+  {
+    name: "PayloadTooLarge 6",
+    message: "request body too large, must be less than 20MB",
+    status: 400,
+  },
+  { name: "PayloadTooLarge 7", message: "Request size exceeds the limit of 20MB", status: 400 },
+  {
+    name: "PayloadTooLarge 8",
+    message:
+      "Request bodies must be at most 64 MiB. Please reduce the length of the messages or attachments.",
+    status: 413,
+    rawBody:
+      '{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"Request bodies must be at most 64 MiB. Please reduce the length of the messages or attachments."}}',
+  },
+  { name: "PayloadTooLarge 9", message: "Request exceeds the maximum size", status: 400 },
+  {
+    name: "PayloadTooLarge 10",
+    message:
+      "Request too large for model `qwen/qwen3.8-27b` on input tokens per minute (ITPM): Limit 7000, Requested 7362, please reduce your message size and try again.",
+    status: 413,
+  },
+  {
+    name: "PayloadTooLarge 11",
+    message: "Timed out reading request body. Try again, or use a smaller request size.",
+    status: 408,
+    rawBody:
+      '{"error":{"message":"Timed out reading request body. Try again, or use a smaller request size.","code":"user_request_timeout"}}',
+  },
+  {
+    name: "PayloadTooLarge 12",
+    message: "Request Timeout",
+    status: 408,
+    rawBody: '{"error":{"message":"Request Timeout","code":"user_request_timeout"}}',
+  },
+  {
+    name: "PayloadTooLarge 13",
+    message: "Timed out reading request body. Try again, or use a smaller request size.",
+    status: 408,
+  },
+  { name: "Provider 14", message: "Request Timeout", status: 408 },
+  {
+    name: "MediaLimit 15",
+    message: "Invalid data for image - reason too many images in request (max 32)",
+    status: 400,
+  },
+  { name: "MediaLimit 16", message: "Too many images in request: 35 > 30", status: 400 },
+  {
+    name: "MediaLimit 17",
+    message:
+      "Upstream request failed: [invalid_request_error] request contains 52 images, exceeding the maximum of 50 allowed per request",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 18",
+    message: "Total number of images exceeds the maximum allowed of 20.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 19",
+    message: "At most 8 image(s) may be provided in one prompt.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 20",
+    message:
+      "Upstream request failed: [invalid_parameter] Image count exceeds limit: 101 (max: 100)",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 21",
+    message: "Exceeded maximum number of images (50) allowed in the request.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 22",
+    message:
+      "Upstream request failed: [invalid_request_error] .messages[24]: Too many images: max 600 images per request, got 601",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 23",
+    message:
+      "The request failed because the number of the input image (54) exceeds the limit (50).",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 24",
+    message:
+      "Upstream request failed: [bad_request] This turn adds 111 images; this model takes at most 4 new images per turn.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 25",
+    message: "Upstream request failed: [invalid_request_error] Too many PDFs in request: 6 > 3",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 26",
+    message:
+      "Upstream request failed: [too_many_videos] A request may include one video, earlier messages included.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 27",
+    message: "Too much media: 0 document pages + 102 images > 100",
+    status: 400,
+  },
+  { name: "MediaLimit 28", message: "too many images and documents: 104 + 1 > 100", status: 400 },
+  { name: "MediaLimit 29", message: "too much media", status: 400 },
+  {
+    name: "MediaLimit 30",
+    message: "PDF has 501 pages, which exceeds the 100-page limit.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 31",
+    message: "Image total pixels exceeds maximum allowed size (5242880px), actual: 5529600px",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 32",
+    message:
+      "The image you provided requires 47628 patches after processing, exceeding the limit of 30000.",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 33",
+    message: "messages.12.content.1.image.source.base64: image exceeds 10 MB maximum",
+    status: 400,
+  },
+  { name: "MediaLimit 34", message: "Image exceeds the maximum image size of 5MB", status: 400 },
+  {
+    name: "MediaLimit 35",
+    message: "image exceeds the maximum allowed image dimensions of 8000x8000 pixels",
+    status: 400,
+  },
+  {
+    name: "MediaLimit 36",
+    message: "The number of image tokens (9000) exceeds the maximum allowed",
+    status: 400,
+  },
+  { name: "MediaLimit 37", message: "too many PDF pages: max 100", status: 400 },
+  { name: "MediaLimit 38", message: "You've reached your image generation limit.", status: 400 },
+  {
+    name: "MediaLimit 39",
+    message: "You have reached your daily limit of 10 images.",
+    status: 400,
+  },
+  { name: "MediaLimit 40", message: "Model supports at most 8192 output tokens", status: 400 },
+  { name: "RateLimit 41", message: "Request rate increased too quickly" },
+  { name: "RateLimit 42", message: "Rate limit exceeded, please try again later" },
+  { name: "RateLimit 43", message: "Too many requests, please slow down" },
+  { name: "RateLimit 44", message: '{"type":"error","error":{"type":"too_many_requests"}}' },
+  { name: "RateLimit 45", message: '{"type":"error","error":{"code":"rate_limit_exceeded"}}' },
+  {
+    name: "RateLimit 46",
+    message: '{"code":"bad_request","error":{"code":"rate_limit_exceeded"}}',
+  },
+  {
+    name: "RateLimit 47",
+    message: '{"type":"error","error":{"code":"unknown","type":"too_many_requests"}}',
+  },
+  { name: "Provider 48", message: '{"code":"resource_exhausted"}' },
+  { name: "Provider 49", message: '{"code":"service_unavailable"}' },
+  { name: "Provider 50", message: '{"code":"slow_down"}' },
+  {
+    name: "Provider 51",
+    message:
+      "The model is currently at capacity due to high demand. Please try again in a few minutes, or use a higher service tier for priority processing.",
+  },
+  { name: "Provider 52", message: "Try again" },
+  { name: "Provider 53", message: "Please retry your request shortly." },
+  { name: "Provider 54", message: "You can retry the request." },
+  { name: "Provider 55", message: "Try your request again." },
+  { name: "Provider 56", message: "The service is temporarily at capacity." },
+  { name: "Provider 57", message: "The model is overloaded." },
+  { name: "Provider 58", message: "Service unavailable" },
+  { name: "Provider 59", message: "Internal server error" },
+  { name: "Provider 60", message: "The server is busy." },
+  { name: "Provider 61", message: "Provider returned error" },
+  { name: "Provider 62", message: "Provider returned an error" },
+  { name: "Provider 63", message: "ResourceExhausted" },
+  { name: "Provider 64", message: "Upstream connection failed" },
+  { name: "Provider 65", message: "Exceeded request buffer limit while retrying upstream" },
+  { name: "Provider 66", message: "Provider request failed", rawBody: "Please try again later." },
+  { name: "Authentication 67", message: "Invalid credentials, try again", status: 401 },
+  { name: "QuotaExceeded 68", message: "Quota exceeded, try again", status: 429 },
+  { name: "RateLimit 69", message: "Rate limit exceeded, try again" },
+  { name: "InvalidRequest 70", message: "Upstream request failed: validation failed", status: 400 },
+  { name: "Provider 71", message: "Try again", status: 200 },
+  {
+    name: "ContentFilter 72",
+    message: "The response was filtered",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"The response was filtered","type":null,"param":"prompt","code":"content_filter","status":400,"innererror":{"code":"ResponsibleAIPolicyViolation","content_filter_result":{}}}}',
+  },
+  {
+    name: "ContentFilter 73",
+    message: "The response was filtered",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"The response was filtered","code":null,"innererror":{"code":"ResponsibleAIPolicyViolation"}}}',
+  },
+  {
+    name: "ContentFilter 74",
+    message:
+      "Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt.",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt.","type":"invalid_request_error","param":null,"code":"invalid_prompt"}}',
+  },
+  {
+    name: "ContentFilter 75",
+    message: "Output blocked by content filtering policy",
+    status: 400,
+    rawBody:
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Output blocked by content filtering policy"}}',
+  },
+  {
+    name: "ContentFilter 76",
+    message: "Your input was flagged",
+    status: 403,
+    rawBody:
+      '{"id":"gen-abc123","object":"chat.completion.chunk","error":{"code":403,"message":"Your input was flagged","metadata":{"error_type":"content_policy_violation","reasons":["violence"],"flagged_input":"..."}},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}',
+  },
+  {
+    name: "ContentFilter 77",
+    message: "Your input was flagged",
+    rawBody:
+      '{"type":"response.failed","response":{"id":"resp_abc123","status":"failed","error":{"code":"image_content_policy_violation","message":"Your input was flagged"},"error_type":"content_policy_violation"}}',
+  },
+  {
+    name: "ContentFilter 78",
+    message: "Claude refused to respond",
+    rawBody:
+      '{"type":"error","error":{"type":"invalid_request_error","message":"Claude refused to respond","error_type":"refusal"}}',
+  },
+  {
+    name: "ContentFilter 79",
+    message:
+      "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.","type":"invalid_request_error","param":null,"code":"cyber_policy"}}',
+  },
+  {
+    name: "ContentFilter 80",
+    message:
+      "cyber_policy: This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.",
+    rawBody:
+      '{"type":"error","sequence_number":1,"code":"cyber_policy","message":"This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.","param":null}',
+  },
+  {
+    name: "ContentFilter 81",
+    message:
+      "Green net check failed for text (input): Input data may contain inappropriate content.",
+    status: 400,
+    rawBody:
+      '{"request_id":"1537ecc9-6873-93f7-9865-6fe4eb1d7851","code":"DataInspectionFailed","message":"Green net check failed for text (input): Input data may contain inappropriate content."}',
+  },
+  {
+    name: "ContentFilter 82",
+    message: "Generated video rejected by content moderation.",
+    status: 400,
+    rawBody:
+      '{"code":"imagine:content-moderated","error":"Generated video rejected by content moderation.","usage":{"cost_in_usd_ticks":400000000}}',
+  },
+  {
+    name: "ContentFilter 83",
+    message: "video description contains sensitive content (1026)",
+    status: 422,
+    rawBody:
+      '{"type":"error","error":{"type":"unprocessable_entity_error","message":"video description contains sensitive content (1026)","http_code":"422"}}',
+  },
+  {
+    name: "ContentFilter 84",
+    message:
+      "Internal server error. Please try again later. (request id: 2026120116251656541766aDkhDqmh)",
+    status: 500,
+    rawBody:
+      '{"error":{"message":"Internal server error. Please try again later. (request id: 2026120116251656541766aDkhDqmh)","type":"api_error","param":"","code":"sensitive_words_detected"},"id":33712,"org_id":"","role":1}',
+  },
+  {
+    name: "ContentFilter 85",
+    message:
+      "Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.","type":"image_generation_user_error","param":null,"code":"moderation_blocked","moderation_details":{"moderation_stage":"input","categories":["other"]}}}',
+  },
+  {
+    name: "ContentFilter 86",
+    message:
+      "Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.",
+    status: 400,
+    rawBody:
+      '{"error":{"message":"Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.","type":"AI_APICallError","param":{"error":"Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.","statusCode":400,"name":"AI_APICallError","message":"Your request was rejected by the safety system. If you believe this is an error, contact us at help.openai.com and include the request ID req_123.","isRetryable":false}}}',
+  },
+  {
+    name: "ContentFilter 87",
+    message: "Upstream request failed: [content_filter] The response was filtered",
+    status: 400,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: [content_filter] The response was filtered"}}',
+  },
+  {
+    name: "ContentFilter 88",
+    message: "Request rejected in accordance with our terms of use and policies.",
+    status: 403,
+    rawBody:
+      '{"error":{"code":403,"message":"Request rejected in accordance with our terms of use and policies.","status":"PERMISSION_DENIED"}}',
+  },
+  {
+    name: "ContentFilter 89",
+    message:
+      "Upstream request failed: [403] Request rejected in accordance with our terms of use and policies.",
+    status: 403,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: [403] Request rejected in accordance with our terms of use and policies."}}',
+  },
+  {
+    name: "InvalidRequest 90",
+    message:
+      "SubmitRequestFailure: code=-32602, msg=219 validation errors for ResponsesRequest\ninput.list[union[EasyInputMessageParam,ResponseComputerToolCallParam]].2.ResponseComputerToolCallParam.pending_safety_checks\n  Field required [type=missing, input_value={'content': [...], 'role': 'assistant', 'type': 'message'}, input_type=dict]",
+    status: 200,
+    rawBody:
+      '{"response":{"status":"failed","error":{"code":"invalid_prompt","message":"SubmitRequestFailure: code=-32602, msg=219 validation errors for ResponsesRequest\\ninput.list[union[EasyInputMessageParam,ResponseComputerToolCallParam]].2.ResponseComputerToolCallParam.pending_safety_checks\\n  Field required [type=missing, input_value={\'content\': [...], \'role\': \'assistant\', \'type\': \'message\'}, input_type=dict]"}}}',
+  },
+  {
+    name: "InvalidRequest 91",
+    message: "Provider request failed with HTTP 400",
+    status: 400,
+    rawBody: '{"error":{"message":"Unknown parameter: content_policy_id"}}',
+  },
+  { name: "Provider 92", message: "HTTP 408", status: 408 },
+  { name: "Provider 93", message: "HTTP 409", status: 409 },
+  { name: "InvalidRequest 94", message: "HTTP 400", status: 400 },
+  { name: "InvalidRequest 95", message: "HTTP 404", status: 404 },
+  { name: "InvalidRequest 96", message: "HTTP 418", status: 418 },
+  { name: "InvalidRequest 97", message: "HTTP 422", status: 422 },
+  { name: "InvalidRequest 98", message: "HTTP 451", status: 451 },
+  { name: "QuotaExceeded 99", message: "Payment Required", status: 402 },
+  {
+    name: "QuotaExceeded 100",
+    message: "Go usage limit exceeded",
+    status: 429,
+    rawBody:
+      '{"type":"error","error":{"type":"GoUsageLimitError","message":"Go usage limit exceeded"}}',
+  },
+  {
+    name: "QuotaExceeded 101",
+    message: "A budget policy for this model has been reached.",
+    status: 429,
+    rawBody:
+      '{"type":"error","error":{"type":"BudgetLimitError","message":"A budget policy for this model has been reached."}}',
+  },
+  {
+    name: "QuotaExceeded 102",
+    message: "A budget policy for this model has been reached.",
+    status: 429,
+    rawBody:
+      '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"A budget policy for this model has been reached.","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"BudgetLimitError","domain":"opencode.ai","metadata":{"coverage":"models","resetsAt":"2026-11-01T00:00:00.000Z"}}]}}',
+  },
+  {
+    name: "QuotaExceeded 103",
+    message: "Rate limit exceeded. Please try again later.",
+    status: 429,
+    rawBody:
+      '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded. Please try again later."}}',
+  },
+  {
+    name: "QuotaExceeded 104",
+    message: "Credit limit exceeded.",
+    status: 402,
+    rawBody:
+      '{"type":"error","error":{"type":"CreditLimitExceeded","message":"Credit limit exceeded."}}',
+  },
+  {
+    name: "QuotaExceeded 105",
+    message: "Upstream request failed: Insufficient account funds",
+    status: 402,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Insufficient account funds"}}',
+  },
+  {
+    name: "QuotaExceeded 106",
+    message: "Upstream request failed: Account invoice is overdue",
+    status: 402,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Account invoice is overdue"}}',
+  },
+  {
+    name: "QuotaExceeded 107",
+    message: "Upstream request failed: Account budget exceeded",
+    status: 429,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Account budget exceeded"}}',
+  },
+  {
+    name: "QuotaExceeded 108",
+    message: "Insufficient balance or no resource package. Please recharge.",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}',
+  },
+  {
+    name: "QuotaExceeded 109",
+    message: "Usage limit reached for 5 hours. Your limit will reset at 2026-10-01 00:00:00",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1308","message":"Usage limit reached for 5 hours. Your limit will reset at 2026-10-01 00:00:00"}}',
+  },
+  {
+    name: "QuotaExceeded 110",
+    message:
+      "Your GLM Coding Plan package has expired and is temporarily unavailable. You can resume using it after renewing the subscription on the official website.",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1309","message":"Your GLM Coding Plan package has expired and is temporarily unavailable. You can resume using it after renewing the subscription on the official website."}}',
+  },
+  {
+    name: "QuotaExceeded 111",
+    message: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-01 00:00:00",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1310","message":"Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-01 00:00:00"}}',
+  },
+  {
+    name: "QuotaExceeded 112",
+    message: "Your current subscription plan does not yet include access to glm-5",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1311","message":"Your current subscription plan does not yet include access to glm-5"}}',
+  },
+  {
+    name: "QuotaExceeded 113",
+    message: "Your enterprise package has expired. Please contact your enterprise administrator.",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1314","message":"Your enterprise package has expired. Please contact your enterprise administrator."}}',
+  },
+  {
+    name: "QuotaExceeded 114",
+    message:
+      "[1309][Your GLM Coding Plan package has expired and is temporarily unavailable. You can resume using it after renewing the subscription on the official website.][20260929132151e73af01340d54b58]",
+    status: 429,
+    rawBody:
+      '{"type":"error","error":{"type":"rate_limit_error","code":"1309","message":"[1309][Your GLM Coding Plan package has expired and is temporarily unavailable. You can resume using it after renewing the subscription on the official website.][20260929132151e73af01340d54b58]"}}',
+  },
+  {
+    name: "ContentFilter 115",
+    message:
+      "System detected potentially unsafe or sensitive content in input or generation. Please avoid using prompts that may generate sensitive content. Thank you for your cooperation.",
+    status: 400,
+    rawBody:
+      '{"error":{"code":"1301","message":"System detected potentially unsafe or sensitive content in input or generation. Please avoid using prompts that may generate sensitive content. Thank you for your cooperation."}}',
+  },
+  {
+    name: "RateLimit 116",
+    message: "Rate limit reached for requests",
+    status: 429,
+    rawBody: '{"error":{"code":"1302","message":"Rate limit reached for requests"}}',
+  },
+  {
+    name: "RateLimit 117",
+    message: "The service may be temporarily overloaded, please try again later",
+    status: 429,
+    rawBody:
+      '{"error":{"code":"1305","message":"The service may be temporarily overloaded, please try again later"}}',
+  },
+  {
+    name: "RateLimit 118",
+    message: "Too many tokens, please wait before trying again.",
+    status: 429,
+    rawBody: '{"message":"Too many tokens, please wait before trying again."}',
+  },
+  {
+    name: "RateLimit 119",
+    message: "Too many tokens per day, please wait before trying again.",
+    status: 429,
+    rawBody: '{"message":"Too many tokens per day, please wait before trying again."}',
+  },
+  {
+    name: "RateLimit 120",
+    message: "Tokens per minute limit exceeded - too many tokens processed.",
+    status: 429,
+    rawBody:
+      '{"message":"Tokens per minute limit exceeded - too many tokens processed.","type":"too_many_tokens_error","param":"quota","code":"token_quota_exceeded"}',
+  },
+  {
+    name: "RateLimit 121",
+    message: "Token limit reached: too many tokens per minute for this model.",
+    status: 429,
+    rawBody: '{"message":"Token limit reached: too many tokens per minute for this model."}',
+  },
+  {
+    name: "RateLimit 122",
+    message: "User 10s request rate limit exhausted (3 of 3).",
+    status: 429,
+    rawBody:
+      '{"error":{"message":"User 10s request rate limit exhausted (3 of 3).","type":"rate_limit_exceeded","code":null}}',
+  },
+  {
+    name: "RateLimit 123",
+    message: "Token limit exceeded",
+    status: 429,
+    data: { code: "ThrottlingException" },
+  },
+  {
+    name: "RateLimit 124",
+    message: "Too many tokens, please try again later",
+    status: 429,
+    data: { code: "ThrottlingException" },
+  },
+  {
+    name: "RateLimit 125",
+    message: "Token limit exceeded",
+    status: 429,
+    rawBody: '{"__type":"com.amazonaws.bedrock#ThrottlingException"}',
+  },
+  {
+    name: "RateLimit 126",
+    message: "Too many tokens, please try again later",
+    status: 429,
+    rawBody: '{"__type":"com.amazonaws.bedrock#ThrottlingException"}',
+  },
+  {
+    name: "RateLimit 127",
+    message: "Token limit exceeded",
+    rawBody: '{"exception":{"type":"throttlingException"}}',
+  },
+  {
+    name: "RateLimit 128",
+    message: "Too many tokens, please try again later",
+    rawBody: '{"exception":{"type":"throttlingException"}}',
+  },
+  {
+    name: "RateLimit 129",
+    message: "Token limit exceeded",
+    status: 429,
+    http: {
+      url: "https://bedrock.test/model/example/converse-stream",
+      status: 429,
+      headers: { "x-amzn-errortype": "ThrottlingException:http://internal.amazon.com/coral/" },
+    },
+  },
+  {
+    name: "RateLimit 130",
+    message: "Too many tokens, please try again later",
+    status: 429,
+    http: {
+      url: "https://bedrock.test/model/example/converse-stream",
+      status: 429,
+      headers: { "x-amzn-errortype": "ThrottlingException:http://internal.amazon.com/coral/" },
+    },
+  },
+  {
+    name: "InvalidRequest 131",
+    message: "Upstream request failed: Model is unavailable.",
+    status: 400,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Model is unavailable."}}',
+  },
+  {
+    name: "InvalidRequest 132",
+    message: "Upstream request failed: Model is unavailable.",
+    status: 400,
+    rawBody:
+      '{"type":"error","error":{"type":"api_error","message":"Upstream request failed: Model is unavailable."}}',
+  },
+  {
+    name: "Provider 133",
+    message: "Upstream request failed: Model is unavailable.",
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Model is unavailable."}}',
+  },
+  {
+    name: "Provider 134",
+    message: "Upstream request failed: Model is unavailable.",
+    status: 200,
+    rawBody:
+      '{"error":{"type":"server_error","message":"Upstream request failed: Model is unavailable."}}',
+  },
+  {
+    name: "QuotaExceeded 135",
+    message: '{"code":"bad_request","error":{"code":"usage_not_included"}}',
+  },
+  { name: "Provider 136", message: '{"code":"bad_request","error":{"code":"server_error"}}' },
+  {
+    name: "InvalidRequest 137",
+    message: '{"code":"bad_request","error":{"type":"invalid_request_error"}}',
+  },
+  { name: "Provider 138", message: '{"error":{"message":"no_kv_space"}}' },
+  { name: "Provider 139", message: '{"type":"error","error":{"code":123}}' },
+  { name: "Provider 140", message: "not-json" },
+  { name: "Provider 141", message: "network error" },
+  {
+    name: "Provider 142",
+    message: "Request failed",
+    rawBody: '{"type":"error","error":{"type":"overloaded_error","message":"Try again"}}',
+  },
+  {
+    name: "QuotaExceeded 143",
+    message: "Request failed",
+    rawBody: '{"error":{"code":"insufficient_quota","message":"Request failed"}}',
+  },
+  {
+    name: "Authentication 144",
+    message: "Request failed",
+    rawBody:
+      '{"type":"response.failed","response":{"error":{"code":"authentication_error","message":"Denied"}}}',
+  },
+  {
+    name: "Provider 145",
+    message: "Request failed",
+    rawBody: '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Try again"}}',
+  },
+  {
+    name: "RateLimit 146",
+    message: "Request failed",
+    rawBody: '{"exception":{"type":"throttlingException","details":{"message":"Try again"}}}',
+  },
+  {
+    name: "Authentication 147",
+    message: "Request failed",
+    status: 400,
+    rawBody: '{"message":"Request failed"}',
+    data: { error: { code: "authentication_error" } },
+  },
+  {
+    name: "Authentication 148",
+    message: "Request failed",
+    status: 400,
+    rawBody: '{"message":"Request failed"}',
+    data: '{"error":{"code":"authentication_error"}}',
+  },
+  {
+    name: "InvalidRequest 149",
+    message:
+      "too many tokens: max tokens must be less than or equal to 4096, the maximum output length for this model - received 1000000.",
+    status: 400,
+    rawBody:
+      '{"error_type":"TOO_MANY_TOKENS","message":"too many tokens: max tokens must be less than or equal to 4096, the maximum output length for this model - received 1000000."}',
+  },
+  {
+    name: "Authentication 150",
+    message: "API key not valid. Please pass a valid API key.",
+    status: 400,
+    rawBody:
+      '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"},{"@type":"type.googleapis.com/google.rpc.LocalizedMessage","locale":"en-US","message":"API key not valid. Please pass a valid API key."}]}}',
+  },
+  {
+    name: "Authentication 151",
+    message: "Incorrect API key provided. You can obtain an API key from https://console.x.ai.",
+    status: 400,
+    rawBody: '{"code":"invalid-argument","error":"Incorrect API key provided."}',
+  },
+  {
+    name: "QuotaExceeded 152",
+    message: "Request failed",
+    rawBody: '{"error":{"code":"insufficient_quota"}}',
+  },
+  {
+    name: "InvalidRequest 153",
+    message: "Unknown Model, please check the model code.",
+    rawBody: '{"type":"response.failed","response":{"error":{"code":"model_not_found"}}}',
+  },
+  {
+    name: "Authentication 154",
+    message: "Your GLM Coding Plan package has expired and is temporarily unavailable.",
+    rawBody: '{"type":"response.failed","response":{"error":{"code":"permission_denied"}}}',
+  },
+  {
+    name: "QuotaExceeded 155",
+    message:
+      "Quota exceeded for aiplatform.googleapis.com/global_online_prediction_requests_per_base_model",
+    status: 429,
+    rawBody:
+      '[{"error":{"code":429,"message":"Quota exceeded for aiplatform.googleapis.com/global_online_prediction_requests_per_base_model","status":"RESOURCE_EXHAUSTED"}}]',
+  },
+  {
+    name: "Authentication 156",
+    message: "API key not valid.",
+    status: 400,
+    rawBody:
+      '[{"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]}}]',
+  },
+  { name: "Provider 157", message: "failed", rawBody: "[]" },
+  { name: "Provider 158", message: "failed", rawBody: '[{"message":"outer"}]' },
+  { name: "Provider 159", message: "failed", rawBody: '[{"error":"plain"}]' },
+  {
+    name: "Provider 160",
+    message: "failed",
+    rawBody: '[{"error":{"message":"a"}},{"error":{"message":"b"}}]',
+  },
+  {
+    name: "InvalidRequest 161",
+    message: "model not found",
+    status: 404,
+    rawBody:
+      '{"error":{"message":"model not found","type":"invalid_request_error","code":"model_not_found"}}',
+    http: { url: "https://api.test/v1", status: 404, headers: {} },
+  },
+  {
+    name: "QuotaExceeded 162",
+    message: "Free usage limit reached.",
+    status: 429,
+    rawBody:
+      '{"type":"error","error":{"type":"FreeLimitGoActiveError","message":"Free usage limit reached."},"metadata":{"workspace":"wrk_go","reason":"go_active"}}',
+  },
+];
+
+const PINNED_MESSAGE_OVERFLOW = [
+  { name: "MessageOverflow 1", message: "tokens in request more than max tokens allowed" },
+  {
+    name: "MessageOverflow 2",
+    message: "Requested token count exceeds the model's maximum context length of 131072 tokens.",
+  },
+  {
+    name: "MessageOverflow 3",
+    message: "Requested input length 600010 exceeds maximum input length 131071",
+  },
+  {
+    name: "MessageOverflow 4",
+    message: "Input length (265330) exceeds model's maximum context length (262144).",
+  },
+  {
+    name: "MessageOverflow 5",
+    message: "Input length 131393 exceeds the maximum allowed input length of 131040 tokens.",
+  },
+  {
+    name: "MessageOverflow 6",
+    message: "The input (516368 tokens) is longer than the model's context length (262144 tokens).",
+  },
+  {
+    name: "MessageOverflow 7",
+    message:
+      "The input is longer than the model's context length trace_id: 39d8c3a5c6c91dbc8dd9055f0b37e084",
+  },
+  {
+    name: "MessageOverflow 8",
+    message: "Prompt has 5,958,968 tokens, but the configured context size is 256,000 tokens",
+  },
+  { name: "MessageOverflow 9", message: "Range of input length should be [1, 129024]" },
+  { name: "MessageOverflow 10", message: "Too many tokens" },
+  {
+    name: "MessageOverflow 11",
+    message:
+      "Input validation error: `inputs` tokens + `max_new_tokens` must be <= 131073. Given: 600035 `inputs` tokens and 16 `max_new_tokens`",
+  },
+  { name: "MessageOverflow 12", message: "Token limit exceeded" },
+  { name: "MessageOverflow 13", message: "Prompt exceeds max length" },
+  { name: "MessageOverflow 14", message: "The input is too long for the selected model." },
+  {
+    name: "MessageOverflow 15",
+    message: "This text request is too large for the model's configured input limit.",
+  },
+  { name: "MessageOverflow 16", message: "[400003] Input tokens exceed the model context limit." },
+  {
+    name: "MessageOverflow 17",
+    message: "The number of input tokens exceeds the model's context limit.",
+  },
+  {
+    name: "MessageOverflow 18",
+    message:
+      "litellm.ContextWindowExceededError: litellm.BadRequestError: litellm._pre_call_checks: Context Window exceeded for given call. No models have context window large enough for this call.",
+  },
+  { name: "MessageOverflow 19", message: "413 status code (no body)" },
+  { name: "MessageOverflow 20", message: "Too many tokens" },
+];
+
+const PINNED_MESSAGE_NOT_OVERFLOW = [
+  {
+    name: "MessageNotOverflow 1",
+    message: "Throttling error: Too many tokens, please wait before trying again.",
+  },
+  { name: "MessageNotOverflow 2", message: "Rate limit exceeded, please retry after 30 seconds." },
+  { name: "MessageNotOverflow 3", message: "Too many requests. Please slow down." },
+  { name: "MessageNotOverflow 4", message: "Too many tokens, please wait before trying again." },
+  {
+    name: "MessageNotOverflow 5",
+    message: "Too many tokens per day, please wait before trying again.",
+  },
+];
+
+function pinnedError(fixture) {
+  return {
+    type: "provider.invalid",
+    message: fixture.message,
+    ...(fixture.status === undefined ? {} : { status: fixture.status }),
+    ...(fixture.rawBody === undefined ? {} : { response: { body: fixture.rawBody } }),
+    ...(fixture.data === undefined ? {} : { data: fixture.data }),
+    ...(fixture.http === undefined ? {} : { http: fixture.http }),
+  };
+}
+
+// Usefulness: verifies every pinned context-overflow fixture maps to context-limit.
+test("opencode matches every pinned context-overflow fixture", async () => {
+  for (const fixture of [...PINNED_OVERFLOW, ...PINNED_MESSAGE_OVERFLOW]) {
+    const error = await rejectTurnWith({
+      exitCode: 1,
+      stdout: errorEvent(pinnedError(fixture)),
+    });
+    expect(error.errorKind, fixture.name).toBe("context-limit");
+  }
+});
+
+// Usefulness: verifies every pinned non-overflow fixture stays outside context-limit.
+test("opencode matches every pinned non-overflow fixture", async () => {
+  for (const fixture of [...PINNED_NOT_OVERFLOW, ...PINNED_MESSAGE_NOT_OVERFLOW]) {
+    const error = await rejectTurnWith({
+      exitCode: 1,
+      stdout: errorEvent(pinnedError(fixture)),
+    });
+    expect(error.errorKind, fixture.name).toBeUndefined();
+  }
+});

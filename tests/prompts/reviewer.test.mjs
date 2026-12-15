@@ -1012,6 +1012,19 @@ test("reviewer prompt bars the deletion of an entry that the turn cannot show it
   );
 });
 
+// Usefulness: verifies #2330 — bars writes to pre-existing entries, unlike the deletion test, with cache and Git exemptions in both formats.
+test.each([
+  ["markdown", {}],
+  ["json", { reportFormat: "json" }],
+])(
+  "reviewer prompt bars a write to an entry that existed before the turn in %s format",
+  (_name, options) => {
+    expect(reviewerPrompt({ prompt: "check the fix", ...options })).toContain(
+      "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead. A tool's write to its own default cache is exempt. So is a write by Git or the test slot wrapper to its own metadata or lock files.",
+    );
+  },
+);
+
 // Usefulness: verifies acceptance #1171 — the cache rule names no tool, as the issue requires, so
 // it fits any repository; the removal rule it limits stays in the prompt.
 test("reviewer prompt cache rule names no tool or repository", () => {

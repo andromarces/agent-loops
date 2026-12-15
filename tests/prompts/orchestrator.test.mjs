@@ -311,7 +311,7 @@ test("resultPrompt carries the reviewed state for a reviewer result", () => {
     maxSteps: 3,
   });
   expect(prompt).toContain('"reviewed"');
-  expect(prompt).toContain('"digest": "d"');
+  expect(prompt).toContain('"digest":"d"');
 });
 
 // Usefulness: verifies resultPrompt carries the outside-block report labels of a worker result
@@ -348,7 +348,7 @@ test("resultPrompt carries the repair outcome of a null report", () => {
     stepsUsed: 1,
     maxSteps: 3,
   });
-  expect(prompt).toContain('"reportRepairOutcome": "mismatched"');
+  expect(prompt).toContain('"reportRepairOutcome":"mismatched"');
 });
 
 // Usefulness: verifies issue #2156 — the headless parent receives the null report so it can key the
@@ -359,7 +359,123 @@ test("resultPrompt carries the null report of a parse miss", () => {
     stepsUsed: 1,
     maxSteps: 3,
   });
-  expect(prompt).toContain('"report": null');
+  expect(prompt).toContain('"report":null');
+});
+
+// Usefulness: verifies a parsed headless report omits the response text and carries neither response nor raw.
+test("resultPrompt omits the response when the report parses", () => {
+  const marker = "UNIQUE-PARSED-RESPONSE-TEXT";
+  const report = { conclusion: "done", why: "ok", blockers: "none" };
+  const prompt = resultPrompt({
+    result: { role: "worker", status: "ok", response: marker, report },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  const json = prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1);
+  const payload = JSON.parse(json);
+  expect(prompt).not.toContain(marker);
+  expect(prompt).not.toContain('"response"');
+  expect(prompt).not.toContain('"raw"');
+  expect(payload).not.toHaveProperty("response");
+  expect(payload).not.toHaveProperty("raw");
+  expect(payload.report).toEqual(report);
+  expect(prompt).toContain(`\n${JSON.stringify(payload)}\n\n`);
+});
+
+// Usefulness: verifies a null headless report sends the whole response exactly once as raw.
+test("resultPrompt sends a null report response once as raw", () => {
+  const response = `${"x".repeat(3000)}-END`;
+  const prompt = resultPrompt({
+    result: { role: "worker", status: "ok", response, report: null },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  const json = prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1);
+  const payload = JSON.parse(json);
+  expect(prompt.split(response).length - 1).toBe(1);
+  expect(payload).not.toHaveProperty("response");
+  expect(payload.raw).toBe(response);
+  expect(payload.report).toBeNull();
+  expect(prompt).toContain(`\n${JSON.stringify(payload)}\n\n`);
+});
+
+// Usefulness: verifies a worker outside-block exception sends raw with the full response, and a report with no pointer sends no raw.
+test("resultPrompt sends raw for a worker outside-block exception", () => {
+  const exceptionResponse = [
+    "The runner holds no failing line.",
+    "",
+    "The gate shows every job green.",
+    "",
+    "Conclusion: done",
+    "Why: the evidence above",
+    "Blockers: none",
+  ].join("\n");
+  const exceptionReport = { conclusion: "done", why: "the evidence above", blockers: "none" };
+  const withException = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: exceptionResponse,
+      report: exceptionReport,
+      reportOutsideBlockException: true,
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  const payloadOf = (prompt) =>
+    JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
+  expect(payloadOf(withException).raw).toBe(exceptionResponse);
+  expect(withException.split(JSON.stringify(exceptionResponse)).length - 1).toBe(1);
+  expect(withException).not.toContain('"response"');
+  const noPointer = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "Conclusion: done\nWhy: ok\nBlockers: none",
+      report: { conclusion: "done", why: "ok", blockers: "none" },
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(payloadOf(noPointer)).not.toHaveProperty("raw");
+});
+
+// Usefulness: verifies reviewer accept and reject results render different headless prompts with the right verdict in both formats.
+test("resultPrompt carries the reviewer verdict in both report formats", () => {
+  const report = { conclusion: "done", why: "ok", blockers: "none" };
+  const markdown = (verdict) => ({
+    role: "reviewer",
+    status: "ok",
+    response: `Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: ${verdict}`,
+    report,
+  });
+  const json = (verdict) => ({
+    role: "reviewer",
+    status: "ok",
+    response: "raw response",
+    report,
+    verdict,
+  });
+  const payloadOf = (prompt) =>
+    JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
+  for (const reportFormat of ["markdown", "json"]) {
+    const make = reportFormat === "markdown" ? markdown : json;
+    const accept = resultPrompt({
+      result: make("accept"),
+      stepsUsed: 1,
+      maxSteps: 3,
+      reportFormat,
+    });
+    const reject = resultPrompt({
+      result: make("reject"),
+      stepsUsed: 1,
+      maxSteps: 3,
+      reportFormat,
+    });
+    expect(payloadOf(accept).verdict, reportFormat).toBe("accept");
+    expect(payloadOf(reject).verdict, reportFormat).toBe("reject");
+    expect(accept, reportFormat).not.toBe(reject);
+  }
 });
 
 // Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
@@ -1448,11 +1564,12 @@ test("resultPrompt produces expected prompt for ok result", () => {
     stepsUsed: 2,
     maxSteps: 5,
   });
-  expect(prompt).toContain('"role": "worker"');
-  expect(prompt).toContain('"status": "ok"');
-  expect(prompt).toContain('"response": "all done"');
-  expect(prompt).toContain('"stepsUsed": 2');
-  expect(prompt).toContain('"stepsRemaining": 3');
+  expect(prompt).toContain('"role":"worker"');
+  expect(prompt).toContain('"status":"ok"');
+  expect(prompt).toContain('"raw":"all done"');
+  expect(prompt).not.toContain('"response"');
+  expect(prompt).toContain('"stepsUsed":2');
+  expect(prompt).toContain('"stepsRemaining":3');
 });
 
 // Usefulness: verifies resultPrompt produces expected formatted payload for error result.
@@ -1462,10 +1579,10 @@ test("resultPrompt produces expected prompt for error result", () => {
     stepsUsed: 1,
     maxSteps: 1,
   });
-  expect(prompt).toContain('"role": "reviewer"');
-  expect(prompt).toContain('"status": "error"');
-  expect(prompt).toContain('"error": "timed out"');
-  expect(prompt).toContain('"stepsRemaining": 0');
+  expect(prompt).toContain('"role":"reviewer"');
+  expect(prompt).toContain('"status":"error"');
+  expect(prompt).toContain('"error":"timed out"');
+  expect(prompt).toContain('"stepsRemaining":0');
 });
 
 // Usefulness: verifies repairPrompt states the error and formats the repair request.
@@ -1839,7 +1956,7 @@ test("the result prompt carries the runtime-read required-check status", () => {
   expect(prompt).toMatch(/"prChecks"/);
   expect(prompt).toMatch(/"failing"/);
   // The head the status describes, so a parent can tell which commit it covers.
-  expect(prompt).toMatch(/"head": "abc"/);
+  expect(prompt).toMatch(/"head":"abc"/);
 });
 
 // Usefulness: verifies a worker result carries no status field, because only a
@@ -1893,7 +2010,7 @@ test("the result prompt carries the runtime-run test result only when the result
     maxSteps: 5,
   });
   expect(withRun).toMatch(/"testRun"/);
-  expect(withRun).toMatch(/"exitCode": 1/);
+  expect(withRun).toMatch(/"exitCode":1/);
   const without = resultPrompt({
     result: { role: "worker", status: "ok", response: "done" },
     stepsUsed: 1,
@@ -2190,7 +2307,7 @@ test("the result prompt carries shellDenied only when the result has it", () => 
     maxSteps: 5,
   });
   const clean = resultPrompt({ result: base, stepsUsed: 1, maxSteps: 5 });
-  expect(denied).toContain('"shellDenied": true');
+  expect(denied).toContain('"shellDenied":true');
   expect(clean).not.toContain("shellDenied");
 });
 
@@ -2214,7 +2331,9 @@ test("resultPrompt renders no raw line separator from untrusted result fields", 
     expect(prompt).not.toContain(raw);
   }
   const json = prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1);
-  expect(JSON.parse(json).response).toBe(`Verdict${hostile}`);
+  const parsed = JSON.parse(json);
+  expect(parsed.raw).toBe(`Verdict${hostile}`);
+  expect(parsed).not.toHaveProperty("response");
 });
 
 // Usefulness: verifies the refusal and repair prompts, which carry text from a child or a parent
@@ -2236,7 +2355,7 @@ test("the result prompt carries transient only when the error result has it", ()
     maxSteps: 5,
   });
   const plain = resultPrompt({ result: base, stepsUsed: 1, maxSteps: 5 });
-  expect(flagged).toContain('"transient": "capacity"');
+  expect(flagged).toContain('"transient":"capacity"');
   expect(plain).not.toContain("transient");
 });
 
@@ -2265,7 +2384,7 @@ test("the headless prompt states the provider safety refusal action", () => {
     stepsUsed: 1,
     maxSteps: 3,
   });
-  expect(refused).toContain('"refusal": "provider-safety"');
+  expect(refused).toContain('"refusal":"provider-safety"');
 });
 
 // Usefulness: verifies the compare-head prompt states the continuation rule, so the orchestrator

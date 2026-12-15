@@ -805,8 +805,8 @@ test("headless result prompts carry shellDenied for the turn that had it and no 
     const [, afterWorker, afterReviewer, afterSecondWorker] = orchAdapter.recorded.map(
       (call) => call.prompt,
     );
-    expect(afterWorker).toContain('"shellDenied": true');
-    expect(afterReviewer).toContain('"shellDenied": true');
+    expect(afterWorker).toContain('"shellDenied":true');
+    expect(afterReviewer).toContain('"shellDenied":true');
     expect(afterSecondWorker).not.toContain("shellDenied");
     expect(orchestrator).not.toHaveProperty("shellDenied");
   } finally {

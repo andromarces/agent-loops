@@ -12,6 +12,7 @@ import {
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
+import { resultVerdictForFormat } from "../lib/report.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
 import { CHILD_EXIT_CEILING_MS, DEFAULT_WAIT_SECONDS } from "../lib/checks/check-wait.mjs";
@@ -851,15 +852,24 @@ export function resultPrompt({
   timeout = null,
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
+  reportFormat = "markdown",
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const payload = {
     role: result.role,
     status: result.status,
-    ...(result.status === "ok" ? { response: result.response } : { error: result.error }),
-    // The interactive envelope carries the parsed report. The headless parent keys the
-    // closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(result.status === "ok" ? {} : { error: result.error }),
+    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
+    // turn on `report: null` instead of the response text (issue #2156).
     ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
+    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
+    ...(result.status === "ok" && (!result.report || result.reportOutsideBlockException)
+      ? { raw: result.response }
+      : {}),
+    // A reviewer result carries the verdict from the validated record or the response line.
+    ...(result.status === "ok" && result.role === "reviewer"
+      ? { verdict: resultVerdictForFormat(result, reportFormat) }
+      : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.
     // They also carry the PR check status, the evidence fields (ADR 0017), and a refused
@@ -888,7 +898,7 @@ export function resultPrompt({
   return escapeLineSeparators(
     `
 Role execution result:
-${JSON.stringify(payload, null, 2)}
+${JSON.stringify(payload)}
 ${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPr === null ? "" : `\n${undeclaredPrNote(undeclaredPr, { orchestratorKind, timeout, waitCommand })}\n`}
 ${NEXT_ACTION_TAIL}
 `.trim(),

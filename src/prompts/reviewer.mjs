@@ -5,6 +5,7 @@ import {
   REMOTE_WRITE_ACTIONS,
   SHELL_EXCEPTION,
   SHELL_ONLY_LIMIT_SENTENCE,
+  checkpointBlock,
   initTaskBlock,
   jsonReportBlock,
   liveDataRule,
@@ -213,6 +214,7 @@ const toolCacheItems = (scratchDir) => [
   "Do not report it in Notes.",
   chosenPathOutput(scratchDir),
   "Never delete an entry that you cannot show this turn created. A shared directory can hold entries that existed before this turn.",
+  "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead. A tool's write to its own default cache is exempt. So is a write by Git or the test slot wrapper to its own metadata or lock files.",
 ];
 
 // Each item holds at most six sentences, so the rendered prompt stays within the style limits.
@@ -256,6 +258,18 @@ const sandboxNotes = {
   ],
 };
 
+const auditSandboxNotes = {
+  none: [
+    "- This turn runs with no sandbox. The shell commands that you run can write anywhere that the user account can write, and can reach the network. You can run the project's tests, within the file-change rule.",
+    sandboxNotes.none[1],
+  ],
+  "read-only": sandboxNotes["read-only"],
+  "workspace-write": sandboxNotes["workspace-write"],
+};
+
+const REVIEWER_READ_ONLY_RULE =
+  "Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.";
+
 // The reviewer variant of the probe-copy rule names its install ban and the runtime environment
 // The runtime does not detect a breach.
 /**
@@ -277,6 +291,8 @@ export function reviewerPrompt({
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
   reportFormat = "markdown",
+  checkpoint = null,
+  checkpointTrigger = null,
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -291,7 +307,7 @@ export function reviewerPrompt({
       : `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`;
   return escapeLineSeparators(
     `
-Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.
+${REVIEWER_READ_ONLY_RULE}
 
 ${scratchWriteRule(scratchDir)}
 
@@ -305,8 +321,34 @@ ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, n
 
 ${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
 
-${initTaskBlock(task)}Instructions:
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}Instructions:
 ${prompt}
 `.trim(),
+  );
+}
+
+/**
+ * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
+ * It carries no closing block and no PR review rule.
+ */
+export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
+  const sandbox =
+    sandboxMode === null
+      ? ""
+      : `\n\n${[sandboxHeader, ...auditSandboxNotes[sandboxMode], noEditLine].join("\n")}`;
+  return escapeLineSeparators(
+    `${REVIEWER_READ_ONLY_RULE}
+
+${scratchWriteRule(scratchDir)}
+
+${remoteWriteRule}
+${probeCopyRule("repository")}
+${processRule}
+${secretFileRule}
+${testSlotRule()}
+${unnamedHostRule()}${sandbox}
+
+Instructions:
+${prompt}`,
   );
 }
