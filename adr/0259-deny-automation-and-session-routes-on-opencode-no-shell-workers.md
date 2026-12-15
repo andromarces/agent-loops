@@ -71,6 +71,7 @@ After the fix, each route ran a new control and probe pair with byte-identical t
 ## Links
 
 - [Issue #2328](https://github.com/andromarces/agent-loops/issues/2328)
+- [PR #2346](https://github.com/andromarces/agent-loops/pull/2346)
 - Implementation: `NO_SHELL_CONFIG` in `src/agents/opencode.mjs`, the `--worker-no-shell` help text in `src/help.mjs`, and the OpenCode paragraph in `docs/reference/role.md`
 - Tests: `tests/agents/opencode.args.test.mjs`
 - [ADR 0243: Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
