@@ -47,6 +47,7 @@ Andro Marces
 ## Links
 
 - [Issue #2333: Omit the test output tail of a passing --test-cmd run from reviewer and orchestrator payloads](https://github.com/andromarces/agent-loops/issues/2333)
+- [PR #2349: Omit the passing test-run tail from model payloads](https://github.com/andromarces/agent-loops/pull/2349)
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md)
 - [ADR 0201: Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md)
