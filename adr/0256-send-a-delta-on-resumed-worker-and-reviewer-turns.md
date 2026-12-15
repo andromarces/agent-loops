@@ -63,6 +63,7 @@ Andro Marces
 ## Links
 
 - [Issue #2334: Send a delta, not the full rule set, on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/issues/2334)
+- [Pull request #2344: Send a delta on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/pull/2344)
 - [ADR 0193: Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)
 - [ADR 0199: Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md)
 - Code: `workerPrompt` in `src/prompts/worker.mjs`, `reviewerPrompt` in `src/prompts/reviewer.mjs`, and `runChild` in `src/child-turn.mjs`
