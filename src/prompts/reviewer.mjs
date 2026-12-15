@@ -229,7 +229,7 @@ const toolCacheItems = (scratchDir) => [
 ];
 
 // Each item holds at most six sentences, so the rendered prompt stays within the style limits.
-const scratchWriteRule = (scratchDir) =>
+const scratchWriteRule = (scratchDir, platform) =>
   [
     "A test, build, or probe follows these rules:",
     "- A test, build, or probe is allowed when every write goes to an ignored path or to a temporary file outside the repository.",
@@ -238,8 +238,12 @@ const scratchWriteRule = (scratchDir) =>
     `- ${scratchPlacement(scratchDir)}`,
     "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
     "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
-    "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
-    `- ${tempPathRule("repository", ", such as `/tmp`")}`,
+    ...(platform === "win32"
+      ? [
+          "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
+        ]
+      : []),
+    `- ${tempPathRule("repository", ", such as `/tmp`", { platform })}`,
     `- ${tempRemovalRule("repository")}`,
     `- ${ignoredPathRemoval(scratchDir)}`,
     "- Keep output that a later step needs, for example a coverage report that the task asks for. Name that output in Notes.",
@@ -309,6 +313,7 @@ const REVIEWER_READ_ONLY_RULE =
  * optional value omits its part.
  * `sandboxMode` adds its mode note, `task` adds the init task block, and `scratchDir` names the
  * turn scratch folder.
+ * `platform`, `execPath`, and `cliPath` select the shell command paths and forms.
  */
 export function reviewerPrompt({
   prompt,
@@ -324,6 +329,9 @@ export function reviewerPrompt({
   reportFormat = "markdown",
   checkpoint = null,
   checkpointTrigger = null,
+  platform = process.platform,
+  execPath,
+  cliPath,
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -357,13 +365,13 @@ ${prompt}`.trim(),
     `
 ${REVIEWER_READ_ONLY_RULE}
 
-${scratchWriteRule(scratchDir)}
+${scratchWriteRule(scratchDir, platform)}
 
 ${remoteWriteRule}
-${probeCopyRule("repository")}
+${probeCopyRule("repository", { platform })}
 ${processRule}
 ${secretFileRule}
-${testSlotRule()}
+${testSlotRule({ platform, execPath, cliPath })}
 
 ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 

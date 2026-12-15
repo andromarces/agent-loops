@@ -254,8 +254,9 @@ const slotCommandForms = (options) =>
  * checks. It also runs one test command at a time, with no concurrent copy and no background test
  * run.
  */
-export function testSlotRule(options) {
+export function testSlotRule(options = {}) {
   const forms = slotCommandForms(options);
+  const platform = options.platform ?? process.platform;
   if (forms === null) {
     return `Run a targeted test file directly.${TARGETED_RUN_BOUND_ITEMS}
   - ${ONE_TEST_AT_A_TIME}
@@ -263,6 +264,14 @@ export function testSlotRule(options) {
   - ${NO_LOAD_GENERATORS}`;
   }
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
+  const windowsBullets =
+    platform === "win32"
+      ? "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n"
+      : "";
+  const wrapperShell =
+    platform === "win32"
+      ? "The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths."
+      : "The wrapper runs the quoted command in /bin/sh, not in your shell tool.";
   return `Run a targeted test file through the test slot wrapper with --if-held. The wrapper runs directly while all slots are free and waits for a slot while any slot is held.
 ${TARGETED_RUN_BOUND_ITEMS}
   - Run any broader run through the test slot wrapper, as a full suite.
@@ -270,10 +279,8 @@ ${TARGETED_RUN_BOUND_ITEMS}
   - Use the command for the shell that your shell tool runs. Pass the suite command as an argument vector after --.
   - ${commands}
   - Two or more arguments after -- form an argument vector that runs without a shell, so no shell quoting applies.
-  - From Git Bash on Windows, use this argument-vector form as the default.
-  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.
-  - One argument after -- keeps the shell-string form.
-  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass \`bash -c '<command>'\` or use absolute paths.
+${windowsBullets}  - One argument after -- keeps the shell-string form.
+  - ${wrapperShell}
   - For a targeted run, put --if-held after test-slot and pass the targeted command as the same vector.
   - Exit code 75 means that no slot was free within the wait bound and the command did not run. Report it as unresolved, not as a pass or a failure.
   - ${ONE_TEST_AT_A_TIME}
@@ -440,18 +447,28 @@ ${JSON.stringify(checkpoint)}
 
 /**
  * The discarded-output and probe-placement sentences of the temporary-path rule. The first-turn
- * worker prompt and the reviewer prompt carry them through `tempPathRule`, and the resumed worker
- * prompt carries them on its own (ADR 0068, ADR 0108).
+ * worker prompt and the reviewer prompt carry them through `tempPathRule`. The resumed worker
+ * prompt carries them on its own (ADR 0068, ADR 0108). The `platform` option selects the Windows
+ * shell names and defaults to `process.platform`.
  */
-export const nullDeviceAndProbePlacementRule =
-  "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
+export function nullDeviceAndProbePlacementRule({ platform = process.platform } = {}) {
+  const nullDevices =
+    platform === "win32"
+      ? "`/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd"
+      : "`/dev/null` in a POSIX shell or Git Bash";
+  return `Send a discarded output to the null device, never to a file such as \`/tmp/null\`. The null device is ${nullDevices}. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.`;
+}
 
 /**
  * The temporary-path rule of the worker and reviewer prompts. `place` names the tree that the
  * temporary path lies outside of, and `literalExample` optionally extends the bar on a literal path.
+ * The `platform` option selects the Windows shell forms and defaults to `process.platform`.
  */
-export const tempPathRule = (place, literalExample = "") =>
-  `Build a temporary path outside the ${place} from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory${literalExample}. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports. ${nullDeviceAndProbePlacementRule}`;
+export const tempPathRule = (place, literalExample = "", { platform = process.platform } = {}) => {
+  const placement = `Build a temporary path outside the ${place} from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory${literalExample}. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports.`;
+  const nullDevice = nullDeviceAndProbePlacementRule({ platform });
+  return platform === "win32" ? `${placement} ${nullDevice}` : `${placement}\n  - ${nullDevice}`;
+};
 
 /**
  * The temporary-file removal rule of the worker and reviewer prompts. `place` names the tree that
@@ -488,22 +505,27 @@ const PROBE_REMOVE_WORK_TREE =
 const PROBE_REVIEWER_NO_LINK =
   "A probe copy of the repository, of the current commit or another commit, never links or junctions a directory of any work tree or checkout (the work tree, the primary checkout, or another work tree) into it.";
 
-const PROBE_LINK_SAFE_REMOVAL =
-  'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
+const PROBE_LINK_SAFE_REMOVAL_WINDOWS =
+  '`cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or ';
+
+const PROBE_LINK_SAFE_REMOVAL = (platform) =>
+  `When a probe copy holds a link or junction, remove it without a recursive delete that follows links: ${platform === "win32" ? PROBE_LINK_SAFE_REMOVAL_WINDOWS : ""}\`rm -rf "<probe copy>"\` on POSIX.`;
 
 const probeCopyText = {
-  "work tree": () =>
-    `${PROBE_IS_GIT_WORK_TREE} A probe copy with no dependencies of its own runs only commands that need none. ${PROBE_INSTALL_BAN} ${PROBE_REMOVE_WORK_TREE} ${PROBE_LINK_SAFE_REMOVAL}
+  "work tree": (platform) =>
+    `${PROBE_IS_GIT_WORK_TREE} A probe copy with no dependencies of its own runs only commands that need none. ${PROBE_INSTALL_BAN} ${PROBE_REMOVE_WORK_TREE} ${PROBE_LINK_SAFE_REMOVAL(platform)}
   - A tool such as \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write. Before \`pnpm run\` or \`pnpm exec\` in a probe copy, set \`PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn\` in the environment of that command, or ${INSTALLED_BINARY}. pnpm installs from its dependency check by default.`,
-  repository: () =>
-    `Run no ${NO_DEPENDENCY_INSTALL} in this turn, and start no command that installs, such as a package manager install, add, update, or repair command, or a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository and reaches every work tree that links it, and the runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL} The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, ${INSTALLED_BINARY} instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
+  repository: (platform) =>
+    `Run no ${NO_DEPENDENCY_INSTALL} in this turn, and start no command that installs, such as a package manager install, add, update, or repair command, or a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository and reaches every work tree that links it, and the runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL(platform)} The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, ${INSTALLED_BINARY} instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
 };
 
 /**
  * The probe-copy dependency rule of the worker and reviewer prompts. `place` selects the wording
- * that the prompt for that tree carries.
+ * that the prompt for that tree carries. The `platform` option selects the removal form and
+ * defaults to `process.platform`.
  */
-export const probeCopyRule = (place) => probeCopyText[place]();
+export const probeCopyRule = (place, { platform = process.platform } = {}) =>
+  probeCopyText[place](platform);
 
 /** What a pull request body describes. The worker and orchestrator prompts share it. */
 export const PR_BODY_SCOPE =
