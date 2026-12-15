@@ -173,7 +173,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted
 - 0223 — [Restate the targeted-run rule beside the worker task text](0223-restate-the-targeted-run-rule-beside-the-worker-task-text.md) — accepted
-- 0225 — [Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) — accepted
+- 0225 — [Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md) — partially-superseded — Partially superseded by [ADR 0258](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md).
 - 0226 — [Read a batch pull request head from a temporary ref](0226-read-a-batch-pull-request-head-from-a-temporary-ref.md) — accepted
 - 0227 — [Skip the parent dependency install for an out-of-tree task](0227-skip-the-parent-dependency-install-for-an-out-of-tree-task.md) — accepted
 - 0228 — [Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md) — partially-superseded — Partially superseded by [ADR 0229](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md).
@@ -203,3 +203,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
+- 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted

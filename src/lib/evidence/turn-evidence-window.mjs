@@ -44,7 +44,7 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @property {{ head: string, clean: boolean } | null | undefined} workTreeEvidence the read work
  *   tree state, `undefined` before the read and `null` when it failed
  * @property {object | null} tmpdirBefore
- * @property {string[]} tmpdirLiteralRoots
+ * @property {string[] | undefined} tmpdirLiteralRoots
  * @property {number} tmpdirReadBoundMs the worker inherited read bound; a reviewer read has none
  * @property {object | null} storeBefore
  * @property {object | null} advisory
@@ -63,6 +63,8 @@ import { reviewedState, snapshot } from "../snapshot.mjs";
  * @param {ChildEvidenceState} state
  */
 async function readBeforeTurn(state) {
+  const literalRoots = state.tmpdirLiteralRoots ?? (await literalTmpdirRoots());
+  state.tmpdirLiteralRoots = literalRoots;
   if (state.isWorker) {
     const mainRead = readMainWorkTree(state.cwd, { deadlineMs: state.mainReadDeadlineMs });
     const [copiedSources, shared, lockfiles, main, tmpdir] = await Promise.all([
@@ -74,7 +76,7 @@ async function readBeforeTurn(state) {
       // The literal roots are read without the inherited bound, so a slow inherited read cannot
       // drop a literal entry.
       snapshotWorkerTmpdir({
-        literalRoots: state.tmpdirLiteralRoots,
+        literalRoots,
         inheritedBoundMs: state.tmpdirReadBoundMs,
       }),
     ]);
@@ -94,7 +96,7 @@ async function readBeforeTurn(state) {
   }
   const [copiedSources, tmpdir, store] = await Promise.all([
     readCopiedSources(state, { signal: state.signal }),
-    snapshotInheritedTmpdir({ literalRoots: state.tmpdirLiteralRoots }),
+    snapshotInheritedTmpdir({ literalRoots }),
     snapshotPackageStore({ cwd: state.cwd }),
   ]);
   state.localSourcesBefore = copiedSources;
@@ -390,7 +392,7 @@ export function createTurnEvidence({
   mainReadDeadlineMs,
   // The literal system temporary directories to read beside the inherited one. A test names them
   // so the churn of the host's `/tmp` stays out of the report.
-  tmpdirLiteralRoots = literalTmpdirRoots(),
+  tmpdirLiteralRoots,
 }) {
   const state = {
     cwd,

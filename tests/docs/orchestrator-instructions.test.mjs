@@ -388,7 +388,21 @@ test("the runtime advisory docs name the literal roots of the report", async () 
   ).replace(/\s+/g, " ");
   expectRule(text, /macOS/i, /usual/i, /\/var\/folders/i, /`TMPDIR` is set/i);
   expectRule(text, /report follows `os\.tmpdir\(\)`/i, /inherited directory/i);
-  expectRule(text, /`\/tmp` and `\/private\/tmp`/i, /POSIX/i, /Windows/i);
+  expectRule(
+    text,
+    /`\/tmp` and `\/private\/tmp`/i,
+    /POSIX/i,
+    /macOS adds/i,
+    /getconf DARWIN_USER_TEMP_DIR/i,
+  );
+  expectRule(text, /none on Windows/i, /Git Bash `\/tmp`/i, /inherited directory/i);
+  expectRule(
+    text,
+    /failed or empty read/i,
+    /macOS root/i,
+    /drops only that root/i,
+    /logs one warning/i,
+  );
   expectRule(text, /literal-tmp\//i, /`\/tmp\/x`/i, /macOS/i);
   expectRule(
     text,
