@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, appendFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { execa } from "execa";
 import { executeRoleCommand } from "../../src/role/index.mjs";
@@ -423,7 +424,12 @@ test("a reviewer turn reads no PR", async () => {
 
 // Usefulness: issue #2358 — a worker-opened PR opens the gate inside one session, so the next resumed turn carries the rules once and the one after does not, with no session reset.
 test("a worker-opened PR sends the rules once on the next resumed turn in the same session", async () => {
-  const repo = await newRemoteRunRepo();
+  const repo = await newRunRepo();
+  // The remote section goes into the config in process, so this case starts no git command itself.
+  await appendFile(
+    join(repo, ".git", "config"),
+    '[remote "origin"]\n\turl = https://github.com/owner/repo\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+  );
   let opened = false;
   const gh = async (args) => {
     if (args[0] === "repo" && args[1] === "view")

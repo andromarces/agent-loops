@@ -31,6 +31,24 @@ afterAll(async () => {
   await removePath(repo);
 });
 
+// The body-edit rule block in a full prompt, between the PR-body rule and the closing-issues rule.
+function fullBlock(prompt) {
+  const start = prompt.indexOf("\n- " + BODY_MARKER);
+  const end = prompt.indexOf("\n- After you set or edit a pull request body");
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return prompt.slice(start, end);
+}
+
+// The body-edit rule bullets in a carrying delta, from the first bullet to the first-turn line.
+function deltaBullets(prompt) {
+  const start = prompt.indexOf("\n- " + BODY_MARKER);
+  const end = prompt.indexOf("\n\nThe first-turn rules still hold.");
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return prompt.slice(start, end);
+}
+
 async function runWorkerTurns(agent, role, turns) {
   const results = [];
   for (const turn of turns) {
@@ -99,8 +117,8 @@ test("runChild renders body-edit rules for a PR or an issue task on the first tu
   ];
   for (const runOptions of runs) {
     const [first, resumed] = await workerPrompts(runOptions);
-    expect(first).toContain(BODY_MARKER);
-    expect(first).toContain("body-diff");
+    expect(fullBlock(first)).toContain(BODY_MARKER);
+    expect(fullBlock(first)).toContain("body-diff");
     expect(first).not.toContain("node -e");
     expectDelta(resumed);
   }
@@ -121,9 +139,23 @@ test("runChild sends body-edit rules once on the resumed turn after the gate ope
   expect(deltaBlock(p3)).not.toContain(BODY_MARKER);
   expect(deltaBlock(p3)).not.toContain("body-diff");
   expect(new Set(agent.recorded.map((e) => e.sessionId)).size).toBe(1);
+  // The delta grows by exactly the shared rule block: its bullets are string-equal to the same
+  // bullets in a full gate-open prompt rendered with the host default command paths.
+  const fullAgent = scripted([REPORT]);
+  const fullRole = { kind: "fake", sessionId: null };
+  const fullResult = await runChild({
+    agents: { fake: fullAgent },
+    role: fullRole,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(fullResult.status).toBe("ok");
+  expect(deltaBullets(p2)).toBe(fullBlock(fullAgent.recorded[0].prompt));
 });
 
-// Usefulness: a session whose first turn had the gate open never receives the rules in a delta, because the full turn already carried them.
+// Usefulness: a session whose first turn had the gate open carries no rules in a resumed delta while the gate stays open, because the full turn removed the mark.
 test("runChild never sends body-edit rules in a delta after a gate-open first turn", async () => {
   const agent = scripted([REPORT, REPORT]);
   const role = { kind: "fake", sessionId: null };
@@ -224,4 +256,51 @@ test("runChild leaves no body-edit mark after a missing-session rerun", async ()
   expect(prompts[2]).toContain(BODY_MARKER);
   expect(deltaBlock(prompts[3])).not.toContain(BODY_MARKER);
   expect(role.bodyEditRulesPending).toBeUndefined();
+});
+
+// Usefulness: a full turn with the gate open removes a mark left by an earlier gate-closed full turn, so the next resumed delta holds no rules.
+test("runChild removes the mark on a full turn whose gate is open", async () => {
+  const agent = scripted([
+    () => {
+      throw new Error("first turn failed");
+    },
+    REPORT,
+    REPORT,
+  ]);
+  const role = { kind: "fake", sessionId: null };
+  const failed = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+  });
+  expect(failed.status).toBe("error");
+  expect(role.bodyEditRulesPending).toBe(true);
+  expect(role.sessionId).toBeTruthy();
+  const full = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(full.status).toBe("ok");
+  // The full prompt holds the rules inside their block, between the neighbor rules.
+  expect(fullBlock(agent.recorded[1].prompt)).toContain(BODY_MARKER);
+  expect(fullBlock(agent.recorded[1].prompt)).toContain("body-diff");
+  expect(role.bodyEditRulesPending).toBeUndefined();
+  const resumed = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(resumed.status).toBe("ok");
+  expect(agent.recorded[2].prompt).not.toContain(BODY_MARKER);
+  expect(agent.recorded[2].prompt).not.toContain("body-diff");
+  expect(deltaBlock(agent.recorded[2].prompt)).not.toContain(BODY_MARKER);
 });

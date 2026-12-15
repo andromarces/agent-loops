@@ -802,7 +802,8 @@ function pickUnconfirmed(role, id) {
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
  * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
  * keeps the full rule set pending until a full turn succeeds. `bodyEditRulesPending` keeps the
- * worker body-edit rules pending until a resumed turn carries them. `taskSentTo` is the session id of
+ * worker body-edit rules pending until a resumed child turn that carries the rules ends `ok`.
+ * `taskSentTo` is the session id of
  * the conversation that last carried the init task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
@@ -825,8 +826,9 @@ function recordRoleSession(target, source) {
     }
   }
   // The hook passes the mark as a boolean and a cleared mark leaves the role copy unset, so
-  // anything but true removes it from the state.
-  if (source.bodyEditRulesPending === true) {
+  // anything but true removes it from the state. The mark belongs to a session, so a withdrawn
+  // or absent session id never saves it beside a null id.
+  if (source.bodyEditRulesPending === true && source.sessionId) {
     target.bodyEditRulesPending = true;
   } else {
     delete target.bodyEditRulesPending;

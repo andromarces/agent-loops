@@ -184,6 +184,10 @@ test("a rejected pre-assigned id is cleared from the state file before the turn 
     lifecycle: "dispatched",
     roles: { worker: { sessionId: null } },
   });
+  // The pending mark belongs to a session, so a withdrawn id leaves no mark beside the null id,
+  // on the checkpoint write and on the final write.
+  expect(afterRejection.roles.worker.bodyEditRulesPending).toBeUndefined();
+  expect((await readRepoState(repo)).roles.worker.bodyEditRulesPending).toBeUndefined();
 });
 
 // Usefulness: verifies a turn that fails with no id on its role state clears the id persisted
