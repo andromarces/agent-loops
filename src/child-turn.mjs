@@ -228,12 +228,12 @@ export async function runChild(options) {
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
-  // A canceled turn leaves `conversationReplaced` set, because the replaced conversation never
-  // received the worker preamble (ADR 0027, decision 5). This turn takes the mark over: the worker
-  // prompt carries the preamble, and `preamblePending` keeps the mark if this turn is canceled too.
+  // A replaced conversation keeps the mark until its next turn carries the full rule set. A
+  // canceled turn keeps the mark too (ADR 0027, decision 5). This turn takes the mark over, and
+  // `preamblePending` keeps it if this turn is canceled.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
-  let preamblePending = isWorker && carriedReplaced;
+  let preamblePending = carriedReplaced;
   const firstTurn = role.sessionId === null || carriedReplaced;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
@@ -320,25 +320,25 @@ export async function runChild(options) {
   // An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation, so
   // that conversation never received the worker preamble. The turn already ran, so a rerun would
   // repeat its edits. A preamble-only turn in the new conversation gives it the preamble instead.
-  // The turn that ran stays the result, so a failed preamble turn only warns (ADR 0016).
-  // The mark is cleared on every exit of `runChild` except a cancel that leaves the replaced
-  // conversation without its preamble, so a step that throws after the adapter succeeded, such as
-  // an event handler, leaves no stale mark for a later turn.
+  // The turn that ran stays the result, so a failed preamble turn only warns and keeps the mark
+  // for a full turn (ADR 0016). A step that fails after the adapter succeeded clears the mark, so
+  // no stale mark remains.
   const runFn = async (buildPrompt) => {
     const response = await runTurn(buildPrompt);
     preamblePending = false;
     if (role.conversationReplaced && isWorker) {
-      delete role.conversationReplaced;
       preamblePending = true;
       try {
         await invokeWithTask(true, (first, turnTask) =>
           workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
         );
         preamblePending = false;
+        delete role.conversationReplaced;
       } catch (err) {
         if (readProp(err, "isCanceled")) {
           throw err;
         }
+        keepReplacedMark = true;
         logWarn(`worker: the preamble turn in the new conversation failed: ${errorLine(err)}`);
       }
     }
@@ -590,6 +590,7 @@ export async function runChild(options) {
                   prChecks,
                   testRun,
                   resumed: role.sessionId !== null,
+                  full: first,
                   sandboxMode: sandbox,
                   task: turnTask,
                   scratchDir,
@@ -615,6 +616,8 @@ export async function runChild(options) {
       evidence.mainWorkTreeChanged,
     ]);
     if (isReviewer && role.conversationReplaced && !signal?.aborted) {
+      // The mark stays until the next reviewer turn carries the full rule set.
+      keepReplacedMark = true;
       await sendTaskToReplacement();
     }
     // Read after the last child call before the closing-block repair, the task-only turn included.

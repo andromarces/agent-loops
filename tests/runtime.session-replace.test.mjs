@@ -22,6 +22,7 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+import { runChild } from "../src/child-turn.mjs";
 import { reviewedState, snapshot } from "../src/lib/snapshot.mjs";
 import { gateFromTranscript } from "../src/lib/gate.mjs";
 import { runLoop } from "../src/runtime.mjs";
@@ -809,6 +810,235 @@ test("headless result prompts carry shellDenied for the turn that had it and no 
     expect(afterReviewer).toContain('"shellDenied": true');
     expect(afterSecondWorker).not.toContain("shellDenied");
     expect(orchestrator).not.toHaveProperty("shellDenied");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+const RESUMED_REVIEW_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+const jsonReport = (verdict) => {
+  const value = { conclusion: "done", why: "ok", blockers: "none" };
+  if (verdict !== undefined) value.verdict = verdict;
+  return `\`\`\`agent-loop-report\n${JSON.stringify(value)}\n\`\`\``;
+};
+
+const promptFor = (roleName, reportFormat) =>
+  reportFormat === "json"
+    ? jsonReport(roleName === "reviewer" ? "accept" : undefined)
+    : roleName === "reviewer"
+      ? "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: none\nVerdict: accept"
+      : "Conclusion: done\nWhy: ok\nBlockers: none";
+
+const fullRuleMarker = (roleName) =>
+  roleName === "worker"
+    ? "You are the implementation agent (worker)"
+    : "Review scope, in addition to the task below:";
+
+// Usefulness: verifies a first turn carries the full rule set and a resumed turn carries a delta for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])(
+  "a %s %s turn renders full rules first and a delta on resume",
+  async (roleName, reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      const agent = {
+        async run(state, prompt) {
+          calls.push(prompt);
+          state.sessionId = state.sessionId ?? "sess-1";
+          return promptFor(roleName, reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      const second = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(second.status).toBe("ok");
+      expect(calls[0]).toContain(fullRuleMarker(roleName));
+      expect(calls[0]).not.toContain("The first-turn rules still hold.");
+      expect(calls[1]).toContain("continue the work");
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
+      if (reportFormat === "json") {
+        expect(calls[1]).toContain("```agent-loop-report");
+      } else {
+        expect(calls[1]).toContain("Conclusion: one or two sentences.");
+      }
+      if (roleName === "reviewer") {
+        expect(calls[0]).not.toContain(RESUMED_REVIEW_RULE);
+        expect(calls[1]).toContain(RESUMED_REVIEW_RULE);
+      }
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a replaced conversation receives the full rule set again, with the init task, for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])("a replaced %s %s conversation receives the full rule set", async (roleName, reportFormat) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        calls.push({ prompt, sessionId: state.sessionId });
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+        }
+        return promptFor(roleName, reportFormat);
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(result.status).toBe("ok");
+    const fullPrompts = calls.filter((call) => call.prompt.includes(fullRuleMarker(roleName)));
+    expect(fullPrompts.length).toBeGreaterThanOrEqual(1);
+    expect(fullPrompts.some((call) => call.prompt.includes("Task A"))).toBe(true);
+    if (roleName === "reviewer") {
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      expect(calls.at(-1).prompt).toContain("Task A");
+    }
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies the next reviewer turn after a replaced conversation receives the full rule set, not a delta, for both report formats.
+test.each([["markdown"], ["json"]])(
+  "the next reviewer %s turn after a replaced conversation gets full rules",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+          }
+          return promptFor("reviewer", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "reviewer",
+        prompt: "review the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "reviewer",
+        prompt: "review again",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.at(-1)).toContain(fullRuleMarker("reviewer"));
+      expect(calls.at(-1)).toContain(RESUMED_REVIEW_RULE);
+      expect(calls.at(-1)).not.toContain("The first-turn rules still hold.");
+      expect(calls.at(-1)).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a missing session reruns the turn once as a full first turn for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])("a missing %s %s session reruns as a full first turn", async (roleName, reportFormat) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          throw Object.assign(new Error("No conversation found"), { sessionMissing: true });
+        }
+        state.sessionId = "fresh";
+        return promptFor(roleName, reportFormat);
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(result.status).toBe("ok");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain(fullRuleMarker(roleName));
+    expect(calls[1]).toContain("Task A");
+    expect(calls[1]).not.toContain("The first-turn rules still hold.");
+    if (roleName === "reviewer") {
+      expect(calls[1]).not.toContain(RESUMED_REVIEW_RULE);
+    }
   } finally {
     gitDouble.answer = null;
     await removePath(repo);

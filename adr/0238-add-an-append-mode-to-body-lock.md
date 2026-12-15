@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it, and every other decision stays in force.
 
 ## Supersedes
 

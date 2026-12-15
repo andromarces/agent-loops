@@ -1041,3 +1041,68 @@ test("reviewer prompt tells a probe copy to avoid the package manager dependency
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
 });
+
+const NO_READABLE_CHECKS_RULE =
+  "When no readable required-check status covers the reviewed head, an accept needs more than a targeted test run. Run a full test suite through the test slot wrapper, or read every check on the reviewed head. A targeted test run alone does not support an accept. Report CI that is pending in Checks.";
+
+// Usefulness: verifies a resumed reviewer turn in either report format sends a delta with every evidence field.
+test.each(["markdown", "json"])(
+  "a resumed reviewer %s prompt sends a delta with the resumed rule and evidence",
+  (reportFormat) => {
+    const first = reviewerPrompt({ prompt: "review the change", reportFormat });
+    const prompt = reviewerPrompt({
+      prompt: "review the change",
+      resumed: true,
+      reportFormat,
+      prChecks: { pr: 77, summary: "required checks pass" },
+      testRun: {
+        command: "node --test",
+        summary: "13 passed",
+        tail: "ok tail",
+        truncated: false,
+        outputBytes: 7,
+      },
+      sandboxMode: "read-only",
+      scratchDir: "/scratch-dir",
+      requiredCheckSourceUnreadable: true,
+    });
+    expect(prompt).toContain("review the change");
+    expect(prompt).toContain(RESUMED_RULE);
+    expect(prompt).toContain("The first-turn rules still hold.");
+    expect(prompt).toContain("required checks pass");
+    expect(prompt).toContain("node --test");
+    expect(prompt).toContain("13 passed");
+    expect(prompt).toContain("ok tail");
+    expect(prompt).toContain(JSON.stringify("/scratch-dir"));
+    expect(prompt).toContain("Sandbox note, supplied by the runtime:");
+    expect(prompt).toContain(NO_READABLE_CHECKS_RULE);
+    expect(prompt).not.toContain("Do not change a tracked file");
+    expect(prompt).not.toContain("Review scope, in addition to the task below:");
+    expect(prompt).not.toContain("A test, build, or probe follows these rules:");
+    expect(prompt).not.toContain("Never read, print, or quote `.env`");
+    expect(prompt).not.toContain("Do not write to GitHub or any remote.");
+    expect(prompt).not.toContain("Never stop, kill, or signal a process");
+    expect(prompt).not.toContain("Contact no host or service");
+    expect(first.length).toBeGreaterThan(prompt.length);
+    if (reportFormat === "json") {
+      expect(prompt).toContain("```agent-loop-report");
+      expect(prompt).toContain("`verdict`");
+    } else {
+      expect(prompt).toContain("Conclusion: one or two sentences.");
+      expect(prompt).toContain("Verdict: accept or reject.");
+      expect(prompt).toContain("`Verdict:`");
+    }
+  },
+);
+
+// Usefulness: verifies a resumed reviewer delta names a named PR and keeps the first-turn rules separate from the delta.
+test("a resumed reviewer prompt keeps the named PR evidence", () => {
+  const prompt = reviewerPrompt({
+    prompt: "review the change",
+    resumed: true,
+    pr: { number: 42, repo: "owner/repo" },
+  });
+  expect(prompt).toContain("This prompt names PR owner/repo#42.");
+  expect(prompt).toContain("The first-turn rules still hold.");
+  expect(prompt).not.toContain("Review scope, in addition to the task below:");
+});

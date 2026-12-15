@@ -6,10 +6,12 @@ import {
   SHELL_ONLY_LIMIT_SENTENCE,
   initTaskBlock,
   jsonReportBlock,
+  jsonReportKeys,
   liveDataRule,
   probeCopyRule,
   processRule,
   reportBlock,
+  reportLabelOrder,
   REQUIRE_CI_GATE_SENTENCE,
   secretFileRule,
   tempPathRule,
@@ -253,13 +255,33 @@ const sandboxNotes = {
 
 // The reviewer variant of the probe-copy rule names its install ban and the runtime environment
 // The runtime does not detect a breach.
+
+const listWithAnd = (items) =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+
+// Restates the closing block order on a resumed reviewer turn, read from the first-turn templates.
+const reviewerReportLead = (reportFormat) => {
+  if (reportFormat === "json") {
+    const keys = [...jsonReportKeys, "verdict"].map((key) => `\`${key}\``);
+    return `End your response with one report record in the tagged fenced block. List the keys in this order: ${listWithAnd(keys)}.`;
+  }
+  const labels = [...reportLabelOrder, "Verdict"].map((label) => `\`${label}:\``);
+  return `End your response with the closing block. List the labels in this order: ${listWithAnd(labels)}.`;
+};
+
 /**
- * Builds a reviewer turn prompt from one options object.
+ * Builds a reviewer turn prompt from one options object with `pr`, `prChecks`, `testRun`,
+ * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, `requiredCheckSourceUnreadable`,
+ * and `reportFormat` options.
  * `pr` names the run's PR and adds the PR body accuracy check when set.
- * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
- * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
- * `testRun` adds the operator test-command result, and `reportFormat` selects the report shape.
- * A null optional value omits its part.
+ * `prChecks` adds the runtime-read status, `testRun` adds the operator test-command result, and
+ * `requiredCheckSourceUnreadable` states that no source is readable.
+ * `resumed` sends the short delta with the re-read rule, `full` sends the full rule set, and
+ * `reportFormat` selects the report shape.
+ * A full turn is the default without `resumed`, a resumed turn defaults to the delta, and a null
+ * optional value omits its part.
+ * `sandboxMode` adds its mode note, `task` adds the init task block, and `scratchDir` names the
+ * turn scratch folder.
  */
 export function reviewerPrompt({
   prompt,
@@ -267,6 +289,7 @@ export function reviewerPrompt({
   prChecks = null,
   testRun = null,
   resumed = false,
+  full = !resumed,
   sandboxMode = null,
   task = null,
   scratchDir = null,
@@ -284,6 +307,28 @@ export function reviewerPrompt({
     sandboxMode === null
       ? ""
       : `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`;
+  if (!full) {
+    const namedBlock = namedPr === null ? "" : `\n\n${namedPr}`;
+    const unreadableBlock = noReadableChecks ? `\n\n${NO_READABLE_CHECKS_RULE}` : "";
+    const suppliedBlock =
+      prChecks === null
+        ? ""
+        : `\n\nRequired-check status, supplied by the runtime:\n${runtimeReadLines(prChecks).join("\n")}`;
+    const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
+    const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
+    return escapeLineSeparators(
+      `${RESUMED_SESSION_RULE}
+
+The first-turn rules still hold.${namedBlock}${unreadableBlock}${suppliedBlock}${testsBlock}${scratchBlock}${sandbox}
+
+${reviewerReportLead(reportFormat)}
+
+${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
+
+${initTaskBlock(task)}Instructions:
+${prompt}`.trim(),
+    );
+  }
   return escapeLineSeparators(
     `
 Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.

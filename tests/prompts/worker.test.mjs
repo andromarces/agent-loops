@@ -347,44 +347,44 @@ test("first worker turn reconciles quoted text with the inside-the-block rule", 
   expect(prompt).not.toContain("Never refer to text outside the block");
 });
 
-// Usefulness: acceptance #1610 and #2059: a later worker turn resumes the same session and gets
-// no preamble, so it does not learn which temporary directory is current. Creation can fail and
-// leave the inherited directory in place, so the later turn states only that the directory can
-// change between turns, that the worker reads it again, and that no earlier path is reused.
+// Usefulness: verifies acceptance #1610 and #2059 on a resumed worker turn, which states that the temporary directory can change between turns.
 test("later worker turns state that the temporary directory can change between turns", () => {
   const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
   expect(prompt).toContain(
     "The temporary directory that `TMPDIR`, `TEMP`, or `TMP` names can change between turns, so read it again on each turn, and never reuse a temporary path from an earlier turn.",
   );
   expect(prompt).not.toContain("new private directory");
+  expect(prompt).toContain("The first-turn rules still hold.");
+  expect(prompt).not.toContain("Build a temporary path outside the work tree");
 });
 
-// Usefulness: verifies acceptance #2055 for a resumed worker turn, which gets no preamble and can
-// continue a session that started before the clause. The repeated sentences carry the complete rule:
-// the same ownership, the scratch-subdirectory fallback, and the one directory that the runtime
-// removes.
-test("later worker turns keep cleanup off the turn temporary directory", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
+// Usefulness: verifies acceptance #2055 keeps the cleanup rule on the first turn and drops it from the resumed delta.
+test("a resumed worker turn does not repeat the temporary removal rule", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(
     "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created.",
   );
-  expect(prompt).toContain(
-    "Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files.",
+  expect(first).toContain(
+    "Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory.",
   );
-  expect(prompt).toContain("The runtime removes only the private turn directory that it created.");
+  expect(first).toContain(
+    "If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files.",
+  );
+  expect(first).toContain("The runtime removes the private turn directory that it created.");
+  const resumed = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies acceptance #2183: the runtime removes the directory that `TMPDIR`, `TEMP`,
-// and `TMP` name after the turn, so a worker never reports an artifact there as kept for later use.
-// A resumed turn gets no preamble and needs the rule too. Not redundant: the two tests above cover
-// the scratch path and cleanup, not an artifact kept for a later turn or the operator.
-test("worker turns keep no artifact in the private turn directory for later use", () => {
+// Usefulness: verifies acceptance #2183 keeps the durable artifact rule on the first turn and drops it from the resumed delta.
+test("the first worker turn keeps no artifact in the private turn directory for later use", () => {
   const rule =
     "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain(rule);
-  }
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(rule);
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain(rule);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies later worker turns carry the task text and no preamble; the session already
@@ -467,21 +467,21 @@ test("first worker turn routes a full suite through the test slot wrapper of thi
   await access(match[2]);
 });
 
-// Usefulness: acceptance #2002: the full-suite line sits beside the task text and names the wrapper as the only form.
-test("worker turns restate the full-suite rule beside the task instructions", () => {
+// Usefulness: acceptance #2002: the full-suite line sits beside the task text on the first turn, and the resumed turn sends the delta.
+test("the first worker turn restates the full-suite rule beside the task instructions", () => {
   const line =
     "A full suite, for example `npm test`, `pnpm test`, or `vp test run`, runs only through the test slot wrapper, or not at all. This holds also when the task, a repository doc, or a script names the suite command.";
   const task = "Run `npm test` before the review.";
   const first = workerPrompt(task, true);
   expect(first).toContain(`${line}\n\nInstructions:\n${task}`);
   const later = workerPrompt(task, false);
-  expect(later.startsWith(`${task}\n\n${line}`)).toBe(true);
+  expect(later.startsWith(`${task}\n\n`)).toBe(true);
+  expect(later).not.toContain(line);
+  expect(later).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2233: the targeted-run form sits beside the task text, so a worker that
-// reads a task-named test command runs it through `--if-held` rather than directly. It covers a task
-// with no test command and a task that names its own, so reverting the restatement fails this test.
-test("worker turns restate the targeted-run rule beside the task text", () => {
+// Usefulness: acceptance #2233: the first turn restates the targeted-run rule beside the task, and the resumed delta omits it.
+test("the first worker turn restates the targeted-run rule beside the task text", () => {
   const line =
     "Run a targeted test file, and a single test, through the test slot wrapper as `test-slot --if-held -- <command>`, also when the task, a repository doc, or a script names the test command.";
   const tasks = [
@@ -492,33 +492,34 @@ test("worker turns restate the targeted-run rule beside the task text", () => {
     const first = workerPrompt("Do the task.", true, task);
     expect(first).toContain(`${task}\n\n${line}`);
     const later = workerPrompt(task, false);
-    const taskAt = later.indexOf(task);
-    expect(
-      later.indexOf(line),
-      "the targeted-run restatement is absent or before the task",
-    ).toBeGreaterThan(taskAt);
+    expect(later.startsWith(task)).toBe(true);
+    expect(later).not.toContain(line);
+    expect(later).toContain("The first-turn rules still hold.");
   }
 });
 
-// Usefulness: acceptance #2233: an unquotable wrapper path keeps the direct targeted run and its
-// 10-file bound, so the targeted restatement never names a wrapper that this run cannot render.
-test("worker turns keep the direct targeted run when the wrapper cannot be quoted", () => {
+// Usefulness: acceptance #2233: an unquotable wrapper path keeps the direct targeted run and its 10-file bound on the first turn.
+test("the first worker turn keeps the direct targeted run when the wrapper cannot be quoted", () => {
   const line =
     "Run a targeted test file directly, also when the task, a repository doc, or a script names the test command. A targeted run covers at most 10 test files, never a whole directory.";
   const task = "Run `python3.12 -m unittest tests/test_widget.py` directly.";
   const options = { execPath: '/opt/no"de', platform: "linux" };
   expect(workerPrompt("Do the task.", true, task, options)).toContain(`${task}\n\n${line}`);
-  expect(workerPrompt(task, false, null, options)).toContain(line);
+  const resumed = workerPrompt(task, false, null, options);
+  expect(resumed).not.toContain(line);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2002: an unquotable wrapper path renders no wrapper, so the line bars a full suite.
-test("worker turns bar a full suite when the wrapper command cannot be quoted", () => {
+// Usefulness: acceptance #2002: an unquotable wrapper path renders no wrapper on the first turn, and the resumed delta omits it.
+test("the first worker turn bars a full suite when the wrapper command cannot be quoted", () => {
   const line =
     "No full suite runs in this turn, even when the task, a repository doc, or a script names the suite command. Rely on the required CI checks.";
   const task = "Run `npm test` before the review.";
   const options = { execPath: '/opt/no"de', platform: "linux" };
   expect(workerPrompt(task, true, null, options)).toContain(line);
-  expect(workerPrompt(task, false, null, options)).toContain(line);
+  const resumed = workerPrompt(task, false, null, options);
+  expect(resumed).not.toContain(line);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies acceptance #1602: a test suite that a repository hook starts on a worker push holds a test slot.
@@ -668,17 +669,12 @@ test("first worker turn sends discarded output to the null device and probe file
   );
 });
 
-// Usefulness: verifies acceptance #2255 on a resumed worker session, which renders through its own
-// branch with no preamble. Without both shared instructions a resumed turn can send discarded output
-// to `/tmp/null` or write probe files outside the TMPDIR directory.
-test("later worker turns send discarded output to the null device and probe files under TMPDIR", () => {
+// Usefulness: verifies acceptance #2255: a resumed turn sends a delta and does not repeat the null device and probe rules.
+test("a resumed worker turn does not repeat the null device and probe placement rule", () => {
   const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
-  );
-  expect(prompt).toContain(
-    "Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
-  );
+  expect(prompt).not.toContain("Send a discarded output to the null device");
+  expect(prompt).not.toContain("Write every probe, scratch, or redirect target file");
+  expect(prompt).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies acceptance #1558 — the worker preamble names `/tmp` as a literal system path
@@ -700,32 +696,32 @@ test("first worker turn tells the worker to update the PR body after a push", ()
   );
 });
 
-// Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115): a body that
-// named an uncommitted local probe cost an extra worker and reviewer turn to remove, and the revision
-// log test above does not cover that half of the rule.
-test("worker turns bar local-only details from the PR body", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.",
-    );
-  }
+// Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115) on the first turn and its absence from the resumed delta.
+test("the first worker turn bars local-only details from the PR body", () => {
+  const rule =
+    "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(rule);
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain(rule);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies requirement "every worker turn that can push a fix carries the PR body rule"
-// (issue #1002): a resumed turn, including one in a replacement conversation that got no preamble
-// yet, is the turn that pushes a fix, so the rule must reach it.
-test("later worker turns carry the PR body update rule", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.",
-  );
+// Usefulness: verifies requirement "the first worker turn carries the PR body update rule" (issue #1002) and the delta omits it.
+test("the first worker turn carries the PR body update rule", () => {
+  const rule =
+    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.";
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(rule);
+  const resumed = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain(rule);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096): tool output can hold stderr.
-test("worker turns read and write a PR or issue body through a file", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first);
+// Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096) on the first turn only.
+test("the first worker turn reads and writes a PR or issue body through a file", () => {
+  {
+    const prompt = workerPrompt("do the task", true);
     const rules = prompt
       .split("\n")
       .filter(
@@ -768,6 +764,11 @@ test("worker turns read and write a PR or issue body through a file", () => {
     expectRule(rule, /compares? the byte count/i);
     expectNoNegatedByteCountCompare(rule);
   }
+  const resumed = workerPrompt("do the task", false);
+  expect(resumed).not.toContain("Read a PR or issue body");
+  expect(resumed).not.toContain("Count bytes with");
+  expect(resumed).not.toContain("Use `gh issue edit");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // The re-read rule of one rendered copy: a nonzero exit status or a 0-byte re-read file stops the
@@ -790,10 +791,8 @@ function expectRereadRule(text) {
   );
 }
 
-// Usefulness: issue #2276 — each rendered copy carries the re-read rule on its own, so reverting
-// the restore paragraph, the locked branch, or the fallback branch fails a test instead of passing
-// on another copy's wording.
-test("each shared-body rule copy states the re-read check on its own", () => {
+// Usefulness: issue #2276 — each rendered copy carries the re-read rule on its own, and the resumed delta omits the body lock copy.
+test("each shared-body rule copy and the first worker prompt state the re-read check on its own", () => {
   const options = {
     execPath: "/opt/node/bin/node",
     cliPath: "/opt/agent-loop/src/cli.mjs",
@@ -802,11 +801,13 @@ test("each shared-body rule copy states the re-read check on its own", () => {
   expectRereadRule(bodyRestoreRule);
   expectRereadRule(bodyLockRule(options));
   expectRereadRule(bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }));
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first, null, options);
-    expect(prompt).toContain(bodyRestoreRule);
-    expect(prompt).toContain(bodyLockRule(options));
-  }
+  const first = workerPrompt("do the task", true, null, options);
+  expect(first).toContain(bodyRestoreRule);
+  expect(first).toContain(bodyLockRule(options));
+  const resumed = workerPrompt("do the task", false, null, options);
+  expect(resumed).not.toContain(bodyRestoreRule);
+  expect(resumed).not.toContain(bodyLockRule(options));
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // The append rule of one rendered copy: an append-only edit uses the append form, which reads,
@@ -843,15 +844,19 @@ test("the first-turn worker prompt names the append form", () => {
   expectAppendRule(bodyRuleSlice(workerPrompt("do the task", true, null, options)));
 });
 
-// Usefulness: acceptance #2280 — the resumed worker prompt carries the append form too, because a
-// later turn can make the same append with no preamble.
-test("the resumed worker prompt names the append form", () => {
+// Usefulness: acceptance #2280: the resumed delta omits the body-lock append form, which the first turn carries.
+test("the resumed worker prompt omits the body-lock append form", () => {
   const options = {
     execPath: "/opt/node/bin/node",
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   };
-  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", false, null, options)));
+  expectAppendRule(bodyLockRule(options));
+  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", true, null, options)));
+  const resumed = workerPrompt("do the task", false, null, options);
+  expect(resumed).not.toContain("Run the whole edit of a shared issue");
+  expect(resumed).not.toContain("--append <line>");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: acceptance #2280 — a path that cannot be quoted still names the append-only edit and
@@ -862,20 +867,18 @@ test("the unquoted body-lock fallback covers an append-only edit", () => {
   expect(rule).toMatch(/no lock is taken/i);
 });
 
-// Usefulness: acceptance #2185 — concurrent loops of one batch keep every line of one shared body
-// only when each edit runs inside the body lock, so every turn must name the lock, its rendered
-// command, the restore rule, and its limit.
-test("worker turns run a shared body edit inside one body lock call", () => {
+// Usefulness: acceptance #2185: the first turn names the body lock, its command, the restore rule, and its limit.
+test("the first worker prompt runs a shared body edit inside one body lock call", () => {
   const options = {
     execPath: "/opt/node/bin/node",
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   };
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first, null, options).replace(/\s+/g, " ");
+  {
+    const prompt = workerPrompt("do the task", true, null, options).replace(/\s+/g, " ");
     expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
     expectRule(prompt, /scratch script outside the repository/i);
-    const copy = bodyRuleSlice(workerPrompt("do the task", first, null, options));
+    const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options));
     expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
     expectRule(
@@ -895,6 +898,10 @@ test("worker turns run a shared body edit inside one body lock call", () => {
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
   }
+  const resumed = workerPrompt("do the task", false, null, options).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("body-lock");
+  expect(resumed).not.toContain("restore");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: acceptance #2185 — when the worker renderer cannot quote the CLI path it takes no
@@ -933,17 +940,19 @@ test("first worker turn bars linking another checkout node_modules into the work
   );
 });
 
-// Usefulness: verifies requirement "a worker compares the first read with the edited body, line endings included" (issue #2099): a byte count misses it.
-test("worker turns compare the edited body with the first read before the write", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
-    expectRule(prompt, /line endings included/i, /before the write/i);
-    expectRule(prompt, /only the target lines differ/i, /before the write/i);
-    expectNoNegation(prompt, /first read/i);
-    expectNoNegation(prompt, /only the target lines differ/i);
-    expect(prompt).toContain("node -e");
-  }
+// Usefulness: verifies requirement "a worker compares the first read with the edited body, line endings included" (issue #2099) on the first turn.
+test("the first worker turn compares the edited body with the first read before the write", () => {
+  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
+  expectRule(prompt, /line endings included/i, /before the write/i);
+  expectRule(prompt, /only the target lines differ/i, /before the write/i);
+  expectNoNegation(prompt, /first read/i);
+  expectNoNegation(prompt, /only the target lines differ/i);
+  expect(prompt).toContain("node -e");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("node -e");
+  expect(resumed).not.toContain("line endings included");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies requirement "the worker body diff shows line endings and empty additions" (issue #2099): it checks behavior, not private names.
@@ -1011,85 +1020,84 @@ test("first worker turn bars a pnpm install in the run work tree", () => {
   );
 });
 
-// Usefulness: verifies requirement "a worker pushes only with a named refspec" (issue #1226): under
-// `push.default=matching` a plain `git push` also pushes a shared local default branch, and the
-// push wording alone ("push it") leaves the refspec to the worker. Every turn that can push carries it.
-test("worker turns push only with a named refspec and never a plain git push", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
-    );
-    expect(prompt).toContain("`push.default=matching`");
-  }
+// Usefulness: verifies requirement "a worker pushes only with a named refspec" (issue #1226) on the first turn.
+test("the first worker turn pushes only with a named refspec and never a plain git push", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(
+    "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
+  );
+  expect(first).toContain("`push.default=matching`");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("Push only with");
+  expect(resumed).not.toContain("push.default=matching");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #1533: three of four workers piped `git push` through `tail`, so the
-// pre-push hook result was cut and never reached Checks. Every turn that can commit or push keeps
-// the hook output and reports its result.
-test("worker turns keep and report the commit and push hook output", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
-    );
-    expect(prompt).toContain(
-      "Keep the full output of a commit or push hook, or at least its failing and summary lines.",
-    );
-    expect(prompt).toContain("Report the hook result in Checks.");
-  }
+// Usefulness: acceptance #1533: the first turn keeps the commit and push hook output and reports its result.
+test("the first worker turn keeps and reports the commit and push hook output", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(
+    "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`.",
+  );
+  expect(first).toContain(
+    "Keep the full output of a commit or push hook, or at least its failing and summary lines.",
+  );
+  expect(first).toContain("Report the hook result in Checks.");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("Never pipe `git commit`");
+  expect(resumed).not.toContain("Report the hook result in Checks.");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #1510: a worker ran `git add -A` after the test suite and committed an
-// unignored Vitest report, so an extra worker and reviewer turn removed it. Every turn that can
-// commit stages only the paths the change needs and names leftover generated output in Notes.
-test("worker turns stage only the paths the change needs", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain("Stage only the paths that the change needs, by name.");
-    expect(prompt).toContain("Never stage with `git add -A`, `git add .`, or `git commit -a`.");
-    expect(prompt).toContain(
-      "Before each commit, read `git diff --cached --stat`, and unstage any generated, cache, or test output file.",
-    );
-    expect(prompt).toContain(
-      "When a run leaves untracked generated output that the repository does not ignore, report it in `Notes`, and do not commit it.",
-    );
-  }
+// Usefulness: acceptance #1510: the first turn stages only the paths the change needs and names leftover output.
+test("the first worker turn stages only the paths the change needs", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain("Stage only the paths that the change needs, by name.");
+  expect(first).toContain("Never stage with `git add -A`, `git add .`, or `git commit -a`.");
+  expect(first).toContain(
+    "Before each commit, read `git diff --cached --stat`, and unstage any generated, cache, or test output file.",
+  );
+  expect(first).toContain(
+    "When a run leaves untracked generated output that the repository does not ignore, report it in `Notes`, and do not commit it.",
+  );
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("Stage only the paths that the change needs");
+  expect(resumed).not.toContain("git add -A");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies requirement "a worker keeps closing keywords out of commit messages" (issue
-// #1296): a commit message with `Closes #N` closes the issue at merge even after the PR body changes
-// to `Refs`. Every turn that can commit carries the rule.
-test("worker turns link issues only in the PR body and never with a closing keyword in a commit", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Link an issue only in the pull request body or the Development panel. Never put a closing keyword, such as `Closes`, `Fixes`, or `Resolves`, in a commit message.",
-    );
-  }
+// Usefulness: verifies requirement "a worker keeps closing keywords out of commit messages" (issue #1296) on the first turn.
+test("the first worker turn links issues only in the PR body and never with a closing keyword in a commit", () => {
+  const rule =
+    "Link an issue only in the pull request body or the Development panel. Never put a closing keyword, such as `Closes`, `Fixes`, or `Resolves`, in a commit message.";
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(rule);
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain(rule);
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies acceptance #1560: a worker wrote a PR body whose closing keyword sat inside a
-// code span. GitHub recorded no link, and the issue stayed unlinked. Every turn that can set or
-// edit the body reads the recorded links and fixes the body until the issue is listed.
-test("worker turns check that a PR body closing keyword reached closingIssuesReferences", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`.",
-    );
-    expect(prompt).toContain("Fix the body until the issue is listed.");
-  }
+// Usefulness: verifies acceptance #1560: the first turn checks that a PR body closing keyword reached closingIssuesReferences.
+test("the first worker turn checks that a PR body closing keyword reached closingIssuesReferences", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(
+    "After you set or edit a pull request body that links an issue with a closing keyword, read `gh pr view <pr> --json closingIssuesReferences`.",
+  );
+  expect(first).toContain("Fix the body until the issue is listed.");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("closingIssuesReferences");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies acceptance #1924: a non-default PR base never records a closing link, so the worker skips the read and names the manual close.
-test("worker turns skip the closingIssuesReferences read on a non-default PR base", () => {
-  for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first).replace(/\s+/g, " ");
-    expect(prompt).toContain("When the PR base is not the default branch, GitHub lists no issue.");
-    expect(prompt).toContain("Skip that read, and never report the empty list as a blocker.");
-    expect(prompt).toContain("Name the manual close in `Notes`.");
-  }
+// Usefulness: verifies acceptance #1924: the first turn skips the closingIssuesReferences read on a non-default PR base.
+test("the first worker turn skips the closingIssuesReferences read on a non-default PR base", () => {
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain("When the PR base is not the default branch, GitHub lists no issue.");
+  expect(first).toContain("Skip that read, and never report the empty list as a blocker.");
+  expect(first).toContain("Name the manual close in `Notes`.");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("When the PR base is not the default branch");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
@@ -1103,4 +1111,53 @@ test("the first Markdown worker prompt carries each report rule once", () => {
   expect(count("End your response with this block, kept short.")).toBe(1);
   expect(prompt).not.toContain("agent-loop-report");
   expect(prompt).not.toContain('"verdict"');
+});
+
+// Usefulness: verifies a resumed worker turn in either report format sends a delta and not the full first-turn rule set.
+test.each(["markdown", "json"])(
+  "a resumed worker %s prompt sends a delta without the first-turn rules",
+  (reportFormat) => {
+    const first = workerPrompt("do the task", true, null, {}, reportFormat);
+    const resumed = workerPrompt("continue the task", false, null, {}, reportFormat);
+    expect(resumed).toContain("continue the task");
+    expect(resumed).toContain("The first-turn rules still hold.");
+    expect(resumed).not.toContain("You are the implementation agent (worker)");
+    expect(resumed).not.toContain("Push only with `git push -u origin <branch>`");
+    expect(resumed).not.toContain("A `pre-push` or `pre-commit` hook");
+    expect(resumed).not.toContain("For PR work, before the closing block");
+    expect(resumed).not.toContain("Build a temporary path outside the work tree");
+    expect(resumed).not.toContain(
+      "Run a targeted test file through the test slot wrapper with --if-held",
+    );
+    expect(resumed).not.toContain("A full suite, for example");
+    expect(resumed).not.toContain("Never remove the directory that `TMPDIR`");
+    expect(resumed).not.toContain("Stage only the paths that the change needs");
+    expect(resumed).not.toContain("Link an issue only in the pull request body");
+    expect(resumed).not.toContain("Contact no host or service");
+    expect(resumed).not.toContain("Never stop, kill, or signal a process");
+    expect(resumed).not.toContain("Never read, print, or quote `.env`");
+    expect(first.length).toBeGreaterThan(resumed.length);
+    if (reportFormat === "json") {
+      expect(resumed).toContain("```agent-loop-report");
+      expect(resumed).toContain("`conclusion`");
+    } else {
+      expect(resumed).toContain("Conclusion: one or two sentences.");
+      expect(resumed).toContain("`Conclusion:`");
+    }
+  },
+);
+
+// Usefulness: verifies a resumed worker delta keeps the worker note while dropping the repeated full rules.
+test("a resumed worker prompt keeps the worker note", () => {
+  const resumed = workerPrompt(
+    "continue the task",
+    false,
+    null,
+    {},
+    "markdown",
+    "Uncommitted edits remain.",
+  );
+  expect(resumed).toContain("Uncommitted edits remain.");
+  expect(resumed).toContain("The first-turn rules still hold.");
+  expect(resumed).not.toContain("You are the implementation agent (worker)");
 });

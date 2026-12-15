@@ -6,7 +6,6 @@ import {
   initTaskBlock,
   jsonReportBlock,
   jsonReportKeys,
-  nullDeviceAndProbePlacementRule,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
@@ -75,8 +74,8 @@ const matchingPushNote =
 const hookOutputRule =
   "Never pipe `git commit` or `git push` through a filter that cuts the hook output, such as `tail` or `head`. Keep the full output of a commit or push hook, or at least its failing and summary lines. Report the hook result in Checks.";
 
-// The PR rules that every turn repeats, in the order that the first turn prints them. The body
-// lock rule renders the CLI command, so it takes the same path options as the test slot rule.
+// The PR rules that the first turn carries, in the order that it prints them. The body lock rule
+// renders the CLI command, so it takes the same path options as the test slot rule.
 const prTurnRules = (options) => [
   namedPushRule,
   matchingPushNote,
@@ -156,14 +155,9 @@ const conclusionFirstRule =
 const laterTurnTmpdirRule =
   "The temporary directory that `TMPDIR`, `TEMP`, or `TMP` names can change between turns, so read it again on each turn, and never reuse a temporary path from an earlier turn.";
 
-// A resumed session can hold a conversation that started before the turn-directory clause, so every
-// later turn repeats the complete rule next to the temporary-path rule.
-const laterTurnTempRemovalRule =
-  "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files. The runtime removes only the private turn directory that it created.";
-
 // The runtime removes the private turn directory after the turn, so an artifact that a worker
-// reports there as kept for later use is gone before the next turn reads it. A resumed turn gets no
-// preamble, so every turn carries the rule (issue #2183).
+// reports there as kept for later use is gone before the next turn reads it. The first turn
+// carries the rule (issue #2183).
 const turnArtifactRule =
   "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
 
@@ -186,12 +180,13 @@ const resumedReportLead = (reportFormat) => {
 };
 
 /**
- * Builds a worker turn prompt. `firstTurn` adds the full preamble. A later turn gets a shorter
- * prompt with the rules that its conversation still needs. `task` adds the init task block.
- * `slotOptions` overrides the Node and CLI paths of the slot rules, as `testSlotRule`
- * accepts. `reportFormat` selects the report prompt: the Markdown block for `markdown`, and the
- * tagged JSON record for `json` (ADR 0190, decision 5). A resumed turn restates the report label
- * order from the same template, and a first turn or a rerun as a first turn carries no restatement.
+ * Builds a worker turn prompt. `firstTurn` adds the full preamble and rule set. A later turn gets
+ * a delta with the closing block restatement and one line that the first-turn rules still hold.
+ * `task` adds the init task block. `slotOptions` overrides the Node and CLI paths of the slot
+ * rules, as `testSlotRule` accepts. `reportFormat` selects the report prompt: the Markdown
+ * block for `markdown`, and the tagged JSON record for `json` (ADR 0190, decision 5). A resumed
+ * turn restates the report label order from the same template, and a first turn or a rerun as a
+ * first turn carries no restatement.
  */
 export function workerPrompt(
   prompt,
@@ -217,26 +212,14 @@ ${reportBlock}`;
 `;
   const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
   if (!firstTurn) {
-    // A later turn can commit and push a fix with no preamble yet. So it repeats the push,
-    // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
-    // temporary-removal, and closing-block rules. It repeats the closing block because a worker
-    // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
-    // its first line, and the lead restates the label order before the block (issue #2156).
+    // The resumed conversation holds the first-turn rules. The delta restates the closing block
+    // because a worker drifts from it as the conversation grows. The lead also names the
+    // `Conclusion:` line as the first line and restates the label order (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${fullSuiteRule(slotOptions)}
-
-${targetedRunRule(slotOptions)}
-
-${prTurnRules(slotOptions).join("\n\n")}
-
 ${laterTurnTmpdirRule}
 
-${nullDeviceAndProbePlacementRule}
-
-${laterTurnTempRemovalRule}
-
-${turnArtifactRule}
+The first-turn rules still hold.
 
 ${resumedReportLead(reportFormat)}
 
