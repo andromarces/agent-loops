@@ -411,6 +411,12 @@ export async function main(
     return;
   }
 
+  if (argv[0] === "body-diff") {
+    const { runBodyDiff } = await import("./lib/body-diff-cli.mjs");
+    process.exitCode = await runBodyDiff(argv.slice(1));
+    return;
+  }
+
   if (argv[0] === "batch") {
     const { runBatchMain } = await import("./batch/cli.mjs");
     process.exitCode = await runBatchMain(argv.slice(1), { holdSleep });

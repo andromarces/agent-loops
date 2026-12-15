@@ -2,7 +2,16 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Decision 7's rule that every render path carries the body-edit rules is superseded by
+[ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). The body-edit rules now
+render only for a PR run or an issue task. The duplicate restore copy is removed. Every other
+decision, consequence, and alternative stays in force.
+
+## Superseded by
+
+[ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 

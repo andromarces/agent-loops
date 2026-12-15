@@ -2376,7 +2376,8 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectRule(section, /only the target lines differ/i, /before the write/i);
   expectNoNegation(section, /first read/i);
   expectNoNegation(section, /only the target lines differ/i);
-  expect(section).toContain("node -e");
+  expect(section).toContain("body-diff");
+  expect(section).not.toContain("node -e");
 });
 
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.

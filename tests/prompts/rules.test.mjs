@@ -467,8 +467,14 @@ const UNQUOTABLE_WORKER = {
 // lock, so that branch of the copy assertion runs on every machine.
 test("the worker prompts carry the no-command fallback in their rule copy", () => {
   const copies = [
-    ["the first-turn worker copy", workerPrompt("do the task", true, null, UNQUOTABLE_WORKER)],
-    ["the resumed worker copy", workerPrompt("do the task", false, null, UNQUOTABLE_WORKER)],
+    [
+      "the first-turn worker copy",
+      workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, "markdown", null, { pr: 42 }),
+    ],
+    [
+      "the resumed worker copy",
+      workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, "markdown", null, { pr: 42 }),
+    ],
   ];
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
   for (const [name, prompt] of copies) {
@@ -481,7 +487,7 @@ test("the worker prompts carry the no-command fallback in their rule copy", () =
 // no command, and never leaves the rule to the prompt around it.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", true)),
+    workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 })),
     "the first-turn worker copy",
   );
 });
@@ -490,7 +496,7 @@ test("the first-turn worker copy carries the body-lock rule of this checkout", (
 // checkout, because a later turn can edit a shared body with no preamble.
 test("the resumed worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", false)),
+    workerBodyRuleCopy(workerPrompt("do the task", false, null, {}, "markdown", null, { pr: 42 })),
     "the resumed worker copy",
   );
 });

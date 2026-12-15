@@ -128,7 +128,7 @@ const sharedBodyEditSteps = (lead) =>
 - A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.
 - Count bytes with \`wc -c < <file>\`, \`for %I in (<file>) do @echo %~zI\` in cmd, or \`(Get-Item <file>).Length\` in PowerShell. Write the body with \`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>\`. Read the body again to a second file, and compare the byte counts before it reports success.
   - Use \`gh issue edit <n> --repo <owner>/<repo>\` in place of \`gh pr edit <pr> --repo <owner>/<repo>\` for an issue.
-- Before the write, compare the first read with the edited file, line endings included. Run the \`node -e\` compare that the worker prompt states. Check that only the target lines differ before the write.`;
+- Before the write, compare the first read with the edited file, line endings included. Run the \`body-diff\` command that the worker prompt states. Check that only the target lines differ before the write.`;
 
 // The restore rule of the shared-body edit, shared by both branches.
 const sharedBodyRestore =

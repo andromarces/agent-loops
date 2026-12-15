@@ -332,7 +332,7 @@ export async function runChild(options) {
       preamblePending = true;
       try {
         await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat, null, { pr, task }),
         );
         preamblePending = false;
       } catch (err) {
@@ -396,7 +396,7 @@ export async function runChild(options) {
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
   const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote);
+    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote, { pr, task });
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
