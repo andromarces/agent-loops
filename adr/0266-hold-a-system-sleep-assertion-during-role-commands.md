@@ -1,0 +1,52 @@
+# 0266. Hold a system sleep assertion during role commands
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md). The replaced part is decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Every `agent-loop role` subcommand takes the assertion too. The once-per-process rule and the rule that the helper ends with the process stay in force.
+
+## Date
+
+2026-12-15
+
+## Context
+
+`role` commands held no idle-sleep assertion. In `src/cli.mjs`, the `role` branch returned before `startHoldSleep()`, so `role dispatch`, `role finish`, and `role wait-checks` took no assertion. Since ADR 0188 (for issue #2106), only a headless run and `batch start` took the assertion.
+
+A role run drives each turn from a parent harness. A worker or reviewer turn runs up to `--timeout`, which defaults to 3600 s. On an idle macOS host, the system can sleep during the turn, and the wall-clock timeout expires while no work runs. A role run on 15 Dec 2026 lost its parent sleep helper when that process ended on SIGTERM. Nothing in the run stopped the host from sleeping until a manual restart.
+
+## Decision
+
+1. **Every `role` subcommand takes the assertion at the entry point.** `src/cli.mjs` starts the existing `startHoldSleep` guard before `runRoleMain` when `argv[0]` is `role`. The guard uses `holdSleepAssertion()` and the shared once-per-process state.
+2. **An in-process call starts no helper.** `holdSleep` defaults to `runsAsEntryPoint`, so an imported `main` call with `holdSleep` false takes no hold. The entry-point `role dispatch` test spawns one CLI child process and uses fake `caffeinate` and `systemd-inhibit` helpers on `PATH`. The fake records each start and its arguments, and it polls the PID from `-w` until that process ends. The test asserts one start, the CLI child PID, and that the fake ends after the CLI exits.
+3. **The hold covers every role subcommand.** `role dispatch`, `role finish`, and `role wait-checks` share the same path. `docs/reference/usage.md`, `docs/reference/batch.md`, and `docs/reference/role.md` name every role subcommand in the host sleep rule.
+
+## Consequences
+
+- A role dispatch holds the host awake for the whole turn, including on battery, until the CLI process ends.
+- `role wait-checks` and `role finish` hold the same assertion through the same entry-point path.
+- An in-process `main` call takes no hold and starts no helper.
+- The helper ends with the CLI process on every platform, through the helper forms of ADR 0188 and ADR 0189.
+
+## Alternatives
+
+1. **Hold the assertion only during `role dispatch`.** Rejected. The acceptance requires `role wait-checks` and `role finish` too, and one entry-point path covers every subcommand.
+2. **Call `holdSleepAssertion()` directly in `src/role/index.mjs`.** Rejected. The entry-point guard belongs in `src/cli.mjs`, so in-process tests start no helper.
+3. **Start a real `caffeinate` helper in the test.** Rejected. The test stubs the helper command on `PATH` and observes its PID and arguments.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2331: Hold the idle-sleep assertion during role dispatch turns](https://github.com/andromarces/agent-loops/issues/2331)
+- Supersedes (partially): [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md)
+- Related: [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md)
+- Implementation: `src/cli.mjs`
+- Tests: `tests/cli.test.mjs`
+- Docs: `docs/reference/usage.md`, `docs/reference/batch.md`, `docs/reference/role.md`
+- [ADR Index](README.md)

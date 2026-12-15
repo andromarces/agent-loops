@@ -378,7 +378,18 @@ export async function main(
     return;
   }
 
+  // Taken once per process, and ended by the helper when this process ends. Role commands take it
+  // when the CLI is the entry point. A continuation takes it only after its stored-setting refusals
+  // pass, so a refused change starts no process. Every other run takes it here.
+  let sleepHeld = false;
+  const startHoldSleep = () => {
+    if (sleepHeld || !holdSleep) return;
+    sleepHeld = true;
+    holdSleepAssertion();
+  };
+
   if (argv[0] === "role") {
+    startHoldSleep();
     const [{ main: runRoleMain }, { runGh }] = await Promise.all([
       import("./role/index.mjs"),
       import("./lib/checks/gh-api.mjs"),
@@ -445,15 +456,6 @@ export async function main(
     return;
   }
 
-  // Taken once at the start of a headless run, and ended by the helper when this process ends.
-  // A continuation takes it only after its stored-setting refusals pass, so a refused change starts
-  // no process. Every other run takes it here.
-  let sleepHeld = false;
-  const startHoldSleep = () => {
-    if (sleepHeld || !holdSleep) return;
-    sleepHeld = true;
-    holdSleepAssertion();
-  };
   if (!options.continueFrom) startHoldSleep();
 
   setVerbose(options.verbose);

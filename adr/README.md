@@ -143,7 +143,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — accepted
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
-- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md).
+- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md). Partially superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md).
 - 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — accepted
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded — Partially superseded by [ADR 0194](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md).
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded — Partially superseded by [ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md).
@@ -203,3 +203,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
+- 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — accepted

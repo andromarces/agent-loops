@@ -177,6 +177,10 @@ A reviewer envelope carries `reviewed`: `{ head, clean, exact, digest }` from th
 
 The `finish` envelope is `{ "status": "ok", "lifecycle": "finished" }`, and the command exits 0. A finish that recorded an unresolved PR-head compare adds `"unresolvedCompare": true`, and a verified `finish --compare-head <pr>` adds `"headCompare": "verified"` (#1098, #1021). The summary keys, the marker, and the `--compare-head` guards are in [Finish output](../orchestrator/finish-output.md).
 
+## Host sleep
+
+Every `agent-loop role` subcommand holds a system sleep assertion until the process ends, including `dispatch`, `wait-checks`, and `finish`. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues. The hold applies when the CLI runs as the entry point, so an in-process call starts no helper.
+
 ## `wait-checks`
 
 Part of [Child dispatch](#interactive-child-dispatch-agent-loop-role). The orchestrator rules for the command are in [Waiting for required checks](../orchestrator/waiting-for-checks.md), which also holds the retry, paging, and `Link` host rules of its reads.

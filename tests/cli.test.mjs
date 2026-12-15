@@ -1,6 +1,7 @@
+import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, vi } from "vite-plus/test";
 
@@ -32,6 +33,8 @@ import {
   untrackedFilesGit,
 } from "./git-helpers.mjs";
 import { createBarrierTest } from "./barrier-helpers.mjs";
+import { processExists } from "./process-helpers.mjs";
+import { within } from "./wait-helpers.mjs";
 
 // Every case starts with a fresh double, also after a case that fails before its cleanup.
 afterEach(() => {
@@ -745,6 +748,154 @@ test("role help parses after an operation and rejects an inline value", () => {
   expect(parseRoleArgs(["finish", "-h"]).help).toBe(true);
   expect(() => parseRoleArgs(["--help=1"])).toThrow("--help does not take a value.");
 });
+
+// Usefulness: verifies an entry-point role dispatch holds the sleep assertion once and releases it at process exit.
+// Windows uses the PowerShell helper form, so this POSIX helper test skips there.
+// Process: the entry-point guard needs one real CLI process, so this test spawns one.
+test.skipIf(process.platform === "win32")(
+  "an entry-point role dispatch holds the sleep assertion once and releases it with the process",
+  async () => {
+    const repo = await createTempRepo();
+    const scratch = await mkdtemp(join(tmpdir(), "role-sleep-assertion-"));
+    const bin = await mkdtemp(join(tmpdir(), "role-sleep-bin-"));
+    const marker = join(scratch, "sleep-helper.log");
+    const promptFile = join(scratch, "prompt.txt");
+    const runsRoot = join(scratch, "runs");
+    let child;
+    let helperPid = null;
+    try {
+      await writeFile(promptFile, "work it", "utf8");
+      const helper = `#!/bin/sh
+printf '%s|%s\n' "$$" "$*" >> ${JSON.stringify(marker)}
+last=""
+for arg in "$@"; do last="$arg"; done
+while kill -0 "$last" 2>/dev/null; do sleep 0.1; done
+exit 0
+`;
+      for (const name of ["caffeinate", "systemd-inhibit"]) {
+        await writeFile(join(bin, name), helper, { mode: 0o755 });
+      }
+      const claudeScript = join(bin, "fake-claude.cjs");
+      const reply = "Conclusion: done\nWhy: tests pass\nBlockers: none";
+      await writeFile(
+        claudeScript,
+        [
+          "const args = process.argv.slice(2);",
+          'const index = args.indexOf("--session-id");',
+          'const session = index >= 0 ? args[index + 1] : "11111111-1111-4111-8111-111111111111";',
+          'let input = "";',
+          'process.stdin.on("data", (chunk) => { input += chunk; });',
+          'process.stdin.on("end", () => {',
+          `  process.stdout.write(JSON.stringify({ session_id: session, result: ${JSON.stringify(reply)} }));`,
+          "});",
+        ].join("\n"),
+        "utf8",
+      );
+      await writeFile(
+        join(bin, "claude"),
+        `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(claudeScript)} "$@"\n`,
+        { mode: 0o755 },
+      );
+      child = spawn(
+        process.execPath,
+        [
+          CLI,
+          "role",
+          "dispatch",
+          "--role",
+          "worker",
+          "--cwd",
+          repo,
+          "--task",
+          "Fix the flaky test.",
+          "--mode",
+          "work-first",
+          "--parent-session",
+          "parent-sess-1",
+          "--worker",
+          "claude",
+          "--reviewer",
+          "agy",
+          "--report-format",
+          "markdown",
+          "--prompt-file",
+          promptFile,
+        ],
+        {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            AGENT_LOOP_RUNS_ROOT: runsRoot,
+          },
+        },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      const exited = new Promise((resolve) =>
+        child.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      const { code, signal } = await within(exited, 30_000, "The role dispatch exit");
+      expect({ code, signal }).toEqual({ code: 0, signal: null });
+      expect(JSON.parse(stdout.trim())).toMatchObject({ status: "ok" });
+      await vi.waitFor(
+        async () => {
+          const lines = (await readFile(marker, "utf8").catch(() => ""))
+            .split("\n")
+            .filter(Boolean);
+          expect(lines).toHaveLength(1);
+        },
+        { timeout: 5000, interval: 100 },
+      );
+      const lines = (await readFile(marker, "utf8")).split("\n").filter(Boolean);
+      expect(lines).toHaveLength(1);
+      const [pidText, helperArgs] = lines[0].split("|");
+      helperPid = Number(pidText);
+      expect(helperPid).toBeGreaterThan(0);
+      if (process.platform === "darwin") {
+        expect(helperArgs).toBe(`-i -w ${child.pid}`);
+      } else {
+        expect(helperArgs).toContain("--what=idle:sleep");
+        expect(helperArgs.trim().split(" ").at(-1)).toBe(String(child.pid));
+      }
+      await vi.waitFor(() => expect(processExists(helperPid)).toBe(false), {
+        timeout: 5000,
+        interval: 100,
+      });
+      const after = (await readFile(marker, "utf8")).split("\n").filter(Boolean);
+      expect(after).toHaveLength(1);
+      expect(stderr).not.toContain("sleep assertion");
+    } finally {
+      if (helperPid !== null && processExists(helperPid)) {
+        try {
+          process.kill(helperPid, "SIGKILL");
+        } catch {
+          // The helper ended between the check and the signal.
+        }
+      }
+      const recorded = await readFile(marker, "utf8").catch(() => "");
+      for (const line of recorded.split("\n").filter(Boolean)) {
+        const pid = Number(line.split("|")[0]);
+        if (pid > 0 && processExists(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // The helper ended between the check and the signal.
+          }
+        }
+      }
+      if (child && child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+      }
+      await removePath(repo);
+      await removePath(scratch);
+      await removePath(bin);
+    }
+  },
+  60_000,
+);
 
 const withContinueRepo = createWithContinueRepo(gitDouble);
 
