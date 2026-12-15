@@ -44,8 +44,8 @@ contradicts is a blocker. A wording or style finding goes in `Notes`.
 
 A worker can open a PR that the run does not declare, for example on a
 repository whose required-check sources are unreadable (#1987). The full prompt
-and the resumed delta name the PR number in their own sentence, so both rules
-hold when the task names only an issue. The prompt names `host/owner/repo` and gives the `--repo`
+names the PR number in its own sentence. The resumed delta names it too, so both
+rules hold when the task names only an issue. The prompt names `host/owner/repo` and gives the `--repo`
 value for its `gh pr` reads when the repository is known. A value with no host
 keeps its current rendering, and a value without a repository names the bare
 number. The run declares nothing, and a `--compare-head` run names its PR

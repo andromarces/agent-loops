@@ -81,12 +81,11 @@ const namedPrLine = ({ number, repo }) =>
     ? `This prompt names PR ${number}.`
     : `This prompt names PR ${repo}#${number}. Pass --repo ${repo} to each gh pr read for it.`;
 
-// Fixed review scope for full turns, so a parent prompt that restates the spec
-// does not hide a weakened guard or contract.
+// The tracking gate rule stays in the full prompt and the resumed reviewer delta.
 const TRACKING_CHECK_RULE =
   "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
 
-// The PR check rules stay in the full prompt and the resumed delta.
+// The required-check group stays in the full prompt and the resumed reviewer delta.
 const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr) => {
   const condition = prCondition(pr);
   return `${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
@@ -97,6 +96,8 @@ const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr) => {
   - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${prBodyCheckRule(condition)}` : ""}`;
 };
 
+// Fixed review scope for full turns, so a parent prompt that restates the spec
+// does not hide a weakened guard or contract.
 const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
   return `Review scope, in addition to the task below:
 - Trace each changed input, flag, or code path through the existing validators and guards that consume it.
@@ -261,9 +262,6 @@ const sandboxNotes = {
   ],
 };
 
-// The reviewer variant of the probe-copy rule names its install ban and the runtime environment
-// The runtime does not detect a breach.
-
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
@@ -277,6 +275,8 @@ const reviewerReportLead = (reportFormat) => {
   return `End your response with the closing block. List the labels in this order: ${listWithAnd(labels)}.`;
 };
 
+// The reviewer variant of the probe-copy rule names its install ban and the runtime environment
+// The runtime does not detect a breach.
 /**
  * Builds a reviewer turn prompt from one options object with `pr`, `prChecks`, `testRun`,
  * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, `requiredCheckSourceUnreadable`,

@@ -228,13 +228,18 @@ export async function runChild(options) {
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
-  // A replaced conversation keeps the mark until its next turn carries the full rule set. A
-  // canceled turn keeps the mark too (ADR 0027, decision 5). This turn takes the mark over, and
-  // `preamblePending` keeps it if this turn is canceled.
+  // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
+  // set it, and a repair or helper turn never clears it. A successful full turn clears it.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
-  let preamblePending = carriedReplaced;
-  const firstTurn = role.sessionId === null || carriedReplaced;
+  role.pendingFullRules = carriedReplaced || role.pendingFullRules === true;
+  let replacementSeen = 0;
+  const markPendingFullRules = () => {
+    role.pendingFullRules = true;
+    replacementSeen += 1;
+  };
+  const firstTurn = role.sessionId === null || role.pendingFullRules;
+  const recoveryTurn = role.sessionId !== null && role.pendingFullRules;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
   // a first turn, a rerun, a resume after a cancel, and a replacement all read it the same way. A
@@ -252,32 +257,37 @@ export async function runChild(options) {
   // below still wraps the turn, and the orchestrator path never sets this input (ADR 0019, 0038).
   const sandbox = isReviewer ? reviewerSandbox : null;
 
-  const invokeRole = (finalPrompt) =>
-    invoke({
-      agents,
-      state: role,
-      roleName,
-      prompt: finalPrompt,
-      opts: {
-        cwd,
-        readOnly,
-        reportFormat,
-        ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
-        ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
-        ...(sandbox ? { sandbox } : {}),
-        ...(onSessionAssigned ? { onSessionAssigned } : {}),
-        ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
-        ...(onTurnChild ? { onTurnChild } : {}),
-        ...(onTurnEvidence ? { onTurnEvidence } : {}),
-        ...(keepsTurnEndPids
-          ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
-          : {}),
-        timeout,
-        signal,
-      },
-      onEvent,
-      stepsUsed,
-    });
+  const invokeRole = async (finalPrompt) => {
+    try {
+      return await invoke({
+        agents,
+        state: role,
+        roleName,
+        prompt: finalPrompt,
+        opts: {
+          cwd,
+          readOnly,
+          reportFormat,
+          ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
+          ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(sandbox ? { sandbox } : {}),
+          ...(onSessionAssigned ? { onSessionAssigned } : {}),
+          ...(onTurnTmpdir ? { onTurnTmpdir } : {}),
+          ...(onTurnChild ? { onTurnChild } : {}),
+          ...(onTurnEvidence ? { onTurnEvidence } : {}),
+          ...(keepsTurnEndPids
+            ? { onTurnEndSurvivors: (survivors) => addKeptPids(role, survivors, { roleName }) }
+            : {}),
+          timeout,
+          signal,
+        },
+        onEvent,
+        stepsUsed,
+      });
+    } finally {
+      if (role.conversationReplaced === true) markPendingFullRules();
+    }
+  };
 
   // A resume that fails because the CLI has no such session leaves the stored id useless, and
   // every later turn would fail the same way. Clear the id and rerun the turn once as a first
@@ -305,7 +315,7 @@ export async function runChild(options) {
   const runTurn = async (buildPrompt) => {
     const resumedId = role.sessionId;
     try {
-      return await invokeWithTask(firstTurn, buildPrompt);
+      return await invokeWithTask(firstTurn, buildPrompt, { countFailure: !recoveryTurn });
     } catch (err) {
       if (!resumedId || !readProp(err, "sessionMissing")) {
         throw err;
@@ -313,7 +323,7 @@ export async function runChild(options) {
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
       role.sessionId = null;
       delete role.sessionUnconfirmed;
-      return invokeWithTask(true, buildPrompt);
+      return invokeWithTask(true, buildPrompt, { countFailure: false });
     }
   };
 
@@ -325,23 +335,23 @@ export async function runChild(options) {
   // no stale mark remains.
   const runFn = async (buildPrompt) => {
     const response = await runTurn(buildPrompt);
-    preamblePending = false;
     if (role.conversationReplaced && isWorker) {
-      preamblePending = true;
+      const beforePreamble = replacementSeen;
       try {
         await invokeWithTask(
           true,
           (first, turnTask) => workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
           { countFailure: false },
         );
-        preamblePending = false;
-        delete role.conversationReplaced;
+        if (replacementSeen === beforePreamble) {
+          role.pendingFullRules = false;
+          delete role.conversationReplaced;
+        }
       } catch (err) {
         if (readProp(err, "isCanceled")) {
           throw err;
         }
-        keepReplacedMark = true;
-        role.conversationReplaced = true;
+        role.pendingFullRules = true;
         logWarn(`worker: the preamble turn in the new conversation failed: ${errorLine(err)}`);
       }
     }
@@ -358,7 +368,6 @@ export async function runChild(options) {
   const sendTaskToReplacement = async () => {
     if (!taskNeeded()) return;
     const verdictSession = role.sessionId;
-    preamblePending = true;
     try {
       await withMutationCheck(
         cwd,
@@ -387,7 +396,6 @@ export async function runChild(options) {
         cause: err,
       });
     }
-    preamblePending = false;
     if (role.sessionId !== verdictSession) {
       throw new Error(
         "the task turn ran in another conversation than the review turn, so the review does not count",
@@ -428,10 +436,6 @@ export async function runChild(options) {
     return status;
   };
 
-  // Declared before the closing-block repair closure that assigns it, and outside the try so a turn
-  // that fails after the command ran still reports what the runtime saw (ADR 0017).
-  let keepReplacedMark = false;
-
   /**
    * Runs the one closing-block repair turn that follows a null report. The turn
    * stays in the same session and asks for formatting only, so it repeats no work. A reviewer
@@ -467,8 +471,8 @@ export async function runChild(options) {
       (sessionId !== null && role.sessionId !== sessionId)
     ) {
       logWarn(`${roleName}: the closing-block repair ran in a lost or replaced conversation`);
+      markPendingFullRules();
       role.conversationReplaced = true;
-      keepReplacedMark = true;
       return { outcome: "failed" };
     }
     if (typeof repairedResponse !== "string") {
@@ -619,13 +623,7 @@ export async function runChild(options) {
       evidence.mainWorkTreeChanged,
     ]);
     if (isReviewer && role.conversationReplaced && !signal?.aborted) {
-      // The mark stays until the next reviewer turn carries the full rule set.
-      keepReplacedMark = true;
-      try {
-        await sendTaskToReplacement();
-      } finally {
-        if (keepReplacedMark) role.conversationReplaced = true;
-      }
+      await sendTaskToReplacement();
     }
     // Read after the last child call before the closing-block repair, the task-only turn included.
     // A repair turn runs after these reads, so an entry that it creates stays unseen (ADR 0094,
@@ -716,6 +714,14 @@ export async function runChild(options) {
         `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
       );
     }
+    if (role.pendingFullRules !== true) {
+      delete role.conversationReplaced;
+    } else if (firstTurn && replacementSeen === 0) {
+      role.pendingFullRules = false;
+      delete role.conversationReplaced;
+    } else {
+      role.conversationReplaced = true;
+    }
     return {
       role: roleName,
       status: "ok",
@@ -755,9 +761,9 @@ export async function runChild(options) {
         logError(`${roleName} canceled by signal`);
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
-        keepReplacedMark = preamblePending || role.conversationReplaced === true;
-        if (keepReplacedMark) role.conversationReplaced = true;
       }
+      if (role.pendingFullRules === true) role.conversationReplaced = true;
+      else delete role.conversationReplaced;
       // A fatal error ends the turn, and the caller records it, so the result rides on it.
       // A cancel of the command itself already carries its own result.
       testRun ??= failedTurnEvidence(err).testRun ?? null;
@@ -812,6 +818,8 @@ export async function runChild(options) {
     // An adapter marks a model that the CLI refused, so a first turn can be refunded and repaired
     // with `role set-model`.
     const refusedModel = readProp(err, "refusedModel");
+    if (role.pendingFullRules === true && carriedReplaced) role.conversationReplaced = true;
+    else delete role.conversationReplaced;
     return {
       role: roleName,
       status: "error",
@@ -824,7 +832,6 @@ export async function runChild(options) {
   } finally {
     // The stop closes the watcher and settles every read before this turn returns.
     await evidence.stop();
-    if (!keepReplacedMark) delete role.conversationReplaced;
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }

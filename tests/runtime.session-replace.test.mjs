@@ -1158,3 +1158,200 @@ test.each(["markdown", "json"])(
     }
   },
 );
+
+// Usefulness: verifies a Markdown repair after a reviewer replacement keeps the next review on the full rule set.
+test("a Markdown repair after a reviewer replacement keeps the next review full", async () => {
+  const reportFormat = "markdown";
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) return "OK";
+        if (turn === 3) {
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test\nVerdict: accept";
+        }
+        return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test\nVerdict: accept";
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(first.status).toBe("ok");
+    expect(calls[1]).toContain("No review this turn");
+    expect(calls[2]).toContain("did not end with a closing block");
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review again",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain(fullRuleMarker("reviewer"));
+    expect(calls[3]).toContain(RESUMED_REVIEW_RULE);
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+    expect(calls[3]).not.toContain("Task A");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a repair after a failed worker preamble keeps the next worker turn on the full rule set with the task.
+test("a repair after a failed worker preamble keeps the next worker turn full with the task", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) throw new Error("preamble failed");
+        if (turn === 3) {
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+        }
+        return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+    });
+    expect(first.status).toBe("ok");
+    expect(calls[1]).toContain("Task A");
+    expect(calls[2]).toContain("did not end with a closing block");
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the next work",
+      cwd: repo,
+      task: "Task A",
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain("You are the implementation agent (worker)");
+    expect(calls[3]).toContain("Task A");
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a failed full recovery dispatch for each role keeps the full rule set and init task pending in both formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])(
+  "a failed full recovery dispatch keeps %s %s full rules and task pending",
+  async (roleName, reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor(roleName, reportFormat);
+          }
+          if (turn === 2) throw new Error("replacement follow-up failed");
+          if (turn === 3) throw new Error("provider failed before processing");
+          return promptFor(roleName, reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      const recovery = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "recover the full rules",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(recovery.status).toBe("error");
+      expect(role.taskSentTo).toBe("gone");
+      expect(calls[2]).toContain(fullRuleMarker(roleName));
+      expect(calls[2]).toContain("Task A");
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "try once more",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[3]).toContain(fullRuleMarker(roleName));
+      expect(calls[3]).toContain("Task A");
+      expect(calls[3]).not.toContain("The first-turn rules still hold.");
+      const later = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after recovery",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(later.status).toBe("ok");
+      expect(calls[4]).toContain("The first-turn rules still hold.");
+      expect(calls[4]).not.toContain(fullRuleMarker(roleName));
+      expect(calls[4]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);

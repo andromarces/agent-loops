@@ -60,7 +60,7 @@ A Claude resume of an unconfirmed id needs a session file that this work tree an
 
 The adapter stores the valid id the result carries. When that id differs from the resumed one, with or without the stderr text, the adapter logs a warning. It also marks the state `conversationReplaced`. A resumed turn carries no preamble.
 
-Resumed worker and reviewer turns send a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). A first turn, a replaced conversation, and a missing session get the full rule set.
+Resumed worker and reviewer turns send a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). A first turn, a replaced conversation, and a missing session get the full rule set. The runtime keeps the pending full rules until a full turn succeeds. A repair turn, a failed turn, and a canceled turn keep that state. A failed full turn keeps the init task pending, and a canceled turn counts it delivered.
 
 For a worker, the runtime then runs one preamble-only turn in the new conversation, in the same step. It never reruns the task, so its edits are not repeated. Limits: the task prompt reaches the new conversation before the preamble. The preamble-only turn can still write, because a worker turn has no mutation check.
 
