@@ -2161,6 +2161,75 @@ test("a clipped finding keeps the full reviewer text in the created issue", asyn
   expect(stored.consolidation.findings[0].evidence).toBe(originalEvidence);
 });
 
+// Usefulness: per-call clipping keeps full text beside a fitting row and clips only an overflowing row.
+test("a finding stays unclipped beside a fitting issue row and clips only for an overflowing row", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const shortIssue = {
+    number: 7,
+    title: "Short issue",
+    state: "OPEN",
+    url: "https://example/7",
+  };
+  const longIssue = {
+    number: 8,
+    title: "L".repeat(639),
+    state: "OPEN",
+    url: "https://example/8",
+  };
+  const originalBody = "H".repeat(62_500);
+  const originalEvidence = "original-evidence";
+  const gh = fakeGh({ issues: [shortIssue, longIssue] });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({
+            findings: [{ title: "Oversized", body: originalBody, evidence: originalEvidence }],
+          })
+        : fenced({ findings: [] });
+    }
+    workerPrompts.push(request.prompt);
+    if (request.prompt.includes("Open and closed issues of the repository")) {
+      return matchDocument([]);
+    }
+    return mergeDocument([
+      { sources: [0], title: "Oversized", body: "model body", evidence: "model-evidence" },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  for (const prompt of workerPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+  }
+  const phaseOnePrompts = workerPrompts.filter((prompt) =>
+    prompt.includes("Open and closed issues of the repository"),
+  );
+  expect(phaseOnePrompts).toHaveLength(2);
+  const shortCall = phaseOnePrompts.find((prompt) => issueNumbersFromPrompt(prompt).includes(7));
+  const longCall = phaseOnePrompts.find((prompt) => issueNumbersFromPrompt(prompt).includes(8));
+  expect(shortCall).toBeDefined();
+  expect(longCall).toBeDefined();
+  expect(issueNumbersFromPrompt(shortCall)).toEqual([7]);
+  expect(issueNumbersFromPrompt(longCall)).toEqual([8]);
+  expect(shortCall).toContain(originalBody);
+  expect(shortCall).not.toContain("[truncated]");
+  expect(longCall).toContain("[truncated]");
+  expect(longCall).not.toContain(originalBody);
+  const create = gh.calls.find((args) => args[0] === "issue" && args[1] === "create");
+  expect(create).toBeDefined();
+  const body = create[create.indexOf("--body") + 1];
+  expect(body).toContain(originalBody);
+  expect(body).toContain(`Evidence: ${originalEvidence}`);
+  expect(body).not.toContain("model body");
+});
+
 // Usefulness: a merged finding that holds a clipped source appends the original clipped text.
 test("a merged clipping source appends the original reviewer text to the body", async () => {
   const prepared = await preparedAudit();

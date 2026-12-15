@@ -281,7 +281,7 @@ Phase 2b rejects more than 100 findings and any entry without a non-empty title 
 
 The consolidation prompt sends issues as compact rows `#<n> [OPEN] <title>` or `#<n> [CLOSED] <title>`. Findings stay JSON with no indentation. Each prompt holds at most 64,000 UTF-8 bytes, including linked rows in the link prompt. Consolidation prompts clip the escaped focus to 8,000 UTF-8 bytes with a marker.
 
-The planner first groups findings so each group fits alone and beside the smallest atomic row. For each finding group, it packs row groups into the bytes left beside that group. A phase-one issue row stays atomic. A linked row splits at single-title granularity, so its smallest atomic row is the issue snapshot row plus one title. Each finding group meets every row and every matched title. The planner clips a finding only when that finding, the fixed text, and the smallest atomic row alone pass the bound.
+The planner groups findings so each group fits alone and beside the smallest atomic row. For each finding group, it packs row groups into the bytes left beside that group, and every group meets every row and matched title. A phase-one issue row stays atomic. A linked row splits at single-title granularity, so its smallest atomic row is the issue snapshot row plus one title. Clipping is per call: a finding stays whole in every call whose rows leave room for its full text. A call clips that finding only when its row alone leaves too little room.
 
 Phase 2b has no issue rows, so it clips a single finding when it alone passes the bound.
 
