@@ -84,7 +84,7 @@ const namedPrLine = ({ number, repo }) =>
 // Fixed review scope for full turns, so a parent prompt that restates the spec
 // does not hide a weakened guard or contract.
 const TRACKING_CHECK_RULE =
-  "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only \`gh issue view\`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
+  "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
 
 // The PR check rules stay in the full prompt and the resumed delta.
 const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr) => {
