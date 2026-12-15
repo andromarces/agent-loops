@@ -802,9 +802,9 @@ function pickUnconfirmed(role, id) {
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
  * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
  * keeps the full rule set pending until a full turn succeeds. `bodyEditRulesPending` marks a
- * session whose last full turn rendered no body-edit rules and that no `ok` resumed turn has
- * sent them to since. `taskSentTo` is the session id of
- * the conversation that last carried the init task, so no path needs its own mark for it.
+ * session whose last full turn rendered no body-edit rules and that no `ok` resumed turn has sent
+ * them to since. `taskSentTo` is the session id of the conversation that last carried the init
+ * task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
   target.sessionId = source.sessionId;
