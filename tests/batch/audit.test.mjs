@@ -1596,7 +1596,7 @@ test("a match in any issue group links the issue and picks the lowest number", a
   const issue7 = baseIssues.find((issue) => issue.number === 7);
   const issue9 = baseIssues.find((issue) => issue.number === 9);
   const rest = baseIssues.filter((issue) => issue.number !== 7 && issue.number !== 9);
-  const issues = [issue7, ...rest.slice(0, 499), issue9, ...rest.slice(499)];
+  const issues = [issue7, ...rest, issue9];
   const gh = fakeGh({ issues });
   const workerPrompts = [];
   const runTurn = async (request) => {
@@ -2212,6 +2212,137 @@ test("a merged clipping source appends the original reviewer text to the body", 
     evidence: "merged-evidence",
   });
   expect(stored.consolidation.findings[0].body).toContain(originalBody);
+});
+
+// Usefulness: per-group rows keep matched titles, a short finding, and a long finding unclipped.
+test("per-group row sizing keeps short and long unmatched findings unclipped", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Target issue", state: "OPEN", url: "https://example/7" }];
+  const matched = Array.from({ length: 100 }, (_, index) => ({
+    title: `${"测".repeat(250)}${String(index).padStart(4, "0")}`,
+    body: "Body",
+    evidence: "e",
+  }));
+  const shortFinding = { title: "Short unmatched", body: "Small body", evidence: "e" };
+  const longFinding = { title: "Long unmatched", body: "L".repeat(30_000), evidence: "e" };
+  const gh = fakeGh({ issues });
+  const linkedPrompts = [];
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: matched })
+        : fenced({ findings: [shortFinding, longFinding] });
+    }
+    workerPrompts.push(request.prompt);
+    if (request.prompt.includes("Phase-one linked issues")) {
+      linkedPrompts.push(request.prompt);
+      return matchDocument([]);
+    }
+    if (request.prompt.includes("Reviewer findings, supplied by the runtime as JSON:")) {
+      const findings = findingsFromPrompt(request.prompt);
+      return matchDocument(
+        findings.filter((item) => item.id < 100).map((item) => ({ id: item.id, existingIssue: 7 })),
+      );
+    }
+    const findings = unmatchedFindingsFromPrompt(request.prompt);
+    return mergeDocument(
+      findings.map((item) => ({
+        sources: [item.id],
+        title: item.title,
+        body: item.body,
+        evidence: item.evidence,
+      })),
+    );
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(linkedPrompts.length).toBeGreaterThan(1);
+  const joined = linkedPrompts.join("\n");
+  for (const finding of matched) expect(joined).toContain(finding.title);
+  for (const prompt of workerPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+    expect(prompt).not.toContain("[truncated]");
+  }
+  for (const prompt of linkedPrompts) {
+    expect(prompt).toContain("Short unmatched");
+    expect(prompt).toContain("Long unmatched");
+    expect(prompt).toContain(longFinding.body);
+  }
+});
+
+// Usefulness: an 8 KB finding beside many linked rows stays unclipped and keeps full text.
+test("an 8 KB finding beside many linked rows runs unclipped", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Target issue", state: "OPEN", url: "https://example/7" }];
+  const matched = Array.from({ length: 100 }, (_, index) => ({
+    title: `${"测".repeat(250)}${String(index).padStart(4, "0")}`,
+    body: "Body",
+    evidence: "e",
+  }));
+  const shortFinding = { title: "Short unmatched", body: "Small body", evidence: "e" };
+  const eightK = { title: "Eight kilobytes", body: "E".repeat(8_192), evidence: "e" };
+  const gh = fakeGh({ issues });
+  const workerPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: matched })
+        : fenced({ findings: [shortFinding, eightK] });
+    }
+    workerPrompts.push(request.prompt);
+    if (request.prompt.includes("Phase-one linked issues")) return matchDocument([]);
+    if (request.prompt.includes("Reviewer findings, supplied by the runtime as JSON:")) {
+      const findings = findingsFromPrompt(request.prompt);
+      return matchDocument(
+        findings.filter((item) => item.id < 100).map((item) => ({ id: item.id, existingIssue: 7 })),
+      );
+    }
+    const findings = unmatchedFindingsFromPrompt(request.prompt);
+    return mergeDocument(
+      findings.map((item) => ({
+        sources: [item.id],
+        title: item.title,
+        body: item.body,
+        evidence: item.evidence,
+      })),
+    );
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  for (const prompt of workerPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+    expect(prompt).not.toContain("[truncated]");
+  }
+  const create = gh.calls.find(
+    (args) =>
+      args[0] === "issue" &&
+      args[1] === "create" &&
+      args[args.indexOf("--title") + 1] === "Eight kilobytes",
+  );
+  expect(create).toBeDefined();
+  const body = create[create.indexOf("--body") + 1];
+  expect(body).toContain(eightK.body);
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(
+    stored.consolidation.findings.some(
+      (finding) => finding.title === "Eight kilobytes" && finding.body === eightK.body,
+    ),
+  ).toBe(true);
 });
 
 // Usefulness: a 66,000-byte focus with no issues consolidates within the prompt bound.

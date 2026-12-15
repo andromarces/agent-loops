@@ -273,7 +273,7 @@ Each reviewer returns a fenced JSON document with a `findings` array of `title`,
 
 After every audit succeeds, the consolidation runtime runs a match phase, a link phase, and a merge phase. The runtime numbers flattened reviewer findings from zero within the current result generation. Match calls pair finding groups with issue groups and return only `id` to `existingIssue` matches. A match reply with a doubled id rejects the whole reply and pauses before any creation. A finding matched by any call links that issue, and the lowest issue number wins a conflict across calls. Each match call compares every finding in its group with every issue in its issue group.
 
-When recovery discards reviewer results, the runtime clears stored source ids from pending, created, and issue entries. The link phase matches the phase-one unmatched findings against the phase-one linked issues. Each linked issue goes as a compact row with the titles of its matched findings. The link phase uses the match reply format and validates against its finding group and linked-row group. A finding linked by the link phase creates no issue. A recorded entry without source ids matches fresh findings by title, and an entry with source ids matches by id.
+When recovery discards reviewer results, the runtime clears stored source ids from pending, created, and issue entries. The link phase matches the phase-one unmatched findings against the phase-one linked issues. Each linked issue goes as a compact row whose matched finding titles split at single-title granularity when needed. The link phase uses the match reply format and validates against its finding group and linked-row group. A finding linked by the link phase creates no issue. A recorded entry without source ids matches fresh findings by title, and an entry with source ids matches by id.
 
 The merge phase receives only findings still unmatched with their ids. The merge phase returns merged findings whose `sources` arrays list their source ids. It keeps every item someone can act on that any reviewer reported, even an item outside the focus. It never drops a finding because it is not a defect. When unmatched findings pass the bound, the runtime splits them into merge groups. Duplicates across merge groups are not merged.
 
@@ -281,7 +281,9 @@ Phase 2b rejects more than 100 findings and any entry without a non-empty title 
 
 The consolidation prompt sends issues as compact rows `#<n> [OPEN] <title>` or `#<n> [CLOSED] <title>`. Findings stay JSON with no indentation. Each prompt holds at most 64,000 UTF-8 bytes, including linked rows in the link prompt. Consolidation prompts clip the escaped focus to 8,000 UTF-8 bytes with a marker.
 
-The runtime splits findings first when they alone pass the bound. When one finding and otherwise fitting rows together pass the bound, the row group shrinks first, and clipping is the last resort. It clips a finding only when one finding, the fixed text, and one issue row pass the bound. Phase 2b has no issue rows, so it clips a single finding when it alone passes the bound.
+The planner first groups findings so each group fits alone and beside the smallest atomic row. For each finding group, it packs row groups into the bytes left beside that group. A phase-one issue row stays atomic. A linked row splits at single-title granularity, so its smallest atomic row is the issue snapshot row plus one title. Each finding group meets every row and every matched title. The planner clips a finding only when that finding, the fixed text, and the smallest atomic row alone pass the bound.
+
+Phase 2b has no issue rows, so it clips a single finding when it alone passes the bound.
 
 The runtime keeps stored findings unclipped. A created issue with one clipped source uses the original stored body and evidence. A multi-source merged finding appends only the original text of each clipped source to its body.
 

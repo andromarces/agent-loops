@@ -171,64 +171,6 @@ function linkedIssueRows(linkedIssues) {
   return linkedIssues.map((issue) => linkedIssueRow(issue, issue.findings)).join("\n");
 }
 
-function splitLinkedIssueRows({ auditId, revision, findings, linkedIssues, focus }) {
-  if (findings.length === 0 || linkedIssues.length === 0) return [];
-  const rows = linkedIssues.map((issue) => ({
-    ...issue,
-    findings: Array.isArray(issue.findings) ? issue.findings : [],
-  }));
-  let smallest = findings[0];
-  let smallestBytes = Buffer.byteLength(JSON.stringify(smallest), "utf8");
-  for (const item of findings) {
-    const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8");
-    if (itemBytes < smallestBytes) {
-      smallest = item;
-      smallestBytes = itemBytes;
-    }
-  }
-  const render = (findingBatch, issueGroup) =>
-    matchPromptText({
-      auditId,
-      revision,
-      findings: findingBatch,
-      issues: issueGroup,
-      focus,
-      linked: true,
-    });
-  const emptyBytes = Buffer.byteLength(render([], []), "utf8");
-  const smallestBytesInPrompt = Buffer.byteLength(render([smallest], []), "utf8");
-  const budget =
-    smallestBytesInPrompt < CONSOLIDATION_PROMPT_BYTE_LIMIT
-      ? CONSOLIDATION_PROMPT_BYTE_LIMIT - smallestBytesInPrompt
-      : CONSOLIDATION_PROMPT_BYTE_LIMIT - emptyBytes;
-  const maxRowBytes = Math.max(1, budget);
-  const fits = (issue, titles) =>
-    Buffer.byteLength(escapeLineSeparators(linkedIssueRow(issue, titles)), "utf8") <= maxRowBytes;
-  const expanded = [];
-  for (const issue of rows) {
-    if (issue.findings.length === 0) {
-      expanded.push(issue);
-      continue;
-    }
-    if (fits(issue, issue.findings)) {
-      expanded.push({ ...issue, findings: [...issue.findings] });
-      continue;
-    }
-    let current = [];
-    for (const title of issue.findings) {
-      const candidate = [...current, title];
-      if (current.length > 0 && !fits(issue, candidate)) {
-        expanded.push({ ...issue, findings: current });
-        current = [title];
-      } else {
-        current = candidate;
-      }
-    }
-    if (current.length > 0) expanded.push({ ...issue, findings: current });
-  }
-  return expanded;
-}
-
 function mergePromptText({ auditId, revision, findings, focus = null }) {
   const focusText = clippedFocus(focus);
   return escapeLineSeparators(`You are the consolidation merger of audit run ${auditId} on revision ${revision}. Merge the unmatched reviewer findings into one issue set.
@@ -295,62 +237,118 @@ function clipFindingForPrompt(finding, render) {
   };
 }
 
+function linkedAtomicRows(issues) {
+  const rows = [];
+  for (const issue of issues) {
+    const titles = Array.isArray(issue.findings) ? issue.findings : [];
+    if (titles.length === 0) {
+      rows.push({ ...issue, findings: [] });
+      continue;
+    }
+    for (const title of titles) rows.push({ ...issue, findings: [title] });
+  }
+  return rows;
+}
+
+function matchRowText(row, linked) {
+  return linked ? linkedIssueRow(row, row.findings) : issueRows([row]);
+}
+
 function planMatchCalls({ auditId, revision, findings, issues, focus = null, linked = false }) {
   const items = findings.map(normalizeFindingItem);
   if (items.length === 0 || issues.length === 0) return [];
+  const atomicRows = linked ? linkedAtomicRows(issues) : issues.map((issue) => ({ ...issue }));
+  if (atomicRows.length === 0) return [];
   const calls = [];
-  const render = (findingBatch, issueGroup) =>
+  const render = (findingBatch, rowGroup) =>
     matchPromptText({
       auditId,
       revision,
       findings: findingBatch,
-      issues: issueGroup,
+      issues: rowGroup,
       focus,
       linked,
     });
-  const walk = (findingBatch, issueGroup) => {
-    const prompt = render(findingBatch, issueGroup);
-    if (promptFits(prompt)) {
-      calls.push({ findings: findingBatch, issues: issueGroup, prompt, clippedIds: [] });
-      return;
+  let smallestRow = atomicRows[0];
+  let smallestBytes = Buffer.byteLength(
+    escapeLineSeparators(matchRowText(smallestRow, linked)),
+    "utf8",
+  );
+  for (const row of atomicRows) {
+    const rowBytes = Buffer.byteLength(escapeLineSeparators(matchRowText(row, linked)), "utf8");
+    if (rowBytes < smallestBytes) {
+      smallestRow = row;
+      smallestBytes = rowBytes;
     }
-    const findingsAlone = render(findingBatch, []);
-    if (findingBatch.length > 1 && !promptFits(findingsAlone)) {
-      const [left, right] = splitInHalf(findingBatch);
-      walk(left, issueGroup);
-      walk(right, issueGroup);
-      return;
+  }
+  const buildRowGroups = (findingBatch) => {
+    const baseBytes = Buffer.byteLength(render(findingBatch, []), "utf8");
+    const budget = CONSOLIDATION_PROMPT_BYTE_LIMIT - baseBytes;
+    const groups = [];
+    let currentRows = [];
+    let currentText = "";
+    for (const row of atomicRows) {
+      const rowText = matchRowText(row, linked);
+      const candidate = currentText === "" ? rowText : `${currentText}\n${rowText}`;
+      const candidateBytes = Buffer.byteLength(escapeLineSeparators(candidate), "utf8");
+      if (currentRows.length > 0 && candidateBytes > budget) {
+        groups.push(currentRows);
+        currentRows = [row];
+        currentText = rowText;
+      } else {
+        currentRows.push(row);
+        currentText = candidate;
+      }
     }
-    if (issueGroup.length > 1) {
-      const [left, right] = splitInHalf(issueGroup);
-      walk(findingBatch, left);
-      walk(findingBatch, right);
-      return;
-    }
-    if (findingBatch.length > 1) {
-      const [left, right] = splitInHalf(findingBatch);
-      walk(left, issueGroup);
-      walk(right, issueGroup);
-      return;
-    }
-    if (findingBatch.length === 0) {
-      throw new Error("the consolidation prompt cannot fit within its byte bound");
-    }
-    const clipped = clipFindingForPrompt(findingBatch[0], (finding) =>
-      render([finding], issueGroup),
-    );
-    calls.push({
-      findings: [clipped.finding],
-      issues: issueGroup,
-      prompt: clipped.prompt,
-      clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
-    });
+    if (currentRows.length > 0) groups.push(currentRows);
+    return groups;
   };
-  walk(items, issues);
+  const walkFindings = (findingBatch) => {
+    if (findingBatch.length > 1) {
+      const aloneFits = promptFits(render(findingBatch, []));
+      const smallestFits = promptFits(render(findingBatch, [smallestRow]));
+      if (!aloneFits || !smallestFits) {
+        const [left, right] = splitInHalf(findingBatch);
+        walkFindings(left);
+        walkFindings(right);
+        return;
+      }
+    }
+    const rowGroups = buildRowGroups(findingBatch);
+    if (
+      findingBatch.length > 1 &&
+      rowGroups.some((rowGroup) => !promptFits(render(findingBatch, rowGroup)))
+    ) {
+      const [left, right] = splitInHalf(findingBatch);
+      walkFindings(left);
+      walkFindings(right);
+      return;
+    }
+    for (const rowGroup of rowGroups) {
+      const prompt = render(findingBatch, rowGroup);
+      if (promptFits(prompt)) {
+        calls.push({ findings: findingBatch, issues: rowGroup, prompt, clippedIds: [] });
+        continue;
+      }
+      if (findingBatch.length === 0) {
+        throw new Error("the consolidation prompt cannot fit within its byte bound");
+      }
+      const clipped = clipFindingForPrompt(findingBatch[0], (finding) =>
+        render([finding], rowGroup),
+      );
+      calls.push({
+        findings: [clipped.finding],
+        issues: rowGroup,
+        prompt: clipped.prompt,
+        clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
+      });
+    }
+  };
+  walkFindings(items);
   return calls;
 }
 
-/** Plans phase-one match calls, shrinking issues before clipping any finding. */
+/** Plans phase-one match calls with per-group row packing and clipping last. */
 export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
   return planMatchCalls({ auditId, revision, findings, issues, focus, linked: false });
 }
@@ -363,13 +361,11 @@ export function consolidationLinkedMatchCalls({
   linkedIssues,
   focus = null,
 }) {
-  const items = findings.map(normalizeFindingItem);
-  const rows = splitLinkedIssueRows({ auditId, revision, findings: items, linkedIssues, focus });
   return planMatchCalls({
     auditId,
     revision,
-    findings: items,
-    issues: rows,
+    findings,
+    issues: linkedIssues,
     focus,
     linked: true,
   });
