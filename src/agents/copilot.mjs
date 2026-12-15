@@ -89,13 +89,15 @@ async function holdsTurn(id, cwd) {
 /**
  * Keeps the pre-assigned id of a failed first turn that saved a session, marked
  * `sessionUnconfirmed` because no output reported it. Nothing is kept when the process never
- * started, when the turn kept a reported id, or when no turn was saved. The caller must not call
- * it when the output reported an id, valid or not: an invalid reported id stores nothing.
+ * started, when the turn kept a reported id, or when no turn was saved. It also sets
+ * `state.failedTurnSavedPrompt` so the runtime counts the task sent. The caller must not call it
+ * when the output reported an id, valid or not: an invalid reported id stores nothing.
  */
 async function keepSavedPreassignedId(state, sessionId, error, cwd) {
   if (!state.sessionId && childRan(error) && (await holdsTurn(sessionId, cwd))) {
     state.sessionId = sessionId;
     state.sessionUnconfirmed = true;
+    state.failedTurnSavedPrompt = true;
   }
 }
 
@@ -110,6 +112,7 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  */
 export async function runCopilot(state, prompt, options = {}) {
   const { cwd, readOnly, noShell, noBrowser } = options;
+  delete state.failedTurnSavedPrompt;
   const requestedSessionId = state.sessionId;
   // A missing saved turn raises `sessionMissing` before any CLI starts, so the turn reruns as a
   // first turn.
@@ -188,6 +191,7 @@ export async function runCopilot(state, prompt, options = {}) {
     } else if (reportedId === state.sessionId) {
       // Only the id that the result confirms loses the mark.
       delete state.sessionUnconfirmed;
+      if (!requestedSessionId) state.failedTurnSavedPrompt = true;
     }
     throw error;
   }
@@ -214,6 +218,7 @@ export async function runCopilot(state, prompt, options = {}) {
   keepFailedSessionId(state, returnedId);
   if (state.sessionId === returnedId) {
     delete state.sessionUnconfirmed;
+    if (!requestedSessionId) state.failedTurnSavedPrompt = true;
   }
 
   assertResumedSession("Copilot", "session", requestedSessionId, returnedId);
@@ -238,6 +243,7 @@ export async function runCopilot(state, prompt, options = {}) {
     logWarn(`Copilot reported session ${returnedId}, not the pre-assigned ${sessionId}`);
   }
 
+  delete state.failedTurnSavedPrompt;
   return closingText(messages, options.reportFormat);
 }
 

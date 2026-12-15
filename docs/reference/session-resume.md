@@ -26,9 +26,9 @@ The next write, at the latest the write at exit, records what the adapter decide
 
 The mutation check of an orchestrator or reviewer turn covers the whole Git work tree (the repository root, not only `--cwd`) and has no exemption. A transcript inside that tree therefore cannot be written during those turns. For those two turns the loop writes a session record outside the tree, `<tmpdir>/agent-loops/session-records/<key>.json`. For a transcript inside the tree, the loop also writes the transcript once before the first turn. That write adds `runNonce`, a random UUID of the run.
 
-The record has exactly eight fields: `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). `transcriptSha256` is the digest of the transcript file that the loop wrote last. The record holds no task text. `--continue-from` ignores a record unless five tests pass. The record is a small regular file of the current user.
+The record holds `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, `sessionUnconfirmed` (always `true`), and `pendingFullRules` when the full rules are pending. `transcriptSha256` is the digest of the transcript file that the loop wrote last. The record holds no task text. `--continue-from` ignores a record unless five tests pass. The record is a small regular file of the current user.
 
-It has exactly those fields. The id and the nonce are UUID strings, and no other type passes. It names this transcript and work tree. Its `runNonce` equals the one in the transcript. Its digest equals the digest of the transcript now.
+It has only those fields, with `pendingFullRules` optional and boolean. The id and the nonce are UUID strings, and no other type passes. It names this transcript and work tree. Its `runNonce` equals the one in the transcript. Its digest equals the digest of the transcript now.
 
 Every later transcript write removes the record and makes an older one stale. A valid record gives the id and the unconfirmed mark to a Claude role that has no id. The ownership check then always runs before the id resumes (ADR 0027).
 

@@ -1368,7 +1368,7 @@ test.each([
   },
 );
 
-// Usefulness: verifies a failed or canceled full dispatch keeps pending rules and the task for a missing rerun or first turn.
+// Usefulness: verifies a failed full dispatch keeps pending rules and the task, while a canceled full dispatch keeps pending rules only.
 test.each([
   ["worker", "missing-session rerun", "fail"],
   ["worker", "missing-session rerun", "cancel"],
@@ -1448,6 +1448,59 @@ test.each([
       if (roleName === "reviewer") expect(nextPrompt).toContain(RESUMED_REVIEW_RULE);
       if (mode === "fail") expect(nextPrompt).toContain("Task A");
       else expect(nextPrompt).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a canceled full turn counts the task delivered and keeps pending rules despite a saved-prompt signal.
+test.each(["worker", "reviewer"])(
+  "a canceled %s full turn ignores a saved-prompt signal for pending rules",
+  async (roleName) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "saved";
+            state.failedTurnSavedPrompt = true;
+            throw Object.assign(new Error("canceled."), { isCanceled: true });
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[1]).toContain(fullRuleMarker(roleName));
+      expect(calls[1]).not.toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain("Task A");
     } finally {
       gitDouble.answer = null;
       await removePath(repo);

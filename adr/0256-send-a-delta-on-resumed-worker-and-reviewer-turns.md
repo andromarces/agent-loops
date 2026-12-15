@@ -8,6 +8,7 @@ accepted
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
 
+- [ADR 0027](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md): decision 7's rule that the session record holds only the eight listed fields. The record adds `pendingFullRules` when pending.
 - [ADR 0037](0037-state-the-process-rule-in-child-prompts-and-add-no-dead-child-report.md): decision 1's rule that every reviewer turn states the process rule. Full turns keep it.
 - [ADR 0038](0038-run-the-codex-reviewer-with-no-sandbox-by-default.md): decision 10's rule that the file-change and remote-write rules stay in every reviewer prompt. Full turns keep them, and the sandbox note stays as turn evidence.
 - [ADR 0040](0040-run-the-test-command-in-a-test-slot.md): decision 6's rule that every worker preamble and every reviewer turn states the test slot rule. Full turns keep it.
@@ -41,6 +42,8 @@ ADR 0199 keeps the closing block restatement on a resumed worker turn. ADR 0193 
 6. **Keep the init task once per conversation.** `taskSentTo` still decides when a conversation gets the init task. A replaced conversation still gets the task-only reviewer turn or the worker preamble turn.
 7. **Keep ADR 0199 in force.** The resumed worker turn still carries the lead sentence and the closing block template. The json run still carries the tagged record block.
 8. **Verify the session-reset path.** `role set-model` clears the reviewer session id on the provider-safety path. The next turn therefore computes a first turn and sends the full rule set.
+9. **Honor a saved-prompt signal on a failed full turn.** An adapter signal for a kept session that holds the prompt counts the task sent. That turn clears `pendingFullRules` and sends no second preamble. ADR 0030 stays in force. A canceled full turn keeps the task delivered and keeps `pendingFullRules`.
+10. **Persist pending rules in every session checkpoint.** The interactive assignment checkpoint, the transcript, and the session record keep `pendingFullRules` with the session id. Continuation restores it before a resume. A record without the flag reads as no pending full rules.
 
 ## Consequences
 

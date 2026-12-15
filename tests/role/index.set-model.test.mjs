@@ -309,6 +309,10 @@ test("set-model accepts a reviewer whose latest turn is a provider-safety refusa
   });
   expect(before.roles.reviewer.sessionId).toBe("sess-1");
   const workerBefore = before.roles.worker.sessionId;
+  const paths = statePaths({ cwd: repo });
+  const seeded = await readRepoState(repo);
+  seeded.roles.reviewer.pendingFullRules = true;
+  await writeState(paths.stateFile, seeded);
 
   const result = await setModel(repo, "--reviewer-model", "gpt-6.1-sol");
   expect(result.exitCode).toBe(0);
@@ -325,6 +329,7 @@ test("set-model accepts a reviewer whose latest turn is a provider-safety refusa
     { role: "reviewer", from: "gpt-6.1", to: "gpt-6.1-sol", at: expect.any(String) },
   ]);
   expect(changed.roles.reviewer).toMatchObject({ model: "gpt-6.1-sol", sessionId: null });
+  expect(changed.roles.reviewer.pendingFullRules).toBeUndefined();
   expect(changed.roles.worker.sessionId).toBe(workerBefore);
   expect(changed.stepsUsed).toBe(before.stepsUsed);
   expect(changed.turns).toEqual(before.turns);

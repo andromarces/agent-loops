@@ -122,6 +122,45 @@ test("a pre-assigned session id is persisted before the child turn runs", async 
   expect(resumer.recorded[0].incomingSessionId).toBe("pre-1");
 });
 
+// Usefulness: verifies the interactive session checkpoint keeps pending full rules across a crash resume.
+test("a pre-assigned session checkpoint keeps pending full rules across resume", async () => {
+  const repo = await newRunRepo();
+  const paths = statePaths({ cwd: repo });
+  let midTurn = null;
+  const worker = {
+    async run(_state, _prompt, options) {
+      await options.onSessionAssigned("pre-rules");
+      midTurn = await readState(paths.stateFile);
+      throw new Error("parent crashed");
+    },
+  };
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(midTurn.roles.worker).toMatchObject({
+    sessionId: "pre-rules",
+    pendingFullRules: true,
+  });
+
+  await writeState(paths.stateFile, midTurn);
+  const resumer = recordingAdapter([]);
+  const agents = { fake1: resumer, fake2: recordingAdapter([]) };
+  await executeRoleCommand(withRepo(dispatchArgv(["--resume-interrupted"]), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const resumed = await executeRoleCommand(withRepo(dispatchArgv(["--resume-interrupted"]), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(resumed.exitCode).toBe(0);
+  expect(resumer.recorded[0].incomingSessionId).toBe("pre-rules");
+  expect(resumer.recorded[0].prompt).toContain("You are the implementation agent (worker)");
+  expect(resumer.recorded[0].prompt).toContain("Fix the flaky test.");
+  expect(resumer.recorded[0].prompt).not.toContain("The first-turn rules still hold.");
+});
+
 // Usefulness: verifies the early-persisted id is cleared in the state file as soon as the adapter
 // reports it rejected, so a parent crash right after the rejection cannot leave an id that
 // `--resume-interrupted` would resume (issue #395). The result write alone cannot cover that window.

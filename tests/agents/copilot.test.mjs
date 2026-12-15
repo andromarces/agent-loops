@@ -340,7 +340,7 @@ test("copilot stores the reported id when it differs from the pre-assigned id on
   expect(state.sessionId).toBe("copilot-other-sess");
 });
 
-// Usefulness: verifies a failed full first turn keeps its reported id and pending rules, so the next resume uses the full rule set.
+// Usefulness: verifies a first turn that reports an id and then fails response validation keeps that id, as issue #360 requires of every adapter error path, so the next worker turn resumes the reported session without a second preamble.
 test("a first copilot worker turn that reports an id then fails keeps the id and the next turn resumes it", async () => {
   vi.mocked(exec).mockReset();
   vi.mocked(exec)
@@ -372,10 +372,9 @@ test("a first copilot worker turn that reports an id then fails keeps the id and
 
   expect(second.status).toBe("ok");
   expect(vi.mocked(exec).mock.calls[1][1][1]).toBe("copilot-reported-sess");
-  expect(vi.mocked(exec).mock.calls[1][2].input).toContain(
+  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
     "You are the implementation agent (worker)",
   );
-  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain("The first-turn rules still hold.");
   expect(role.sessionId).toBe("copilot-reported-sess");
 });
 
@@ -888,7 +887,7 @@ const failAfterSession = (writeSession, events, error) =>
     throw error;
   });
 
-// Usefulness: verifies a failed first copilot worker turn keeps the pre-assigned id and pending rules, so the next turn uses the full rule set.
+// Usefulness: a failed first turn that printed no id but left a session holding the turn keeps the pre-assigned id with the unconfirmed mark, so the next turn resumes it without the preamble (issue #642, ADR 0030).
 test("a failed first copilot worker turn that saved a session keeps the pre-assigned id", async () => {
   await withCopilotHome(async (writeSession) => {
     vi.mocked(exec).mockReset();
@@ -917,14 +916,51 @@ test("a failed first copilot worker turn that saved a session keeps the pre-assi
 
     expect(second.status).toBe("ok");
     expect(vi.mocked(exec).mock.calls[1][1][1]).toBe(preassigned);
-    expect(vi.mocked(exec).mock.calls[1][2].input).toContain(
-      "You are the implementation agent (worker)",
-    );
     expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
-      "The first-turn rules still hold.",
+      "You are the implementation agent (worker)",
     );
     expect(role.sessionId).toBe(preassigned);
     expect(role.sessionUnconfirmed).toBeUndefined();
+  });
+});
+
+// Usefulness: verifies a failed Copilot first turn that saved the prompt counts the init task sent, with no second preamble.
+test("a failed Copilot first turn that saved a session does not resend the preamble or task", async () => {
+  await withCopilotHome(async (writeSession) => {
+    vi.mocked(exec).mockReset();
+    failAfterSession(
+      writeSession,
+      ["session.start", "user.message", "tool.execution_start"],
+      copilotFailure({ stdout: '{"type":"tool.execution_start","data":{}}' }),
+    );
+    vi.mocked(exec).mockImplementationOnce(async (_command, args) => ({
+      stdout: [
+        '{"type":"assistant.message","data":{"content":"done"}}',
+        `{"type":"result","sessionId":${JSON.stringify(String(args[1]))},"exitCode":0}`,
+      ].join("\n"),
+      stderr: "",
+    }));
+    const role = freshState();
+    const task = "Fix the flaky test.";
+    const first = await runChild({
+      role,
+      roleName: "worker",
+      prompt: "do the task",
+      task,
+      cwd: "/dir",
+    });
+    const second = await runChild({
+      role,
+      roleName: "worker",
+      prompt: "retry",
+      task,
+      cwd: "/dir",
+    });
+    expect(first.status).toBe("error");
+    expect(second.status).toBe("ok");
+    const input = vi.mocked(exec).mock.calls[1][2].input;
+    expect(input).not.toContain("You are the implementation agent (worker)");
+    expect(input).not.toContain("Fix the flaky test.");
   });
 });
 

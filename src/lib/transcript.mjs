@@ -149,6 +149,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
           transcriptSha256: transcriptDigest,
           role,
           sessionId: id,
+          pendingFullRules: roles[role]?.pendingFullRules === true,
         });
         return;
       } catch (err) {

@@ -230,6 +230,7 @@ export async function runChild(options) {
   const readOnly = !isWorker;
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
+  // A failed full turn whose adapter reports the saved prompt also clears it.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
   role.pendingFullRules = carriedReplaced || role.pendingFullRules === true;
@@ -240,6 +241,7 @@ export async function runChild(options) {
   };
   const firstTurn = role.sessionId === null || role.pendingFullRules;
   let fullRulesCarried = firstTurn;
+  let savedPromptDelivered = false;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
   // a first turn, a rerun, a resume after a cancel, and a replacement all read it the same way. A
@@ -295,10 +297,12 @@ export async function runChild(options) {
   // this turn: the failed resume ran no model turn, and the single rerun bounds the extra cost
   // (ADR 0016).
   // A canceled turn counts as delivered, because the CLI may have received the prompt. A turn
-  // that fails otherwise counts too, unless `countFailure` is false. Callers set it false for a
-  // full rule dispatch, a recovery turn, and a missing-session rerun.
+  // that fails otherwise counts only when `countFailure` is true. Callers set it false for a
+  // full rule dispatch, a recovery turn, and a missing-session rerun. A failed full turn whose
+  // adapter reports the saved prompt counts as delivered too.
   const invokeWithTask = async (first, buildPrompt, { countFailure = true } = {}) => {
     if (first) role.pendingFullRules = true;
+    savedPromptDelivered = false;
     const turnTask = taskFor(first);
     let counted = countFailure;
     try {
@@ -306,9 +310,17 @@ export async function runChild(options) {
       counted = true;
       return response;
     } catch (err) {
-      if (readProp(err, "isCanceled")) counted = true;
+      const canceled = readProp(err, "isCanceled") === true;
+      if (canceled) counted = true;
+      else if (first && role.failedTurnSavedPrompt === true) {
+        counted = true;
+        role.pendingFullRules = false;
+        delete role.conversationReplaced;
+        savedPromptDelivered = true;
+      }
       throw err;
     } finally {
+      delete role.failedTurnSavedPrompt;
       if (turnTask !== null && counted) recordTaskSent();
     }
   };
@@ -350,7 +362,7 @@ export async function runChild(options) {
         if (readProp(err, "isCanceled")) {
           throw err;
         }
-        role.pendingFullRules = true;
+        if (!savedPromptDelivered) role.pendingFullRules = true;
         logWarn(`worker: the preamble turn in the new conversation failed: ${errorLine(err)}`);
       }
     }

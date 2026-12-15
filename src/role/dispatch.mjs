@@ -355,7 +355,11 @@ async function dispatchLocked(
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
       onSessionAssigned: async (id) => {
-        recordRoleSession(state.roles[roleName], { sessionId: id, ...pickUnconfirmed(role, id) });
+        recordRoleSession(state.roles[roleName], {
+          sessionId: id,
+          ...pickUnconfirmed(role, id),
+          pendingFullRules: role.pendingFullRules === true,
+        });
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch

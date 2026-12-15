@@ -8,6 +8,8 @@ Supersedes [ADR 0016: Resume the session of a failed first turn, with a fallback
 
 Superseded by [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md): decision 2 no longer holds. The other decisions remain in force.
 
+[ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR for decision 7's record fields. The record adds `pendingFullRules` when the full rules are pending. The other parts of decision 7 and every other decision stay in force.
+
 ## Date
 
 2026-10-08
