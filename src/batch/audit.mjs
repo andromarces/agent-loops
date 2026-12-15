@@ -11,7 +11,7 @@ import { boundedRunner } from "../lib/checks/bounded-call.mjs";
 import { logError, logInfo } from "../lib/log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
-import { reviewerPrompt } from "../prompts/reviewer.mjs";
+import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
 import { usage } from "./args.mjs";
 import {
   auditPaths,
@@ -25,9 +25,14 @@ import {
 } from "./audit-store.mjs";
 import {
   auditPrompt,
-  consolidationPrompt,
+  consolidationLinkedMatchCalls,
+  consolidationMatchCalls,
+  consolidationMergeCalls,
   parseFindings,
-  validateConsolidation,
+  parseMatches,
+  parseMergedFindings,
+  validateMatches,
+  validateMergedFindings,
 } from "./audit-prompts.mjs";
 import { readGhJson } from "./gh-read.mjs";
 import { identityEqual, pathIdentity } from "./git.mjs";
@@ -98,6 +103,14 @@ function initialState(prepared) {
   };
 }
 
+/** Removes stored source ids from one audit issue or creation entry. */
+function withoutSources(entry) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const copy = { ...entry };
+  delete copy.sources;
+  return copy;
+}
+
 /** Drops every saved audit result and the owner approval when the audit evidence changed. */
 function discardSavedFindings(state) {
   return {
@@ -118,6 +131,12 @@ function discardSavedFindings(state) {
           }
         : reviewer,
     ),
+    issues: Array.isArray(state.issues) ? state.issues.map(withoutSources) : state.issues,
+    created: Array.isArray(state.created) ? state.created.map(withoutSources) : state.created,
+    pendingCreate:
+      state.pendingCreate === null || state.pendingCreate === undefined
+        ? state.pendingCreate
+        : withoutSources(state.pendingCreate),
     consolidation: { status: "pending", error: null, findings: [] },
   };
 }
@@ -286,6 +305,7 @@ async function reconcilePendingCreate({ state, gh }) {
     number: found.number,
     url: found.url,
     createdAt: new Date().toISOString(),
+    ...(Array.isArray(pending.sources) ? { sources: pending.sources } : {}),
   };
   const created = [...(state.created ?? [])];
   if (!created.some((item) => item.identity === pending.identity)) created.push(entry);
@@ -326,6 +346,20 @@ function createdBody({ finding, auditId, revision, identity }) {
 
 function sameTitle(left, right) {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function sameSources(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  const sortedLeft = [...left].sort((a, b) => a - b);
+  const sortedRight = [...right].sort((a, b) => a - b);
+  return sortedLeft.every((value, index) => value === sortedRight[index]);
+}
+
+function sameFindingEntry(entry, finding) {
+  if (Array.isArray(entry.sources)) {
+    return Array.isArray(finding.sources) && sameSources(entry.sources, finding.sources);
+  }
+  return sameTitle(entry.title, finding.title);
 }
 
 /** Adds an issue to the frozen set, or updates the entry for the same number or identity. */
@@ -484,7 +518,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           model: reviewer.model,
           effort: reviewer.effort,
           roleName: "reviewer",
-          prompt: reviewerPrompt({
+          prompt: auditReviewerPrompt({
             prompt: auditPrompt({
               revision: state.revision,
               base: state.base,
@@ -573,41 +607,239 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     }
 
     if (state.consolidation.status !== "succeeded") {
-      state = {
+      const running = {
         ...state,
         status: "running",
         pauseReason: null,
         reason: null,
         consolidation: { ...state.consolidation, status: "running", error: null },
       };
-      await writeState(runsRoot, state);
+      const runningChanged =
+        state.status !== running.status ||
+        state.pauseReason !== running.pauseReason ||
+        state.reason !== running.reason ||
+        state.consolidation.status !== running.consolidation.status ||
+        state.consolidation.error !== running.consolidation.error;
+      if (runningChanged) {
+        state = running;
+        await writeState(runsRoot, state);
+      }
       const successes = state.reviewers.filter((reviewer) => reviewer.status === "succeeded");
       try {
-        const response = await runTurn({
-          kind: state.settings.worker.kind,
-          model: state.settings.worker.model,
-          effort: state.settings.worker.effort,
-          roleName: "worker",
-          prompt: consolidationPrompt({
-            auditId: state.id,
-            revision: state.revision,
-            findings: successes.flatMap((reviewer) =>
-              reviewer.findings.map((finding) => ({ reviewer: reviewer.kind, finding })),
-            ),
-            issues: state.existingIssues,
-            focus: state.focus ?? null,
-          }),
-          cwd: state.workTree.path,
-          timeout: state.settings.timeout,
-          signal,
+        const sourceFindings = successes.flatMap((reviewer) =>
+          reviewer.findings.map((finding) => ({ reviewer: reviewer.kind, finding })),
+        );
+        const items = sourceFindings.map(({ reviewer, finding }, id) => ({
+          id,
+          reviewer,
+          title: finding.title,
+          body: finding.body,
+          evidence: finding.evidence,
+        }));
+        const originalById = new Map(items.map((item) => [item.id, item]));
+        const matches = new Map();
+        const clippedIds = new Set();
+        const matchCalls = consolidationMatchCalls({
+          auditId: state.id,
+          revision: state.revision,
+          findings: items,
+          issues: state.existingIssues,
+          focus: state.focus ?? null,
         });
-        const parsed = parseFindings(response);
-        const consolidated = validateConsolidation(parsed, state.existingIssues);
-        if (consolidated === null) {
+        for (const call of matchCalls) {
+          for (const id of call.clippedIds) clippedIds.add(id);
+          const response = await runTurn({
+            kind: state.settings.worker.kind,
+            model: state.settings.worker.model,
+            effort: state.settings.worker.effort,
+            roleName: "worker",
+            prompt: call.prompt,
+            cwd: state.workTree.path,
+            timeout: state.settings.timeout,
+            signal,
+          });
+          const parsed = parseMatches(response);
+          const validated = validateMatches(
+            parsed,
+            call.findings.map((finding) => finding.id),
+            call.issues.map((issue) => issue.number),
+          );
+          if (validated === null) {
+            throw new Pause(
+              "consolidation-invalid",
+              "the consolidation returned an invalid match set",
+            );
+          }
+          for (const match of validated) {
+            const current = matches.get(match.id);
+            if (current === undefined || match.existingIssue < current) {
+              matches.set(match.id, match.existingIssue);
+            }
+          }
+        }
+        const phaseOneUnmatched = items.filter((item) => !matches.has(item.id));
+        const linkedIssues = [];
+        const linkedByNumber = new Map();
+        for (const item of items) {
+          if (!matches.has(item.id)) continue;
+          const number = matches.get(item.id);
+          let linked = linkedByNumber.get(number);
+          if (linked === undefined) {
+            const issue = state.existingIssues.find((entry) => entry.number === number);
+            linked = { number, title: issue.title, state: issue.state, findings: [] };
+            linkedByNumber.set(number, linked);
+            linkedIssues.push(linked);
+          }
+          linked.findings.push(item.title);
+        }
+        const linkedMatchCalls = consolidationLinkedMatchCalls({
+          auditId: state.id,
+          revision: state.revision,
+          findings: phaseOneUnmatched,
+          linkedIssues,
+          focus: state.focus ?? null,
+        });
+        const linkedMatches = new Map();
+        for (const call of linkedMatchCalls) {
+          for (const id of call.clippedIds) clippedIds.add(id);
+          const response = await runTurn({
+            kind: state.settings.worker.kind,
+            model: state.settings.worker.model,
+            effort: state.settings.worker.effort,
+            roleName: "worker",
+            prompt: call.prompt,
+            cwd: state.workTree.path,
+            timeout: state.settings.timeout,
+            signal,
+          });
+          const parsed = parseMatches(response);
+          const validated = validateMatches(
+            parsed,
+            call.findings.map((finding) => finding.id),
+            call.issues.map((issue) => issue.number),
+          );
+          if (validated === null) {
+            throw new Pause(
+              "consolidation-invalid",
+              "the consolidation returned an invalid match set",
+            );
+          }
+          for (const match of validated) {
+            const current = linkedMatches.get(match.id);
+            if (current === undefined || match.existingIssue < current) {
+              linkedMatches.set(match.id, match.existingIssue);
+            }
+          }
+        }
+        const stillUnmatched = phaseOneUnmatched.filter((item) => !linkedMatches.has(item.id));
+        const mergeCalls = consolidationMergeCalls({
+          auditId: state.id,
+          revision: state.revision,
+          findings: stillUnmatched,
+          focus: state.focus ?? null,
+        });
+        const mergedFindings = [];
+        const mergedSourceIds = new Set();
+        for (const call of mergeCalls) {
+          for (const id of call.clippedIds) clippedIds.add(id);
+          const response = await runTurn({
+            kind: state.settings.worker.kind,
+            model: state.settings.worker.model,
+            effort: state.settings.worker.effort,
+            roleName: "worker",
+            prompt: call.prompt,
+            cwd: state.workTree.path,
+            timeout: state.settings.timeout,
+            signal,
+          });
+          const parsed = parseMergedFindings(response);
+          const validated = validateMergedFindings(
+            parsed,
+            call.findings.map((finding) => finding.id),
+            state.existingIssues.map((issue) => issue.number),
+          );
+          if (validated === null) {
+            throw new Pause(
+              "consolidation-invalid",
+              "the consolidation returned an invalid merged set",
+            );
+          }
+          for (const finding of validated) {
+            for (const id of finding.sources) {
+              if (mergedSourceIds.has(id)) {
+                throw new Pause(
+                  "consolidation-invalid",
+                  "the consolidation returned an invalid merged set",
+                );
+              }
+              mergedSourceIds.add(id);
+            }
+            mergedFindings.push(finding);
+          }
+        }
+        if (stillUnmatched.some((item) => !mergedSourceIds.has(item.id))) {
           throw new Pause(
             "consolidation-invalid",
-            "the consolidation returned an invalid issue set",
+            "the consolidation returned an invalid merged set",
           );
+        }
+        const mergedBySource = new Map();
+        for (const finding of mergedFindings) {
+          for (const id of finding.sources) mergedBySource.set(id, finding);
+        }
+        const emittedMerged = new Set();
+        const consolidated = [];
+        for (const item of items) {
+          if (matches.has(item.id)) {
+            consolidated.push({
+              sources: [item.id],
+              title: item.title,
+              body: item.body,
+              evidence: item.evidence,
+              existingIssue: matches.get(item.id),
+            });
+            continue;
+          }
+          if (linkedMatches.has(item.id)) {
+            consolidated.push({
+              sources: [item.id],
+              title: item.title,
+              body: item.body,
+              evidence: item.evidence,
+              existingIssue: linkedMatches.get(item.id),
+            });
+            continue;
+          }
+          const mergedFinding = mergedBySource.get(item.id);
+          if (mergedFinding === undefined || emittedMerged.has(mergedFinding)) continue;
+          emittedMerged.add(mergedFinding);
+          let body = mergedFinding.body;
+          let evidence = mergedFinding.evidence;
+          const clippedSources = mergedFinding.sources
+            .filter((id) => clippedIds.has(id))
+            .sort((left, right) => left - right);
+          if (mergedFinding.sources.length === 1 && clippedSources.length === 1) {
+            const original = originalById.get(clippedSources[0]);
+            body = original.body;
+            evidence = original.evidence;
+          } else if (clippedSources.length > 0) {
+            const appended = clippedSources
+              .map((id) => {
+                const original = originalById.get(id);
+                const originalEvidence =
+                  original.evidence === "" ? "" : `\n\nEvidence: ${original.evidence}`;
+                return `${original.body}${originalEvidence}`;
+              })
+              .join("\n\n");
+            body = `${body}\n\n${appended}`;
+          }
+          consolidated.push({
+            sources: [...mergedFinding.sources],
+            title: mergedFinding.title,
+            body,
+            evidence,
+            existingIssue: mergedFinding.existingIssue,
+          });
         }
         state = {
           ...state,
@@ -694,7 +926,7 @@ async function createIssues({ state, runsRoot, gh, signal }) {
   const issues = Array.isArray(state.issues) ? [...state.issues] : [];
 
   for (const finding of frozen) {
-    if (issues.some((issue) => sameTitle(issue.title, finding.title))) continue;
+    if (issues.some((issue) => sameFindingEntry(issue, finding))) continue;
     const named =
       finding.existingIssue === null
         ? null
@@ -711,13 +943,14 @@ async function createIssues({ state, runsRoot, gh, signal }) {
         reviewers: state.reviewers
           .filter((reviewer) => reviewer.status === "succeeded")
           .map((reviewer) => reviewer.kind),
+        ...(Array.isArray(finding.sources) ? { sources: finding.sources } : {}),
       });
       state = { ...state, issues: [...issues] };
       await writeState(runsRoot, state);
       continue;
     }
 
-    const alreadyCreated = created.find((entry) => sameTitle(entry.title, finding.title));
+    const alreadyCreated = created.find((entry) => sameFindingEntry(entry, finding));
     if (alreadyCreated) {
       upsertIssue(issues, { ...alreadyCreated, existing: false });
       state = { ...state, issues: [...issues] };
@@ -727,7 +960,14 @@ async function createIssues({ state, runsRoot, gh, signal }) {
 
     if (signal?.aborted) throw Object.assign(new Error("interrupted"), { isCanceled: true });
     const identity = randomUUID();
-    state = { ...state, pendingCreate: { identity, title: finding.title } };
+    state = {
+      ...state,
+      pendingCreate: {
+        identity,
+        title: finding.title,
+        ...(Array.isArray(finding.sources) ? { sources: finding.sources } : {}),
+      },
+    };
     await writeState(runsRoot, state);
     logInfo(`audit ${state.id}: creating issue ${JSON.stringify(finding.title)}`);
     let reply;
@@ -763,6 +1003,7 @@ async function createIssues({ state, runsRoot, gh, signal }) {
       number,
       url: String(reply.stdout).trim(),
       createdAt: new Date().toISOString(),
+      ...(Array.isArray(finding.sources) ? { sources: finding.sources } : {}),
     };
     created.push(entry);
     upsertIssue(issues, { ...entry, existing: false });
