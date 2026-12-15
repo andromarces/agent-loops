@@ -3,7 +3,7 @@ import { hasReportRecordAttempt, parseReportRecord } from "../lib/report-record.
 import { isNonEmptyString } from "./shared.mjs";
 
 // A part that opens a report label starts its own line in the error text join. The heading form names the label
-// alone on its line, so it opens a label line too.
+// alone on its line, so it opens a report label line too.
 const LABEL_LINE = /^(?:Conclusion|Why|Blockers|Checks|Notes|Deferred)(?::|\s*$)/i;
 const INTERLEAVED_MESSAGE = "opencode returned report record attempts from interleaved messages.";
 const UNIDENTIFIED_MESSAGE = "opencode returned a report record that spans unidentified parts.";
@@ -88,7 +88,7 @@ function joinMessages(messages, join = plainJoinPart) {
   }, "");
 }
 
-// The plain join for error text: a part opening a label line starts its own line.
+// The plain join for error text: a part opening a report label starts its own line.
 function plainJoinPart(text, part) {
   return LABEL_LINE.test(part) && !text.endsWith("\n") ? `${text}\n${part}` : `${text}${part}`;
 }

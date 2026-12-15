@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced part is decision 7’s closing-block-template clause ("the closing block template"). Decision 7’s lead-sentence rule and its json tagged-record clause stay in force, and every other decision stays in force.
 
 ## Supersedes
 

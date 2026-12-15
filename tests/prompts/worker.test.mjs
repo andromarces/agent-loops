@@ -14,8 +14,8 @@ import {
   expectRule,
 } from "./orchestrator-helpers.mjs";
 
-// Usefulness: verifies each worker render path (first and resumed) renders only the tagged json record inside its own report rule copy.
-test("worker prompts render only the json record in their report rule copies", () => {
+// Usefulness: verifies the first-turn worker prompt renders only the tagged json record inside its own report rule copy.
+test("the first-turn worker prompt renders only the json record in its report rule copy", () => {
   const copyOf = (prompt) => {
     const start = prompt.indexOf("End your response with one report record");
     expect(start).toBeGreaterThan(-1);
@@ -23,13 +23,29 @@ test("worker prompts render only the json record in their report rule copies", (
     expect(end).toBeGreaterThan(start);
     return prompt.slice(start, end + "open item in the record.".length);
   };
-  for (const firstTurn of [true, false]) {
-    const copy = copyOf(workerPrompt("do the task", firstTurn));
-    expect(copy).toContain("```agent-loop-report");
-    expect(copy).toContain("`conclusion`");
-    expect(copy).not.toContain("Conclusion:");
-    expect(copy).not.toContain("Each label appears once");
-  }
+  const prompt = workerPrompt("do the task", true);
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`conclusion`");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("Each label appears once");
+});
+
+// Usefulness: verifies the resumed worker prompt renders only the tagged json record inside its own report rule copy.
+test("the resumed worker prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("open item in the record.", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end + "open item in the record.".length);
+  };
+  const prompt = workerPrompt("do the task", false);
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`conclusion`");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("Each label appears once");
 });
 
 // Usefulness: verifies the first worker turn asks for the closing report block

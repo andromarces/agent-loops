@@ -351,7 +351,7 @@ export function hookTestSlotRule(options) {
 /**
  * The init task as its own block of a first-turn preamble, with the blank line that separates it
  * from the next block. A null task gives no block, so a later turn never repeats the task. The rule
- * above the block keeps the task label lines out of the child report.
+ * above the block keeps the task values out of the child report.
  */
 export function initTaskBlock(task) {
   if (task === null || task === undefined) return "";

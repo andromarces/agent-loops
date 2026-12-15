@@ -411,6 +411,27 @@ test("a legacy require-accept finish reads stored fields only", async () => {
   expect((await readRepoState(refusedRepo)).lifecycle).toBe("active");
 });
 
+// Usefulness: verifies an invalid stored format value is refused on finish and abort alike, unlike a legacy markdown or absent value.
+test("an invalid stored format is refused on finish and abort", async () => {
+  await setup();
+  const repo = await useCleanRepo();
+  await initWorkerRun(repo);
+  const paths = statePaths({ cwd: repo });
+  const state = await readRepoState(repo);
+  state.reportFormat = "yaml";
+  await writeFile(paths.stateFile, JSON.stringify(state, null, 2) + "\n");
+  const finished = await finishCall(repo);
+  expect(finished.exitCode).toBe(1);
+  expect(finished.payload.error).toContain("yaml");
+  expect((await readRepoState(repo)).lifecycle).toBe("active");
+  const aborted = await executeRoleCommand(
+    withRepo(["abort", "--cwd", "<repo>", "--reason", "legacy done"], repo),
+  );
+  expect(aborted.exitCode).toBe(1);
+  expect(aborted.payload.error).toContain("yaml");
+  expect((await readRepoState(repo)).lifecycle).toBe("active");
+});
+
 // Usefulness: verifies --require-accept refuses a finish after a worker turn
 // with no later reviewer turn, and keeps the run active (issue #218).
 test("--require-accept refuses a finish after a worker turn with no later review", async () => {

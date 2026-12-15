@@ -242,7 +242,7 @@ test("an audit reviewer receives the reviewer prompt and codex defaults to no sa
 
   const codex = turns.calls.find((call) => call.roleName === "reviewer" && call.kind === "codex");
   const claude = turns.calls.find((call) => call.roleName === "reviewer" && call.kind === "claude");
-  expect(codex.prompt).toContain("agent-loop-report");
+  expect(codex.prompt).not.toContain("agent-loop-report");
   expect(codex.prompt).not.toContain("End your response with this block, kept short.");
   expect(codex.prompt).toContain("machine-wide test slot");
   expect(codex.prompt).toContain("Never read, print, or quote `.env`");

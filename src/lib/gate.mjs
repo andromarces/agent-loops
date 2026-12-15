@@ -34,7 +34,7 @@ export function workerFollowedReview({ reviewerTurnDispatched, lastRole }) {
  * The gate transition for one child result. `runLoop` and the replay in
  * `gateFromTranscript` both apply it, so the two cannot drift apart. A worker
  * turn clears the accept. A reviewer turn sets `reviewerRan` when it ended `ok`,
- * and sets or clears the accept from its verdict and Checks line. Every turn
+ * and sets or clears the accept from its verdict and checks value. Every turn
  * replaces the reviewed state with the one it carries, or none. A worker turn
  * records whether a reviewer turn preceded it.
  * @param {object} state a gate state; not mutated

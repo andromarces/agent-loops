@@ -363,7 +363,7 @@ ${prompt}
 
 /**
  * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
- * It carries the tagged json record rule and no PR review rule.
+ * It carries no report block and no PR review rule: the findings document is the reply (ADR 0261 decision 9).
  */
 export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
   const sandbox =
@@ -381,8 +381,6 @@ ${processRule}
 ${secretFileRule}
 ${testSlotRule()}
 ${unnamedHostRule()}${sandbox}
-
-${reviewerJsonReportBlock}
 
 Instructions:
 ${prompt}`,

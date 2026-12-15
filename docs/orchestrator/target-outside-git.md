@@ -18,7 +18,7 @@ git -C "<throwaway repository>" rev-parse HEAD
 
 Call it `<import commit>`. Create the run work tree from the local default branch, as [Work tree setup details](work-tree-setup.md) states for a repository with no remote.
 
-Run the loop on that work tree. The run is not PR work. Finish it with a plain `role finish` and no PR gate. Do this after a reviewer `verdict: accept` with a `Checks` line on the latest changed state, as that file states.
+Run the loop on that work tree. The run is not PR work. Finish it with a plain `role finish` and no PR gate. Do this after a reviewer record with verdict accept and a non-empty `checks` value on the latest changed state, as that file states.
 
 The copy-back is the delivery step of this run. It runs after `finish`, when the run is terminal. The parent is allowed to run this step, and the [role rule](../orchestrator-instructions.md#role) names it as the exception. Write the accepted file from the blob at `reviewed.head` over the original target. Do not copy the work tree file. Never write the `git show` output straight to the target. Run this in bash, where `<path>` is the relative path of the target:
 

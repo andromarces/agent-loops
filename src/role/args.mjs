@@ -36,6 +36,11 @@ const INIT_FIELDS = [
  * format, are refused with the format named, because no stored format reads as `markdown`.
  * @throws {RoleError} when the field is absent, `markdown`, or not a report format
  */
+export function isLegacyStoredFormat(state) {
+  const format = state.reportFormat;
+  return format === undefined || format === null || format === "markdown";
+}
+
 export function storedReportFormat(state) {
   const format = state.reportFormat;
   if (format === undefined || format === null || format === "markdown") {
@@ -176,14 +181,14 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
       `--reviewer-sandbox cannot be changed after init (state holds: ${heldSandbox}).`,
     );
   }
-  // A state with no report format reads as markdown and is refused by storedReportFormat below.
-  // A damaged field is refused on every operation that reads the state; abort passes
-  // `reportFormat` in `allowed`, because it runs no child turn.
+  // A legacy markdown or absent format is refused by storedReportFormat, except on finish and
+  // abort, which pass `reportFormat` in `allowed` and read stored fields only. Any other
+  // invalid stored value is refused on every operation.
   let heldReportFormat;
   try {
     heldReportFormat = storedReportFormat(state);
   } catch (err) {
-    if (!allowed.includes("reportFormat")) throw err;
+    if (!allowed.includes("reportFormat") || !isLegacyStoredFormat(state)) throw err;
   }
   if (
     heldReportFormat !== undefined &&

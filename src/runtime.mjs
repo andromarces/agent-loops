@@ -89,7 +89,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  *   required-check sources are unreadable. A pass emits `head-compare` and reports
  *   `headCompare: "verified"`.
  * - `pr`: the run declares its delivery PR, so a finish must pass `requireCi` for the same PR.
- * - `requireAccept`: a finish needs a later reviewer accept with a Checks line after a worker
+ * - `requireAccept`: a finish needs a later reviewer accept with a non-empty checks value after a worker
  *   turn, or at least one reviewer report with no worker turn.
  * - `mode: "review-only"`: a finish needs a completed reviewer turn, whatever it returned.
  *

@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 3’s takes-reportFormat clause and its markdown closing-block clause. Decision 3’s json-only rendering and mode-omission rules stay in force, and every other decision stays in force.
 
 ## Supersedes
 

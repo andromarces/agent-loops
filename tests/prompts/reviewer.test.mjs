@@ -37,6 +37,51 @@ test("reviewer prompt bounds a program it runs to an ignored path or a temporary
   );
 });
 
+// Usefulness: verifies the first-turn reviewer prompt renders only the tagged json record inside its own report rule copy.
+test("first-turn reviewer prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("Instructions:", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const prompt = reviewerPrompt({ prompt: "check the tests" });
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`verdict`");
+  expect(copy).toContain("A reviewer record also holds");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("End your response with this block, kept short.");
+});
+
+// Usefulness: verifies the resumed reviewer prompt renders only the tagged json record inside its own report rule copy.
+test("resumed reviewer prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("Instructions:", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const prompt = reviewerPrompt({ prompt: "check the tests", resumed: true });
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`verdict`");
+  expect(copy).toContain("A reviewer record also holds");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("End your response with this block, kept short.");
+});
+
+// Usefulness: verifies the audit reviewer prompt renders no report block at all, neither a tagged record nor a Markdown block (ADR 0261 decision 9).
+test("the audit reviewer prompt renders neither report block", () => {
+  const prompt = auditReviewerPrompt({ prompt: "audit the revision" });
+  expect(prompt).not.toContain("agent-loop-report");
+  expect(prompt).not.toContain("End your response with this block, kept short.");
+  expect(prompt).not.toContain("Conclusion:");
+  expect(prompt).toContain("audit the revision");
+});
+
 // Usefulness: verifies every reviewer turn keeps the read-only guard and asks
 // for the closing report block plus the optional checks, notes, and deferred
 // labels, so the orchestrator receives the reviewer's reasoning, reported
@@ -1131,29 +1176,6 @@ test("reviewer prompt tells a probe copy to avoid the package manager dependency
     "The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command, or report the probe as unresolved in Checks.";
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
-});
-// Usefulness: verifies each reviewer render path (first, resumed, and audit) renders only the tagged json record inside its own report rule copy.
-test("reviewer prompts render only the json record in their report rule copies", () => {
-  const copyOf = (prompt) => {
-    const start = prompt.indexOf("End your response with one report record");
-    expect(start).toBeGreaterThan(-1);
-    const end = prompt.indexOf("Instructions:", start);
-    expect(end).toBeGreaterThan(start);
-    return prompt.slice(start, end);
-  };
-  const prompts = [
-    reviewerPrompt({ prompt: "check the tests" }),
-    reviewerPrompt({ prompt: "check the tests", resumed: true }),
-    auditReviewerPrompt({ prompt: "audit the revision" }),
-  ];
-  for (const prompt of prompts) {
-    const copy = copyOf(prompt);
-    expect(copy).toContain("```agent-loop-report");
-    expect(copy).toContain("`verdict`");
-    expect(copy).toContain("A reviewer record also holds");
-    expect(copy).not.toContain("Conclusion:");
-    expect(copy).not.toContain("End your response with this block, kept short.");
-  }
 });
 
 const NO_READABLE_CHECKS_RULE =

@@ -1182,7 +1182,7 @@ for (const [name, options] of [
   ["transcript with no format", {}],
 ]) {
   test("--continue-from refuses a " + name, async () => {
-    await withContinueRepo(async (repo, transcriptPath) => {
+    await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
       const role = (kind) => ({ kind, model: null, effort: null, sessionId: "s" });
       await writeFile(
         transcriptPath,
@@ -1196,6 +1196,7 @@ for (const [name, options] of [
         }),
         "utf8",
       );
+      const before = await readFile(transcriptPath, "utf8");
       const seen = { codex: [], claude: [], agy: [] };
       await main(
         [
@@ -1211,6 +1212,8 @@ for (const [name, options] of [
       );
       expect(process.exitCode).toBe(1);
       expect(seen.codex).toHaveLength(0);
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain("markdown");
+      expect(await readFile(transcriptPath, "utf8")).toBe(before);
     });
   });
 }
