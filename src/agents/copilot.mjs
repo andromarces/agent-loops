@@ -248,7 +248,7 @@ export async function runCopilot(state, prompt, options = {}) {
   }
 
   delete state.failedTurnSavedPrompt;
-  return closingText(messages);
+  return closingText(messages, options.joinAllMessages === true);
 }
 
 function findResultEvent(events) {

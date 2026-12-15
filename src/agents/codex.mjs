@@ -225,5 +225,5 @@ export async function runCodex(state, prompt, options = {}) {
     throw new Error("Codex did not return an agent message.");
   }
 
-  return closingText(messages);
+  return closingText(messages, options.joinAllMessages === true);
 }

@@ -287,6 +287,19 @@ test("opencode does not fall back across messages for a json record", async () =
 
   expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
 });
+// Usefulness: verifies an audit turn keeps a findings document from an earlier message when a later message holds no record, so the findings survive a late acknowledgment.
+test("opencode audit turn keeps findings from an earlier message after a late acknowledgment", async () => {
+  const findings = '```json\n{"findings":[{"title":"one","body":"b","evidence":"e"}]}\n```';
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [textEvent(findings, "msg-1"), textEvent("Noted the late event.", "msg-2")].join("\n"),
+    stderr: "",
+  });
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  const response = await runOpenCode(state, "oc prompt", { cwd: "/dir", joinAllMessages: true });
+  expect(response).toContain(findings);
+  expect(response).toContain("Noted the late event.");
+});
+
 // Usefulness: verifies a json record split across the parts of one identified message joins and
 // validates (ADR 0190, decision 7).
 test("opencode joins a json record split across identified parts", async () => {

@@ -359,6 +359,23 @@ const BLOCK =
   }) +
   "\n```";
 
+// Usefulness: verifies an audit turn keeps a findings document from an earlier message when a later message holds no record.
+test("codex audit turn keeps findings from an earlier message after a late acknowledgment", async () => {
+  const findings = '```json\n{"findings":[]} compares\n```';
+  const events = [
+    { type: "thread.started", thread_id: "th-1" },
+    { type: "item.completed", item: { type: "agent_message", text: findings } },
+    { type: "item.completed", item: { type: "agent_message", text: "Noted the late event." } },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: events, stderr: "" });
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  const response = await runCodex(state, "p", { cwd: "/dir", joinAllMessages: true });
+  expect(response).toContain(findings);
+  expect(response).toContain("Noted the late event.");
+});
+
 // Usefulness: verifies a late agent message with no closing block does not replace the earlier block of the turn (issue #449).
 test("codex returns the earlier closing block when the last message holds none", async () => {
   const events = [

@@ -529,6 +529,23 @@ const BLOCK =
   }) +
   "\n```";
 
+// Usefulness: verifies an audit turn keeps a findings document from an earlier message when a later message holds no record.
+test("copilot audit turn keeps findings from an earlier message after a late acknowledgment", async () => {
+  const findings = '```json\n{"findings":[]} compares\n```';
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      JSON.stringify({ type: "assistant.message", data: { content: findings } }),
+      JSON.stringify({ type: "assistant.message", data: { content: "Noted the late event." } }),
+      '{"type":"result","sessionId":"s-1","exitCode":0}',
+    ].join("\n"),
+    stderr: "",
+  });
+  const state = { kind: "copilot", sessionId: "s-1", model: null, effort: null };
+  const response = await runCopilot(state, "p", { cwd: "/dir", joinAllMessages: true });
+  expect(response).toContain(findings);
+  expect(response).toContain("Noted the late event.");
+});
+
 // Usefulness: verifies a late assistant message with no closing block does not replace the earlier block of the turn (issue #449).
 test("copilot returns the earlier closing block when the last message holds none", async () => {
   vi.mocked(exec).mockResolvedValueOnce({
