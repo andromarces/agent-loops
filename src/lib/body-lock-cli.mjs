@@ -18,8 +18,8 @@ const BODY_LOCK_TIMEOUT_EXIT = 75;
 const BODY_LOCK_HELP = `
 Usage:
 
-  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--] "<command>"
-  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] -- <executable> <argument> [<argument>...]
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] [--] "<command>"
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] -- <executable> <argument> [<argument>...]
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]
 
 Runs a command only while this process holds the machine-wide exclusive lock of
@@ -61,8 +61,9 @@ Options:
                          this command is refused. With --append, no command runs,
                          and every given line that the body already holds is
                          skipped.
-  --kind issue|pr        Body kind for --append. Defaults to issue. A pull
-                         request uses gh pr view and gh pr edit.
+  --kind issue|pr        Body kind for --append. Defaults to issue. The
+                         command form accepts the flag and does not use it.
+                         A pull request uses gh pr view and gh pr edit.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
                          __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
                          now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
@@ -219,9 +220,6 @@ export function parseBodyLockArgs(argv, env = process.env) {
       throw usageError("The append form takes no command after --.");
     }
     return { ...bodyLockOptions(env, wait), repo, number, append, kind: kind ?? "issue" };
-  }
-  if (kind !== null) {
-    throw usageError("--kind needs --append <line>.");
   }
   const commandForm =
     'Pass the command as one quoted argument, or as two or more arguments after "--" that run without a shell.';
