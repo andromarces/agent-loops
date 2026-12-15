@@ -211,17 +211,21 @@ const toolCacheItems = (scratchDir) => [
 ];
 
 // Each item holds at most six sentences, so the rendered prompt stays within the style limits.
-const scratchWriteRule = (scratchDir) =>
+const scratchWriteRule = (scratchDir, platform) =>
   [
     "A test, build, or probe follows these rules:",
     "- A test, build, or probe is allowed when every write goes to an ignored path or to a temporary file outside the repository.",
     "- A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into an ignored path or a temporary directory of this turn. Never run it against its real system or host targets. The rule also holds when a test suite or another command runs that script. It does not cover the writes that Git and the test slot wrapper make to their own repository metadata or lock files, or the writes of a tool to its own default cache.",
     "- Run it, and do not wait for permission.",
     `- ${scratchPlacement(scratchDir)}`,
-    "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
-    "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
-    "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
-    `- ${tempPathRule("repository", ", such as `/tmp`")}`,
+    ...(platform === "win32"
+      ? [
+          "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
+          "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
+          "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
+        ]
+      : []),
+    `- ${tempPathRule("repository", ", such as `/tmp`", { platform })}`,
     `- ${tempRemovalRule("repository")}`,
     `- ${ignoredPathRemoval(scratchDir)}`,
     "- Keep output that a later step needs, for example a coverage report that the task asks for. Name that output in Notes.",
@@ -258,7 +262,8 @@ const sandboxNotes = {
  * `pr` names the run's PR and adds the PR body accuracy check when set.
  * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
  * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
- * `testRun` adds the operator test-command result, and `reportFormat` selects the report shape.
+ * `testRun` adds the operator test-command result, `reportFormat` selects the report shape,
+ * and `platform` selects the shell forms from `process.platform`.
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
@@ -272,6 +277,7 @@ export function reviewerPrompt({
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
   reportFormat = "markdown",
+  platform = process.platform,
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -288,13 +294,13 @@ export function reviewerPrompt({
     `
 Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.
 
-${scratchWriteRule(scratchDir)}
+${scratchWriteRule(scratchDir, platform)}
 
 ${remoteWriteRule}
-${probeCopyRule("repository")}
+${probeCopyRule("repository", { platform })}
 ${processRule}
 ${secretFileRule}
-${testSlotRule()}
+${testSlotRule({ platform })}
 
 ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 

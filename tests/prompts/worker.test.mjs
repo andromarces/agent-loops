@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
@@ -648,7 +649,10 @@ test("first worker turn keeps cleanup off the turn temporary directory and tool 
 // Usefulness: verifies acceptance #1596, where the worker preamble forbids a literal `/tmp` path even when TMPDIR points elsewhere, because another run can hold the name.
 // workerPrompt takes no adapter argument and every adapter receives its output unchanged, so one build covers them all.
 test("first worker turn bars a literal path to the system temporary directory", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const prompt = workerPrompt("do the task", true, null, { platform: "win32" }).replace(
+    /\s+/g,
+    " ",
+  );
   expect(prompt).toContain(
     "Build a temporary path outside the work tree from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory, such as `/tmp`. Never write a literal `/tmp` path, even when TMPDIR names another directory. Another run can hold the same name. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports. Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
   );
@@ -659,7 +663,10 @@ test("first worker turn bars a literal path to the system temporary directory", 
 // names the null device for each shell and places every probe, scratch, or redirect target file
 // under the TMPDIR directory, so the literal-path bar covers both without a runtime change.
 test("first worker turn sends discarded output to the null device and probe files under TMPDIR", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const prompt = workerPrompt("do the task", true, null, { platform: "win32" }).replace(
+    /\s+/g,
+    " ",
+  );
   expect(prompt).toContain(
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
   );
@@ -672,7 +679,9 @@ test("first worker turn sends discarded output to the null device and probe file
 // branch with no preamble. Without both shared instructions a resumed turn can send discarded output
 // to `/tmp/null` or write probe files outside the TMPDIR directory.
 test("later worker turns send discarded output to the null device and probe files under TMPDIR", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  const prompt = workerPrompt("fix the reviewer finding", false, null, {
+    platform: "win32",
+  }).replace(/\s+/g, " ");
   expect(prompt).toContain(
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
   );
@@ -725,7 +734,7 @@ test("later worker turns carry the PR body update rule", () => {
 // Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096): tool output can hold stderr.
 test("worker turns read and write a PR or issue body through a file", () => {
   for (const first of [true, false]) {
-    const prompt = workerPrompt("do the task", first);
+    const prompt = workerPrompt("do the task", first, null, { platform: "win32" });
     const rules = prompt
       .split("\n")
       .filter(
@@ -978,7 +987,10 @@ test("the worker body diff script reports line endings and empty additions", () 
 // rule states the link-safe removal for a copy that holds a link. Issue #2034 requires the install
 // ban to name every probe copy, including a copy of the same commit.
 test("first worker turn makes a probe copy a Git work tree and states the link-safe removal", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const prompt = workerPrompt("do the task", true, null, { platform: "win32" }).replace(
+    /\s+/g,
+    " ",
+  );
   expect(prompt).toContain(
     "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory, not an archive extraction, and it never links or junctions a directory of any work tree or checkout (the run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies of its own runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
   );
@@ -1103,4 +1115,119 @@ test("the first Markdown worker prompt carries each report rule once", () => {
   expect(count("End your response with this block, kept short.")).toBe(1);
   expect(prompt).not.toContain("agent-loop-report");
   expect(prompt).not.toContain('"verdict"');
+});
+
+const WINDOWS_PROMPT_TEXT = [
+  /\bcmd\b/i,
+  /powershell/i,
+  /cygpath/i,
+  /\.cmd\b|\.bat\b/i,
+  /shim/i,
+  /\$null\b/,
+  /\bNUL\b/,
+  /%~z/,
+  /\bWindows\b/,
+];
+
+const BODY_READ_POSIX =
+  'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
+const BODY_WRITE_POSIX =
+  "Count bytes with `wc -c < <file>`. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
+const NULL_DEVICE_POSIX =
+  "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
+const PROBE_REMOVAL_POSIX =
+  'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `rm -rf "<probe copy>"` on POSIX.';
+
+// Usefulness: checks child prompts omit Windows-only forms and keep POSIX forms on darwin and linux.
+test("worker prompts omit Windows text on darwin and linux and keep POSIX forms", () => {
+  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  for (const platform of ["darwin", "linux"]) {
+    const fresh = workerPrompt("do the task", true, null, { platform });
+    const resumed = workerPrompt("fix", false, null, { platform }, "json");
+    for (const [name, prompt] of [
+      ["fresh", fresh],
+      ["resumed", resumed],
+    ]) {
+      for (const pattern of WINDOWS_PROMPT_TEXT) {
+        expect(prompt, `${platform} ${name}: ${pattern.source}`).not.toMatch(pattern);
+      }
+      expect(prompt).toContain(BODY_READ_POSIX);
+      expect(prompt).toContain(BODY_WRITE_POSIX);
+      expect(prompt).toContain(NULL_DEVICE_POSIX);
+      expect(prompt).not.toContain("In cmd, run");
+      expect(prompt).not.toContain("In PowerShell, run the cmd form");
+      expect(prompt).not.toContain("`for %I in (<file>) do @echo %~zI`");
+      expect(prompt).not.toContain("`(Get-Item <file>).Length`");
+      expect(prompt).not.toContain("`$null` in PowerShell");
+      expect(prompt).not.toContain("`NUL` in cmd");
+    }
+    expect(fresh).toContain(PROBE_REMOVAL_POSIX);
+    expect(fresh).toContain(
+      "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
+    );
+    expect(fresh).not.toContain(
+      "From Git Bash on Windows, use this argument-vector form as the default.",
+    );
+    expect(fresh).not.toContain(
+      "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
+    );
+    expect(fresh).not.toContain(
+      "The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX",
+    );
+    expect(fresh).not.toContain(
+      "From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+    );
+    expect(fresh).not.toContain("`cmd.exe /c rmdir /s /q");
+    expect(fresh).not.toContain("$(cygpath -w");
+    expect(fresh).toContain(`sh: ${plain} test-slot -- <suite command as separate arguments>`);
+    expect(fresh).toContain(`sh: ${plain} test-slot -- "<git command>"`);
+    expect(fresh).toContain(
+      `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]`,
+    );
+    expect(fresh).toContain(
+      `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> -- <command>`,
+    );
+  }
+});
+
+// Usefulness: checks child prompts keep every origin/main Windows form on win32.
+test("worker prompts keep every Windows form on win32", () => {
+  const fresh = workerPrompt("do the task", true, null, { platform: "win32" });
+  const resumed = workerPrompt("fix", false, null, { platform: "win32" }, "json");
+  const bodyReadWindows =
+    'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
+  const bodyWriteWindows =
+    "Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
+  const nullDeviceWindows =
+    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
+  const probeRemovalWindows =
+    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
+  for (const prompt of [fresh, resumed]) {
+    expect(prompt).toContain(bodyReadWindows);
+    expect(prompt).toContain(bodyWriteWindows);
+    expect(prompt).toContain(nullDeviceWindows);
+  }
+  expect(fresh).toContain(
+    "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
+  );
+  expect(fresh).toContain(
+    "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+  );
+  expect(fresh).toContain(probeRemovalWindows);
+  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  expect(fresh).toContain(
+    `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
+  );
+  expect(fresh).toContain(
+    `PowerShell: & ${plain} test-slot -- "<git command>" ; bash or cmd: ${plain} test-slot -- "<git command>"`,
+  );
+  const appendForm =
+    "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
+  expect(fresh).toContain(
+    `PowerShell: & ${plain} ${appendForm} ; bash or cmd: ${plain} ${appendForm}`,
+  );
+  const scriptForm = "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+  expect(fresh).toContain(
+    `PowerShell: & ${plain} ${scriptForm} ; bash or cmd: ${plain} ${scriptForm}`,
+  );
 });

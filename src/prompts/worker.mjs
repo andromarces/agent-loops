@@ -33,11 +33,21 @@ const prBodyRule = `After each push, if the branch has an open pull request, upd
 // equal.
 
 // Each command names `--repo`, so a scratch folder still resolves the repository (issue #2174).
-const bodyReadRule =
-  'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
+const bodyReadRule = (platform) => {
+  const windowsForms =
+    platform === "win32"
+      ? ' In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`.'
+      : "";
+  return `Read a PR or issue body to a file with stderr discarded. Use \`gh issue view <n> --repo <owner>/<repo>\` in place of \`gh pr view <pr> --repo <owner>/<repo>\` for an issue. In bash or sh, run \`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null\`, then check \`$?\`.${windowsForms} A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.`;
+};
 
-const bodyWriteRule =
-  "Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
+const bodyWriteRule = (platform) => {
+  const byteCounts =
+    platform === "win32"
+      ? "`wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell"
+      : "`wc -c < <file>`";
+  return `Count bytes with ${byteCounts}. Edit the file, then write it with \`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>\`. Read the body back to a second file, and compare the byte counts before it reports success.`;
+};
 
 const bodyEditRule =
   "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
@@ -77,21 +87,24 @@ const hookOutputRule =
 
 // The PR rules that every turn repeats, in the order that the first turn prints them. The body
 // lock rule renders the CLI command, so it takes the same path options as the test slot rule.
-const prTurnRules = (options) => [
-  namedPushRule,
-  matchingPushNote,
-  hookOutputRule,
-  prBodyRule,
-  bodyLockRule(options),
-  bodyReadRule,
-  bodyWriteRule,
-  bodyRestoreRule,
-  bodyEditRule,
-  bodyDiffRule,
-  closingIssuesRule,
-  commitLinkRule,
-  stageOnlyNeededPathsRule,
-];
+const prTurnRules = (options) => {
+  const platform = options?.platform ?? process.platform;
+  return [
+    namedPushRule,
+    matchingPushNote,
+    hookOutputRule,
+    prBodyRule,
+    bodyLockRule(options),
+    bodyReadRule(platform),
+    bodyWriteRule(platform),
+    bodyRestoreRule,
+    bodyEditRule,
+    bodyDiffRule,
+    closingIssuesRule,
+    commitLinkRule,
+    stageOnlyNeededPathsRule,
+  ];
+};
 
 // The pnpm dependency check also defaults to install in the run work tree.
 // A worker command there can run the project lifecycle scripts.
@@ -124,10 +137,12 @@ const foreignCheckoutEditRule =
 // A literal `/tmp` path stays forbidden even when TMPDIR names another directory, because another
 // run can hold the same name. The runtime reports such a write on POSIX as a
 // `literal-tmp/` entry when the inherited directory is another path.
-const tmpdirRule = tempPathRule(
-  "work tree",
-  ", such as `/tmp`. Never write a literal `/tmp` path, even when TMPDIR names another directory. Another run can hold the same name",
-);
+const tmpdirRule = (options) =>
+  tempPathRule(
+    "work tree",
+    ", such as `/tmp`. Never write a literal `/tmp` path, even when TMPDIR names another directory. Another run can hold the same name",
+    options,
+  );
 
 // A background shell task can outlive the foreground bound, so its result never reaches `Checks`.
 const longSuiteRule =
@@ -201,6 +216,7 @@ export function workerPrompt(
   reportFormat = "markdown",
   workerNote = null,
 ) {
+  const platform = slotOptions?.platform ?? process.platform;
   const reportRules =
     reportFormat === "json"
       ? jsonReportBlock
@@ -232,7 +248,7 @@ ${prTurnRules(slotOptions).join("\n\n")}
 
 ${laterTurnTmpdirRule}
 
-${nullDeviceAndProbePlacementRule}
+${nullDeviceAndProbePlacementRule({ platform })}
 
 ${laterTurnTempRemovalRule}
 
@@ -257,7 +273,7 @@ Your role:
 - ${ciWaitRule}
 - ${unnamedHostRule({ namesHost: true })}
 - ${ownNodeModulesRule}
-- ${probeCopyRule("work tree")}
+- ${probeCopyRule("work tree", { platform })}
 - ${pnpmRunRule}
 - For PR work, the dispatcher names the PR branch. Commit your change on that
   branch and push it, so the reviewer sees a committed head and the PR head
@@ -274,7 +290,7 @@ Your role:
 - Report what changed, what was verified, and state any disagreements with evidence.
 - State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line. The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it. Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.
 - Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
-- ${tmpdirRule}
+- ${tmpdirRule({ platform })}
 - ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}
 - ${turnArtifactRule}
 - ${processRule}

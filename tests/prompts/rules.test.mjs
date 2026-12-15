@@ -144,7 +144,7 @@ test("the rendered wrapper runs the suite as an argument vector without a shell"
 
 // Usefulness: verifies the rule names the cmd.exe/POSIX shell and the Git Bash form (issue #1590); no other test pins it.
 test("the rule names the platform shell that runs the quoted suite command", () => {
-  const rule = testSlotRule();
+  const rule = testSlotRule({ platform: "win32" });
   expect(rule).toMatch(
     /quoted command in cmd\.exe on Windows and \/bin\/sh on POSIX, not in your shell tool/,
   );
@@ -157,7 +157,7 @@ test("the rule names the platform shell that runs the quoted suite command", () 
 // never a .cmd or .bat shim that the OS cannot spawn without a shell. It names no tool, so the
 // reviewer prompt still fits any repository. No other test pins this text.
 test("the rule names the argument-vector form as the default from Git Bash on Windows", () => {
-  const rule = testSlotRule();
+  const rule = testSlotRule({ platform: "win32" });
   expect(rule).toMatch(
     /Two or more arguments after -- form an argument vector that runs without a shell/,
   );

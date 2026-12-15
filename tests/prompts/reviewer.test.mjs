@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
@@ -667,7 +668,7 @@ test("reviewer prompt carries the sandbox note of its mode only", () => {
 // runner's temporary directory at a deep one, so a Windows runtime does not hit its path length
 // limit and report false test failures (issue #903).
 test("reviewer prompt keeps scratch output on a short path", () => {
-  const prompt = reviewerPrompt({ prompt: "check the fix" });
+  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" });
   expect(prompt).toContain("Keep the path of that output short");
   expect(prompt).toContain("Do not set TMP, TEMP, or TMPDIR to a deep path");
 });
@@ -875,7 +876,7 @@ test("reviewer prompt without a scratch folder names none", () => {
 // in the inherited temporary directory, and a literal path to the inherited directory escapes that
 // removal.
 test("reviewer prompt bars a literal path to the system temporary directory", () => {
-  const prompt = reviewerPrompt({ prompt: "check the fix" });
+  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" });
   expect(prompt).toContain(
     "Build a temporary path outside the repository from the directory that TMPDIR, TEMP, or TMP names, when one is set. Never write a literal path to the system temporary directory, such as `/tmp`. The runtime can remove the directory that those variables name after this turn, but not a path outside it. When none is set, use the temporary directory that the platform reports. Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.",
   );
@@ -886,7 +887,10 @@ test("reviewer prompt bars a literal path to the system temporary directory", ()
 // names the null device for each shell and places every probe, scratch, or redirect target file
 // under the TMPDIR directory, so the literal-path bar covers both without a runtime change.
 test("reviewer prompt sends discarded output to the null device and probe files under TMPDIR", () => {
-  const prompt = reviewerPrompt({ prompt: "check the fix" }).replace(/\s+/g, " ");
+  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" }).replace(
+    /\s+/g,
+    " ",
+  );
   expect(prompt).toContain(
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd.",
   );
@@ -996,10 +1000,10 @@ test.each([
 // The reviewer prompt without the test slot rule, which embeds the absolute paths of the checkout that
 // runs the test. The remaining text is the fixed reviewer text, so a tool name check on it does not
 // depend on where the checkout lives.
-const fixedReviewerText = () =>
-  reviewerPrompt({ prompt: "check the fix" })
+const fixedReviewerText = (platform = process.platform) =>
+  reviewerPrompt({ prompt: "check the fix", platform })
     .replace(/\s+/g, " ")
-    .replace(testSlotRule().replace(/\s+/g, " "), "");
+    .replace(testSlotRule({ platform }).replace(/\s+/g, " "), "");
 const TOOL_NAME = /pnpm|vitest|npm|yarn|node_modules|vp/;
 
 // Usefulness: verifies the fixed-text helper drops only the run-specific test slot rule, and that a
@@ -1018,7 +1022,7 @@ test("fixed reviewer text excludes the test slot rule paths and still catches a 
 // delete can follow it and remove the work tree's dependencies, which issue #2028 reports as a
 // risk of that link.
 test("reviewer prompt bans the probe-copy link for every copy and states the link-safe removal", () => {
-  const prompt = fixedReviewerText();
+  const prompt = fixedReviewerText("win32");
   expect(prompt).toContain(
     "A probe copy of the repository, of the current commit or another commit, never links or junctions a directory of any work tree or checkout (the work tree, the primary checkout, or another work tree) into it.",
   );
@@ -1040,4 +1044,81 @@ test("reviewer prompt tells a probe copy to avoid the package manager dependency
     "The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command, or report the probe as unresolved in Checks.";
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
+});
+
+const WINDOWS_PROMPT_TEXT = [
+  /\bcmd\b/i,
+  /powershell/i,
+  /cygpath/i,
+  /\.cmd\b|\.bat\b/i,
+  /shim/i,
+  /\$null\b/,
+  /\bNUL\b/,
+  /%~z/,
+  /\bWindows\b/,
+];
+
+const NULL_DEVICE_POSIX =
+  "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
+const PROBE_REMOVAL_POSIX =
+  'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `rm -rf "<probe copy>"` on POSIX.';
+
+// Usefulness: checks reviewer prompts omit Windows-only forms and keep POSIX forms on darwin and linux.
+test("reviewer prompt omits Windows text on darwin and linux and keeps POSIX forms", () => {
+  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  for (const platform of ["darwin", "linux"]) {
+    const prompt = reviewerPrompt({ prompt: "check the fix", platform });
+    for (const pattern of WINDOWS_PROMPT_TEXT) {
+      expect(prompt, `${platform}: ${pattern.source}`).not.toMatch(pattern);
+    }
+    expect(prompt).toContain(NULL_DEVICE_POSIX);
+    expect(prompt).toContain(PROBE_REMOVAL_POSIX);
+    expect(prompt).toContain(
+      "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
+    );
+    expect(prompt).not.toContain(
+      "A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
+    );
+    expect(prompt).not.toContain(
+      "From Git Bash on Windows, use this argument-vector form as the default.",
+    );
+    expect(prompt).not.toContain(
+      "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
+    );
+    expect(prompt).not.toContain("cmd.exe on Windows and /bin/sh on POSIX");
+    expect(prompt).not.toContain("`cmd.exe /c rmdir /s /q");
+    expect(prompt).not.toContain("$(cygpath -w");
+    expect(prompt).not.toContain(
+      "Keep the path of that output short, a few segments below the repository root with a short directory name.",
+    );
+    expect(prompt).not.toContain(
+      "Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
+    );
+    expect(prompt).not.toContain("A long temporary path can fail a runtime on Windows");
+    expect(prompt).toContain(`sh: ${plain} test-slot -- <suite command as separate arguments>`);
+  }
+});
+
+// Usefulness: checks reviewer prompts keep every origin/main Windows form on win32.
+test("reviewer prompt keeps every Windows form on win32", () => {
+  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" });
+  const nullDeviceWindows =
+    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
+  const probeRemovalWindows =
+    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
+  expect(prompt).toContain(
+    "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
+  );
+  expect(prompt).toContain(nullDeviceWindows);
+  expect(prompt).toContain(probeRemovalWindows);
+  expect(prompt).toContain(
+    "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
+  );
+  expect(prompt).toContain(
+    "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+  );
+  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  expect(prompt).toContain(
+    `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
+  );
 });
