@@ -1611,3 +1611,62 @@ test("claude combines the shell and browser denials on a worker turn", async () 
   expect(deny.split(",")).toEqual([...DENIED_TOOLS, ...BROWSER_DENIED_TOOLS]);
   expect(args).toContain("--no-chrome");
 });
+
+// Usefulness: verifies Claude records contextTokens from the final assistant message request.
+test("claude records contextTokens from the final assistant message usage", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify([
+      {
+        type: "assistant",
+        session_id: "s1",
+        message: { usage: { input_tokens: 99, cache_read_input_tokens: 1 } },
+      },
+      {
+        type: "assistant",
+        session_id: "s1",
+        message: {
+          usage: {
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_read_input_tokens: 20,
+            cache_creation_input_tokens: 3,
+          },
+        },
+      },
+      {
+        type: "result",
+        session_id: "s1",
+        result: "ok",
+        usage: {
+          input_tokens: 500,
+          output_tokens: 5,
+          cache_read_input_tokens: 20,
+          cache_creation_input_tokens: 3,
+        },
+      },
+    ]),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false });
+
+  expect(state.contextTokens).toBe(33);
+});
+
+// Usefulness: verifies Claude records no contextTokens when only aggregate result usage exists.
+test("claude leaves contextTokens unset when no assistant message names usage", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({
+      session_id: "s1",
+      result: "ok",
+      usage: { input_tokens: 10, output_tokens: 5 },
+    }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false });
+
+  expect(state.contextTokens).toBeUndefined();
+});

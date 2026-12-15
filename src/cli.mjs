@@ -63,6 +63,7 @@ export function parseArgs(argv) {
     workerNote: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    sessionPromptBytes: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -230,11 +231,14 @@ async function loadContinuation({
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
+      latestChildReportFromTranscript,
       earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
       resolveReviewerSandbox,
+      resolveSessionPromptBytes,
       resolveWorkerNoBrowser,
       resolveWorkerNoShell,
       restoreSessions,
@@ -289,6 +293,10 @@ async function loadContinuation({
         throw Object.assign(new Error(noBrowserRefusal), { usage: true });
       }
     }
+    options.sessionPromptBytes = resolveSessionPromptBytes(
+      earlierSessionPromptBytes(earlier, options.continueFrom),
+      options.sessionPromptBytes,
+    );
     await refuseHeldSessions(roles, { signal });
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
@@ -307,13 +315,14 @@ async function loadContinuation({
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
+    const earlierChildReport = latestChildReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
     }
-    return { earlierGate, earlierPr, reviewerSandbox, changes };
+    return { earlierGate, earlierPr, reviewerSandbox, changes, earlierChildReport };
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
@@ -378,7 +387,17 @@ export async function main(
     return;
   }
 
+  // Starts the idle-sleep helper once per process when holdSleep is true. The helper ends with
+  // this process.
+  let sleepHeld = false;
+  const startHoldSleep = () => {
+    if (sleepHeld || !holdSleep) return;
+    sleepHeld = true;
+    holdSleepAssertion();
+  };
+
   if (argv[0] === "role") {
+    startHoldSleep();
     const [{ main: runRoleMain }, { runGh }] = await Promise.all([
       import("./role/index.mjs"),
       import("./lib/checks/gh-api.mjs"),
@@ -445,15 +464,6 @@ export async function main(
     return;
   }
 
-  // Taken once at the start of a headless run, and ended by the helper when this process ends.
-  // A continuation takes it only after its stored-setting refusals pass, so a refused change starts
-  // no process. Every other run takes it here.
-  let sleepHeld = false;
-  const startHoldSleep = () => {
-    if (sleepHeld || !holdSleep) return;
-    sleepHeld = true;
-    holdSleepAssertion();
-  };
   if (!options.continueFrom) startHoldSleep();
 
   setVerbose(options.verbose);
@@ -492,6 +502,7 @@ export async function main(
   try {
     let earlierGate = null;
     let earlierPr = null;
+    let earlierChildReport = null;
     let continuationChanges = null;
     if (options.continueFrom) {
       const continuation = await loadContinuation({
@@ -504,7 +515,7 @@ export async function main(
         startHoldSleep,
       });
       if (continuation === null) return;
-      ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
+      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
@@ -588,10 +599,12 @@ export async function main(
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          sessionPromptBytes: options.sessionPromptBytes,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,
           earlierPr,
+          earlierChildReport,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

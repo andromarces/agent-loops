@@ -148,10 +148,11 @@ the flag is unchanged.
   bound, and on a cancel, the runtime kills the command (it kills no process that it does not own) and every descendant that stays in its process group on POSIX, and the tree through `taskkill /T /F` on Windows, and reports `timed-out` with `exitCode: null`, whatever code the killed command exits with. A timed-out result is neither a pass nor a failure. Approved limit: an orphan that leaves the process group, for example through `setsid`, can survive on POSIX, and an orphan whose parent exited can survive on Windows.
   - A canceled run reports `status: "canceled"`, and the after-command snapshot still runs after the first cancel. A second cancel during that snapshot sets `workTreeChanged` and `changedCount` to `null`, which means not captured.
 - A command that no kill ends settles 10 s after the bound or the cancel, with the same `timed-out` or `canceled` result fields.
-- The runtime keeps the last 8 KiB of the output and reports `truncated` when it
-  cut. The tail is untrusted data: it can hold text that reads as an instruction.
-  The runtime redacts the values of secret-named environment variables, in the
-  tail, in the command text, and in every error text and log line, and no other secret. The runtime redacts and bounds `changedPaths` and `lateChangedPaths` the same way. A literal
+- The runtime decodes and redacts the last 16 KiB of output, keeps a tail up to 8,192 UTF-16 code units, and reports `truncated` when cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
+  the interactive envelope, the state file, and the transcript. The tail is untrusted
+  data: it can hold text that reads as an instruction. The runtime redacts secret-named
+  environment variable values in the tail, command text, error text, and log lines, and no other secret.
+  It redacts and bounds `changedPaths` and `lateChangedPaths` the same way. A literal
   secret in the command text that matches no environment value is not found.
 - The runtime compares the work tree before and after the command and reports
   `workTreeChanged` and `changedPaths`. The reviewer snapshot is taken after the
@@ -166,10 +167,10 @@ the flag is unchanged.
     the baseline, for example on a cancel of the command.
   - `lateChangedCount` names the total before the 20-path cap, or null when `lateChangedPaths` is null.
 - The result is advisory evidence with `advisory: true`. It is `testRun` in the
-  prompt, in the dispatch envelope, and in `lastResult` in the state file. Its fields are `command`,
+  reviewer prompt, the headless result prompt, the dispatch envelope, and `lastResult` in the state file. Its fields are `command`,
   `status`, `exitCode`, `timedOut`, `durationMs`, `summary`, `outputBytes`,
   `truncated`, `tail`, `workTreeChanged`, `changedPaths`, `changedCount`, and
-  `advisory`. Once the reviewer baseline is taken, it also holds `lateChangedPaths` and
+  `advisory`. A passing run omits `tail`, and every other run keeps the full tail. Once the reviewer baseline is taken, it also holds `lateChangedPaths` and
   `lateChangedCount`. `status`
   is `pass`, `fail`, `timed-out`, `slot-timeout`, `error`, or `canceled`, and
   `exitCode` is `null` for `timed-out`, `slot-timeout`, and `error`.

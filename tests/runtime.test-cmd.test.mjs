@@ -79,21 +79,26 @@ async function reviewOnce(repo, extra, reviewerReply = REVIEW) {
   return { result, rev, reviewed: reviewed.result };
 }
 
-// Usefulness: verifies a passing command reaches the reviewer prompt with its
-// exit code and output tail, and the result carries it for the orchestrator, so
-// a read-only reviewer holds test evidence it could not produce (issue #420).
+// Usefulness: verifies a passing command reaches the reviewer prompt with its exit code and no tail (issue #420, issue #2333).
 test("a passing test command is supplied to the reviewer prompt and the result", async () => {
   const repo = await cleanRepo();
   try {
-    const { result, rev, reviewed } = await reviewOnce(repo, {
-      testCmd: node("console.log('977 tests passed')"),
-    });
+    const testCmd = node("console.log(['977', 'tests', 'passed'].join(' '))");
+    const { result, rev, reviewed } = await reviewOnce(repo, { testCmd });
     expect(result.exitCode).toBe(0);
     const prompt = rev.recorded[0].prompt;
     expect(prompt).toContain("Test command evidence, supplied by the runtime:");
     expect(prompt).toContain("Result: exit 0.");
-    expect(prompt).toContain("977 tests passed");
-    expect(reviewed.testRun).toMatchObject({ status: "pass", exitCode: 0, advisory: true });
+    expect(prompt).not.toContain("977 tests passed");
+    expect(prompt).not.toContain("The output below is the last part of the command output");
+    expect(reviewed.testRun).toMatchObject({
+      command: testCmd,
+      summary: "exit 0",
+      status: "pass",
+      exitCode: 0,
+      advisory: true,
+    });
+    expect(reviewed.testRun).not.toHaveProperty("tail");
   } finally {
     await removePath(repo);
   }
@@ -142,7 +147,9 @@ test("an output over the cap is supplied as a tail", async () => {
   const repo = await cleanRepo();
   try {
     const { rev, reviewed } = await reviewOnce(repo, {
-      testCmd: node("for (let i = 0; i < 20000; i++) console.log('line ' + i)"),
+      testCmd: node(
+        "for (let i = 0; i < 20000; i++) console.log('line ' + i); process.exitCode = 1",
+      ),
     });
     const prompt = rev.recorded[0].prompt;
     expect(prompt).toContain("line 19999");

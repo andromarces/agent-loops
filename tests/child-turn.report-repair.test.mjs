@@ -1117,6 +1117,50 @@ test("a worker report keeps the quoted-text exception", async () => {
   expect(result).not.toHaveProperty("reportOutsideBlockLabels");
 });
 
+// Usefulness: verifies a worker report with two paragraphs and a pointer carries the exception signal in both formats.
+test("a worker report with two paragraphs carries the outside-block exception signal", async () => {
+  const intro = ["The runner holds no failing line.", "", "The gate shows every job green."];
+  const markdown = [
+    ...intro,
+    "",
+    "Conclusion: done",
+    "Why: the evidence above",
+    "Blockers: none",
+  ].join("\n");
+  const record = [
+    ...intro,
+    "",
+    "```agent-loop-report",
+    JSON.stringify({ conclusion: "done", why: "the evidence above", blockers: "none" }),
+    "```",
+  ].join("\n");
+  for (const [reportFormat, response] of [
+    ["markdown", markdown],
+    ["json", record],
+  ]) {
+    const result = await runChild({
+      agents: { fake: scripted([response]) },
+      role: { kind: "fake", sessionId: null },
+      roleName: "worker",
+      prompt: "go",
+      cwd: repo,
+      reportFormat,
+    });
+    expect(result.report, reportFormat).not.toBeNull();
+    expect(result.reportOutsideBlockException, reportFormat).toBe(true);
+    expect(result, reportFormat).not.toHaveProperty("reportOutsideBlockLabels");
+  }
+  const plain = await runChild({
+    agents: { fake: scripted(["Conclusion: done\nWhy: ok\nBlockers: none"]) },
+    role: { kind: "fake", sessionId: null },
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+  });
+  expect(plain.report).not.toBeNull();
+  expect(plain).not.toHaveProperty("reportOutsideBlockException");
+});
+
 // A task that holds report label lines, so a plain copy parses as a report.
 const COPIED_TASK = [
   "Conclusion: TASK-LABEL-CONCLUSION-1914",

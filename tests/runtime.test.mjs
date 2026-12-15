@@ -372,10 +372,10 @@ test("headless reviewer result carries the runtime reviewed state", async () => 
 
     expect(result.exitCode).toBe(0);
     const resultPromptText = orchAdapter.recorded[1].prompt;
-    expect(resultPromptText).toContain(`"head": "${expected.head}"`);
-    expect(resultPromptText).toContain(`"digest": "${expected.digest}"`);
-    expect(resultPromptText).toContain('"clean": true');
-    expect(resultPromptText).toContain('"exact": true');
+    expect(resultPromptText).toContain(`"head":"${expected.head}"`);
+    expect(resultPromptText).toContain(`"digest":"${expected.digest}"`);
+    expect(resultPromptText).toContain('"clean":true');
+    expect(resultPromptText).toContain('"exact":true');
   } finally {
     await removePath(repo);
   }
@@ -1152,7 +1152,7 @@ test("child adapter failure surfaces to orchestrator", async () => {
     });
 
     expect(result.exitCode).toBe(0);
-    expect(orchAdapter.recorded[1].prompt).toContain('"status": "error"');
+    expect(orchAdapter.recorded[1].prompt).toContain('"status":"error"');
     expect(orchAdapter.recorded[1].prompt).toContain("worker crashed");
   } finally {
     await removePath(repo);

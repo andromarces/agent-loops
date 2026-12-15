@@ -110,14 +110,38 @@ test("a run without --test-cmd records no test command fields", async () => {
 // the state file, so the parent can compare it with the reviewer Checks line
 // (issue #420).
 test("a reviewer dispatch supplies the test result in the prompt, envelope, and state", async () => {
-  const cmd = node("console.log('5 passed')");
+  const cmd = node("console.log(['5', 'passed'].join(' '))");
   const { repo, reviewer, agents } = await start(["--test-cmd", cmd]);
   const turn = await reviewerTurn(repo, agents, ["--test-cmd", cmd]);
   expect(turn.exitCode).toBe(0);
-  expect(reviewer.recorded[0].prompt).toContain("5 passed");
   expect(reviewer.recorded[0].prompt).toContain("Result: exit 0.");
-  expect(turn.payload.testRun).toMatchObject({ status: "pass", exitCode: 0, advisory: true });
+  expect(reviewer.recorded[0].prompt).not.toContain("5 passed");
+  expect(reviewer.recorded[0].prompt).not.toContain(
+    "The output below is the last part of the command output",
+  );
+  expect(turn.payload.testRun).toMatchObject({
+    command: cmd,
+    summary: "exit 0",
+    status: "pass",
+    exitCode: 0,
+    advisory: true,
+    workTreeChanged: false,
+    changedPaths: [],
+  });
+  expect(turn.payload.testRun).not.toHaveProperty("tail");
   expect((await readRepoState(repo)).lastResult.testRun).toMatchObject({ status: "pass" });
+  expect((await readRepoState(repo)).lastResult.testRun).not.toHaveProperty("tail");
+});
+
+// Usefulness: verifies a failing test run keeps its full tail in the reviewer prompt and envelope (issue #2333).
+test("a failing test run keeps its tail in the reviewer prompt and the envelope", async () => {
+  const cmd = node("console.log(['FAIL-ENVELOPE', '2333'].join('-')); process.exitCode = 2");
+  const { repo, reviewer, agents } = await start(["--test-cmd", cmd]);
+  const turn = await reviewerTurn(repo, agents, ["--test-cmd", cmd]);
+  expect(turn.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("FAIL-ENVELOPE-2333");
+  expect(turn.payload.testRun).toMatchObject({ status: "fail", exitCode: 2 });
+  expect(turn.payload.testRun.tail).toContain("FAIL-ENVELOPE-2333");
 });
 
 // Usefulness: verifies the operator flag is the only source of the command on a
@@ -202,11 +226,15 @@ test("a worker dispatch runs no test command", async () => {
 // Usefulness: verifies a timed-out command reports as timed out in the envelope
 // and the turn still completes, so a slow suite does not end the run (issue #420).
 test("a timed-out command is reported in the envelope and the turn completes", async () => {
-  const cmd = node("setTimeout(() => {}, 60000)");
-  const { repo, agents } = await start(["--test-cmd", cmd, "--test-cmd-timeout", "1"]);
+  const cmd = node(
+    "process.stdout.write(['TIMEOUT-ENVELOPE', '2333'].join('-') + '\\n'); setTimeout(() => {}, 60000)",
+  );
+  const { repo, reviewer, agents } = await start(["--test-cmd", cmd, "--test-cmd-timeout", "1"]);
   const turn = await reviewerTurn(repo, agents, ["--test-cmd", cmd]);
   expect(turn.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("TIMEOUT-ENVELOPE-2333");
   expect(turn.payload.testRun).toMatchObject({ status: "timed-out", timedOut: true });
+  expect(turn.payload.testRun.tail).toContain("TIMEOUT-ENVELOPE-2333");
 }, 20_000);
 
 // Usefulness: verifies a later call cannot change or add the command, so only
