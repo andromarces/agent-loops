@@ -32,6 +32,7 @@ import {
   cleanRepoGit,
   createCleanRepoDir,
   createTempRepo,
+  gitAbortingPostTurn,
   untrackedFilesGit,
 } from "./git-helpers.mjs";
 import { prGateGh } from "./gh-doubles.mjs";
@@ -1501,6 +1502,69 @@ test.each(["worker", "reviewer"])(
       expect(calls[1]).toContain(fullRuleMarker(roleName));
       expect(calls[1]).not.toContain("The first-turn rules still hold.");
       expect(calls[1]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a saved-prompt failure ended by a later cancel clears pending rules and sends one task copy with a delta next.
+test.each(["worker", "reviewer"])(
+  "a saved-prompt %s failure that returns as a cancel sends a delta and one task copy",
+  async (roleName) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    const post = gitAbortingPostTurn(controller);
+    gitDouble.answer = post.git;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "saved";
+            state.failedTurnSavedPrompt = true;
+            post.arm();
+            throw new Error("provider failed");
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(post.fired).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "saved",
+        pendingFullRules: false,
+        taskSentTo: "saved",
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
     } finally {
       gitDouble.answer = null;
       await removePath(repo);

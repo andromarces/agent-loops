@@ -340,7 +340,7 @@ test("copilot stores the reported id when it differs from the pre-assigned id on
   expect(state.sessionId).toBe("copilot-other-sess");
 });
 
-// Usefulness: verifies a first turn that reports an id and then fails response validation keeps that id, as issue #360 requires of every adapter error path, so the next worker turn resumes the reported session without a second preamble.
+// Usefulness: verifies a first turn that reports an id then fails response validation keeps that id and resumes with the full rule set.
 test("a first copilot worker turn that reports an id then fails keeps the id and the next turn resumes it", async () => {
   vi.mocked(exec).mockReset();
   vi.mocked(exec)
@@ -372,9 +372,10 @@ test("a first copilot worker turn that reports an id then fails keeps the id and
 
   expect(second.status).toBe("ok");
   expect(vi.mocked(exec).mock.calls[1][1][1]).toBe("copilot-reported-sess");
-  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
+  expect(vi.mocked(exec).mock.calls[1][2].input).toContain(
     "You are the implementation agent (worker)",
   );
+  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain("The first-turn rules still hold.");
   expect(role.sessionId).toBe("copilot-reported-sess");
 });
 
@@ -406,6 +407,44 @@ test("copilot keeps the reported session id of a failed first turn", async () =>
   const silent = { kind: "copilot", sessionId: null, model: null, effort: null };
   await expect(runCopilot(silent, "p", { cwd: "/dir" })).rejects.toThrow("Copilot failed");
   expect(silent.sessionId).toBeNull();
+});
+
+// Usefulness: verifies an ID-only failed first turn keeps pending rules and the init task for the next turn.
+test("a failed Copilot first turn that only reported an id keeps pending rules and task", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockRejectedValueOnce(
+    copilotFailure({ stdout: '{"type":"result","sessionId":"copilot-reported","exitCode":1}' }),
+  );
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => ({
+    stdout: [
+      '{"type":"assistant.message","data":{"content":"done"}}',
+      `{"type":"result","sessionId":${JSON.stringify(String(args[1]))},"exitCode":0}`,
+    ].join("\n"),
+    stderr: "",
+  }));
+  const role = freshState();
+  const task = "Fix the flaky test.";
+  const first = await runChild({
+    role,
+    roleName: "worker",
+    prompt: "do the task",
+    task,
+    cwd: "/dir",
+  });
+  expect(first.status).toBe("error");
+  expect(role.sessionId).toBe("copilot-reported");
+  const second = await runChild({
+    role,
+    roleName: "worker",
+    prompt: "retry",
+    task,
+    cwd: "/dir",
+  });
+  expect(second.status).toBe("ok");
+  const input = vi.mocked(exec).mock.calls[1][2].input;
+  expect(input).toContain("You are the implementation agent (worker)");
+  expect(input).toContain("Fix the flaky test.");
+  expect(input).not.toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies a failed resumed turn never changes its id, whatever the result reports.

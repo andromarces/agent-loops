@@ -230,7 +230,8 @@ export async function runChild(options) {
   const readOnly = !isWorker;
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
-  // A failed full turn whose adapter reports the saved prompt also clears it.
+  // A failed full turn whose adapter reports the saved prompt also clears it, and a later cancel
+  // does not restore it.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
   role.pendingFullRules = carriedReplaced || role.pendingFullRules === true;
@@ -296,10 +297,12 @@ export async function runChild(options) {
   // turn, so a worker gets its preamble again and either role gets the init task again. The rerun belongs to the step already charged for
   // this turn: the failed resume ran no model turn, and the single rerun bounds the extra cost
   // (ADR 0016).
-  // A canceled turn counts as delivered, because the CLI may have received the prompt. A turn
-  // that fails otherwise counts only when `countFailure` is true. Callers set it false for a
-  // full rule dispatch, a recovery turn, and a missing-session rerun. A failed full turn whose
-  // adapter reports the saved prompt counts as delivered too.
+
+  // A canceled adapter error counts as delivered and keeps pending full rules, even when the
+  // adapter set the saved-prompt flag. Otherwise a failed full turn whose adapter reports the
+  // saved prompt counts as delivered, clears pending full rules, and marks the prompt delivered.
+  // A turn that fails otherwise counts only when `countFailure` is true. Callers set it false for a
+  // full rule dispatch, a recovery turn, and a missing-session rerun.
   const invokeWithTask = async (first, buildPrompt, { countFailure = true } = {}) => {
     if (first) role.pendingFullRules = true;
     savedPromptDelivered = false;

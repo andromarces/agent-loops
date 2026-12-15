@@ -191,7 +191,9 @@ export async function runCopilot(state, prompt, options = {}) {
     } else if (reportedId === state.sessionId) {
       // Only the id that the result confirms loses the mark.
       delete state.sessionUnconfirmed;
-      if (!requestedSessionId) state.failedTurnSavedPrompt = true;
+      if (!requestedSessionId && (await holdsTurn(state.sessionId, cwd))) {
+        state.failedTurnSavedPrompt = true;
+      }
     }
     throw error;
   }
@@ -218,7 +220,9 @@ export async function runCopilot(state, prompt, options = {}) {
   keepFailedSessionId(state, returnedId);
   if (state.sessionId === returnedId) {
     delete state.sessionUnconfirmed;
-    if (!requestedSessionId) state.failedTurnSavedPrompt = true;
+    if (!requestedSessionId && (await holdsTurn(state.sessionId, cwd))) {
+      state.failedTurnSavedPrompt = true;
+    }
   }
 
   assertResumedSession("Copilot", "session", requestedSessionId, returnedId);
