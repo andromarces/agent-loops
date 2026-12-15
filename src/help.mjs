@@ -85,7 +85,7 @@ Subcommands:
                                 timeout, 64 on a usage error, or 130 or 143 on a signal. See
                                 agent-loop body-lock --help.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
-                                prints each changed line as a - or + JSON-quoted line, with \r
+                                prints each changed line as a - or + JSON-quoted line, with \\r
                                 visible. It exits 0 only for equal files, 64 on a wrong argument
                                 count, and 1 when a file cannot be read or the files differ.
   agent-loop batch start        Run one foreground batch: one headless loop per selected

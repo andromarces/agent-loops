@@ -314,7 +314,7 @@ export function bodyDiffCommandForms(options) {
 }
 
 /**
- * The shared-body edit rule of every worker turn (ADR 0208, ADR 0238). The whole edit runs inside
+ * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260). The whole edit runs inside
  * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
  * append-only edit uses the append form, which reads, appends only the missing lines, writes,
  * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a

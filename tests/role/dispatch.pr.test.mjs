@@ -249,6 +249,28 @@ test("a reviewer prompt names an Enterprise repository with its host", async () 
   );
 });
 
+// Usefulness: issue #2335 review — a recorded worker-opened PR opens the worker body-edit gate.
+test("a recorded worker-opened PR opens the worker body-edit gate", async () => {
+  const repo = await newRemoteRunRepo();
+  const entries = [{ number: 1755, headRefOid: HEAD, isCrossRepository: false }];
+  const first = recordingAdapter([]);
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: first, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    gh: prListGh({ entries }),
+  });
+  expect(first.recorded[0].prompt).not.toContain("Run the whole edit of a shared issue");
+  const second = recordingAdapter([]);
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents: { fake1: second, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    gh: prListGh({ entries }),
+  });
+  expect(result.exitCode).toBe(0);
+  expect(second.recorded[0].prompt).toContain("Run the whole edit of a shared issue");
+  expect(second.recorded[0].prompt).toContain("body-diff");
+});
+
 // Usefulness: verifies #2090: a second reviewer prompt keeps the PR after the first review.
 test("two reviewer prompts after one worker turn both name the envelope PR", async () => {
   const repo = await newRemoteRunRepo();

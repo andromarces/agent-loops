@@ -31,7 +31,7 @@ import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
 import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
-import { runChild } from "../child-turn.mjs";
+import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
   failedTurnEvidence,
@@ -337,6 +337,8 @@ async function dispatchLocked(
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
       pr: state.pr ?? null,
+      // A declared PR or a recorded worker-opened PR opens the worker body-edit gate.
+      knownPr: knownRunPr({ pr: state.pr ?? null, workerPr: state.workerPr ?? null }),
       // The dispatcher reads the open PR of the run branch, and the worker envelope carries it as
       // `workTree.pr`. That PR reaches a reviewer turn, with its repository, as prompt PR work. It
       // outlives the reviewer turns that replace `lastResult`. It declares nothing: `state.pr` and

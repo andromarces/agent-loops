@@ -134,6 +134,24 @@ export async function runProbeTurn({
 /** @typedef {import("./lib/evidence/turn-evidence.mjs").TurnEvidence} TurnEvidence */
 
 /**
+ * Returns the PR the worker body-edit gate uses. A declared PR, `--pr`, `--require-ci`,
+ * `--compare-head`, or a recorded worker-opened PR opens the gate.
+ */
+export function knownRunPr({
+  declaredPr = null,
+  pr = null,
+  requireCi = null,
+  compareHead = null,
+  undeclaredPr = null,
+  workerPr = null,
+} = {}) {
+  for (const value of [declaredPr, pr, requireCi, compareHead, undeclaredPr, workerPr]) {
+    if (value !== null && value !== undefined) return value;
+  }
+  return null;
+}
+
+/**
  * Run one worker or reviewer turn with the same guards as the headless loop.
  * Returns `{ role, status, response }` on success and `{ role, status: "error", error }` on a
  * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
@@ -172,6 +190,8 @@ export async function runChild(options) {
     stepsUsed = 0,
     // The declared PR or `--require-ci`. The runtime reads its required-check status.
     pr = null,
+    // The PR the run knows for the worker body-edit gate. A null value falls back to `pr`.
+    knownPr = null,
     // The PR number the reviewer prompt names as PR work when the run declares none. A null value
     // falls back to `pr`.
     reviewerPr = null,
@@ -228,6 +248,7 @@ export async function runChild(options) {
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
+  const bodyEditPr = knownPr ?? pr;
   // A canceled turn leaves `conversationReplaced` set, because the replaced conversation never
   // received the worker preamble (ADR 0027, decision 5). This turn takes the mark over: the worker
   // prompt carries the preamble, and `preamblePending` keeps the mark if this turn is canceled too.
@@ -332,7 +353,10 @@ export async function runChild(options) {
       preamblePending = true;
       try {
         await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat, null, { pr, task }),
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat, null, {
+            pr: bodyEditPr,
+            task,
+          }),
         );
         preamblePending = false;
       } catch (err) {
@@ -396,7 +420,7 @@ export async function runChild(options) {
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
   const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote, { pr, task });
+    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote, { pr: bodyEditPr, task });
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,

@@ -2366,6 +2366,15 @@ test("the core instructions name the append form for a body edit", async () => {
   expectRule(rule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
 });
 
+// Usefulness: issue #2335 — the core instructions name body-diff for an edit that is not append-only.
+test("the core instructions name the body-diff command", async () => {
+  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const start = text.indexOf("When two worker prompts of concurrent runs");
+  expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
+  const rule = text.slice(start, text.indexOf("## Loop policy", start));
+  expect(rule).toContain("body-diff");
+});
+
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
 test("the shared-artifact rule checks the edited body against the first read", async () => {
   const section = (

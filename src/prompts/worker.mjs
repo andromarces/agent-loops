@@ -44,22 +44,33 @@ const bodyEditRule =
   "Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.";
 
 // A Git diff can hide a line-ending change through attributes or conversion, so the compare
-// reads both files as latin1 bytes in the body-diff command. The output shows a carriage return
-// as `\r` (issue #2099, ADR 0260).
+// reads both files as latin1 bytes. The output shows a carriage return as `\r`
+// (issue #2099, ADR 0260).
 const bodyDiffRule = (options) => {
   const forms = bodyDiffCommandForms(options);
   const lead =
     "Before the write, compare the first read with the edited file, line endings included. Keep the first read as `<first file>`.";
   const behavior =
     "The command prints the changed lines as `-` and `+` JSON-quoted lines with `\\r` visible and exits 0 only when the files are equal.";
+  const fallbackBehavior =
+    "The fallback prints both files JSON-quoted with `\\r` visible and exits 0 only when the files are equal.";
   const check = "Check that only the target lines differ before the write.";
   if (forms === null) {
-    return `${lead} This run cannot render the \`body-diff\` command for its paths. ${behavior} ${check}`;
+    const fallbackCommand = `node -e "const f=require('fs'),a=f.readFileSync(process.argv[1],'latin1'),b=f.readFileSync(process.argv[2],'latin1');if(a!==b){console.log('-'+JSON.stringify(a));console.log('+'+JSON.stringify(b));process.exitCode=1}" <first file> <edited file>`;
+    return (
+      lead +
+      " This run cannot render the `body-diff` command for its paths, so run `" +
+      fallbackCommand +
+      "`. " +
+      fallbackBehavior +
+      " " +
+      check
+    );
   }
   const commands = forms
-    .map(({ shell, command }) => `Run the \`body-diff\` command as ${shell}: ${command}.`)
+    .map(({ shell, command }) => "Run the `body-diff` command as " + shell + ": " + command + ".")
     .join(" ");
-  return `${lead} ${commands} ${behavior} ${check}`;
+  return lead + " " + commands + " " + behavior + " " + check;
 };
 
 // A closing keyword inside a code span records no link, so the body must be read back.

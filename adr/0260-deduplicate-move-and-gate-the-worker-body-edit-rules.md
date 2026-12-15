@@ -24,16 +24,16 @@ The worker body-edit rules repeat the same four re-read and restore sentences. `
 
 1. **One restore copy.** The four re-read and restore sentences stay in `bodyLockRule` only. The duplicate `bodyRestoreRule` is removed. The read-write-read fallback of `bodyLockRule` stays intact.
 2. **CLI compare command.** `agent-loop body-diff <first file> <edited file>` sits beside `body-lock` in `src/cli.mjs` and loads lazily. It reads both files as latin1 bytes and prints each changed line as a `-` or `+` JSON-quoted line with `\r` visible. It exits 0 only for equal files and 64 on a wrong argument count. It exits 1 when a file cannot be read or the files differ.
-3. **Rendered diff command.** The worker rule names `body-diff` through `cliCommandForms` and the body-lock path options. The rule keeps a fallback sentence when the command cannot render.
-4. **Gate on run state.** The worker prompt renders the body-edit rules only for a PR run. It also renders them when an init task names an issue as `#<digits>` or a GitHub issue URL. The gate uses the `pr` value and the init task from `src/child-turn.mjs`. The gate holds on first and resumed turns. The push, hook-output, PR-body, closing-issues, commit-link, and staging rules render as before.
+3. **Rendered diff command.** The worker rule names `body-diff` through `cliCommandForms` and the body-lock path options. A path that cannot render the command falls back to a compact one-line `node -e` whole-file compare. That compare prints both files JSON-quoted with `\r` visible and exits 0 only for equal files. It needs `node` on PATH and prints whole files instead of changed lines.
+4. **Gate on run state.** The worker prompt renders the body-edit rules for a known PR or an issue task. A known PR covers declared, `--pr`, `--require-ci`, `--compare-head`, and a recorded worker-opened PR. The init task opens the gate when it names an issue as `#<digits>` or a GitHub issue URL. Callers pass the known PR through one shared gate input, and the gate holds on first and resumed turns. The push, hook-output, PR-body, closing-issues, commit-link, and staging rules render as before.
 5. **Docs and reference.** `docs/orchestrator/shared-tracking-artifacts.md` and the headless orchestrator prompt name the `body-diff` command. `docs/orchestrator-instructions.md` stays within its test cap.
 
 ## Consequences
 
 - A worker prompt holds each restore sentence once.
-- No worker prompt holds the inline `node -e` script.
+- No worker prompt holds the old inline `node -e` script.
 - A run with no PR and no issue-body edit gets no body-edit rules.
-- A path that cannot be quoted keeps the body-diff fallback sentence.
+- A path that cannot be quoted uses the compact fallback compare.
 - A wrong argument count or an unreadable file in `body-diff` reports a defined message and exit code.
 
 ## Alternatives

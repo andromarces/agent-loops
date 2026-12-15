@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
@@ -829,8 +830,8 @@ function expectAppendRule(text) {
   expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
 }
 
-// The body-lock rule slice of one worker prompt. The restore rule that follows it starts a new
-// sentence, so the slice holds the lock rule alone.
+// The body-lock rule slice of one worker prompt. It ends before the body-read rule, so the slice
+// holds the lock rule alone.
 function bodyRuleSlice(prompt) {
   const start = prompt.indexOf("Run the whole edit of a shared issue");
   expect(start, "the prompt renders no body-lock rule").toBeGreaterThanOrEqual(0);
@@ -1015,14 +1016,48 @@ test("the worker body-diff rule renders the CLI command and keeps a fallback sen
     "do the task",
     true,
     null,
-    { cliPath: 'C:/bad"cli.mjs' },
+    { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
     "markdown",
     null,
     { pr: 42 },
   );
   expect(fallback).toContain("body-diff");
   expect(fallback).toMatch(/cannot render/i);
-  expect(fallback).not.toContain("node -e");
+  expect(fallback).toContain("node -e");
+  expect(fallback).not.toContain("100% QA");
+});
+
+// Usefulness: issue #2335 review — the body-diff fallback compares files without the old inline script.
+test("the worker body-diff fallback runs a portable whole-file compare", () => {
+  const prompt = workerPrompt(
+    "do the task",
+    true,
+    null,
+    { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
+    "markdown",
+    null,
+    { pr: 42 },
+  ).replace(/\s+/g, " ");
+  expect(prompt).not.toContain("100% QA");
+  expect(prompt).not.toContain("const [a,b]=process.argv.slice(1)");
+  expect(prompt).not.toContain("const lines=(s)=>");
+  const script = prompt.match(/node -e "([^"]+)"/)?.[1];
+  expect(script, "the fallback renders a node -e compare").toBeDefined();
+  const run = (first, second) => {
+    const output = [];
+    const sandbox = {
+      require: () => ({ readFileSync: (path) => (path === "first" ? first : second) }),
+      process: { argv: ["node", "first", "second"], exitCode: 0 },
+      console: { log: (line) => output.push(line) },
+    };
+    runInNewContext(script, sandbox);
+    return { output, exitCode: sandbox.process.exitCode };
+  };
+  expect(run("a\r\nb\r\n", "a\nb\n")).toEqual({
+    output: [`-${JSON.stringify("a\r\nb\r\n")}`, `+${JSON.stringify("a\nb\n")}`],
+    exitCode: 1,
+  });
+  expect(run("a\n", "a\n")).toEqual({ output: [], exitCode: 0 });
 });
 
 // Usefulness: issue #2335 — the body-edit rules render only for a PR run or an issue task on both turns.
