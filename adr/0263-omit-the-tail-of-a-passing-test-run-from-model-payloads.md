@@ -12,7 +12,7 @@ Partially supersedes [ADR 0017: Run an operator test command before each reviewe
 
 ## Context
 
-A passing `--test-cmd` run sent its last 8,192 UTF-16 code units of output to every reviewer turn. `testRunLines` in `src/prompts/reviewer.mjs` added the tail on every turn. The headless result prompt and the interactive envelope carried the same `testRun` field. A resumed reviewer session kept each tail, so four reviewer turns held about 32 KB of test output.
+A passing `--test-cmd` run sent its last 8,192 UTF-16 code units of output to every reviewer turn. `testRunLines` in `src/prompts/reviewer.mjs` added the tail on every turn. The headless result prompt and the interactive envelope carried the same `testRun` field. A resumed reviewer session kept each tail, so four reviewer turns held up to 32,768 UTF-16 code units of test output. Non-ASCII output encodes to more UTF-8 bytes.
 
 Issue #2333 asks to omit the tail of a passing run while keeping the tail of every other run. The batch orchestrator made the design decisions for this issue. The owner reviews those decisions after the run.
 
@@ -28,9 +28,9 @@ Issue #2333 asks to omit the tail of a passing run while keeping the tail of eve
 ## Consequences
 
 - A passing test run adds no output text to the reviewer prompt, the headless result prompt, or the interactive envelope.
-- A resumed reviewer session no longer holds up to 32 KB of passing test output.
+- A resumed reviewer session no longer holds up to 32,768 UTF-16 code units of passing test output.
 - A passing `testRun` in the state file or transcript holds no `tail`. A non-passing run keeps its full tail there.
-- A passing prompt is smaller by at most 8,192 UTF-16 code units plus the fixed output block. A non-passing prompt stays byte-identical to origin/main.
+- A passing prompt is smaller by the tail, at most 8,192 UTF-16 code units, plus the output block. The fence length and cut annotation vary with the tail, so the block size varies. Two passing ASCII examples saved 8,493 bytes uncut and 8,516 bytes truncated. A non-passing prompt stays byte-identical to origin/main.
 - The batch setup stderr tail keeps its own 8 KiB cap from ADR 0201.
 
 ## Alternatives
