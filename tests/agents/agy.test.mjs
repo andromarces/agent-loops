@@ -406,8 +406,8 @@ test("agy does not mark a capacity line that only the model output holds", async
   expect(caught.transient).toBeUndefined();
 });
 
-// Usefulness: verifies agy records current context tokens from its per-turn usage.
-test("agy records contextTokens from result usage", async () => {
+// Usefulness: verifies agy leaves contextTokens unset because result usage aggregates the turn.
+test("agy leaves contextTokens unset from result usage", async () => {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: JSON.stringify({
       conversation_id: "conv-1",
@@ -420,5 +420,5 @@ test("agy records contextTokens from result usage", async () => {
   const state = agyState();
   await runAgy(state, "p", { cwd: "/dir" });
 
-  expect(state.contextTokens).toBe(120);
+  expect(state.contextTokens).toBeUndefined();
 });

@@ -184,3 +184,45 @@ test("the headless configured bound starts a fresh worker session with task and 
   expect(prompt).toContain('"maxSteps":5');
   expect(prompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);
 });
+
+// Usefulness: verifies a continued run seeds the orchestrator checkpoint from the earlier report.
+test("a continued run seeds the orchestrator checkpoint with the earlier child report", async () => {
+  const orchestrator = recordingOrchestrator([
+    () => {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+    FINISH,
+  ]);
+  const result = await runLoop({
+    task: "Task continued",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    continued: true,
+    earlierChildReport: {
+      conclusion: "prior report",
+      why: "ok",
+      blockers: "none",
+      checks: null,
+      notes: null,
+      deferred: "later",
+    },
+    roles: {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: {
+      orch: orchestrator,
+      work: { async run() {} },
+      rev: { async run() {} },
+    },
+  });
+
+  expect(result.exitCode).toBe(0);
+  const rerun = orchestrator.recorded[1].prompt;
+  expect(rerun).toContain(
+    '"lastReport":{"conclusion":"prior report","blockers":"none","deferred":"later"}',
+  );
+});

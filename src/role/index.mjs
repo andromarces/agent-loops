@@ -451,6 +451,7 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
       }
+      role.sessionPromptBytes = 0;
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;

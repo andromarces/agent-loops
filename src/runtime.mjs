@@ -153,6 +153,7 @@ export async function runLoop(options) {
     continued = false,
     earlierGate = null,
     earlierPr = null,
+    earlierChildReport = null,
     copyLocalFiles = true,
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
@@ -250,7 +251,8 @@ export async function runLoop(options) {
 
   let stepsUsed = 0;
   // The latest parsed child report, for a fresh orchestrator checkpoint (ADR 0255).
-  let latestChildReport = null;
+  let latestChildReport =
+    earlierChildReport ?? (continued ? (reviewer?.lastReport ?? worker?.lastReport ?? null) : null);
   // Completion gate state. Without `mode`, a worker turn marks work mode,
   // and work mode needs a later reviewer accept. A run with no worker turn maps
   // to review-only and needs at least one reviewer report. `mode: "review-only"`
@@ -615,14 +617,14 @@ function createOrchestratorAdapter({
           return null;
         }
         contextLimitRetryUsed = true;
-        logWarn("orchestrator: context limit reached; starting a fresh conversation");
+        logWarn("orchestrator: context limit reached. Starting a fresh conversation.");
         clearRoleSession(state);
         const checkpoint = await getCheckpoint?.();
         instructionsPending = true;
         const text =
           p === instructions
-            ? `${instructions}\n\n${checkpointBlock(checkpoint).trim()}`
-            : replacedConversationPrompt(instructions, p, checkpoint);
+            ? `${instructions}\n\n${checkpointBlock(checkpoint, "context-limit").trim()}`
+            : replacedConversationPrompt(instructions, p, checkpoint, "context-limit");
         const response = await call(text);
         instructionsPending = false;
         return response;
@@ -639,6 +641,7 @@ function createOrchestratorAdapter({
         if (state.conversationReplaced && p !== instructions) {
           delete state.conversationReplaced;
           if (!contextLimitRetryUsed) {
+            state.sessionPromptBytes = 0;
             instructionsPending = true;
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",
@@ -672,8 +675,8 @@ function createOrchestratorAdapter({
 }
 
 /** Builds the prompt of a fresh orchestrator conversation, with an optional checkpoint. */
-function replacedConversationPrompt(instructions, p, checkpoint = null) {
-  const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint).trim()}`;
+function replacedConversationPrompt(instructions, p, checkpoint = null, trigger = null) {
+  const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint, trigger).trim()}`;
   return `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.${suffix}\n\n${p}`;
 }
 

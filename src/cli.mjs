@@ -233,6 +233,7 @@ async function loadContinuation({
       earlierReportFormat,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
+      latestChildReportFromTranscript,
       earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
@@ -314,13 +315,14 @@ async function loadContinuation({
         }),
     });
     const earlierGate = gateFromTranscript(earlier);
+    const earlierChildReport = latestChildReportFromTranscript(earlier);
     // --transcript rewrites its file at exit, so a run that names the file it
     // continues carries the earlier events into the rewrite, then a boundary
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
     }
-    return { earlierGate, earlierPr, reviewerSandbox, changes };
+    return { earlierGate, earlierPr, reviewerSandbox, changes, earlierChildReport };
   } catch (err) {
     console.error(`
 ${redactedErrorMessage(err)}`);
@@ -499,6 +501,7 @@ export async function main(
   try {
     let earlierGate = null;
     let earlierPr = null;
+    let earlierChildReport = null;
     let continuationChanges = null;
     if (options.continueFrom) {
       const continuation = await loadContinuation({
@@ -511,7 +514,7 @@ export async function main(
         startHoldSleep,
       });
       if (continuation === null) return;
-      ({ earlierGate, earlierPr, reviewerSandbox } = continuation);
+      ({ earlierGate, earlierPr, reviewerSandbox, earlierChildReport } = continuation);
       continuationChanges = continuation.changes ?? null;
     }
     // A fresh run with no flag uses json. A continuation kept the earlier value, and a legacy
@@ -600,6 +603,7 @@ export async function main(
           continued: Boolean(options.continueFrom),
           earlierGate,
           earlierPr,
+          earlierChildReport,
           gh: ghCall,
           copyLocalFiles: options.copyLocalFiles,
           // A rewrite of the transcript before the CLI starts keeps the pre-assigned id across a

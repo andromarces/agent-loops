@@ -1,5 +1,6 @@
 import { errorLine, readProp } from "./error-message.mjs";
 import { logWarn } from "./log.mjs";
+import { redactAndClean } from "./redact.mjs";
 import { reviewedState, snapshot } from "./snapshot.mjs";
 
 /**
@@ -10,10 +11,11 @@ export function checkpointReport(report) {
   if (!report || typeof report !== "object") {
     return null;
   }
+  const clean = (value) => (typeof value === "string" ? redactAndClean(value) : (value ?? null));
   return {
-    conclusion: report.conclusion ?? null,
-    blockers: report.blockers ?? null,
-    deferred: report.deferred ?? null,
+    conclusion: clean(report.conclusion),
+    blockers: clean(report.blockers),
+    deferred: clean(report.deferred),
   };
 }
 

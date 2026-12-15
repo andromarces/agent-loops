@@ -280,10 +280,34 @@ function flagTerminalFailure(err, events) {
   }
 }
 
-/** True when a terminal opencode error carries a cited context-limit provider message. */
+/** True when a terminal opencode error takes the cited context-overflow branch. */
 function isContextLimitError(error) {
   if (!isJsonObject(error)) {
     return false;
+  }
+  if (error.status === 429) {
+    return false;
+  }
+  if (typeof error.type === "string" && /rate[-_]?limit/i.test(error.type)) {
+    return false;
+  }
+  const codes = openCodeErrorCodes(error).map((code) => code.toLowerCase());
+  if (
+    codes.some(
+      (code) =>
+        code === "throttlingexception" ||
+        code.includes("rate_limit") ||
+        code === "too_many_requests",
+    )
+  ) {
+    return false;
+  }
+  if (
+    codes.some(
+      (code) => code === "context_length_exceeded" || code === "model_context_window_exceeded",
+    )
+  ) {
+    return true;
   }
   const message = typeof error.message === "string" ? error.message : "";
   const body = typeof error.response?.body === "string" ? error.response.body : "";
@@ -292,6 +316,21 @@ function isContextLimitError(error) {
     return false;
   }
   return CONTEXT_LIMIT_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** Provider error codes that the structured error object and response body name. */
+function openCodeErrorCodes(error) {
+  const codes = [];
+  if (typeof error.code === "string") {
+    codes.push(error.code);
+  }
+  const body = typeof error.response?.body === "string" ? tryParseJson(error.response.body) : null;
+  for (const value of [body?.error?.code, body?.code]) {
+    if (typeof value === "string") {
+      codes.push(value);
+    }
+  }
+  return codes;
 }
 
 /**

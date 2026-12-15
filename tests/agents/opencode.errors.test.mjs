@@ -944,6 +944,20 @@ test("opencode marks a terminal context-overflow error as context-limit", async 
   expect(error.errorKind).toBe("context-limit");
 });
 
+// Usefulness: verifies a 429 too-many-tokens reply stays throttling and not a context limit.
+test("opencode does not mark a 429 too-many-tokens reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.rate-limit",
+      message: "Too many tokens processed",
+      status: 429,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
 // Usefulness: verifies OpenCode records the last step token count as current context use.
 test("opencode records contextTokens from the last step", async () => {
   const stdout = [

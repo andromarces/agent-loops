@@ -1193,3 +1193,74 @@ test("--transcript names a link to the --continue-from file: link kept, earlier 
 // Usefulness: verifies a --continue-from link to the --transcript file counts as the same file, so the rewrite carries the earlier events instead of dropping them (#658).
 test("--continue-from names a link to the --transcript file: earlier events survive", (ctx) =>
   expectEarlierEventsSurvive(ctx, "source"));
+
+// Usefulness: verifies --continue-from seeds the orchestrator checkpoint from the earlier report.
+test("--continue-from seeds the orchestrator checkpoint with the earlier child report", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const prior = {
+      conclusion: "prior report",
+      why: "ok",
+      blockers: "none",
+      checks: null,
+      notes: null,
+      deferred: "later",
+    };
+    const earlier = {
+      task: "long task",
+      cwd: repo,
+      options: { reportFormat: "markdown" },
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+        worker: { kind: "claude", model: null, effort: null, sessionId: null },
+        reviewer: { kind: "agy", model: null, effort: null, sessionId: null },
+      },
+      events: [
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: {
+            status: "ok",
+            response: "Conclusion: prior report",
+            report: prior,
+          },
+        },
+      ],
+    };
+    await writeFile(transcriptPath, JSON.stringify(earlier));
+    const seen = [];
+    const agents = {
+      codex: {
+        async run(state, prompt) {
+          seen.push({ sessionId: state.sessionId, prompt });
+          state.sessionId ??= "codex-session";
+          if (seen.length === 1) {
+            throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+          }
+          return FINISH;
+        },
+      },
+      claude: { async run() {} },
+      agy: { async run() {} },
+    };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    expect(seen).toHaveLength(2);
+    expect(seen[1].prompt).toContain(
+      '"lastReport":{"conclusion":"prior report","blockers":"none","deferred":"later"}',
+    );
+  });
+});

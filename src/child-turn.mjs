@@ -21,7 +21,14 @@ import {
   repairedReportMatches,
   reportForResult,
 } from "./lib/report.mjs";
-import { isFatalTurnError, reviewedState, withMutationCheck } from "./lib/snapshot.mjs";
+import {
+  diffSnapshots,
+  isFatalTurnError,
+  MutationError,
+  reviewedState,
+  snapshot,
+  withMutationCheck,
+} from "./lib/snapshot.mjs";
 import { reportLateChangedPaths, runTestCmd } from "./lib/test-cmd.mjs";
 import {
   carryTurnEvidence,
@@ -260,6 +267,7 @@ export async function runChild(options) {
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
   let preamblePending = isWorker && carriedReplaced;
+  let freshSessionPending = false;
   const firstTurn = role.sessionId === null || carriedReplaced;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
@@ -316,12 +324,13 @@ export async function runChild(options) {
   const invokeWithTask = async (
     first,
     buildPrompt,
-    { countFailure = true, checkpoint = null } = {},
+    { countFailure = true, checkpoint = null, checkpointTrigger = null } = {},
   ) => {
     const turnTask = taskFor(first);
     let counted = countFailure;
     try {
-      const response = await invokeRole(buildPrompt(first, turnTask, checkpoint));
+      const finalPrompt = buildPrompt(first, turnTask, checkpoint, checkpointTrigger);
+      const response = await invokeRole(finalPrompt);
       counted = true;
       return response;
     } catch (err) {
@@ -335,7 +344,18 @@ export async function runChild(options) {
   const freshCheckpoint = () =>
     readCheckpoint({ cwd, signal, report: lastReport, stepsUsed, maxSteps, roleName });
 
-  const runTurn = async (buildPrompt) => {
+  const assertReviewerUnchanged = async (before) => {
+    if (!isReviewer || before === null) {
+      return;
+    }
+    const after = await snapshot(cwd, { signal });
+    const changed = diffSnapshots(before, after);
+    if (changed.length > 0) {
+      throw new MutationError(roleName, changed);
+    }
+  };
+
+  const runTurn = async (buildPrompt, before = null) => {
     let boundCheckpoint = null;
     if (sessionPromptBytes !== null && role.sessionId !== null) {
       const candidate = buildPrompt(false, taskFor(false), null);
@@ -350,29 +370,40 @@ export async function runChild(options) {
       }
     }
     const resumedId = role.sessionId;
-    let contextLimitRerun = false;
-    const invokeOnce = async (first, checkpoint) => {
-      try {
-        return await invokeWithTask(first, buildPrompt, { checkpoint });
-      } catch (err) {
-        if (readProp(err, "errorKind") !== "context-limit" || contextLimitRerun) {
-          throw err;
-        }
-        contextLimitRerun = true;
-        logWarn(`${roleName}: context limit reached. Rerunning the turn once in a fresh session.`);
-        clearRoleSession(role);
-        return invokeOnce(true, await freshCheckpoint());
-      }
+    let rerunUsed = false;
+    const invokeAttempt = async (first, checkpoint, checkpointTrigger, fresh) => {
+      if (fresh) freshSessionPending = true;
+      const response = await invokeWithTask(first, buildPrompt, { checkpoint, checkpointTrigger });
+      if (fresh) freshSessionPending = false;
+      return response;
     };
     try {
-      return await invokeOnce(boundCheckpoint !== null ? true : firstTurn, boundCheckpoint);
+      return await invokeAttempt(
+        boundCheckpoint !== null ? true : firstTurn,
+        boundCheckpoint,
+        boundCheckpoint === null ? null : "session-prompt-bytes",
+        boundCheckpoint !== null,
+      );
     } catch (err) {
-      if (!resumedId || !readProp(err, "sessionMissing")) {
+      if (readProp(err, "errorKind") === "context-limit" && !rerunUsed) {
+        await assertReviewerUnchanged(before);
+        rerunUsed = true;
+        logWarn(`${roleName}: context limit reached. Rerunning the turn once in a fresh session.`);
+        clearRoleSession(role);
+        const checkpoint = await freshCheckpoint();
+        const response = await invokeAttempt(true, checkpoint, "context-limit", true);
+        freshSessionPending = false;
+        return response;
+      }
+      if (rerunUsed || !resumedId || !readProp(err, "sessionMissing")) {
         throw err;
       }
+      rerunUsed = true;
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
       clearRoleSession(role);
-      return invokeOnce(true, null);
+      const response = await invokeAttempt(true, null, null, true);
+      freshSessionPending = false;
+      return response;
     }
   };
 
@@ -383,9 +414,12 @@ export async function runChild(options) {
   // The mark is cleared on every exit of `runChild` except a cancel that leaves the replaced
   // conversation without its preamble, so a step that throws after the adapter succeeded, such as
   // an event handler, leaves no stale mark for a later turn.
-  const runFn = async (buildPrompt) => {
-    const response = await runTurn(buildPrompt);
+  const runFn = async (buildPrompt, before = null) => {
+    const response = await runTurn(buildPrompt, before);
     preamblePending = false;
+    if (role.conversationReplaced) {
+      role.sessionPromptBytes = 0;
+    }
     if (role.conversationReplaced && isWorker) {
       delete role.conversationReplaced;
       preamblePending = true;
@@ -454,8 +488,17 @@ export async function runChild(options) {
   // The worker prompt needs no runtime read, so its builder is fixed here. The
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
-  const buildWorkerPrompt = (first, turnTask, checkpoint = null) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote, checkpoint);
+  const buildWorkerPrompt = (first, turnTask, checkpoint = null, checkpointTrigger = null) =>
+    workerPrompt(
+      prompt,
+      first,
+      turnTask,
+      {},
+      reportFormat,
+      workerNote,
+      checkpoint,
+      checkpointTrigger,
+    );
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
@@ -642,20 +685,23 @@ export async function runChild(options) {
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
               // Only a turn with a stored session id carries the re-read rule (ADR 0193).
-              return runFn((first, turnTask, checkpoint = null) =>
-                reviewerPrompt({
-                  prompt,
-                  pr: reviewerPr ?? pr,
-                  prChecks,
-                  testRun,
-                  resumed: role.sessionId !== null,
-                  sandboxMode: sandbox,
-                  task: turnTask,
-                  scratchDir,
-                  requiredCheckSourceUnreadable,
-                  reportFormat,
-                  checkpoint,
-                }),
+              return runFn(
+                (first, turnTask, checkpoint = null, checkpointTrigger = null) =>
+                  reviewerPrompt({
+                    prompt,
+                    pr: reviewerPr ?? pr,
+                    prChecks,
+                    testRun,
+                    resumed: role.sessionId !== null,
+                    sandboxMode: sandbox,
+                    task: turnTask,
+                    scratchDir,
+                    requiredCheckSourceUnreadable,
+                    reportFormat,
+                    checkpoint,
+                    checkpointTrigger,
+                  }),
+                before,
               );
             },
             { signal },
@@ -805,7 +851,10 @@ export async function runChild(options) {
         logError(`${roleName} canceled by signal`);
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
-        keepReplacedMark = preamblePending || role.conversationReplaced === true;
+        keepReplacedMark =
+          preamblePending ||
+          role.conversationReplaced === true ||
+          (freshSessionPending && role.sessionId !== null);
         if (keepReplacedMark) role.conversationReplaced = true;
       }
       // A fatal error ends the turn, and the caller records it, so the result rides on it.

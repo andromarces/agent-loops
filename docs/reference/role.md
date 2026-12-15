@@ -29,7 +29,7 @@ Operations: `dispatch` (default), `finish`, `abort`, `extend`, `declare-pr`, `re
   - An explicit `--report-format markdown` keeps the Markdown closing block.
 - `--session-prompt-bytes <n>` is an init field of `role dispatch` and the headless command. The value is a positive integer. The bound covers a role session's summed `promptBytes`.
   - Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint. A fresh session resets the sum.
-  - The state file stores `sessionPromptBytes`, so a later dispatch keeps the sum. The transcript stores the option, and `--continue-from` keeps it. A later call that names another value is refused.
+  - The state file stores `sessionPromptBytes`, so a later dispatch keeps the sum. The transcript stores the option, and `--continue-from` keeps it. A later call that names another value is refused. The sum resets to 0 when a role session is cleared or replaced.
 - The init call reads the sparse checkout of a linked `--cwd`. It reports the result as `sparseCheckout: {enabled, skipWorktree}` when the setting is on or a tracked path carries the skip-worktree bit. `skipWorktree` names paths only, relative to the work tree root, at most 20, redacted like the other path fields. The key is absent for the main work tree, when the read finds neither, and when the read fails or passes its 10 second bound.
   - The runtime logs a warning for a failed read, so an absent key proves nothing.
   - The read changes neither the setting nor a skip-worktree bit.

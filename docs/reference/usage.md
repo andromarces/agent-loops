@@ -331,15 +331,15 @@ The Codex adapter maps `turn.completed.usage` to `mainLoop`. The map contains in
 
 Other adapters emit `invocation` events without `usage` until their CLI output is mapped. Per-model usage shows which models ran inside a turn. It cannot separate parent tokens from subagent tokens on the same model.
 
-`contextTokens` is a number only when the adapter exposes current context use. Claude, OpenCode, and Antigravity set it from per-turn token counts. Codex and Copilot record null, because their usage is cumulative for the session. An adapter with no count records null.
+`contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn.
 
 An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, and Antigravity stay unclassified (ADR 0255).
 
-On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with the same checkpoint.
+On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with the same checkpoint.
 
 `--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
 
-A fresh session resets the sum. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value.
+A fresh session resets the sum. A model or CLI change, a provider-safety switch, and a replaced conversation also reset the sum. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value.
 
 ```json
 {

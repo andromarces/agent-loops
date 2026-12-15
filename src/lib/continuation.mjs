@@ -67,6 +67,33 @@ export async function readContinuation(path) {
 }
 
 /**
+ * Returns the latest parsed child report in the transcript, or null. It scans result events from
+ * the end and then checks the restored role records (ADR 0255).
+ * @param {{ events?: object[], roles?: object }} transcript
+ * @returns {object | null}
+ */
+export function latestChildReportFromTranscript(transcript) {
+  const events = Array.isArray(transcript?.events) ? transcript.events : [];
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event?.type !== "result" || (event.role !== "worker" && event.role !== "reviewer")) {
+      continue;
+    }
+    const report = event.result?.status === "ok" ? event.result.report : null;
+    if (report && typeof report === "object" && !Array.isArray(report)) {
+      return report;
+    }
+  }
+  for (const role of ["reviewer", "worker"]) {
+    const report = transcript?.roles?.[role]?.lastReport;
+    if (report && typeof report === "object" && !Array.isArray(report)) {
+      return report;
+    }
+  }
+  return null;
+}
+
+/**
  * The reviewer sandbox mode that the earlier run recorded in the transcript `options`. A transcript
  * from before ADR 0038 has none: it gets `workspace-write` when it holds the legacy
  * `reviewerWorkspaceWrite: true` and `read-only` otherwise, never `none`.

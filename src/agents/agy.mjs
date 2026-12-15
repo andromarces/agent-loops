@@ -97,20 +97,6 @@ export async function runAgy(state, prompt, options = {}) {
   }
   state.sessionId = conversationId;
   setMainLoopUsage(state, result?.usage);
-  setContextTokens(state, result?.usage);
 
   return reportText(result.response ?? "", options.reportFormat);
-}
-
-/** Records the current context size from the per-turn input counts of the result usage. */
-function setContextTokens(state, usage) {
-  const values = [usage?.input_tokens, usage?.cache_read_tokens];
-  const counts = values.filter(
-    (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
-  );
-  if (counts.length === 0) {
-    delete state.contextTokens;
-    return;
-  }
-  state.contextTokens = counts.reduce((sum, value) => sum + value, 0);
 }

@@ -411,10 +411,14 @@ export function initTaskBlock(task) {
 }
 
 /** Renders the structured checkpoint of a fresh-session rerun. Null adds no text. */
-export function checkpointBlock(checkpoint) {
+export function checkpointBlock(checkpoint, trigger = null) {
   if (checkpoint === null || checkpoint === undefined) return "";
+  const cause =
+    trigger === "session-prompt-bytes"
+      ? "The configured session prompt-byte bound started this fresh session."
+      : "The previous session reached its context limit.";
   return `Context checkpoint, supplied by the runtime:
-The previous session reached its context limit.
+${cause}
 Its last report, step counts, and work tree state are below.
 Continue the task in this new session.
 ${JSON.stringify(checkpoint)}

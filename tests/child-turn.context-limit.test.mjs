@@ -1,3 +1,5 @@
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 
 // Answers `git` from memory, so each snapshot read runs no Git process.
@@ -134,6 +136,8 @@ test("a prompt over the configured bound starts a fresh session with a checkpoin
   const secondBytes = Buffer.byteLength(prompt, "utf8");
   expect(role.sessionPromptBytes).toBe(secondBytes);
   expect(prompt).toContain("Do the task.");
+  expect(prompt).toContain("The configured session prompt-byte bound started this fresh session.");
+  expect(prompt).not.toContain("The previous session reached its context limit.");
   expect(prompt).toContain(
     '"lastReport":{"conclusion":"done","blockers":"none","deferred":"later"}',
   );
@@ -204,6 +208,10 @@ test("a context-limit error reruns once in a fresh session with task and checkpo
   expect(agent.recorded[1].sessionId).toBeNull();
   const rerunPrompt = agent.recorded[1].prompt;
   expect(rerunPrompt).toContain("Do the task.");
+  expect(rerunPrompt).toContain("The previous session reached its context limit.");
+  expect(rerunPrompt).not.toContain(
+    "The configured session prompt-byte bound started this fresh session.",
+  );
   expect(rerunPrompt).toContain(
     '"lastReport":{"conclusion":"done","blockers":"none","deferred":"later"}',
   );
@@ -271,4 +279,157 @@ test("a reviewer context-limit error reruns once in a fresh session with task an
   );
   expect(prompt).toContain('"stepsUsed":5');
   expect(prompt).toContain('"maxSteps":9');
+});
+
+// Usefulness: verifies a reviewer change before a context-limit rerun halts the turn.
+test("a reviewer change before a context-limit rerun halts the turn with no rerun", async () => {
+  const file = join(repo, "tracked.txt");
+  await writeFile(file, "old\n");
+  let mutated = false;
+  gitDouble.answer = (command, args, options) => {
+    if (
+      JSON.stringify(args) === '["status","--porcelain=v1","-z","--untracked-files=all"]' &&
+      mutated
+    ) {
+      return { exitCode: 0, stdout: " M tracked.txt\0", stderr: "" };
+    }
+    return cleanRepoGit(command, args, options);
+  };
+  try {
+    const agent = recordingAgent([
+      async () => {
+        mutated = true;
+        await writeFile(file, "new\n");
+        throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+      },
+      "Conclusion: reviewer ok\nWhy: ok\nBlockers: none\nChecks: none\nVerdict: accept",
+    ]);
+    const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+    const caught = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review",
+      task: "Review the change.",
+      cwd: repo,
+    }).catch((err) => err);
+    expect(caught.name).toBe("MutationError");
+    expect(caught.message).toContain("tracked.txt");
+    expect(agent.recorded).toHaveLength(1);
+  } finally {
+    gitDouble.answer = cleanRepoGit;
+    await rm(file, { force: true });
+  }
+});
+
+// Usefulness: verifies a missing-session rerun plus a context-limit error costs two invocations.
+test("a missing-session rerun followed by a context-limit error fails the turn", async () => {
+  const missing = () => {
+    throw Object.assign(new Error("missing session"), { sessionMissing: true });
+  };
+  const limit = () => {
+    throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+  };
+  const agent = recordingAgent([missing, limit, REPORT]);
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const result = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+  });
+  expect(result.status).toBe("error");
+  expect(result.errorKind).toBe("context-limit");
+  expect(agent.recorded).toHaveLength(2);
+});
+
+// Usefulness: verifies a canceled context-limit rerun keeps its replaced-conversation mark.
+test("a canceled context-limit rerun keeps the replaced-conversation mark", async () => {
+  const limit = () => {
+    throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+  };
+  const canceled = (state) => {
+    state.sessionId = "new-sess";
+    throw Object.assign(new Error("canceled"), { isCanceled: true });
+  };
+  const agent = recordingAgent([limit, canceled]);
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const caught = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+  }).catch((err) => err);
+  expect(caught.isCanceled).toBe(true);
+  expect(role.sessionId).toBe("new-sess");
+  expect(role.conversationReplaced).toBe(true);
+});
+
+// Usefulness: verifies the checkpoint redacts a secret-named environment value from the report.
+test("the checkpoint redacts a secret-named environment value from the last report", async () => {
+  const secret = "/Users/private/agent-loop-secret-file";
+  vi.stubEnv("AGENT_LOOP_TEST_TOKEN", secret);
+  try {
+    const agent = recordingAgent([
+      () => {
+        throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+      },
+      REPORT,
+    ]);
+    const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+    const report = {
+      conclusion: `read ${secret} and continued`,
+      blockers: "none",
+      deferred: "later",
+    };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "go",
+      task: "Do the task.",
+      cwd: repo,
+      lastReport: report,
+    });
+    expect(result.status).toBe("ok");
+    const prompt = agent.recorded[1].prompt;
+    expect(prompt).not.toContain(secret);
+    expect(prompt).toContain("[redacted:AGENT_LOOP_TEST_TOKEN]");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies a replaced conversation drops the old session prompt-byte sum.
+test("a replaced conversation drops the old session prompt-byte sum", async () => {
+  const agent = recordingAgent([
+    (state) => {
+      state.sessionId = "new-sess";
+      state.conversationReplaced = true;
+      return REPORT;
+    },
+    "OK",
+  ]);
+  const role = {
+    kind: "fake",
+    sessionId: "old",
+    taskSentTo: "old",
+    sessionPromptBytes: 10000,
+  };
+  const result = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+  });
+  expect(result.status).toBe("ok");
+  expect(agent.recorded).toHaveLength(2);
+  const preambleBytes = Buffer.byteLength(agent.recorded[1].prompt, "utf8");
+  expect(role.sessionPromptBytes).toBe(preambleBytes);
 });

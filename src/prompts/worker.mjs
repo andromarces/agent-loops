@@ -202,6 +202,7 @@ export function workerPrompt(
   reportFormat = "markdown",
   workerNote = null,
   checkpoint = null,
+  checkpointTrigger = null,
 ) {
   const reportRules =
     reportFormat === "json"
@@ -226,7 +227,7 @@ ${reportBlock}`;
     // its first line, and the lead restates the label order before the block (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint)}${fullSuiteRule(slotOptions)}
+${checkpointBlock(checkpoint, checkpointTrigger)}${fullSuiteRule(slotOptions)}
 
 ${targetedRunRule(slotOptions)}
 
@@ -286,7 +287,7 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${checkpointBlock(checkpoint)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 

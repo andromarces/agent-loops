@@ -8,7 +8,7 @@ Supersedes [ADR 0016: Resume the session of a failed first turn, with a fallback
 
 Superseded by [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md): decision 2 no longer holds.
 
-Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md): decision 4 now also reruns a context-limit failure once in a fresh session. The missing-session rerun rule stays in force, and every other decision remains in force.
+Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md). Decision 4 adds a context-limit rerun in a fresh session. The missing-session rerun rule stays in force, and every other decision remains in force.
 
 ## Date
 

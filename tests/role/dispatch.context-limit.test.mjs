@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { afterEach, expect, vi } from "vite-plus/test";
 
 // Answers `git` from memory, so each snapshot read runs no Git process.
@@ -41,6 +41,12 @@ const PRIOR_REPORT = "Conclusion: prior done\nWhy: ok\nBlockers: none\nDeferred:
 const limitError = () => {
   throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
 };
+
+/** Identifies a state file write by inode, modification time, and size. */
+async function fileIdentity(file) {
+  const info = await stat(file, { bigint: true });
+  return { ino: info.ino, mtimeNs: info.mtimeNs, size: info.size };
+}
 
 // Usefulness: verifies --session-prompt-bytes requires a positive integer at the trust boundary.
 test.each(["0", "-1", "1.5", "abc"])("--session-prompt-bytes refuses %s", (value) => {
@@ -93,6 +99,7 @@ test("the configured bound starts a fresh role session and persists through stat
 
   const paths = statePaths({ cwd: repo, parentSession: "parent-sess-1" });
   const before = await readFile(paths.stateFile, "utf8");
+  const beforeIdentity = await fileIdentity(paths.stateFile);
   const refused = await executeRoleCommand(
     withRepo(dispatchArgv(["--session-prompt-bytes", "2"], "worker"), repo),
     { agents, stdin: stdinPrompt },
@@ -100,6 +107,31 @@ test("the configured bound starts a fresh role session and persists through stat
   expect(refused.exitCode).toBe(1);
   expect(refused.payload.error).toContain("--session-prompt-bytes cannot be changed after init");
   expect(await readFile(paths.stateFile, "utf8")).toBe(before);
+  expect(await fileIdentity(paths.stateFile)).toEqual(beforeIdentity);
+});
+
+// Usefulness: verifies a dispatch with no prompt-byte change writes no state file.
+test("a dispatch with no prompt-byte change writes no state", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([PRIOR_REPORT]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  const init = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--max-steps", "1"]), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(init.exitCode).toBe(0);
+  const paths = statePaths({ cwd: repo, parentSession: "parent-sess-1" });
+  const beforeContent = await readFile(paths.stateFile, "utf8");
+  const beforeIdentity = await fileIdentity(paths.stateFile);
+  const refused = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("Step budget exhausted");
+  expect(worker.recorded).toHaveLength(1);
+  expect(await readFile(paths.stateFile, "utf8")).toBe(beforeContent);
+  expect(await fileIdentity(paths.stateFile)).toEqual(beforeIdentity);
 });
 
 // Usefulness: verifies a context-limit error reruns once with task and checkpoint in a new session.
