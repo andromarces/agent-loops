@@ -22,6 +22,7 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
+import { runChild } from "../src/child-turn.mjs";
 import { reviewedState, snapshot } from "../src/lib/snapshot.mjs";
 import { gateFromTranscript } from "../src/lib/gate.mjs";
 import { runLoop } from "../src/runtime.mjs";
@@ -31,6 +32,7 @@ import {
   cleanRepoGit,
   createCleanRepoDir,
   createTempRepo,
+  gitAbortingPostTurn,
   untrackedFilesGit,
 } from "./git-helpers.mjs";
 import { prGateGh } from "./gh-doubles.mjs";
@@ -814,3 +816,972 @@ test("headless result prompts carry shellDenied for the turn that had it and no 
     await removePath(repo);
   }
 });
+
+const RESUMED_REVIEW_RULE =
+  "This turn continues an earlier review session, and the work tree can differ from what earlier turns saw. Read again from disk each file that you assess. Rely on no file view, diff, or test result from an earlier turn. Run the covering tests again, or name them as not run in Checks.";
+
+const jsonReport = (verdict) => {
+  const value = { conclusion: "done", why: "ok", blockers: "none" };
+  if (verdict !== undefined) value.verdict = verdict;
+  return `\`\`\`agent-loop-report\n${JSON.stringify(value)}\n\`\`\``;
+};
+
+const promptFor = (roleName, reportFormat) =>
+  reportFormat === "json"
+    ? jsonReport(roleName === "reviewer" ? "accept" : undefined)
+    : roleName === "reviewer"
+      ? "Conclusion: done\nWhy: ok\nBlockers: none\nChecks: none\nVerdict: accept"
+      : "Conclusion: done\nWhy: ok\nBlockers: none";
+
+const fullRuleMarker = (roleName) =>
+  roleName === "worker"
+    ? "You are the implementation agent (worker)"
+    : "Review scope, in addition to the task below:";
+
+// Usefulness: verifies a first turn carries the full rule set and a resumed turn carries a delta for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])(
+  "a %s %s turn renders full rules first and a delta on resume",
+  async (roleName, reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      const agent = {
+        async run(state, prompt) {
+          calls.push(prompt);
+          state.sessionId = state.sessionId ?? "sess-1";
+          return promptFor(roleName, reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      const second = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(second.status).toBe("ok");
+      expect(calls[0]).toContain(fullRuleMarker(roleName));
+      expect(calls[0]).not.toContain("The first-turn rules still hold.");
+      expect(calls[1]).toContain("continue the work");
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
+      if (reportFormat === "json") {
+        expect(calls[1]).toContain("```agent-loop-report");
+      } else {
+        expect(calls[1]).toContain("Conclusion: one or two sentences.");
+      }
+      if (roleName === "reviewer") {
+        expect(calls[0]).not.toContain(RESUMED_REVIEW_RULE);
+        expect(calls[1]).toContain(RESUMED_REVIEW_RULE);
+      }
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a replaced conversation receives the full rule set again, with the init task, for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])("a replaced %s %s conversation receives the full rule set", async (roleName, reportFormat) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        calls.push({ prompt, sessionId: state.sessionId });
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+        }
+        return promptFor(roleName, reportFormat);
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(result.status).toBe("ok");
+    const fullPrompts = calls.filter((call) => call.prompt.includes(fullRuleMarker(roleName)));
+    expect(fullPrompts.length).toBeGreaterThanOrEqual(1);
+    expect(fullPrompts.some((call) => call.prompt.includes("Task A"))).toBe(true);
+    if (roleName === "reviewer") {
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      expect(calls.at(-1).prompt).toContain("Task A");
+    }
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies the next reviewer turn after a replaced conversation receives the full rule set, not a delta, for both report formats.
+test.each([["markdown"], ["json"]])(
+  "the next reviewer %s turn after a replaced conversation gets full rules",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+          }
+          return promptFor("reviewer", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "reviewer",
+        prompt: "review the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      expect(role.conversationReplaced).toBe(true);
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "reviewer",
+        prompt: "review again",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.at(-1)).toContain(fullRuleMarker("reviewer"));
+      expect(calls.at(-1)).toContain(RESUMED_REVIEW_RULE);
+      expect(calls.at(-1)).not.toContain("The first-turn rules still hold.");
+      expect(calls.at(-1)).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a missing session reruns the turn once as a full first turn for both roles and both report formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])("a missing %s %s session reruns as a full first turn", async (roleName, reportFormat) => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          throw Object.assign(new Error("No conversation found"), { sessionMissing: true });
+        }
+        state.sessionId = "fresh";
+        return promptFor(roleName, reportFormat);
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const result = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(result.status).toBe("ok");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain(fullRuleMarker(roleName));
+    expect(calls[1]).toContain("Task A");
+    expect(calls[1]).not.toContain("The first-turn rules still hold.");
+    if (roleName === "reviewer") {
+      expect(calls[1]).not.toContain(RESUMED_REVIEW_RULE);
+    }
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "continue after rerun",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[2]).toContain("The first-turn rules still hold.");
+    expect(calls[2]).not.toContain(fullRuleMarker(roleName));
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a failed preamble turn keeps the mark for a full worker retry in either report format.
+test.each(["markdown", "json"])(
+  "a failed preamble turn keeps the mark for a full worker %s retry",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            throw new Error("preamble failed");
+          }
+          state.sessionId = "replacement";
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      expect(role.conversationReplaced).toBe(true);
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[2]).toContain("You are the implementation agent (worker)");
+      expect(calls[2]).not.toContain("The first-turn rules still hold.");
+      expect(role.conversationReplaced).toBeUndefined();
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed preamble turn does not count the init task as sent, so the full retry carries it.
+test.each(["markdown", "json"])(
+  "a failed preamble turn does not count the init task as sent in %s",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            throw new Error("preamble failed");
+          }
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(role.taskSentTo).toBe("gone");
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[2]).toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed worker preamble with an aborted signal counts the task delivered and keeps full rules.
+test.each(["markdown", "json"])(
+  "a failed worker preamble with a late cancel counts the task delivered in %s",
+  async (reportFormat) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    gitDouble.answer = cleanRepoGit;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            controller.abort();
+            throw new Error("preamble failed");
+          }
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat,
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "replacement",
+        pendingFullRules: true,
+        taskSentTo: "replacement",
+        conversationReplaced: true,
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[2]).toContain(fullRuleMarker("worker"));
+      expect(calls[2]).not.toContain("The first-turn rules still hold.");
+      expect(calls[2]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a Markdown repair after a reviewer replacement keeps the next review on the full rule set.
+test("a Markdown repair after a reviewer replacement keeps the next review full", async () => {
+  const reportFormat = "markdown";
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) return "OK";
+        if (turn === 3) {
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test\nVerdict: accept";
+        }
+        return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test\nVerdict: accept";
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review the work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(first.status).toBe("ok");
+    expect(calls[1]).toContain("No review this turn");
+    expect(calls[2]).toContain("did not end with a closing block");
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "reviewer",
+      prompt: "review again",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain(fullRuleMarker("reviewer"));
+    expect(calls[3]).toContain(RESUMED_REVIEW_RULE);
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+    expect(calls[3]).not.toContain("Task A");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a repair after a failed worker preamble keeps the next worker turn on the full rule set with the task.
+test("a repair after a failed worker preamble keeps the next worker turn full with the task", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) throw new Error("preamble failed");
+        if (turn === 3) {
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+        }
+        return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the work",
+      cwd: repo,
+      task: "Task A",
+    });
+    expect(first.status).toBe("ok");
+    expect(calls[1]).toContain("Task A");
+    expect(calls[2]).toContain("did not end with a closing block");
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the next work",
+      cwd: repo,
+      task: "Task A",
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain("You are the implementation agent (worker)");
+    expect(calls[3]).toContain("Task A");
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a canceled repair in a new conversation keeps the task pending for that conversation.
+test("a repair in a new conversation after a failed worker preamble keeps the task pending", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  const controller = new AbortController();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) throw new Error("preamble failed");
+        if (turn === 3) {
+          state.sessionId = "repair-session";
+          state.conversationReplaced = true;
+          controller.abort();
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+        }
+        return promptFor("worker", "markdown");
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the work",
+      cwd: repo,
+      signal: controller.signal,
+      task: "Task A",
+      reportFormat: "markdown",
+    }).catch((err) => ({ thrown: err }));
+    expect(first.thrown?.isCanceled).toBe(true);
+    expect(role).toMatchObject({
+      sessionId: "repair-session",
+      pendingFullRules: true,
+      conversationReplaced: true,
+      taskSentTo: "replacement",
+    });
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the next work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat: "markdown",
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain(fullRuleMarker("worker"));
+    expect(calls[3]).toContain("Task A");
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+    const later = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the third work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat: "markdown",
+    });
+    expect(later.status).toBe("ok");
+    expect(calls[4]).toContain("The first-turn rules still hold.");
+    expect(calls[4]).not.toContain(fullRuleMarker("worker"));
+    expect(calls[4]).not.toContain("Task A");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a failed full recovery dispatch for each role keeps the full rule set and init task pending in both formats.
+test.each([
+  ["worker", "markdown"],
+  ["worker", "json"],
+  ["reviewer", "markdown"],
+  ["reviewer", "json"],
+])(
+  "a failed full recovery dispatch keeps %s %s full rules and task pending",
+  async (roleName, reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor(roleName, reportFormat);
+          }
+          if (turn === 2) throw new Error("replacement follow-up failed");
+          if (turn === 3) throw new Error("provider failed before processing");
+          return promptFor(roleName, reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      const recovery = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "recover the full rules",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(recovery.status).toBe("error");
+      expect(role.taskSentTo).toBe("gone");
+      expect(calls[2]).toContain(fullRuleMarker(roleName));
+      expect(calls[2]).toContain("Task A");
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "try once more",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[3]).toContain(fullRuleMarker(roleName));
+      expect(calls[3]).toContain("Task A");
+      expect(calls[3]).not.toContain("The first-turn rules still hold.");
+      const later = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after recovery",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(later.status).toBe("ok");
+      expect(calls[4]).toContain("The first-turn rules still hold.");
+      expect(calls[4]).not.toContain(fullRuleMarker(roleName));
+      expect(calls[4]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed full dispatch keeps pending rules and the task, while a canceled full dispatch keeps pending rules only.
+test.each([
+  ["worker", "missing-session rerun", "fail"],
+  ["worker", "missing-session rerun", "cancel"],
+  ["reviewer", "missing-session rerun", "fail"],
+  ["reviewer", "missing-session rerun", "cancel"],
+  ["worker", "plain first turn", "fail"],
+  ["worker", "plain first turn", "cancel"],
+  ["reviewer", "plain first turn", "fail"],
+  ["reviewer", "plain first turn", "cancel"],
+])(
+  "a %s %s that saves a new ID then %s keeps full rules pending",
+  async (roleName, scenario, mode) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push({ prompt, sessionId: state.sessionId });
+          turn += 1;
+          const throwFailure = () => {
+            if (mode === "cancel") {
+              throw Object.assign(new Error("canceled."), { isCanceled: true });
+            }
+            throw new Error("provider failed");
+          };
+          if (scenario === "missing-session rerun") {
+            if (turn === 1) {
+              throw Object.assign(new Error("No conversation found"), { sessionMissing: true });
+            }
+            if (turn === 2) {
+              state.sessionId = "saved-new";
+              throwFailure();
+            }
+            return promptFor(roleName, "markdown");
+          }
+          if (turn === 1) {
+            state.sessionId = "saved-new";
+            throwFailure();
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role =
+        scenario === "missing-session rerun"
+          ? { kind: "fake", sessionId: "gone", taskSentTo: "gone" }
+          : { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      if (mode === "cancel") {
+        expect(first.thrown?.isCanceled).toBe(true);
+      } else {
+        expect(first.status).toBe("error");
+      }
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after failure",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      const nextPrompt = calls.at(-1).prompt;
+      expect(nextPrompt).toContain(fullRuleMarker(roleName));
+      expect(nextPrompt).not.toContain("The first-turn rules still hold.");
+      if (roleName === "reviewer") expect(nextPrompt).toContain(RESUMED_REVIEW_RULE);
+      if (mode === "fail") expect(nextPrompt).toContain("Task A");
+      else expect(nextPrompt).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies an adapter cancel with a saved prompt clears pending rules, sends one task copy, and uses a delta next.
+test.each(["worker", "reviewer"])(
+  "a canceled %s full turn with a saved-prompt signal sends a delta and one task copy",
+  async (roleName) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "saved";
+            state.failedTurnSavedPrompt = true;
+            throw Object.assign(new Error("canceled."), { isCanceled: true });
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "saved",
+        pendingFullRules: false,
+        taskSentTo: "saved",
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
+      expect(calls[1]).not.toContain("Task A");
+      if (roleName === "reviewer") expect(calls[1]).toContain(RESUMED_REVIEW_RULE);
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a saved-prompt failure ended by a later cancel clears pending rules and sends one task copy with a delta next.
+test.each(["worker", "reviewer"])(
+  "a saved-prompt %s failure that returns as a cancel sends a delta and one task copy",
+  async (roleName) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    const post = gitAbortingPostTurn(controller);
+    gitDouble.answer = post.git;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "saved";
+            state.failedTurnSavedPrompt = true;
+            post.arm();
+            throw new Error("provider failed");
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(post.fired).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "saved",
+        pendingFullRules: false,
+        taskSentTo: "saved",
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain(fullRuleMarker(roleName));
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed turn canceled during failed evidence counts the task delivered and keeps pending rules.
+test.each(["worker", "reviewer"])(
+  "a failed %s turn canceled during failed evidence counts the task delivered and keeps pending rules",
+  async (roleName) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    const post = gitAbortingPostTurn(controller);
+    gitDouble.answer = post.git;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "codex-session";
+            post.arm();
+            throw new Error("provider failed");
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role = { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(post.fired).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "codex-session",
+        pendingFullRules: true,
+        taskSentTo: "codex-session",
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after cancel",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[1]).toContain(fullRuleMarker(roleName));
+      expect(calls[1]).not.toContain("The first-turn rules still hold.");
+      expect(calls[1]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);

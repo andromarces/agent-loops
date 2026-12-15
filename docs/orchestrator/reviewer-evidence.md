@@ -26,11 +26,14 @@ contact goes in `Checks` as unverified and in `Deferred`.
 
 The required-check rule applies when the task or the prompt names a pull request.
 A prompt that names the PR number keeps the rule in force when the task names
-only an issue. Every reviewer turn then reads `gh pr checks <pr> --required` for
+only an issue. A full reviewer turn carries this rule, and a resumed reviewer delta
+keeps it. The reviewer then reads `gh pr checks <pr> --required` for
 the reviewed head. The command reads status only and changes nothing. The
 `--require-ci` finish gate stays the enforcement point.
 
-A run or a prompt that names a PR also gets a body check in the reviewer prompt. The reviewer
+A run or a prompt that names a PR keeps the body check in the reviewer prompt.
+A resumed reviewer delta keeps that check when the PR is in scope, including a
+worker-opened PR that first appears after an issue-only review. The reviewer
 checks that each claim in the pull request body matches the reviewed head. It
 also checks the pull request title against the reviewed head the same way.
 
@@ -39,18 +42,17 @@ repository state. It names no untracked file, local-only change, local probe, or
 machine-specific path. A claim in the body or the title that the reviewed head
 contradicts is a blocker. A wording or style finding goes in `Notes`.
 
-A worker can open a PR that the run does not declare, for example on a
-repository whose required-check sources are unreadable (#1987). The reviewer
-prompt names the PR number in its own sentence, so both rules hold when the task
-names only an issue. The prompt names `host/owner/repo` and gives the `--repo`
-value for its `gh pr` reads when the repository is known. A value with no host
-keeps its current rendering, and a value without a repository names the bare
-number. The run declares nothing, and a `--compare-head` run names its PR
-too
-([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
-The `--pr` refusal and every finish gate keep their behavior.
+- A worker can open a PR that the run does not declare, for example on a
+  repository whose required-check sources are unreadable (#1987).
+  - The full prompt names the PR number in its own sentence.
+  - The resumed delta names it too, so both rules hold when the task names only an issue.
+  - The prompt names `host/owner/repo` and gives the `--repo` value for its `gh pr` reads when the repository is known.
+  - A value with no host keeps its current rendering, and a value without a repository names the bare number.
+  - The run declares nothing, and a `--compare-head` run names its PR too
+    ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
+  - The `--pr` refusal and every finish gate keep their behavior.
 
-A resumed reviewer turn carries one extra rule. The turn continues an earlier session, and the work tree can differ from what earlier turns saw. The rule tells the reviewer to read each assessed file again from disk. It also tells the reviewer to rely on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime sets the rule only on a turn that resumes a stored session.
+A resumed reviewer turn sends a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). The delta carries the re-read rule. The rule tells the reviewer to read each assessed file from disk again. It also tells the reviewer to rely on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.
 
 ## The runtime supplies the required-check status
 

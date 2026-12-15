@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0019: Opt in to a workspace-write sandbox for the Codex reviewer](0019-opt-in-workspace-write-sandbox-for-the-codex-reviewer.md). This ADR replaces two decisions of ADR 0019: the `read-only` default of a Codex reviewer turn, and the boolean opt-in `--reviewer-workspace-write` as the only choice. Every other decision of ADR 0019 holds, including its accepted gaps for the two sandboxed modes.
+
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 10's rule that the file-change and remote-write rules stay in every reviewer prompt. Full turns keep both rules, and the sandbox note stays as turn evidence. Every other decision stays in force.
 
 ## Date
 

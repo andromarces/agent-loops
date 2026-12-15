@@ -360,7 +360,11 @@ async function dispatchLocked(
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
       onSessionAssigned: async (id) => {
-        recordRoleSession(state.roles[roleName], { sessionId: id, ...pickUnconfirmed(role, id) });
+        recordRoleSession(state.roles[roleName], {
+          sessionId: id,
+          ...pickUnconfirmed(role, id),
+          pendingFullRules: role.pendingFullRules === true,
+        });
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch
@@ -800,9 +804,9 @@ function pickUnconfirmed(role, id) {
 /**
  * Copies the session id of a role copy to the role state. `sessionUnconfirmed` marks an id that
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
- * `conversationReplaced` is set only by a canceled turn that ran in a replaced conversation.
- * The next worker turn then sends the preamble (ADR 0027, decision 5). `taskSentTo` is the session
- * id of the conversation that last carried the init task, so no path needs its own mark for it.
+ * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
+ * keeps the full rule set pending until a full turn succeeds. `taskSentTo` is the session id of
+ * the conversation that last carried the init task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
   target.sessionId = source.sessionId;
@@ -815,6 +819,13 @@ function recordRoleSession(target, source) {
     target.conversationReplaced = true;
   } else {
     delete target.conversationReplaced;
+  }
+  if (typeof source.pendingFullRules === "boolean") {
+    if (source.pendingFullRules) {
+      target.pendingFullRules = true;
+    } else {
+      delete target.pendingFullRules;
+    }
   }
   // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
   if (typeof source.taskSentTo === "string") {

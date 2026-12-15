@@ -10,6 +10,8 @@ Superseded by [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn
 
 Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md). Decision 4 adds a context-limit rerun in a fresh session. The missing-session rerun rule stays in force, and every other decision remains in force.
 
+[ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR for decision 7's record fields. The record adds `pendingFullRules` when the full rules are pending. The other parts of decision 7 and every other decision stay in force.
+
 ## Date
 
 2026-10-08

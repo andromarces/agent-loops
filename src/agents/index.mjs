@@ -18,6 +18,7 @@ export { normalizeAgent };
  *
  * Other fields an adapter sets on `state`, which the runtime reads:
  * - `conversationReplaced`: a resume ran the turn in a new conversation.
+ * - `failedTurnSavedPrompt`: a failed full turn saved the prompt in the kept session.
  * - `sessionUnconfirmed`: the session id is not yet confirmed by CLI output.
  * - `shellDenied`: the turn reported a refused shell call.
  * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`).

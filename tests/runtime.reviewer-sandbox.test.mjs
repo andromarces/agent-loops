@@ -108,7 +108,8 @@ async function reviewerRun(options = {}, onReviewer = async () => {}, realGit = 
     }
     return reply(orchestratorTurns.shift(), "th-orch");
   });
-  const run = () => runLoop({ task: "Task", cwd: repo, maxSteps: 5, roles, ...options });
+  const run = () =>
+    runLoop({ task: "Task", cwd: repo, maxSteps: 5, roles: structuredClone(roles), ...options });
   return { repo, calls, run };
 }
 

@@ -456,29 +456,27 @@ function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
   }
 }
 
-// The worker prompts of a checkout whose CLI path cannot be quoted in every shell. The first-turn
-// and resumed prompts share the body-lock rule, and each carries the read-write-read fallback.
+// The first-turn worker prompt of a checkout whose CLI path cannot be quoted in every shell
+// carries the read-write-read fallback.
 const UNQUOTABLE_WORKER = {
   cliPath: "C:/Users/x/Research! Projects/agent-loops/src/cli.mjs",
 };
 
-// Usefulness: acceptance #2301 — the first-turn and resumed worker prompts carry the read-write-read
-// fallback inside their own rule copy when their CLI path cannot be quoted, with the restore and no
-// lock, so that branch of the copy assertion runs on every machine.
-test("the worker prompts carry the no-command fallback in their rule copy", () => {
-  const copies = [
-    ["the first-turn worker copy", workerPrompt("do the task", true, null, UNQUOTABLE_WORKER)],
-    ["the resumed worker copy", workerPrompt("do the task", false, null, UNQUOTABLE_WORKER)],
-  ];
+// Usefulness: acceptance #2301 — the first-turn worker prompt carries the read-write-read fallback when its CLI path cannot be quoted.
+test("the first-turn worker prompt carries the no-command fallback in its rule copy", () => {
+  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER);
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
-  for (const [name, prompt] of copies) {
-    expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), name, { append: null, script: null });
-  }
+  expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), "the first-turn worker copy", {
+    append: null,
+    script: null,
+  });
+  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER);
+  expect(resumed).not.toContain("Run the whole edit of a shared issue");
+  expect(resumed).not.toContain("Run the body edit as a read-write-read");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
-// script form of this checkout, or the read-write-read fallback with no lock when its paths render
-// no command, and never leaves the rule to the prompt around it.
+// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the script form of this checkout.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
     workerBodyRuleCopy(workerPrompt("do the task", true)),
@@ -486,13 +484,12 @@ test("the first-turn worker copy carries the body-lock rule of this checkout", (
   );
 });
 
-// Usefulness: acceptance #2301 — the resumed worker rule copy carries the body-lock rule of this
-// checkout, because a later turn can edit a shared body with no preamble.
-test("the resumed worker copy carries the body-lock rule of this checkout", () => {
-  expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", false)),
-    "the resumed worker copy",
-  );
+// Usefulness: acceptance #2301 changes for a resumed turn: the delta omits the body-lock rule and states that the first-turn rules hold.
+test("the resumed worker prompt omits the body-lock rule of this checkout", () => {
+  const resumed = workerPrompt("do the task", false);
+  expect(resumed).not.toContain("Run the whole edit of a shared issue");
+  expect(resumed).not.toContain("body-lock");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this

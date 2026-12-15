@@ -451,6 +451,7 @@ async function setModel(args, { agents = {} } = {}) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
+        delete role.pendingFullRules;
       }
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
