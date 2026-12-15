@@ -43,8 +43,9 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
   - On macOS the usual inherited directory is under `/var/folders` when `TMPDIR` is set. The
     report follows `os.tmpdir()`, the inherited directory, whatever path it names, and it also
     reads the literal system temporary directories that differ from it. The literal roots are
-    `/tmp` and `/private/tmp` on POSIX, and there are none on Windows, where a Git Bash `/tmp`
-    resolves to the inherited directory.
+    `/tmp` and `/private/tmp` on POSIX, and macOS adds the resolved `getconf DARWIN_USER_TEMP_DIR`
+    root. A failed or empty read of that macOS root drops only that root and logs one warning. There
+    are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory.
   - A literal root that resolves to the inherited directory while that directory is read too is
     left out of the extra read, and a new entry there is reported once as an inherited entry. One
     write gives one name. A root that holds the inherited directory, as with
@@ -85,16 +86,8 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
   whatever selected that store (`pnpm_config_store_dir`, `PNPM_HOME`, `XDG_DATA_HOME`, a config
   file, or a `--store-dir` flag), and so does a work tree that never ran an install. A recorded
   store that config selected is reported like any other.
-  - The
-    field names the entries, relative to the parent of the recorded `storeDir`, such as
-    `v11/projects/<hash>`, `v11/links/<package>`, or `v11/index.db`, redacted like the test command
-    output, and never their content, at most 20. It is advisory: the store is shared with
-    other processes, so the runtime cannot attribute a change to the turn, and it does not revert
-    one. The runtime reads names, sizes, and times only, never file content, within 5 seconds and
-    10,000 entries per directory, the store root included, and the read stops at that bound: no file
-    system call starts after it. A store that it cannot read within the bound carries no field. The
-    recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or
-    without a store, or not valid JSON, and a store path that is not absolute, carries no field.
+  - The field names the entries relative to the parent of the recorded `storeDir`, at most 20. Examples are `v11/projects/<hash>`, `v11/links/<package>`, and `v11/index.db`. The names are redacted like the test command output and never hold content. It is advisory: the store is shared with other processes, so the runtime cannot attribute a change and does not revert one. The runtime reads names, sizes, and times only, never file content.
+  - The read has a 5-second bound and a 10,000-entry bound per directory, the store root included. No file system call starts after that bound. A store that it cannot read within the bound carries no field. The recorded file is read up to 1 MiB. A file that is missing, unreadable, longer than that, or without a store, or not valid JSON, carries no field. A store path that is not absolute carries no field.
   - The runtime parses the file strictly. The two reads of a turn must see the same root, or the
     turn carries no field. The read has its own bound and takes
     no turn signal. Every reviewer turn that read the store before it started carries the field: an

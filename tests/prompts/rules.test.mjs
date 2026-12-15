@@ -144,7 +144,7 @@ test("the rendered wrapper runs the suite as an argument vector without a shell"
 
 // Usefulness: verifies the rule names the cmd.exe/POSIX shell and the Git Bash form (issue #1590); no other test pins it.
 test("the rule names the platform shell that runs the quoted suite command", () => {
-  const rule = testSlotRule();
+  const rule = testSlotRule({ platform: "win32" });
   expect(rule).toMatch(
     /quoted command in cmd\.exe on Windows and \/bin\/sh on POSIX, not in your shell tool/,
   );
@@ -157,7 +157,7 @@ test("the rule names the platform shell that runs the quoted suite command", () 
 // never a .cmd or .bat shim that the OS cannot spawn without a shell. It names no tool, so the
 // reviewer prompt still fits any repository. No other test pins this text.
 test("the rule names the argument-vector form as the default from Git Bash on Windows", () => {
-  const rule = testSlotRule();
+  const rule = testSlotRule({ platform: "win32" });
   expect(rule).toMatch(
     /Two or more arguments after -- form an argument vector that runs without a shell/,
   );
@@ -430,12 +430,12 @@ function workerBodyRuleCopy(prompt) {
   return prompt.slice(fallback, end === -1 ? undefined : end).replace(/\s+/g, " ");
 }
 
-// The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
-// top-level bullet, so the copy holds no rule outside the shared-body group.
+// The shared-body rule copy of the headless parent prompt runs to the next top-level bullet.
+// The copy holds no rule outside the shared-body group.
 function parentBodyRuleCopy(prompt) {
   const start = prompt.indexOf("- A worker that edits the body of a shared issue");
   expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("\n- A worker envelope carries sharedGitChanged", start);
+  const end = prompt.indexOf("\n- Treat an accept without a Checks line", start);
   expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
@@ -456,52 +456,93 @@ function expectDefaultBodyLockRule(copy, name, forms = bodyLockCommandForms()) {
   }
 }
 
-// The worker prompts of a checkout whose CLI path cannot be quoted in every shell. The first-turn
-// and resumed prompts share the body-lock rule, and each carries the read-write-read fallback.
+// The first-turn worker prompt of a checkout whose CLI path cannot be quoted in every shell
+// carries the read-write-read fallback.
 const UNQUOTABLE_WORKER = {
   cliPath: "C:/Users/x/Research! Projects/agent-loops/src/cli.mjs",
 };
 
-// Usefulness: acceptance #2301 — the first-turn and resumed worker prompts carry the read-write-read
-// fallback inside their own rule copy when their CLI path cannot be quoted, with the restore and no
-// lock, so that branch of the copy assertion runs on every machine.
-test("the worker prompts carry the no-command fallback in their rule copy", () => {
-  const copies = [
-    ["the first-turn worker copy", workerPrompt("do the task", true, null, UNQUOTABLE_WORKER)],
-    ["the resumed worker copy", workerPrompt("do the task", false, null, UNQUOTABLE_WORKER)],
-  ];
+// Usefulness: acceptance #2301 — the first-turn worker prompt carries the read-write-read fallback when its CLI path cannot be quoted.
+test("the first-turn worker prompt carries the no-command fallback in its rule copy", () => {
+  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, "markdown", null, {
+    pr: 42,
+  });
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
-  for (const [name, prompt] of copies) {
-    expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), name, { append: null, script: null });
-  }
+  expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), "the first-turn worker copy", {
+    append: null,
+    script: null,
+  });
+  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, "markdown", null, {
+    pr: 42,
+  });
+  expect(resumed).not.toContain("Run the whole edit of a shared issue");
+  expect(resumed).not.toContain("Run the body edit as a read-write-read");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the
-// script form of this checkout, or the read-write-read fallback with no lock when its paths render
-// no command, and never leaves the rule to the prompt around it.
+// Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the script form of this checkout.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", true)),
+    workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 })),
     "the first-turn worker copy",
   );
 });
 
-// Usefulness: acceptance #2301 — the resumed worker rule copy carries the body-lock rule of this
-// checkout, because a later turn can edit a shared body with no preamble.
-test("the resumed worker copy carries the body-lock rule of this checkout", () => {
-  expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", false)),
-    "the resumed worker copy",
-  );
+// Usefulness: acceptance #2301 changes for a resumed turn: the delta omits the body-lock rule and states that the first-turn rules hold.
+test("the resumed worker prompt omits the body-lock rule of this checkout", () => {
+  const resumed = workerPrompt("do the task", false, null, {}, "markdown", null, { pr: 42 });
+  expect(resumed).not.toContain("Run the whole edit of a shared issue");
+  expect(resumed).not.toContain("body-lock");
+  expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this
-// checkout, which the parent puts in the worker prompt, append form included.
-test("the headless parent copy carries the body-lock rule of this checkout", () => {
-  expectDefaultBodyLockRule(
-    parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 })),
-    "the headless parent copy",
+// Usefulness: acceptance #2301 — the headless parent copy matches locked and no-lock worker rules with no command.
+test("the headless parent copy matches the locked and no-lock body rules", () => {
+  const quotable = bodyLockCommandForms({
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  });
+  expect(quotable.append).not.toBeNull();
+  const locked = parentBodyRuleCopy(
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: quotable }),
   );
+  expect(locked).toMatch(/worker prompt/i);
+  expect(locked).toMatch(/body-lock commands/i);
+  expect(locked).toMatch(/append form/i);
+  expect(locked).toMatch(/one body-lock call/i);
+  expect(locked).not.toMatch(/read-write-read/i);
+  expect(locked).not.toMatch(/no lock is taken/i);
+  expect(locked).not.toMatch(/cannot render/i);
+
+  const unquotable = bodyLockCommandForms({
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/100%/src/cli.mjs",
+    platform: "linux",
+  });
+  expect(unquotable.append).toBeNull();
+  const fallback = parentBodyRuleCopy(
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: unquotable }),
+  );
+  expect(fallback).toMatch(/read-write-read/i);
+  expect(fallback).toMatch(/cannot render/i);
+  expect(fallback).toMatch(/no lock is taken/i);
+  expect(fallback).toMatch(/append-only edit/i);
+  expect(fallback).toMatch(/concurrent writer/i);
+  expect(fallback).toMatch(/still drop a line/i);
+  expect(fallback).toMatch(/worker prompt/i);
+  expect(fallback).toMatch(/restore/i);
+  expect(fallback).not.toMatch(/one body-lock call/i);
+  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/append form/i);
+
+  for (const copy of [locked, fallback]) {
+    expect(copy).not.toContain("body-lock --repo");
+    expect(copy).not.toContain("--append <line>");
+    expect(copy).not.toContain("gh pr edit");
+    expect(copy).not.toContain("wc -c");
+    expect(copy).not.toContain("git push");
+  }
 });
 
 // Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
@@ -526,4 +567,56 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
     'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock',
   );
   expect(mac).toContain("--append <line>");
+});
+
+// Usefulness: verifies the checkpoint names its real trigger with short sentences on both platforms.
+test("the checkpoint names its trigger in POSIX and Windows worker prompts", () => {
+  const checkpoint = {
+    lastReport: { conclusion: "done", blockers: "none", deferred: "later" },
+    stepsUsed: 2,
+    maxSteps: 5,
+    workTree: { head: "a".repeat(40), clean: true },
+  };
+  for (const platform of ["linux", "win32"]) {
+    const slotOptions =
+      platform === "win32"
+        ? { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs", platform }
+        : { execPath: "/opt/node", cliPath: "/repo/src/cli.mjs", platform };
+    for (const [trigger, sentence] of [
+      ["context-limit", "The previous session reached its context limit."],
+      [
+        "session-prompt-bytes",
+        "The configured session prompt-byte bound started this fresh session.",
+      ],
+    ]) {
+      const prompt = workerPrompt(
+        "do the task",
+        true,
+        "Task",
+        slotOptions,
+        "json",
+        null,
+        {},
+        checkpoint,
+        trigger,
+      );
+      const start = prompt.indexOf("Context checkpoint, supplied by the runtime:");
+      const end = prompt.indexOf('{"lastReport"', start);
+      expect(start).toBeGreaterThan(-1);
+      const block = prompt.slice(start, end).trim();
+      expect(block).toContain(sentence);
+      if (trigger === "context-limit") {
+        expect(block).not.toContain("configured session prompt-byte bound");
+      } else {
+        expect(block).not.toContain("reached its context limit");
+      }
+      const sentences = block.split(/(?<=[.!?])\s+/).filter((line) => /[A-Za-z]/.test(line));
+      expect(sentences).toHaveLength(3);
+      for (const line of sentences) {
+        expect(line.split(/\s+/).length).toBeLessThanOrEqual(25);
+      }
+      expect(prompt).toContain("Its last report, step counts, and work tree state are below.");
+      expect(prompt).toContain("Continue the task in this new session.");
+    }
+  }
 });

@@ -2,7 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0258: Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md).
+
+The superseded part is the literal root list of `/tmp` and `/private/tmp` on POSIX that decision 4 and Consequences keep. ADR 0258 adds the resolved macOS user temp root to that list. The inherited-directory read, the prefixes, the equal-root rule, the bounded worker inherited read, the private turn directory exclusion, and the diagnostic contract stay in force.
 
 [ADR 0095: Report inherited temporary directory names as diagnostics, not open items](0095-report-inherited-tmpdir-names-as-diagnostics-not-open-items.md) keeps its existing partial supersession by [ADR 0108](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md), and this ADR replaces no further part of it.
 

@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 1's later-turn placement of the targeted-run rule. The resumed worker delta omits that rule, and every other decision stays in force.
 
 ## Date
 

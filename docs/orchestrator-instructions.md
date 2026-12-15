@@ -249,10 +249,14 @@ Apply these parent rules:
     work tree before the next reviewer dispatch. A changed dependency file that no test setup reads
     needs no action: record that judgment under `open`. Never install outside the work tree. A
     failed worker turn carries the field too. A turn that changed none carries no field.
-- A reviewer or worker envelope carries `inheritedTmpdirEntries` only when entries appeared
-  directly in the inherited temporary directory or a literal system temporary directory during
-  the turn: a worker turn can write in the inherited directory, and such an entry is reported
-  too. A worker turn reads the literal roots independently of the inherited directory: a failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds, and the bound covers every inherited filesystem call, including the readdir, the TMPDIR realpath, and the `registered/` identity lookup, and a read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
+- A worker envelope carries `inheritedTmpdirEntries` when an entry appears directly in the inherited temporary directory, and it is reported too.
+- A reviewer envelope carries `inheritedTmpdirEntries` for entries added directly in the inherited temporary directory.
+- A worker turn can write in the inherited directory, and such an entry is reported too.
+- A worker turn reads the literal roots independently of the inherited directory.
+- A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
+- The worker inherited read is bounded at 5 seconds.
+- A read that passes the bound drops only the inherited entries and logs a warning.
+- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
@@ -260,8 +264,9 @@ Apply these parent rules:
   itself, and it never refuses a finish.
   - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`.
   - Every other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no `notes` item. `open` stays `none` when nothing else is open.
-  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
-    Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
+  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
+    the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
+    only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
     literal root that resolves to the inherited directory while it reads that directory too, and a
     new entry there is reported once as an inherited entry. A root that holds the inherited
     directory is read, and a write directly in it is still seen.
@@ -501,7 +506,7 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
-- For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
+- For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 

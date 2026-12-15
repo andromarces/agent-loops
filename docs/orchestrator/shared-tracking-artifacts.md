@@ -24,7 +24,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - On a failed read, write nothing and report it. Read the exit status from `$?` in bash or sh, `%ERRORLEVEL%` in cmd, or `$LASTEXITCODE` in PowerShell.
 - The worker changes only the target lines, then writes the body from that file with `gh issue edit <n> --repo <owner>/<repo> --body-file <file>`.
 - Use `gh pr edit <pr> --repo <owner>/<repo>` in place of `gh issue edit <n> --repo <owner>/<repo>` for a pull request.
-- Before the write, the worker compares the first read with the edited file, line endings included. It runs the `node -e` compare that the worker prompt states. It checks that only the target lines differ before the write.
+- Before the write, the worker compares the first read with the edited file, line endings included. It runs the `body-diff` command that the worker prompt states. It checks that only the target lines differ before the write.
 - The worker reads the body again to a second file the same way, and compares the byte count of the second file with the first before it reports success. Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell.
 - The [core instructions](../orchestrator-instructions.md#several-runs-at-once) hold the restore rule for an edit that is not append-only.
 - When a worker prompt cannot render the body-lock command for its paths, tell the worker to follow the read-write-read rule with the restore, and state that a concurrent writer can still drop a line. An append-only edit takes the same read-write-read path then.
