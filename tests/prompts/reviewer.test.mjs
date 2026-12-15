@@ -954,6 +954,19 @@ test("reviewer prompt bars the deletion of an entry that the turn cannot show it
   );
 });
 
+// Usefulness: verifies acceptance #2330 — the reviewer prompt bars writes and truncation of pre-existing entries in every report format.
+test.each([
+  ["markdown", {}],
+  ["json", { reportFormat: "json" }],
+])(
+  "reviewer prompt bars a write to an entry that existed before the turn in %s format",
+  (_name, options) => {
+    expect(reviewerPrompt({ prompt: "check the fix", ...options })).toContain(
+      "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead.",
+    );
+  },
+);
+
 // Usefulness: verifies acceptance #1171 — the cache rule names no tool, as the issue requires, so
 // it fits any repository; the removal rule it limits stays in the prompt.
 test("reviewer prompt cache rule names no tool or repository", () => {
