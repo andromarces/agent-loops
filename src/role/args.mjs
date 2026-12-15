@@ -28,6 +28,7 @@ const INIT_FIELDS = [
   "timeout",
   "pr",
   "testCmdTimeout",
+  "sessionPromptBytes",
 ];
 
 /**
@@ -333,6 +334,7 @@ export function parseRoleArgsWithOperations(argv, operations) {
     testCmdTimeout: null,
     reviewerSandbox: null,
     reportFormat: null,
+    sessionPromptBytes: null,
     workerNoShell: false,
     workerNoBrowser: false,
     verbose: false,

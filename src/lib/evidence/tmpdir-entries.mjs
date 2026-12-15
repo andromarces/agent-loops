@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import { DEFAULT_BATCH_SIZE, mapInBatches } from "../map-in-batches.mjs";
 import { errorLine } from "../error-message.mjs";
 import { logWarn } from "../log.mjs";
@@ -12,15 +14,76 @@ const REGISTERED_PREFIX = "registered/";
 // A name of a literal system temporary directory that differs from the inherited one. No entry name
 // can hold the slash, so the parent can tell the two reads apart.
 const LITERAL_PREFIX = "literal-tmp/";
+const DARWIN_USER_TEMP_LOOKUP_BOUND_MS = 5_000;
+const execFileAsync = promisify(execFile);
+const darwinUserTempRoots = new WeakMap();
 
 /**
  * The literal system temporary directories that a child can name without an environment variable.
- * POSIX names `/tmp`, and macOS names the same directory behind `/private/tmp`. Windows has none,
- * because a Git Bash `/tmp` resolves to the inherited directory, which the inherited read covers.
- * @returns {string[]}
+ * POSIX names `/tmp` and `/private/tmp`. Darwin also names the user temp root from
+ * `getconf DARWIN_USER_TEMP_DIR`. Windows has none, because a Git Bash `/tmp` resolves to the
+ * inherited directory, which the inherited read covers.
+ * @param {{ platform?: string, readGetconf?: () => Promise<string> }} [options]
+ * @returns {Promise<string[]>}
  */
-export function literalTmpdirRoots() {
-  return process.platform === "win32" ? [] : ["/tmp", "/private/tmp"];
+export async function literalTmpdirRoots({
+  platform = process.platform,
+  readGetconf = readDarwinUserTempDir,
+} = {}) {
+  if (platform === "win32") return [];
+  if (platform !== "darwin") return ["/tmp", "/private/tmp"];
+  const darwinRoot = await darwinUserTempRoot(readGetconf);
+  return darwinRoot === null ? ["/tmp", "/private/tmp"] : ["/tmp", "/private/tmp", darwinRoot];
+}
+
+/** Reads the macOS user temp directory from getconf under one bound. */
+async function readDarwinUserTempDir() {
+  return withTimeBound(
+    DARWIN_USER_TEMP_LOOKUP_BOUND_MS,
+    `the macOS user temporary directory lookup took over ${DARWIN_USER_TEMP_LOOKUP_BOUND_MS} ms`,
+    async ({ signal, stopped }) => {
+      const pending = execFileAsync("getconf", ["DARWIN_USER_TEMP_DIR"], {
+        signal,
+        timeout: DARWIN_USER_TEMP_LOOKUP_BOUND_MS,
+        killSignal: "SIGKILL",
+      });
+      const { stdout } = await Promise.race([pending, stopped]);
+      return stdout;
+    },
+  );
+}
+
+/**
+ * Resolves and caches the macOS user temp root for one getconf reader. A failed, empty, or
+ * unresolved read logs one warning and returns null, so only that root is dropped.
+ * @param {() => Promise<string>} readGetconf
+ * @returns {Promise<string | null>}
+ */
+function darwinUserTempRoot(readGetconf) {
+  const cached = darwinUserTempRoots.get(readGetconf);
+  if (cached !== undefined) return cached;
+  const pending = (async () => {
+    let output;
+    try {
+      output = await readGetconf();
+    } catch (err) {
+      logWarn(`macOS user temporary directory not read: ${errorLine(err)}`);
+      return null;
+    }
+    const value = typeof output === "string" ? output.trim() : "";
+    if (value === "") {
+      logWarn("macOS user temporary directory not read: empty output");
+      return null;
+    }
+    const resolved = await resolvedPath(value);
+    if (resolved === null) {
+      logWarn(`macOS user temporary directory not read: ${value}`);
+      return null;
+    }
+    return resolved;
+  })();
+  darwinUserTempRoots.set(readGetconf, pending);
+  return pending;
 }
 
 /**
@@ -131,13 +194,16 @@ async function readInheritedStepWithin(before, boundMs) {
  * @param {{ literalRoots?: string[] }} [options]
  * @returns {Promise<TmpdirSnapshot | null>}
  */
-export async function snapshotInheritedTmpdir({ literalRoots = literalTmpdirRoots() } = {}) {
+export async function snapshotInheritedTmpdir({ literalRoots } = {}) {
   const inherited = await readInheritedNames();
   if (inherited === null) return null;
   // The inherited temporary directory is `os.tmpdir()` of this process.
   // `inherited-tmpdir.mjs` reads the `AGENT_LOOP_INHERITED_TMPDIR` list.
   const inheritedDir = (await resolvedPath(tmpdir())) ?? tmpdir();
-  const literal = await readLiteralRoots(literalRoots, inheritedDir);
+  const literal = await readLiteralRoots(
+    literalRoots ?? (await literalTmpdirRoots()),
+    inheritedDir,
+  );
   return { inherited, literal };
 }
 
@@ -151,11 +217,8 @@ export async function snapshotInheritedTmpdir({ literalRoots = literalTmpdirRoot
  * @param {{ literalRoots?: string[], inheritedBoundMs?: number }} [options]
  * @returns {Promise<TmpdirSnapshot>}
  */
-export async function snapshotWorkerTmpdir({
-  literalRoots = literalTmpdirRoots(),
-  inheritedBoundMs,
-} = {}) {
-  const literal = await readLiteralRoots(literalRoots);
+export async function snapshotWorkerTmpdir({ literalRoots, inheritedBoundMs } = {}) {
+  const literal = await readLiteralRoots(literalRoots ?? (await literalTmpdirRoots()));
   const step = await readInheritedStepWithin(null, inheritedBoundMs);
   return { inherited: step?.names ?? null, literal };
 }

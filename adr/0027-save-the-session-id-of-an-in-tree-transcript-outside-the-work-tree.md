@@ -6,7 +6,11 @@ partially-superseded
 
 Supersedes [ADR 0016: Resume the session of a failed first turn, with a fallback to a new session](0016-resume-a-failed-first-turn-with-a-fallback.md). The decisions of ADR 0016 that still hold are restated below. One changes: a headless run whose `--transcript` is inside the Git work tree now saves the session id before an orchestrator or reviewer first turn. ADR 0016 left that crash gap open.
 
-Superseded by [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md): decision 2 no longer holds. The other decisions remain in force.
+Superseded by [ADR 0030: Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md): decision 2 no longer holds.
+
+Partially superseded by [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md). Decision 4 adds a context-limit rerun in a fresh session. The missing-session rerun rule stays in force, and every other decision remains in force.
+
+[ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR for decision 7's record fields. The record adds `pendingFullRules` when the full rules are pending. The other parts of decision 7 and every other decision stay in force.
 
 ## Date
 
@@ -235,6 +239,7 @@ Andro Marces
 - [Issue #641](https://github.com/andromarces/agent-loops/issues/641)
 - [Issue #642](https://github.com/andromarces/agent-loops/issues/642)
 - Partially superseded by [ADR 0030](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md) (decision 2)
+- Partially superseded by [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) (decision 4)
 - [Issue #652](https://github.com/andromarces/agent-loops/issues/652)
 - [Issue #658](https://github.com/andromarces/agent-loops/issues/658)
 - [Pull request #661](https://github.com/andromarces/agent-loops/pull/661)

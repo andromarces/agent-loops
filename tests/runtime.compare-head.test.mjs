@@ -52,6 +52,7 @@ async function runCompare(
   gitDouble.answer = cleanRepoGit;
   const repo = await createCleanRepoDir();
   const orch = scripted(orchReplies);
+  const work = scripted(workReplies);
   const rev = scripted(revReplies);
   const events = [];
   try {
@@ -63,11 +64,11 @@ async function runCompare(
       copyLocalFiles: false,
       gh,
       roles: gateRoles(),
-      agents: { orch, work: scripted(workReplies), rev },
+      agents: { orch, work, rev },
       onEvent: (event) => events.push(event),
       ...extra,
     });
-    return { result, orch, rev, events };
+    return { result, orch, rev, work, events };
   } finally {
     gitDouble.answer = null;
     await removePath(repo);
@@ -89,6 +90,20 @@ test("a headless compare-head run finishes with a verified compare on a matching
   for (const read of REQUIRED_CHECK_READS) {
     expect(calls.filter((call) => call.includes(read))).toEqual([]);
   }
+});
+
+// Usefulness: issue #2335 review — a compare-head run opens the worker body-edit gate for its known PR.
+test("a headless compare-head run renders the worker body-edit rules", async () => {
+  const { work } = await runCompare(freePlanGh(CLEAN_REPO_HEAD), {
+    orchReplies: [
+      JSON.stringify({ action: "run_worker", prompt: "edit the body" }),
+      JSON.stringify({ action: "abort", reason: "stop after the worker turn" }),
+    ],
+    maxSteps: 5,
+    workReplies: ["worker did task"],
+  });
+  expect(work.recorded[0].prompt).toContain("Run the whole edit of a shared issue");
+  expect(work.recorded[0].prompt).toContain("body-diff");
 });
 
 // Usefulness: verifies #2090: a compare-head run names its PR in the reviewer prompt.

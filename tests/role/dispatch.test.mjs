@@ -782,6 +782,38 @@ test("dispatch appends invocation and result events to the transcript", async ()
   }
 });
 
+// Usefulness: verifies a parsed report keeps the whole response in the transcript and state.lastResult.
+test("dispatch keeps the full response in the transcript and state.lastResult", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const paths = statePaths({ cwd: repo });
+  const transcriptPath = join(paths.stateDir, "transcript-full-response.jsonl");
+  const response = `Conclusion: done\nWhy: ${"x".repeat(4000)}END\nBlockers: none`;
+  await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--transcript", transcriptPath]), repo),
+    basicDeps(),
+  );
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    state.sessionId = "sess-full-response";
+    return response;
+  };
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv(["--transcript", transcriptPath]), repo),
+    { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt },
+  );
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.report).not.toBeNull();
+  expect(result.payload).not.toHaveProperty("response");
+  const state = await readRepoState(repo);
+  expect(state.lastResult.response).toBe(response);
+  const events = (await readFile(transcriptPath, "utf8"))
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+  const resultEvents = events.filter((event) => event.type === "result");
+  expect(resultEvents[resultEvents.length - 1].result.response).toBe(response);
+});
+
 // Usefulness: verifies --prompt-file feeds the child prompt instead of stdin.
 test("dispatch reads the prompt from --prompt-file", async () => {
   const repo = await newCleanRunRepo(gitDouble);

@@ -369,11 +369,13 @@ Apply these parent rules:
   other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or
   `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no
   `notes` item. `open` stays `none` when nothing else is open.
-  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
-    Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
-    literal root that resolves to the inherited directory while it reads that directory too, and a
-    new entry there is reported once as an inherited entry. A root that holds the inherited
-    directory is read, and a write directly in it is still seen.
+  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
+    the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
+    only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to
+    the inherited directory. The runtime leaves out a literal root that resolves to the inherited
+    directory while it reads that directory too, and a new entry there is reported once as an
+    inherited entry. A root that holds the inherited directory is read, and a write directly in it is
+    still seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
     as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
     entry is unattributed like every other entry, and a turn that reports its own leftover makes it
@@ -618,7 +620,9 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; keep the restore and cover only same-machine writers. An append-only edit uses the append form, which reads, appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the CLI. For any other edit, the worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
+When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. An append-only edit uses the append form, which reads, appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the CLI.
+
+For any other edit, run the `body-diff` command before the write and check the re-read like the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 

@@ -388,7 +388,22 @@ test("the runtime advisory docs name the literal roots of the report", async () 
   ).replace(/\s+/g, " ");
   expectRule(text, /macOS/i, /usual/i, /\/var\/folders/i, /`TMPDIR` is set/i);
   expectRule(text, /report follows `os\.tmpdir\(\)`/i, /inherited directory/i);
-  expectRule(text, /`\/tmp` and `\/private\/tmp`/i, /POSIX/i, /Windows/i);
+  expectRule(
+    text,
+    /`\/tmp` and `\/private\/tmp`/i,
+    /POSIX/i,
+    /macOS adds/i,
+    /\bresolved\b/i,
+    /getconf DARWIN_USER_TEMP_DIR/i,
+  );
+  expectRule(text, /none on Windows/i, /Git Bash `\/tmp`/i, /inherited directory/i);
+  expectRule(
+    text,
+    /failed or empty read/i,
+    /macOS root/i,
+    /drops only that root/i,
+    /logs one warning/i,
+  );
   expectRule(text, /literal-tmp\//i, /`\/tmp\/x`/i, /macOS/i);
   expectRule(
     text,
@@ -2279,6 +2294,26 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ).toEqual([]);
 });
 
+// Usefulness: verifies the headless prompt states the macOS user temp root and failed-read warning.
+test("the headless prompt states the macOS literal root and its failed-read warning", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expectRule(
+    prompt,
+    /\/tmp and \/private\/tmp/i,
+    /POSIX/i,
+    /macOS adds/i,
+    /\bresolved\b/i,
+    /getconf DARWIN_USER_TEMP_DIR/i,
+  );
+  expectRule(
+    prompt,
+    /failed or empty read/i,
+    /macOS root/i,
+    /drops only that root/i,
+    /logs one warning/i,
+  );
+});
+
 // Usefulness: acceptance (#2185) — the body-lock reference states the wait bound rule, so a
 // reader never treats --wait as an exact maximum or expects the command after a timeout.
 test("the body-lock reference states the wait bound rule", async () => {
@@ -2366,6 +2401,18 @@ test("the core instructions name the append form for a body edit", async () => {
   expectRule(rule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
 });
 
+// Usefulness: issue #2335 — the core instructions name body-diff for an edit that is not append-only.
+test("the core instructions name the body-diff command", async () => {
+  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const start = text.indexOf("When two worker prompts of concurrent runs");
+  expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
+  const rule = text.slice(start, text.indexOf("## Loop policy", start));
+  expect(rule).toContain("body-diff");
+  expect(rule).toContain(
+    "A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.",
+  );
+});
+
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
 test("the shared-artifact rule checks the edited body against the first read", async () => {
   const section = (
@@ -2376,7 +2423,8 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectRule(section, /only the target lines differ/i, /before the write/i);
   expectNoNegation(section, /first read/i);
   expectNoNegation(section, /only the target lines differ/i);
-  expect(section).toContain("node -e");
+  expect(section).toContain("body-diff");
+  expect(section).not.toContain("node -e");
 });
 
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.

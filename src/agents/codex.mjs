@@ -14,6 +14,7 @@ import {
   isModelId,
   keepFailedSessionId,
   markCapacityFailure,
+  markContextLimit,
   markProviderSafetyRefusal,
   setMainLoopUsage,
   turnExecOptions,
@@ -32,6 +33,10 @@ const SAFETY_REFUSAL = "This content was flagged for possible cybersecurity risk
 // Codex reports a model it refuses in a `turn.failed` event, for example
 // `The 'gpt-6.1' model is not supported when using Codex with a ChatGPT account.`
 const MODEL_REFUSAL = /\bThe '([^']+)' model is not supported\b/;
+
+// Codex reports context overflow as the ApiError display `context window exceeded` and as the
+// provider code `context_length_exceeded` (codex-api/src/error.rs, 0.178.0-alpha.5).
+const CONTEXT_LIMIT = /context_length_exceeded|context window exceeded|exceeds the context window/i;
 
 // A failed Codex turn reports the exit cause and the last failure message only. It never reports
 // the stream, so command output cannot reach the envelope or the state file. The
@@ -86,6 +91,13 @@ function flagModelRefusal(err, events) {
   const model = MODEL_REFUSAL.exec(terminalFailureMessage(events))?.[1];
   if (isModelId(model)) {
     err.refusedModel = model;
+  }
+}
+
+/** Marks a failed turn whose terminal failure reports a context-window overflow. */
+function flagContextLimit(err, events) {
+  if (CONTEXT_LIMIT.test(terminalFailureMessage(events))) {
+    markContextLimit(err);
   }
 }
 
@@ -181,6 +193,7 @@ export async function runCodex(state, prompt, options = {}) {
     flagCapacityFailure(err, failedEvents);
     flagSafetyRefusal(err, failedEvents);
     flagModelRefusal(err, failedEvents);
+    flagContextLimit(err, failedEvents);
     flagMissingSession(err, requestedSessionId, missingSession);
     // Only an `exec` failure carries the message that this adapter bounds. Any other error, such
     // as a failed turn-directory callback, reaches the caller unchanged.
