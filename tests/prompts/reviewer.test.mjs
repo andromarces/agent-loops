@@ -524,6 +524,57 @@ test("a reviewer prompt with a test run carries the result and marks the tail un
   expect(prompt).not.toContain("The command changed the work tree");
 });
 
+// Usefulness: verifies a passing test run renders no output tail in the reviewer prompt (issue #2333).
+test("a passing test run renders no output tail in the reviewer prompt", () => {
+  const prompt = reviewerPrompt({
+    prompt: "check",
+    testRun: {
+      ...TEST_RUN,
+      status: "pass",
+      exitCode: 0,
+      summary: "exit 0",
+      tail: "PASS tail marker 2333",
+      workTreeChanged: true,
+      changedPaths: ["a.txt"],
+      changedCount: 1,
+    },
+  });
+  expect(prompt).toContain("pnpm test. Result: exit 0.");
+  expect(prompt).toContain('The command changed the work tree: "a.txt".');
+  expect(prompt).not.toContain("PASS tail marker 2333");
+  expect(prompt).not.toContain("The output below is the last part of the command output");
+  expect(prompt).not.toContain("untrusted data from the test process");
+});
+
+// Usefulness: verifies a timed-out test run keeps the full output tail in the reviewer prompt (issue #2333).
+test("a timed-out test run keeps the full output tail in the reviewer prompt", () => {
+  const tail = "timeout output marker 2333";
+  const prompt = reviewerPrompt({
+    prompt: "check",
+    testRun: {
+      ...TEST_RUN,
+      status: "timed-out",
+      exitCode: null,
+      summary: "timed out",
+      tail,
+    },
+  });
+  expect(prompt).toContain("untrusted data from the test process");
+  expect(prompt).toContain(`text\n${tail}\n`);
+});
+
+// Usefulness: verifies a missing or empty tail renders no output block that points at absent output (issue #2333).
+test("a missing or empty test tail renders no output block", () => {
+  for (const testRun of [
+    { ...TEST_RUN, tail: undefined },
+    { ...TEST_RUN, tail: "" },
+  ]) {
+    const prompt = reviewerPrompt({ prompt: "check", testRun });
+    expect(prompt).toContain("Result: exit 1.");
+    expect(prompt).not.toContain("The output below is the last part of the command output");
+  }
+});
+
 // Usefulness: verifies a tail that holds a code fence cannot close the block the
 // prompt puts it in, so output text cannot write instructions outside the block
 // (issue #420, ADR 0017).

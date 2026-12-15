@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md). ADR 0040 runs the command only inside a machine-wide test slot and adds the `slot-timeout` result for a command that did not run. Every other decision of this ADR remains in force.
 
+Superseded by [ADR 0263: Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md). ADR 0263 replaces the tail-presentation part of decision 6 and the `testRun` reporting shape of decision 10 for a passing run. The other parts of decisions 6 and 10 and every other decision remain in force.
+
 ## Date
 
 2026-10-04
@@ -190,4 +192,5 @@ Andro Marces
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0011: Supply the required-check status to the reviewer from the runtime](0011-supply-the-required-check-status-to-the-reviewer.md)
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md)
+- Partially superseded by [ADR 0263: Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md)
 - [ADR Index](README.md)
