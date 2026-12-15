@@ -146,8 +146,7 @@ the flag is unchanged.
   bound, and on a cancel, the runtime kills the command (it kills no process that it does not own) and every descendant that stays in its process group on POSIX, and the tree through `taskkill /T /F` on Windows, and reports `timed-out` with `exitCode: null`, whatever code the killed command exits with. A timed-out result is neither a pass nor a failure. Approved limit: an orphan that leaves the process group, for example through `setsid`, can survive on POSIX, and an orphan whose parent exited can survive on Windows.
   - A canceled run reports `status: "canceled"`, and the after-command snapshot still runs after the first cancel. A second cancel during that snapshot sets `workTreeChanged` and `changedCount` to `null`, which means not captured.
 - A command that no kill ends settles 10 s after the bound or the cancel, with the same `timed-out` or `canceled` result fields.
-- The runtime keeps the last 8,192 UTF-16 code units of the output and reports `truncated` when it
-  cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
+- The runtime decodes and redacts the last 16 KiB of output, keeps a tail up to 8,192 UTF-16 code units, and reports `truncated` when cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
   the interactive envelope, the state file, and the transcript. The tail is untrusted
   data: it can hold text that reads as an instruction. The runtime redacts secret-named
   environment variable values in the tail, command text, error text, and log lines, and no other secret.
