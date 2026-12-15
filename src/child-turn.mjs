@@ -246,33 +246,36 @@ export async function runChild(options) {
   let failedTurn = null;
   // The init task goes to each conversation once, except after a plain failure that saved the
   // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
-  // exception. `taskSentTo` names the conversation of the last counted task. One comparison with
-  // the current session id covers a first turn, a rerun, a resume, and a replacement. A saved-prompt
-  // signal counts the task sent, and any cancel counts it delivered.
+  // exception. `taskSentTo` names only a conversation that a task-carrying prompt ran in. One
+  // comparison with the current session id covers a first turn, a rerun, a resume, and a
+  // replacement.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
   const taskFor = (first) => (taskNeeded() && (!isWorker || first) ? task : null);
-  // The adapter reports the id of the conversation that the turn ran in, a replacement included.
-  // That conversation received the whole prompt, so its id is the one recorded.
-  const recordTaskSent = () => {
-    if (role.sessionId !== null) role.taskSentTo = role.sessionId;
+  // Sets `taskSentTo` to the session that carried the task, when that session is known.
+  const recordTaskSent = (sessionId = role.sessionId) => {
+    if (sessionId !== null && sessionId !== undefined) role.taskSentTo = sessionId;
   };
-  // A saved-prompt signal counts a carried task sent, clears pending full rules, and marks the
-  // prompt delivered. Otherwise a cancel flag counts a carried task sent. A plain failure changes
-  // neither pending full rules nor task delivery. The failed turn stays recorded so a later cancel
-  // can count the task.
+  // A failed turn settles against the session its turn ran in. A saved-prompt signal counts a
+  // carried task sent. In the same current session it also clears pending full rules, clears the
+  // replacement mark, and marks the prompt delivered. Otherwise a cancel counts a carried task
+  // sent. A plain failure changes neither pending full rules nor task delivery. A different current
+  // session keeps pending full rules set and the replacement mark.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
-    const { turnTask, savedPrompt } = failedTurn;
+    const { turnTask, savedPrompt, sessionId } = failedTurn;
     delete role.failedTurnSavedPrompt;
+    const sameSession = role.sessionId === sessionId;
     if (savedPrompt) {
-      role.pendingFullRules = false;
-      delete role.conversationReplaced;
-      savedPromptDelivered = true;
-      if (turnTask !== null) recordTaskSent();
+      if (turnTask !== null) recordTaskSent(sessionId);
+      if (sameSession) {
+        role.pendingFullRules = false;
+        delete role.conversationReplaced;
+        savedPromptDelivered = true;
+      }
     } else if (canceled && turnTask !== null) {
-      recordTaskSent();
+      recordTaskSent(sessionId);
     }
   };
   // The mode reaches the reviewer turn only. `readOnly` stays true there, so the mutation check
@@ -330,7 +333,11 @@ export async function runChild(options) {
       if (turnTask !== null) recordTaskSent();
       return response;
     } catch (err) {
-      failedTurn = { turnTask, savedPrompt: role.failedTurnSavedPrompt === true };
+      failedTurn = {
+        turnTask,
+        savedPrompt: role.failedTurnSavedPrompt === true,
+        sessionId: role.sessionId ?? null,
+      };
       throw err;
     }
   };

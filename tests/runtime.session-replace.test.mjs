@@ -1350,6 +1350,84 @@ test("a repair after a failed worker preamble keeps the next worker turn full wi
   }
 });
 
+// Usefulness: verifies a canceled repair in a new conversation keeps the task pending for that conversation.
+test("a repair in a new conversation after a failed worker preamble keeps the task pending", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  const controller = new AbortController();
+  try {
+    const calls = [];
+    let turn = 0;
+    const agent = {
+      async run(state, prompt) {
+        delete state.conversationReplaced;
+        calls.push(prompt);
+        turn += 1;
+        if (turn === 1) {
+          state.sessionId = "replacement";
+          state.conversationReplaced = true;
+          return "Conclusion: done\nWhy: tests pass\nChecks: npm test";
+        }
+        if (turn === 2) throw new Error("preamble failed");
+        if (turn === 3) {
+          state.sessionId = "repair-session";
+          state.conversationReplaced = true;
+          controller.abort();
+          return "Conclusion: done\nWhy: tests pass\nBlockers: none\nChecks: npm test";
+        }
+        return promptFor("worker", "markdown");
+      },
+    };
+    const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+    const first = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the work",
+      cwd: repo,
+      signal: controller.signal,
+      task: "Task A",
+      reportFormat: "markdown",
+    }).catch((err) => ({ thrown: err }));
+    expect(first.thrown?.isCanceled).toBe(true);
+    expect(role).toMatchObject({
+      sessionId: "repair-session",
+      pendingFullRules: true,
+      conversationReplaced: true,
+      taskSentTo: "replacement",
+    });
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the next work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat: "markdown",
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[3]).toContain(fullRuleMarker("worker"));
+    expect(calls[3]).toContain("Task A");
+    expect(calls[3]).not.toContain("The first-turn rules still hold.");
+    const later = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName: "worker",
+      prompt: "do the third work",
+      cwd: repo,
+      task: "Task A",
+      reportFormat: "markdown",
+    });
+    expect(later.status).toBe("ok");
+    expect(calls[4]).toContain("The first-turn rules still hold.");
+    expect(calls[4]).not.toContain(fullRuleMarker("worker"));
+    expect(calls[4]).not.toContain("Task A");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
 // Usefulness: verifies a failed full recovery dispatch for each role keeps the full rule set and init task pending in both formats.
 test.each([
   ["worker", "markdown"],
