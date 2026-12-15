@@ -1,4 +1,4 @@
-// A system sleep assertion for a batch or headless run, and the asleep part of a timed-out turn.
+// A system sleep assertion for a batch, headless, or role run, and the asleep part of a timed-out turn.
 // The assertion ends with this process on every platform. A host that cannot take one warns once
 // and the run continues (adr/0188-hold-a-system-sleep-assertion-during-a-batch.md).
 import { spawn as nodeSpawn } from "node:child_process";
