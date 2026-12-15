@@ -1,5 +1,4 @@
 import { access } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
@@ -1117,6 +1116,10 @@ test("the first Markdown worker prompt carries each report rule once", () => {
   expect(prompt).not.toContain('"verdict"');
 });
 
+const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
+const WINDOWS_PROMPT_PATHS = { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs" };
+const plainPromptPaths = ({ execPath, cliPath }) => `"${execPath}" "${cliPath}"`;
+
 const WINDOWS_PROMPT_TEXT = [
   /\bcmd\b/i,
   /powershell/i,
@@ -1140,14 +1143,16 @@ const PROBE_REMOVAL_POSIX =
 
 // Usefulness: checks child prompts omit Windows-only forms and keep POSIX forms on darwin and linux.
 test("worker prompts omit Windows text on darwin and linux and keep POSIX forms", () => {
-  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  const plain = plainPromptPaths(POSIX_PROMPT_PATHS);
   for (const platform of ["darwin", "linux"]) {
-    const fresh = workerPrompt("do the task", true, null, { platform });
-    const resumed = workerPrompt("fix", false, null, { platform }, "json");
-    for (const [name, prompt] of [
-      ["fresh", fresh],
-      ["resumed", resumed],
-    ]) {
+    const options = { ...POSIX_PROMPT_PATHS, platform };
+    const forms = [
+      ["fresh markdown", workerPrompt("do the task", true, null, options, "markdown")],
+      ["fresh json", workerPrompt("do the task", true, null, options, "json")],
+      ["resumed markdown", workerPrompt("fix", false, null, options, "markdown")],
+      ["resumed json", workerPrompt("fix", false, null, options, "json")],
+    ];
+    for (const [name, prompt] of forms) {
       for (const pattern of WINDOWS_PROMPT_TEXT) {
         expect(prompt, `${platform} ${name}: ${pattern.source}`).not.toMatch(pattern);
       }
@@ -1161,39 +1166,42 @@ test("worker prompts omit Windows text on darwin and linux and keep POSIX forms"
       expect(prompt).not.toContain("`$null` in PowerShell");
       expect(prompt).not.toContain("`NUL` in cmd");
     }
-    expect(fresh).toContain(PROBE_REMOVAL_POSIX);
-    expect(fresh).toContain(
-      "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
-    );
-    expect(fresh).not.toContain(
-      "From Git Bash on Windows, use this argument-vector form as the default.",
-    );
-    expect(fresh).not.toContain(
-      "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
-    );
-    expect(fresh).not.toContain(
-      "The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX",
-    );
-    expect(fresh).not.toContain(
-      "From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
-    );
-    expect(fresh).not.toContain("`cmd.exe /c rmdir /s /q");
-    expect(fresh).not.toContain("$(cygpath -w");
-    expect(fresh).toContain(`sh: ${plain} test-slot -- <suite command as separate arguments>`);
-    expect(fresh).toContain(`sh: ${plain} test-slot -- "<git command>"`);
-    expect(fresh).toContain(
-      `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]`,
-    );
-    expect(fresh).toContain(
-      `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> -- <command>`,
-    );
+    for (const [name, prompt] of forms.filter(([name]) => name.startsWith("fresh"))) {
+      expect(prompt, name).toContain(PROBE_REMOVAL_POSIX);
+      expect(prompt, name).toContain(
+        "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
+      );
+      expect(prompt, name).not.toContain(
+        "From Git Bash on Windows, use this argument-vector form as the default.",
+      );
+      expect(prompt, name).not.toContain(
+        "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
+      );
+      expect(prompt, name).not.toContain(
+        "The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX",
+      );
+      expect(prompt, name).not.toContain(
+        "From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+      );
+      expect(prompt, name).not.toContain("`cmd.exe /c rmdir /s /q");
+      expect(prompt, name).not.toContain("$(cygpath -w");
+      expect(prompt, name).toContain(
+        `sh: ${plain} test-slot -- <suite command as separate arguments>`,
+      );
+      expect(prompt, name).toContain(`sh: ${plain} test-slot -- "<git command>"`);
+      expect(prompt, name).toContain(
+        `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]`,
+      );
+      expect(prompt, name).toContain(
+        `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> -- <command>`,
+      );
+    }
   }
 });
 
 // Usefulness: checks child prompts keep every origin/main Windows form on win32.
 test("worker prompts keep every Windows form on win32", () => {
-  const fresh = workerPrompt("do the task", true, null, { platform: "win32" });
-  const resumed = workerPrompt("fix", false, null, { platform: "win32" }, "json");
+  const options = { ...WINDOWS_PROMPT_PATHS, platform: "win32" };
   const bodyReadWindows =
     'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
   const bodyWriteWindows =
@@ -1202,32 +1210,40 @@ test("worker prompts keep every Windows form on win32", () => {
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
   const probeRemovalWindows =
     'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
-  for (const prompt of [fresh, resumed]) {
-    expect(prompt).toContain(bodyReadWindows);
-    expect(prompt).toContain(bodyWriteWindows);
-    expect(prompt).toContain(nullDeviceWindows);
+  const forms = [
+    ["fresh markdown", workerPrompt("do the task", true, null, options, "markdown")],
+    ["fresh json", workerPrompt("do the task", true, null, options, "json")],
+    ["resumed markdown", workerPrompt("fix", false, null, options, "markdown")],
+    ["resumed json", workerPrompt("fix", false, null, options, "json")],
+  ];
+  for (const [name, prompt] of forms) {
+    expect(prompt, name).toContain(bodyReadWindows);
+    expect(prompt, name).toContain(bodyWriteWindows);
+    expect(prompt, name).toContain(nullDeviceWindows);
   }
-  expect(fresh).toContain(
-    "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
-  );
-  expect(fresh).toContain(
-    "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
-  );
-  expect(fresh).toContain(probeRemovalWindows);
-  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
-  expect(fresh).toContain(
-    `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
-  );
-  expect(fresh).toContain(
-    `PowerShell: & ${plain} test-slot -- "<git command>" ; bash or cmd: ${plain} test-slot -- "<git command>"`,
-  );
-  const appendForm =
-    "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
-  expect(fresh).toContain(
-    `PowerShell: & ${plain} ${appendForm} ; bash or cmd: ${plain} ${appendForm}`,
-  );
-  const scriptForm = "body-lock --repo <owner>/<repo> --number <n> -- <command>";
-  expect(fresh).toContain(
-    `PowerShell: & ${plain} ${scriptForm} ; bash or cmd: ${plain} ${scriptForm}`,
-  );
+  const plain = plainPromptPaths(WINDOWS_PROMPT_PATHS);
+  for (const [name, prompt] of forms.filter(([name]) => name.startsWith("fresh"))) {
+    expect(prompt, name).toContain(
+      "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
+    );
+    expect(prompt, name).toContain(
+      "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+    );
+    expect(prompt, name).toContain(probeRemovalWindows);
+    expect(prompt, name).toContain(
+      `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
+    );
+    expect(prompt, name).toContain(
+      `PowerShell: & ${plain} test-slot -- "<git command>" ; bash or cmd: ${plain} test-slot -- "<git command>"`,
+    );
+    const appendForm =
+      "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
+    expect(prompt, name).toContain(
+      `PowerShell: & ${plain} ${appendForm} ; bash or cmd: ${plain} ${appendForm}`,
+    );
+    const scriptForm = "body-lock --repo <owner>/<repo> --number <n> -- <command>";
+    expect(prompt, name).toContain(
+      `PowerShell: & ${plain} ${scriptForm} ; bash or cmd: ${plain} ${scriptForm}`,
+    );
+  }
 });

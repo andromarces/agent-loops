@@ -1,9 +1,18 @@
 import { access } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
+
+const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
+const WINDOWS_PROMPT_PATHS = { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs" };
+const plainPromptPaths = ({ execPath, cliPath }) => `"${execPath}" "${cliPath}"`;
+const SHORT_PATH_ITEMS = [
+  "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
+  "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
+];
+const WINDOWS_LONG_PATH_ITEM =
+  "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.";
 
 // The file-change rule is scoped (issue #837): a tracked file, an unignored untracked file (a cache
 // included), and Git state stay off limits, and a command is allowed when every write goes to an
@@ -668,9 +677,26 @@ test("reviewer prompt carries the sandbox note of its mode only", () => {
 // runner's temporary directory at a deep one, so a Windows runtime does not hit its path length
 // limit and report false test failures (issue #903).
 test("reviewer prompt keeps scratch output on a short path", () => {
-  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" });
-  expect(prompt).toContain("Keep the path of that output short");
-  expect(prompt).toContain("Do not set TMP, TEMP, or TMPDIR to a deep path");
+  for (const platform of ["darwin", "linux", "win32"]) {
+    const paths = platform === "win32" ? WINDOWS_PROMPT_PATHS : POSIX_PROMPT_PATHS;
+    for (const reportFormat of ["markdown", "json"]) {
+      const prompt = reviewerPrompt({
+        prompt: "check the fix",
+        platform,
+        reportFormat,
+        ...paths,
+      });
+      expect(prompt).toContain("Keep the path of that output short");
+      expect(prompt).toContain("Do not set TMP, TEMP, or TMPDIR to a deep path");
+      expect(prompt).toContain(SHORT_PATH_ITEMS[0]);
+      expect(prompt).toContain(SHORT_PATH_ITEMS[1]);
+      if (platform === "win32") {
+        expect(prompt).toContain(WINDOWS_LONG_PATH_ITEM);
+      } else {
+        expect(prompt).not.toContain(WINDOWS_LONG_PATH_ITEM);
+      }
+    }
+  }
 });
 
 // Usefulness: verifies the late-write line appears only for a non-empty `lateChangedPaths`, with
@@ -1065,60 +1091,66 @@ const PROBE_REMOVAL_POSIX =
 
 // Usefulness: checks reviewer prompts omit Windows-only forms and keep POSIX forms on darwin and linux.
 test("reviewer prompt omits Windows text on darwin and linux and keeps POSIX forms", () => {
-  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
+  const plain = plainPromptPaths(POSIX_PROMPT_PATHS);
   for (const platform of ["darwin", "linux"]) {
-    const prompt = reviewerPrompt({ prompt: "check the fix", platform });
-    for (const pattern of WINDOWS_PROMPT_TEXT) {
-      expect(prompt, `${platform}: ${pattern.source}`).not.toMatch(pattern);
+    const baseOptions = { prompt: "check the fix", platform, ...POSIX_PROMPT_PATHS };
+    const forms = [
+      ["markdown", reviewerPrompt({ ...baseOptions, reportFormat: "markdown" })],
+      ["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })],
+    ];
+    for (const [name, prompt] of forms) {
+      for (const pattern of WINDOWS_PROMPT_TEXT) {
+        expect(prompt, `${platform} ${name}: ${pattern.source}`).not.toMatch(pattern);
+      }
+      expect(prompt, name).toContain(NULL_DEVICE_POSIX);
+      expect(prompt, name).toContain(PROBE_REMOVAL_POSIX);
+      expect(prompt, name).toContain(
+        "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
+      );
+      expect(prompt, name).not.toContain(WINDOWS_LONG_PATH_ITEM);
+      expect(prompt, name).not.toContain(
+        "From Git Bash on Windows, use this argument-vector form as the default.",
+      );
+      expect(prompt, name).not.toContain(
+        "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
+      );
+      expect(prompt, name).not.toContain("cmd.exe on Windows and /bin/sh on POSIX");
+      expect(prompt, name).not.toContain("`cmd.exe /c rmdir /s /q");
+      expect(prompt, name).not.toContain("$(cygpath -w");
+      expect(prompt, name).not.toContain("A long temporary path can fail a runtime on Windows");
+      expect(prompt, name).toContain(
+        `sh: ${plain} test-slot -- <suite command as separate arguments>`,
+      );
     }
-    expect(prompt).toContain(NULL_DEVICE_POSIX);
-    expect(prompt).toContain(PROBE_REMOVAL_POSIX);
-    expect(prompt).toContain(
-      "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
-    );
-    expect(prompt).not.toContain(
-      "A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
-    );
-    expect(prompt).not.toContain(
-      "From Git Bash on Windows, use this argument-vector form as the default.",
-    );
-    expect(prompt).not.toContain(
-      "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
-    );
-    expect(prompt).not.toContain("cmd.exe on Windows and /bin/sh on POSIX");
-    expect(prompt).not.toContain("`cmd.exe /c rmdir /s /q");
-    expect(prompt).not.toContain("$(cygpath -w");
-    expect(prompt).not.toContain(
-      "Keep the path of that output short, a few segments below the repository root with a short directory name.",
-    );
-    expect(prompt).not.toContain(
-      "Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
-    );
-    expect(prompt).not.toContain("A long temporary path can fail a runtime on Windows");
-    expect(prompt).toContain(`sh: ${plain} test-slot -- <suite command as separate arguments>`);
   }
 });
 
 // Usefulness: checks reviewer prompts keep every origin/main Windows form on win32.
 test("reviewer prompt keeps every Windows form on win32", () => {
-  const prompt = reviewerPrompt({ prompt: "check the fix", platform: "win32" });
+  const plain = plainPromptPaths(WINDOWS_PROMPT_PATHS);
+  const baseOptions = { prompt: "check the fix", platform: "win32", ...WINDOWS_PROMPT_PATHS };
+  const forms = [
+    ["markdown", reviewerPrompt({ ...baseOptions, reportFormat: "markdown" })],
+    ["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })],
+  ];
   const nullDeviceWindows =
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
   const probeRemovalWindows =
     'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
-  expect(prompt).toContain(
-    "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
-  );
-  expect(prompt).toContain(nullDeviceWindows);
-  expect(prompt).toContain(probeRemovalWindows);
-  expect(prompt).toContain(
-    "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
-  );
-  expect(prompt).toContain(
-    "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
-  );
-  const plain = `"${process.execPath.replaceAll("\\", "/")}" "${fileURLToPath(new URL("../../src/cli.mjs", import.meta.url)).replaceAll("\\", "/")}"`;
-  expect(prompt).toContain(
-    `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
-  );
+  for (const [name, prompt] of forms) {
+    expect(prompt, name).toContain(SHORT_PATH_ITEMS[0]);
+    expect(prompt, name).toContain(SHORT_PATH_ITEMS[1]);
+    expect(prompt, name).toContain(WINDOWS_LONG_PATH_ITEM);
+    expect(prompt, name).toContain(nullDeviceWindows);
+    expect(prompt, name).toContain(probeRemovalWindows);
+    expect(prompt, name).toContain(
+      "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
+    );
+    expect(prompt, name).toContain(
+      "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
+    );
+    expect(prompt, name).toContain(
+      `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
+    );
+  }
 });

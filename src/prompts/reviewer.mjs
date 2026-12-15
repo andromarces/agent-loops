@@ -218,10 +218,10 @@ const scratchWriteRule = (scratchDir, platform) =>
     "- A script or program whose targets include a system or host path, such as a cleanup script for a temporary or home directory, runs only after every such target is redirected into an ignored path or a temporary directory of this turn. Never run it against its real system or host targets. The rule also holds when a test suite or another command runs that script. It does not cover the writes that Git and the test slot wrapper make to their own repository metadata or lock files, or the writes of a tool to its own default cache.",
     "- Run it, and do not wait for permission.",
     `- ${scratchPlacement(scratchDir)}`,
+    "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
+    "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
     ...(platform === "win32"
       ? [
-          "- Keep the path of that output short, a few segments below the repository root with a short directory name.",
-          "- Do not set TMP, TEMP, or TMPDIR to a deep path for a test runner.",
           "- A long temporary path can fail a runtime on Windows with an internal error that the code does not cause.",
         ]
       : []),
@@ -263,7 +263,7 @@ const sandboxNotes = {
  * `prChecks` adds the runtime-read status, and `resumed` adds the rule for a resumed turn.
  * `sandboxMode` adds the note of its mode, and `task` adds the init task block.
  * `testRun` adds the operator test-command result, `reportFormat` selects the report shape,
- * and `platform` selects the shell forms from `process.platform`.
+ * and `platform`, `execPath`, and `cliPath` select the shell command paths and forms.
  * A null optional value omits its part.
  */
 export function reviewerPrompt({
@@ -278,6 +278,8 @@ export function reviewerPrompt({
   requiredCheckSourceUnreadable = false,
   reportFormat = "markdown",
   platform = process.platform,
+  execPath,
+  cliPath,
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -300,7 +302,7 @@ ${remoteWriteRule}
 ${probeCopyRule("repository", { platform })}
 ${processRule}
 ${secretFileRule}
-${testSlotRule({ platform })}
+${testSlotRule({ platform, execPath, cliPath })}
 
 ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
