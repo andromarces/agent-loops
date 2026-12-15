@@ -2019,6 +2019,60 @@ test("the result prompt carries the runtime-run test result only when the result
   expect(without).not.toMatch(/testRun/);
 });
 
+// Usefulness: verifies the headless result prompt omits a passing tail and keeps every other status tail (issue #2333).
+test("the result prompt omits a passing test tail and keeps every other test tail", () => {
+  const resultFor = (testRun) => ({
+    role: "reviewer",
+    status: "ok",
+    response: "Verdict: accept",
+    testRun,
+  });
+  const base = {
+    command: "pnpm test",
+    workTreeChanged: true,
+    changedPaths: ["a.txt"],
+    changedCount: 1,
+  };
+  const passing = resultPrompt({
+    result: resultFor({
+      ...base,
+      status: "pass",
+      exitCode: 0,
+      summary: "exit 0",
+      tail: "PASS tail marker 2333",
+    }),
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  expect(passing).toMatch(/"command":\s*"pnpm test"/);
+  expect(passing).toMatch(/"summary":\s*"exit 0"/);
+  expect(passing).toMatch(/"workTreeChanged":\s*true/);
+  expect(passing).toMatch(/"changedPaths":\s*\[\s*"a\.txt"/);
+  expect(passing).not.toContain("PASS tail marker 2333");
+  expect(passing).not.toMatch(/"tail"/);
+  for (const [status, exitCode] of [
+    ["fail", 1],
+    ["timed-out", null],
+    ["canceled", null],
+    ["slot-timeout", null],
+    ["error", null],
+  ]) {
+    const kept = resultPrompt({
+      result: resultFor({
+        ...base,
+        status,
+        exitCode,
+        summary: status,
+        tail: `tail-${status}-2333`,
+      }),
+      stepsUsed: 1,
+      maxSteps: 5,
+    });
+    expect(kept, status).toContain(`tail-${status}-2333`);
+    expect(kept, status).toContain('"tail"');
+  }
+});
+
 // Usefulness: verifies the initial prompt names the test command only for a run
 // that has one, and a run without the flag keeps its prompt, so the prompt never
 // describes a result that will not arrive (issue #420).
