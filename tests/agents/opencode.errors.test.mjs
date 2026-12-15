@@ -958,6 +958,64 @@ test("opencode does not mark a 429 too-many-tokens reply as context-limit", asyn
   expect(error.errorKind).toBeUndefined();
 });
 
+// Usefulness: verifies a 413 payload-too-large reply stays payload-too-large even with a context code.
+test("opencode does not mark a 413 payload-too-large reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      code: "context_length_exceeded",
+      message: "payload too large: request entity too large",
+      status: 413,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
+// Usefulness: verifies a DeepInfra input overflow maps to the context-limit error kind.
+test("opencode marks a DeepInfra input overflow as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      message: "requested input length 300000 exceeds maximum input length 200000",
+      status: 400,
+    }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies the remaining pinned overflow patterns map to the context-limit kind.
+test.each([
+  ["input length", "input (300000 tokens) is longer than the model's context length"],
+  ["range", "range of input length should be [1, 200000]"],
+  ["configured size", "prompt has 300000 tokens, but the configured context size is 200000 tokens"],
+  ["only tokens", "context length is only 200000 tokens"],
+])("opencode marks the pinned %s overflow pattern as context-limit", async (_name, message) => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({ type: "provider.invalid", message, status: 400 }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies a server error that carries overflow text stays outside the client branch.
+test("opencode does not mark a 500 overflow-shaped reply as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.internal",
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      status: 500,
+    }),
+  });
+
+  expect(error.errorKind).toBeUndefined();
+});
+
 // Usefulness: verifies OpenCode records the last step token count as current context use.
 test("opencode records contextTokens from the last step", async () => {
   const stdout = [

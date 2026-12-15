@@ -5,6 +5,7 @@ import { reviewedState, snapshot } from "./snapshot.mjs";
 
 /**
  * Keeps the three report labels that a context checkpoint carries. A null report stays null.
+ * The text gets `redactAndClean`, and no path shortening exists in the role envelope.
  * @param {object | null} report parsed child report
  */
 export function checkpointReport(report) {

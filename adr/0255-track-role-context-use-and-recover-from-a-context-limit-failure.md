@@ -26,7 +26,7 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
    - The docs in [usage.md](../docs/reference/usage.md) state the per-adapter fields.
 3. **Context-limit error kind.** A classified failure sets `errorKind: "context-limit"` on the error and turn record. The marker follows `flagMissingSession` and the `refusal: "provider-safety"` marker in `src/agents/shared.mjs`.
    - **Codex.** Source: [`codex-rs/codex-api/src/error.rs`](https://github.com/openai/codex/blob/71f031f487eb23aad3c5858e6cdb37a8bd705d3e/codex-rs/codex-api/src/error.rs). `ApiError::ContextWindowExceeded` displays `context window exceeded`. `parse_terminal_provider_error` maps provider code `context_length_exceeded` to it. The fixture text `Your input exceeds the context window of this model.` appears in [`codex-rs/codex-api/src/sse/responses.rs`](https://github.com/openai/codex/blob/71f031f487eb23aad3c5858e6cdb37a8bd705d3e/codex-rs/codex-api/src/sse/responses.rs).
-   - **OpenCode.** Source: [`packages/ai/src/provider-error.ts`](https://github.com/anomalyco/opencode/blob/933a2e313f92eb607d6c8bc4b294f20fe7b91a0f/packages/ai/src/provider-error.ts). The adapter matches the context-overflow branch, explicit context codes, and cited message patterns. It never marks a 429 or rate-limit response.
+   - **OpenCode.** Source: [`packages/ai/src/provider-error.ts`](https://github.com/anomalyco/opencode/blob/933a2e313f92eb607d6c8bc4b294f20fe7b91a0f/packages/ai/src/provider-error.ts). The adapter mirrors the pinned branch order and status rules. A media or payload-too-large reply stops before context overflow, and a bare 413 is payload-too-large. The overflow list includes DeepInfra and every other pinned pattern. The adapter never marks a 429 or rate-limit response.
    - **Unclassified adapters.** Claude Code 2.1.347, Copilot CLI 1.0.126-4, and agy 1.5.31 stay unclassified. No public CLI source or doc names a context-limit error text for them.
 4. **Worker and reviewer recovery.** A context-limit failure of a worker or reviewer turn clears that role session. The runtime reruns the turn once in a fresh session. The rerun charges no second step, as the missing-session rerun does.
    - A reviewer turn compares the work tree after the failed attempt and before the rerun. A change there halts the run with the existing mutation error, and no rerun starts.
@@ -40,6 +40,9 @@ The CLIs report token use in different ways. Codex and Copilot report cumulative
    - The sum resets to zero when a role session is cleared or replaced. This covers a replaced conversation, a model or CLI change, a provider-safety switch, and a fresh-session rerun.
    - `--continue-from` keeps the stored option and refuses another value. A state update runs only when a stored value changes.
 7. **Turn history.** The role turn record keeps the fixed shape of ADR 0008 and adds `errorKind` on a failed context-limit turn.
+8. **Session prompt-byte accounting.** The sum counts the prompts of the session that the next dispatch resumes. A replaced conversation replaces the old sum with the prompts that ran in the replacement session. An orchestrator replacement follows the same rule. A turn that ends with no stored session id stores zero.
+   - A continuation restores the latest child report from the older transcript events. A different transcript stores the latest report and its time for each role. A later continuation then selects the true latest report.
+   - The checkpoint applies `redactAndClean` to report text. No path shortening exists in the role envelope, so an ordinary absolute path stays unchanged.
 
 ## Consequences
 

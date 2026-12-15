@@ -6,6 +6,7 @@ import {
   carryEarlierEvents,
   earlierReportFormat,
   earlierSessionPromptBytes,
+  latestChildReportFromTranscript,
   readContinuation,
   resolveReportFormat,
   resolveReviewerSandbox,
@@ -1024,4 +1025,54 @@ test("the session prompt-byte option survives a continuation", () => {
     "--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: 4096).",
   );
   expect(earlierSessionPromptBytes(transcript(), "run.json")).toBeNull();
+});
+
+// Usefulness: verifies an older transcript restores the latest child report from its events.
+test("latestChildReportFromTranscript selects the latest report from older events", () => {
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at: "2026-01-01T00:00:01.000Z",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at: "2026-01-01T00:00:02.000Z",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  expect(latestChildReportFromTranscript(earlier).conclusion).toBe("worker later");
+});
+
+// Usefulness: verifies a different-transcript continuation carries both reports with their times.
+test("restoreSessions carries event reports for a later continuation", () => {
+  const next = roles();
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at: "2026-01-01T00:00:01.000Z",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at: "2026-01-01T00:00:02.000Z",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.lastReport.conclusion).toBe("worker later");
+  expect(next.worker.lastReportAt).toBe("2026-01-01T00:00:02.000Z");
+  expect(next.reviewer.lastReport.conclusion).toBe("reviewer earlier");
+  expect(next.reviewer.lastReportAt).toBe("2026-01-01T00:00:01.000Z");
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
+  );
 });

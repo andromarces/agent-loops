@@ -430,6 +430,114 @@ test("a replaced conversation drops the old session prompt-byte sum", async () =
   });
   expect(result.status).toBe("ok");
   expect(agent.recorded).toHaveLength(2);
+  const mainBytes = Buffer.byteLength(agent.recorded[0].prompt, "utf8");
   const preambleBytes = Buffer.byteLength(agent.recorded[1].prompt, "utf8");
-  expect(role.sessionPromptBytes).toBe(preambleBytes);
+  expect(role.sessionPromptBytes).toBe(mainBytes + preambleBytes);
+});
+
+// Usefulness: verifies the replacement sum pushes the next dispatch above a bound.
+test("a dispatch above the replacement sum starts a fresh session with a checkpoint", async () => {
+  const agent = recordingAgent([
+    (state) => {
+      state.sessionId = "new-sess";
+      state.conversationReplaced = true;
+      return REPORT;
+    },
+    "OK",
+    REPORT,
+  ]);
+  const role = { kind: "fake", sessionId: null, taskSentTo: null, sessionPromptBytes: 0 };
+  const first = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+    maxSteps: 10,
+    lastReport: previousReport,
+  });
+  expect(first.status).toBe("ok");
+  const bound = role.sessionPromptBytes;
+  const second = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "next",
+    task: "Do the task.",
+    cwd: repo,
+    maxSteps: 10,
+    lastReport: previousReport,
+    sessionPromptBytes: bound,
+  });
+  expect(second.status).toBe("ok");
+  expect(agent.recorded).toHaveLength(3);
+  expect(agent.recorded[2].sessionId).toBeNull();
+  expect(agent.recorded[2].prompt).toContain(
+    "The configured session prompt-byte bound started this fresh session.",
+  );
+});
+
+// Usefulness: verifies a failed turn with no stored session id stores a zero byte sum.
+test("a failed turn with no session id stores a zero prompt-byte sum", async () => {
+  let call = 0;
+  const agent = {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push({ sessionId: state.sessionId, prompt });
+      call += 1;
+      if (call === 1) {
+        throw Object.assign(new Error("spawn failed"), { code: "ENOENT" });
+      }
+      state.sessionId ??= "sess-1";
+      return REPORT;
+    },
+  };
+  const role = { kind: "fake", sessionId: null };
+  const first = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "first",
+    task: "Do the task.",
+    cwd: repo,
+  });
+  expect(first.status).toBe("error");
+  expect(role.sessionId).toBeNull();
+  expect(role.sessionPromptBytes).toBe(0);
+
+  const second = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "second",
+    task: "Do the task.",
+    cwd: repo,
+  });
+  expect(second.status).toBe("ok");
+  expect(role.sessionPromptBytes).toBe(Buffer.byteLength(agent.recorded[1].prompt, "utf8"));
+});
+
+// Usefulness: verifies an ordinary private absolute path is not treated as a secret.
+test("the checkpoint keeps an ordinary private absolute path unchanged", async () => {
+  const path = "/Users/private/agent-loop/ordinary-notes.txt";
+  const agent = recordingAgent([
+    () => {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+    REPORT,
+  ]);
+  const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
+  const report = { conclusion: `read ${path} and continued`, blockers: "none", deferred: "later" };
+  const result = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+    lastReport: report,
+  });
+  expect(result.status).toBe("ok");
+  expect(agent.recorded[1].prompt).toContain(path);
 });

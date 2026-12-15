@@ -494,6 +494,7 @@ export async function runLoop(options) {
     if (sendWorkerNote) workerNotePending = false;
     if (result.status === "ok" && result.report) {
       targetRole.lastReport = checkpointReport(result.report);
+      targetRole.lastReportAt = new Date().toISOString();
       latestChildReport = result.report;
     }
     onEvent({ type: "result", role: roleName, result, stepsUsed });
@@ -641,7 +642,7 @@ function createOrchestratorAdapter({
         if (state.conversationReplaced && p !== instructions) {
           delete state.conversationReplaced;
           if (!contextLimitRetryUsed) {
-            state.sessionPromptBytes = 0;
+            state.sessionPromptBytes = Buffer.byteLength(p, "utf8");
             instructionsPending = true;
             logWarn(
               "orchestrator: conversation was replaced; rerunning the turn with its instructions",

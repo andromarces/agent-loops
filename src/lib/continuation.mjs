@@ -57,7 +57,8 @@ export async function readContinuation(path) {
       (earlier.lastReport !== undefined &&
         (earlier.lastReport === null ||
           typeof earlier.lastReport !== "object" ||
-          Array.isArray(earlier.lastReport)))
+          Array.isArray(earlier.lastReport))) ||
+      (earlier.lastReportAt !== undefined && typeof earlier.lastReportAt !== "string")
     ) {
       throw new Error(`--continue-from ${path} has an invalid ${role} role.`);
     }
@@ -66,31 +67,65 @@ export async function readContinuation(path) {
   return transcript;
 }
 
+/** Returns true for a parsed report object that a checkpoint can carry. */
+function isReportObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
- * Returns the latest parsed child report in the transcript, or null. It scans result events from
- * the end and then checks the restored role records (ADR 0255).
+ * Reads the latest child report for each role from transcript result events. The latest event
+ * supplies the overall latest report (ADR 0255).
+ * @param {object[] | undefined} events
+ */
+function childReportsFromEvents(events) {
+  const byRole = {};
+  let latest = null;
+  const list = Array.isArray(events) ? events : [];
+  for (let index = list.length - 1; index >= 0; index--) {
+    const event = list[index];
+    if (event?.type !== "result" || (event.role !== "worker" && event.role !== "reviewer")) {
+      continue;
+    }
+    if (event.result?.status !== "ok" || !isReportObject(event.result.report)) {
+      continue;
+    }
+    const entry = {
+      report: event.result.report,
+      at: typeof event.at === "string" ? event.at : null,
+    };
+    if (!byRole[event.role]) {
+      byRole[event.role] = entry;
+    }
+    latest ??= entry;
+  }
+  return { byRole, latest };
+}
+
+/**
+ * Returns the latest parsed child report in the transcript, or null. The latest result event wins,
+ * and role records order the reports of a transcript with no child result event (ADR 0255).
  * @param {{ events?: object[], roles?: object }} transcript
  * @returns {object | null}
  */
 export function latestChildReportFromTranscript(transcript) {
-  const events = Array.isArray(transcript?.events) ? transcript.events : [];
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index];
-    if (event?.type !== "result" || (event.role !== "worker" && event.role !== "reviewer")) {
-      continue;
-    }
-    const report = event.result?.status === "ok" ? event.result.report : null;
-    if (report && typeof report === "object" && !Array.isArray(report)) {
-      return report;
-    }
+  const { latest } = childReportsFromEvents(transcript?.events);
+  if (latest) {
+    return latest.report;
   }
-  for (const role of ["reviewer", "worker"]) {
-    const report = transcript?.roles?.[role]?.lastReport;
-    if (report && typeof report === "object" && !Array.isArray(report)) {
-      return report;
-    }
+  const candidates = ["worker", "reviewer"]
+    .map((role) => ({
+      report: transcript?.roles?.[role]?.lastReport,
+      at: transcript?.roles?.[role]?.lastReportAt,
+    }))
+    .filter((entry) => isReportObject(entry.report));
+  if (candidates.length === 0) {
+    return null;
   }
-  return null;
+  const timed = candidates.filter((entry) => typeof entry.at === "string" && entry.at !== "");
+  if (timed.length === 0) {
+    return candidates[0].report;
+  }
+  return timed.sort((left, right) => left.at.localeCompare(right.at)).at(-1).report;
 }
 
 /**
@@ -379,6 +414,7 @@ export function restoreSessions(roles, earlier, cwd) {
       reviewerChanged.add(role);
     }
   }
+  const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
     // A changed reviewer starts a new session, so no id, mark, task record, or resolved model of
     // the refused CLI reaches it.
@@ -391,6 +427,7 @@ export function restoreSessions(roles, earlier, cwd) {
       delete roles[role].resolvedModelSource;
       delete roles[role].sessionPromptBytes;
       delete roles[role].lastReport;
+      delete roles[role].lastReportAt;
       continue;
     }
     roles[role].sessionId = earlier.roles[role].sessionId;
@@ -426,11 +463,11 @@ export function restoreSessions(roles, earlier, cwd) {
     } else {
       delete roles[role].sessionPromptBytes;
     }
-    const lastReport = earlier.roles[role].lastReport;
+    const eventReport = eventReports[role];
+    const lastReport = eventReport?.report ?? earlier.roles[role].lastReport;
+    const lastReportAt = eventReport?.at ?? earlier.roles[role].lastReportAt;
     if (
-      lastReport &&
-      typeof lastReport === "object" &&
-      !Array.isArray(lastReport) &&
+      isReportObject(lastReport) &&
       ["conclusion", "blockers", "deferred"].every(
         (key) =>
           lastReport[key] === undefined ||
@@ -439,8 +476,14 @@ export function restoreSessions(roles, earlier, cwd) {
       )
     ) {
       roles[role].lastReport = lastReport;
+      if (typeof lastReportAt === "string" && lastReportAt !== "") {
+        roles[role].lastReportAt = lastReportAt;
+      } else {
+        delete roles[role].lastReportAt;
+      }
     } else {
       delete roles[role].lastReport;
+      delete roles[role].lastReportAt;
     }
   }
   return changes.modelChanges === undefined && changes.cliChanges === undefined ? null : changes;

@@ -1264,3 +1264,95 @@ test("--continue-from seeds the orchestrator checkpoint with the earlier child r
     );
   });
 });
+
+// Usefulness: verifies a different transcript carries reports for a later continuation.
+test("a different transcript carries restored reports for a later continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const different = `${transcriptPath}.second.json`;
+    const earlier = {
+      task: "long task",
+      cwd: repo,
+      options: { reportFormat: "markdown" },
+      roles: {
+        orchestrator: { kind: "codex", model: null, effort: null, sessionId: null },
+        worker: { kind: "claude", model: null, effort: null, sessionId: null },
+        reviewer: { kind: "agy", model: null, effort: null, sessionId: null },
+      },
+      events: [
+        {
+          type: "result",
+          role: "reviewer",
+          at: "2026-01-01T00:00:01.000Z",
+          result: {
+            status: "ok",
+            response: "Conclusion: reviewer earlier",
+            report: { conclusion: "reviewer earlier", blockers: "none", deferred: "later" },
+          },
+        },
+        {
+          type: "result",
+          role: "worker",
+          at: "2026-01-01T00:00:02.000Z",
+          result: {
+            status: "ok",
+            response: "Conclusion: worker later",
+            report: { conclusion: "worker later", blockers: "none", deferred: "later" },
+          },
+        },
+      ],
+    };
+    await writeFile(transcriptPath, JSON.stringify(earlier));
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "2",
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        different,
+      ],
+      continueAgents([FINISH]),
+    );
+    expect(process.exitCode).toBe(0);
+    const carried = JSON.parse(await readFile(different, "utf8"));
+    expect(carried.roles.worker.lastReport.conclusion).toBe("worker later");
+    expect(carried.roles.worker.lastReportAt).toBe("2026-01-01T00:00:02.000Z");
+    expect(carried.roles.reviewer.lastReport.conclusion).toBe("reviewer earlier");
+
+    const seen = [];
+    const agents = {
+      codex: {
+        async run(state, prompt) {
+          seen.push({ sessionId: state.sessionId, prompt });
+          state.sessionId ??= "codex-session";
+          if (seen.length === 1) {
+            throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+          }
+          return FINISH;
+        },
+      },
+      claude: { async run() {} },
+      agy: { async run() {} },
+    };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "3",
+        "--continue-from",
+        different,
+        "--transcript",
+        different,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    expect(seen).toHaveLength(2);
+    expect(seen[1].prompt).toContain('"lastReport":{"conclusion":"worker later"');
+  });
+});

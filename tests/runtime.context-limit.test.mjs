@@ -226,3 +226,49 @@ test("a continued run seeds the orchestrator checkpoint with the earlier child r
     '"lastReport":{"conclusion":"prior report","blockers":"none","deferred":"later"}',
   );
 });
+
+// Usefulness: verifies an orchestrator replacement sum counts both prompts in the new session.
+test("an orchestrator replacement sum counts both replacement-session prompts", async () => {
+  let call = 0;
+  const orchestrator = {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push(prompt);
+      state.sessionId ??= "orch-session";
+      call += 1;
+      if (call === 1) return JSON.stringify({ action: "run_worker", prompt: "work" });
+      if (call === 2) {
+        state.conversationReplaced = true;
+        return FINISH;
+      }
+      return FINISH;
+    },
+  };
+  const worker = {
+    async run(state) {
+      state.sessionId ??= "worker-session";
+      return WORKER_REPORT;
+    },
+  };
+  const orchestratorRole = { kind: "orch", sessionId: null };
+  const result = await runLoop({
+    task: "Task replacement",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    roles: {
+      orchestrator: orchestratorRole,
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: { orch: orchestrator, work: worker, rev: { async run() {} } },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(orchestrator.recorded).toHaveLength(3);
+  const sum =
+    Buffer.byteLength(orchestrator.recorded[1], "utf8") +
+    Buffer.byteLength(orchestrator.recorded[2], "utf8");
+  expect(orchestratorRole.sessionPromptBytes).toBe(sum);
+});

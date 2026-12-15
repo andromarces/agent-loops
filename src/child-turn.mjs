@@ -268,6 +268,7 @@ export async function runChild(options) {
   delete role.conversationReplaced;
   let preamblePending = isWorker && carriedReplaced;
   let freshSessionPending = false;
+  let lastPromptBytes = 0;
   const firstTurn = role.sessionId === null || carriedReplaced;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
@@ -330,6 +331,7 @@ export async function runChild(options) {
     let counted = countFailure;
     try {
       const finalPrompt = buildPrompt(first, turnTask, checkpoint, checkpointTrigger);
+      lastPromptBytes = byteLength(finalPrompt);
       const response = await invokeRole(finalPrompt);
       counted = true;
       return response;
@@ -418,7 +420,7 @@ export async function runChild(options) {
     const response = await runTurn(buildPrompt, before);
     preamblePending = false;
     if (role.conversationReplaced) {
-      role.sessionPromptBytes = 0;
+      role.sessionPromptBytes = lastPromptBytes;
     }
     if (role.conversationReplaced && isWorker) {
       delete role.conversationReplaced;
@@ -926,6 +928,8 @@ export async function runChild(options) {
     // The stop closes the watcher and settles every read before this turn returns.
     await evidence.stop();
     if (!keepReplacedMark) delete role.conversationReplaced;
+    // The next dispatch resumes only a stored session, so a missing id carries no sum.
+    if (!role.sessionId) role.sessionPromptBytes = 0;
     delete role.shellDenied;
     delete role.multiPartUnidentified;
   }
