@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded part is the headless result prompt part of decision 10 only. Every other part of decision 10 stays in force.
+This ADR partially supersedes [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts of decision 10 are the headless result prompt part and the interactive `raw` rule for the worker outside-block exception. The interactive envelope now sends `raw` beside `report` for that worker exception only. The `state.lastResult` part stays in force. The interactive envelope still sends `raw` only when `report` is null.
 
 ## Date
 
@@ -29,7 +29,7 @@ Omitting `response` also dropped the reviewer verdict in a Markdown run and the 
 3. **Keep `raw` whole, with no bound.** ADR 0190 decision 8 makes `raw` the only content of a null report. A bounded tail can drop the head of the response. The prompt keeps `raw` whole.
 4. **Keep the full response in the run records.** The transcript and `state.lastResult` still hold the full response. This change does not modify them.
 5. **Serialize the payload without indentation.** `resultPrompt` serializes the payload with `JSON.stringify(payload)` and no indent. The error branch keeps `error`.
-6. **Supersede decision 10 in part.** This ADR replaces only the headless result prompt part of ADR 0190 decision 10. The `state.lastResult` part of decision 10 stays in force.
+6. **Supersede decision 10 in part.** This ADR replaces the headless result prompt part and the interactive envelope part for the worker outside-block exception in ADR 0190 decision 10. The `state.lastResult` part and the interactive null-report `raw` rule stay in force.
 7. **Send `raw` for the worker outside-block exception.** A parsed worker report matches the documented exception when one label points outside and the text before holds quoted text or two paragraphs. The detectors expose this match as the `reportOutsideBlockException` result signal. Both `resultPrompt` and `dispatchPayload` send the full response once as `raw` on that signal. The interactive envelope had the same gap before this change.
 8. **Carry the reviewer verdict in the headless result.** A reviewer result adds `verdict` to the headless payload. A `json` run reads `result.verdict ?? null`. A `markdown` run reads `parseVerdict(result.response)`. Both envelopes share one helper for that rule.
 
@@ -58,7 +58,7 @@ Andro Marces
 
 - [Issue #2332: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/issues/2332)
 - [PR #2348: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/pull/2348)
-- [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 10, headless result prompt part
+- [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 10, headless result prompt part and interactive exception part
 - Code: `src/prompts/orchestrator.mjs`, `src/runtime.mjs`
 - Code: `src/child-turn.mjs`, `src/role/dispatch.mjs`
 - Code: `src/lib/report.mjs`, `src/lib/report-record.mjs`

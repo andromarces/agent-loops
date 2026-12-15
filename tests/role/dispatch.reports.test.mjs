@@ -854,7 +854,7 @@ test("worker dispatch names a report label that points above the closing block",
   expect((await readRepoState(repo)).lastResult.reportOutsideBlockLabels).toEqual(["Why"]);
 });
 
-// Usefulness: verifies a worker outside-block exception sends the full response as raw in the envelope and state.
+// Usefulness: verifies a worker exception envelope carries raw, and state keeps the response and exception flag.
 test("worker dispatch sends raw for an outside-block exception", async () => {
   const repo = await newCleanRepo();
   const reply = [
@@ -875,6 +875,7 @@ test("worker dispatch sends raw for an outside-block exception", async () => {
   expect(result.payload.report).not.toBeNull();
   expect(result.payload).not.toHaveProperty("reportOutsideBlockLabels");
   expect(result.payload.raw).toBe(reply);
+  expect((await readRepoState(repo)).lastResult.response).toBe(reply);
   expect((await readRepoState(repo)).lastResult.reportOutsideBlockException).toBe(true);
 });
 
