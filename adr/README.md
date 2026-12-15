@@ -193,7 +193,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0242 — [Report a fast-forward that keeps unchanged local edits as mainWorkTreeFastForward](0242-report-a-fast-forward-that-keeps-unchanged-local-edits.md) — accepted
 - 0243 — [Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded — Partially superseded by [ADR 0245](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md). Partially superseded by [ADR 0247](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md).
 - 0244 — [Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded — Partially superseded by [ADR 0249](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md). Partially superseded by [ADR 0250](0250-enforce-the-browser-policy-on-opencode-workers.md).
-- 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — accepted
+- 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — partially-superseded — Partially superseded by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md).
 - 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — accepted
 - 0247 — [Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) — accepted
 - 0248 — [Include the open pull requests of failed loops in the overlap report](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md) — accepted
@@ -203,4 +203,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
+- 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
 - 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — accepted
