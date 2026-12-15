@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2331: Hold the idle-sleep assertion during role dispatch turns](https://github.com/andromarces/agent-loops/issues/2331)
+- [PR #2352: Hold the sleep assertion during role commands](https://github.com/andromarces/agent-loops/pull/2352)
 - Supersedes (partially): [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md)
 - Related: [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md)
 - Implementation: `src/cli.mjs`
