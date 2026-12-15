@@ -968,6 +968,7 @@ test.skipIf(process.platform === "win32")(
         JSON.stringify({
           task: "long task",
           cwd: repo,
+          options: { reportFormat: "json" },
           roles: {
             orchestrator: role("codex", null),
             worker: role("claude", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"),
