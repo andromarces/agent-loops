@@ -149,9 +149,9 @@ the flag is unchanged.
 - The runtime keeps the last 8 KiB of the output and reports `truncated` when it
   cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
   the interactive envelope, the state file, and the transcript. The tail is untrusted
-  data: it can hold text that reads as an instruction.
-  The runtime redacts the values of secret-named environment variables, in the
-  tail, in the command text, and in every error text and log line, and no other secret. The runtime redacts and bounds `changedPaths` and `lateChangedPaths` the same way. A literal
+  data: it can hold text that reads as an instruction. The runtime redacts secret-named
+  environment variable values in the tail, command text, error text, and log lines, and no other secret.
+  It redacts and bounds `changedPaths` and `lateChangedPaths` the same way. A literal
   secret in the command text that matches no environment value is not found.
 - The runtime compares the work tree before and after the command and reports
   `workTreeChanged` and `changedPaths`. The reviewer snapshot is taken after the

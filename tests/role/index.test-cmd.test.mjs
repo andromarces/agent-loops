@@ -144,19 +144,6 @@ test("a failing test run keeps its tail in the reviewer prompt and the envelope"
   expect(turn.payload.testRun.tail).toContain("FAIL-ENVELOPE-2333");
 });
 
-// Usefulness: verifies a timed-out test run keeps its full tail in the reviewer prompt and envelope (issue #2333).
-test("a timed-out test run keeps its tail in the reviewer prompt and the envelope", async () => {
-  const cmd = node(
-    "process.stdout.write(['TIMEOUT-ENVELOPE', '2333'].join('-') + '\\n'); setTimeout(() => {}, 60000)",
-  );
-  const { repo, reviewer, agents } = await start(["--test-cmd", cmd, "--test-cmd-timeout", "1"]);
-  const turn = await reviewerTurn(repo, agents, ["--test-cmd", cmd]);
-  expect(turn.exitCode).toBe(0);
-  expect(reviewer.recorded[0].prompt).toContain("TIMEOUT-ENVELOPE-2333");
-  expect(turn.payload.testRun).toMatchObject({ status: "timed-out", timedOut: true });
-  expect(turn.payload.testRun.tail).toContain("TIMEOUT-ENVELOPE-2333");
-}, 20_000);
-
 // Usefulness: verifies the operator flag is the only source of the command on a
 // later dispatch: a command written into the state file by something else, as a
 // plain field or with a digest that matches it, never runs (issue #420, ADR 0017).
@@ -239,11 +226,15 @@ test("a worker dispatch runs no test command", async () => {
 // Usefulness: verifies a timed-out command reports as timed out in the envelope
 // and the turn still completes, so a slow suite does not end the run (issue #420).
 test("a timed-out command is reported in the envelope and the turn completes", async () => {
-  const cmd = node("setTimeout(() => {}, 60000)");
-  const { repo, agents } = await start(["--test-cmd", cmd, "--test-cmd-timeout", "1"]);
+  const cmd = node(
+    "process.stdout.write(['TIMEOUT-ENVELOPE', '2333'].join('-') + '\\n'); setTimeout(() => {}, 60000)",
+  );
+  const { repo, reviewer, agents } = await start(["--test-cmd", cmd, "--test-cmd-timeout", "1"]);
   const turn = await reviewerTurn(repo, agents, ["--test-cmd", cmd]);
   expect(turn.exitCode).toBe(0);
+  expect(reviewer.recorded[0].prompt).toContain("TIMEOUT-ENVELOPE-2333");
   expect(turn.payload.testRun).toMatchObject({ status: "timed-out", timedOut: true });
+  expect(turn.payload.testRun.tail).toContain("TIMEOUT-ENVELOPE-2333");
 }, 20_000);
 
 // Usefulness: verifies a later call cannot change or add the command, so only

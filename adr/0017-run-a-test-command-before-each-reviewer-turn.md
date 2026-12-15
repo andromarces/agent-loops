@@ -6,7 +6,7 @@ partially-superseded
 
 Superseded by [ADR 0040: Run the test command in a test slot and route child full suites through the wrapper](0040-run-the-test-command-in-a-test-slot.md). ADR 0040 runs the command only inside a machine-wide test slot and adds the `slot-timeout` result for a command that did not run. Every other decision of this ADR remains in force.
 
-Superseded by [ADR 0263: Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md). ADR 0263 replaces the tail-presentation part of decision 6 and the `testRun` reporting shape of decision 10 for a passing run. The other parts of decisions 6 and 10 and every other decision remain in force.
+Superseded by [ADR 0263: Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md). ADR 0263 replaces the passing-run part of decision 5, the tail-presentation part of decision 6, and the `testRun` reporting shape of decision 10. The output capture and cut for non-passing runs, the other parts of decisions 6 and 10, and every other decision remain in force.
 
 ## Date
 
