@@ -286,7 +286,7 @@ export async function runOpenCode(state, prompt, options = {}) {
       requestedSessionId,
       execOptions,
       startedAt,
-      joinAllMessages: options.joinAllMessages === true,
+      keepAllMessages: options.keepAllMessages === true,
     });
     if (!signal?.aborted) return text;
   } catch (err) {
@@ -473,7 +473,7 @@ function providerErrorCode(error) {
 async function settleTurn(
   state,
   events,
-  { requestedSessionId, execOptions, startedAt, joinAllMessages = false },
+  { requestedSessionId, execOptions, startedAt, keepAllMessages = false },
 ) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
@@ -510,7 +510,7 @@ async function settleTurn(
   const textEvents = events.filter(
     (event) => event.type === "text" && typeof event.part?.text === "string",
   );
-  const text = joinTextParts(textEvents, joinAllMessages);
+  const text = joinTextParts(textEvents, keepAllMessages);
   if (hasMultipleUnidentifiedParts(textEvents)) {
     state.multiPartUnidentified = true;
   }

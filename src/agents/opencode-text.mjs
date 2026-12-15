@@ -12,14 +12,14 @@ const UNIDENTIFIED_MESSAGE = "opencode returned a report record that spans unide
 const ERROR_TEXT_LIMIT = 4000;
 
 /**
- * Joins the text parts of a turn into one response. With joinAllMessages (audit turns), every message joins. Otherwise the last message that holds a tagged
+ * Joins the text parts of a turn into one response. With keepAllMessages (audit turns), every message joins. Otherwise the last message that holds a tagged
  * record attempt governs alone; a split record joins across the parts of one message id.
  * @param {{ part?: { text?: string, messageID?: string } }[]} events
  * @returns {string}
  */
-export function joinTextParts(events, joinAllMessages = false) {
+export function joinTextParts(events, keepAllMessages = false) {
   const messages = messageGroups(events);
-  return joinAllMessages ? joinMessages(messages) : joinJsonReportParts(messages);
+  return keepAllMessages ? joinMessages(messages) : joinJsonReportParts(messages);
 }
 
 /** The text parts grouped by message id; parts without a valid id form one unidentified message. */

@@ -5,6 +5,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { runCopilot } from "../../src/agents/copilot.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
+import { parseFindings } from "../../src/batch/audit-prompts.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { runChild } from "../../src/child-turn.mjs";
 import { cleanRepoGit } from "../git-helpers.mjs";
@@ -529,21 +530,52 @@ const BLOCK =
   }) +
   "\n```";
 
-// Usefulness: verifies an audit turn keeps a findings document from an earlier message when a later message holds no record.
-test("copilot audit turn keeps findings from an earlier message after a late acknowledgment", async () => {
-  const findings = '```json\n{"findings":[]} compares\n```';
+const findingsDocument = (count) =>
+  JSON.stringify({
+    findings: Array.from({ length: count }, (_, i) => ({
+      title: "t" + i,
+      body: "b",
+      evidence: "e",
+    })),
+  });
+const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
+const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
+
+async function runCopilotAudit(messages) {
   vi.mocked(exec).mockResolvedValueOnce({
     stdout: [
-      JSON.stringify({ type: "assistant.message", data: { content: findings } }),
-      JSON.stringify({ type: "assistant.message", data: { content: "Noted the late event." } }),
+      ...messages.map((content) =>
+        JSON.stringify({ type: "assistant.message", data: { content } }),
+      ),
       '{"type":"result","sessionId":"s-1","exitCode":0}',
     ].join("\n"),
     stderr: "",
   });
   const state = { kind: "copilot", sessionId: "s-1", model: null, effort: null };
-  const response = await runCopilot(state, "p", { cwd: "/dir", joinAllMessages: true });
-  expect(response).toContain(findings);
-  expect(response).toContain("Noted the late event.");
+  return runCopilot(state, "p", { cwd: "/dir", finalMessageOnly: true });
+}
+
+// Usefulness: verifies a copilot audit turn returns the final message, so commentary before an unfenced findings document does not hide it (base selection).
+test("copilot audit turn parses findings from the final unfenced document", async () => {
+  const response = await runCopilotAudit(["Looking at the revision now.", findingsDocument(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+
+// Usefulness: verifies a copilot audit turn returns the final message, so later valid findings win over an earlier empty findings document (base selection).
+test("copilot audit turn parses later findings over an earlier empty document", async () => {
+  const response = await runCopilotAudit([fencedFindings(0), fencedFindings(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+
+// Usefulness: verifies a copilot audit turn returns the final message, so a late acknowledgment after fenced findings leaves no findings document (base selection).
+test("copilot audit turn finds no document after a late acknowledgment", async () => {
+  const response = await runCopilotAudit([fencedFindings(1), "Noted the late event."]);
+  expect(parseFindings(response)).toBeNull();
+});
+// Usefulness: verifies a copilot audit turn returns the final message alone, so an earlier tagged record attempt does not govern an audit turn (base selection).
+test("copilot audit turn ignores an earlier tagged record attempt", async () => {
+  const response = await runCopilotAudit([BLOCK, findingsDocument(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
 // Usefulness: verifies a late assistant message with no closing block does not replace the earlier block of the turn (issue #449).

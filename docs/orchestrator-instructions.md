@@ -531,8 +531,8 @@ Map the child report fields into the finish summary:
   `finish` go into `deferred`.
 - A reviewer `accept` can leave a criterion unverified. The reviewer turn cannot
   run that check, for example a live run against a production service, a device,
-  or a manual step. Its `Checks` line reports the criterion as
-  unverified, and its `Deferred` line lists it. Carry it into `deferred`, and
+  or a manual step. Its `checks` field reports the criterion as
+  unverified, and its `deferred` field lists it. Carry it into `deferred`, and
   name the unrun check in `verified` as not verified. Do not dispatch another
   turn to run that check, unless the task states that the check must pass in
   this run.

@@ -377,6 +377,20 @@ test("a legacy finish and abort work on a markdown or no-format state", async ()
   );
   expect(aborted.exitCode).toBe(0);
   expect((await readRepoState(abortRepo)).lifecycle).toBe("aborted");
+
+  const noFormatRepo = await useCleanRepo();
+  await initWorkerRun(noFormatRepo);
+  const noFormatState = await readRepoState(noFormatRepo);
+  delete noFormatState.reportFormat;
+  await writeFile(
+    statePaths({ cwd: noFormatRepo }).stateFile,
+    JSON.stringify(noFormatState, null, 2) + "\n",
+  );
+  const noFormatAborted = await executeRoleCommand(
+    withRepo(["abort", "--cwd", "<repo>", "--reason", "legacy done"], noFormatRepo),
+  );
+  expect(noFormatAborted.exitCode).toBe(0);
+  expect((await readRepoState(noFormatRepo)).lifecycle).toBe("aborted");
 });
 
 // Usefulness: verifies a legacy require-accept finish reads the stored verdict and report only, so a stored accept passes and a missing verdict reads as unknown.

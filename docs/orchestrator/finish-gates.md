@@ -27,7 +27,7 @@ refuses when the reviewed work tree is not clean. Every other condition it check
 included. In `review-only`, each flag fails with a clear error.
 
 - `--require-accept`: refuse unless the latest turn is a reviewer accept with a
-  `Checks` line, the reviewed snapshot is exact, and the current snapshot is
+  non-empty `checks` value in its stored report, the reviewed snapshot is exact, and the current snapshot is
   exact with the same `head` and `digest`. A worker turn
   after the last review resets the accept, so the refusal names that turn order
   and the reviewer accept on the current state that must come before `finish`.

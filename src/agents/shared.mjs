@@ -365,8 +365,8 @@ export function reportText(text) {
   return String(text).trimEnd();
 }
 
-export function closingText(messages, joinAllMessages = false) {
-  return reportText(joinAllMessages ? messages.join("\n") : lastClosingMessage(messages));
+export function closingText(messages, finalMessageOnly = false) {
+  return reportText(finalMessageOnly ? (messages.at(-1) ?? "") : lastClosingMessage(messages));
 }
 
 /**

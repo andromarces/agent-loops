@@ -214,7 +214,8 @@ async function defaultRunTurn({
         opts: {
           cwd,
           readOnly: true,
-          joinAllMessages: true,
+          keepAllMessages: true,
+          finalMessageOnly: true,
           ...(sandboxMode === null || sandboxMode === undefined ? {} : { sandbox: sandboxMode }),
           timeout,
           signal,

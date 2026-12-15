@@ -3,6 +3,7 @@ import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import {} from "../../src/lib/log.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
+import { parseFindings } from "../../src/batch/audit-prompts.mjs";
 import { textEvent } from "./opencode-helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -287,17 +288,42 @@ test("opencode does not fall back across messages for a json record", async () =
 
   expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
 });
-// Usefulness: verifies an audit turn keeps a findings document from an earlier message when a later message holds no record, so the findings survive a late acknowledgment.
-test("opencode audit turn keeps findings from an earlier message after a late acknowledgment", async () => {
-  const findings = '```json\n{"findings":[{"title":"one","body":"b","evidence":"e"}]}\n```';
+const findingsDocument = (count) =>
+  JSON.stringify({
+    findings: Array.from({ length: count }, (_, i) => ({
+      title: "t" + i,
+      body: "b",
+      evidence: "e",
+    })),
+  });
+const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
+const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
+
+async function runOpenCodeAudit(messages) {
   vi.mocked(exec).mockResolvedValueOnce({
-    stdout: [textEvent(findings, "msg-1"), textEvent("Noted the late event.", "msg-2")].join("\n"),
+    stdout: messages.map((text, i) => textEvent(text, "msg-" + (i + 1))).join("\n"),
     stderr: "",
   });
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  const response = await runOpenCode(state, "oc prompt", { cwd: "/dir", joinAllMessages: true });
-  expect(response).toContain(findings);
-  expect(response).toContain("Noted the late event.");
+  return runOpenCode(state, "oc prompt", { cwd: "/dir", keepAllMessages: true });
+}
+
+// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so commentary before an unfenced findings document leaves no parseable document (base selection).
+test("opencode audit turn finds no document in commentary plus an unfenced document", async () => {
+  const response = await runOpenCodeAudit(["Looking at the revision now.", findingsDocument(1)]);
+  expect(parseFindings(response)).toBeNull();
+});
+
+// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so later valid findings win over an earlier empty findings document (base selection).
+test("opencode audit turn parses later findings over an earlier empty document", async () => {
+  const response = await runOpenCodeAudit([fencedFindings(0), fencedFindings(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+
+// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so fenced findings survive a late acknowledgment (base selection).
+test("opencode audit turn parses findings before a late acknowledgment", async () => {
+  const response = await runOpenCodeAudit([fencedFindings(1), "Noted the late event."]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
 // Usefulness: verifies a json record split across the parts of one identified message joins and
