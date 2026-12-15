@@ -638,7 +638,7 @@ const CONTINUED_LEAD =
 function continuedBlock(continued, gateRestored) {
   if (!continued) return "";
   if (gateRestored) {
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that the earlier run last reviewed, so the runtime restored that run's completion gate state: a reviewer accept it recorded still counts, and a finish needs no new reviewer turn unless the state changes.`;
+    return `\n- ${CONTINUED_LEAD} The work tree is the state that the earlier run last reviewed. So the runtime restored that run's completion gate state. A reviewer accept it recorded still counts. A finish needs no new reviewer turn unless the state changes.`;
   }
   return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish. Under --require-accept the runtime refuses a finish until you do.`;
 }
@@ -832,7 +832,7 @@ ${
   - When the task requires a deferred or unverified item to be tracked elsewhere, dispatch one worker turn for that edit before the final reviewer turn. The rule also holds when the task names where a check that needs a live run or another OS is tracked. A worker's earlier judgment that no item is needed never overrides a later reviewer report of an unrun live or other-OS check. When the tracking edit is still undone at finish, record the missing edit under notDone and keep the unrun item itself under deferred.
 `
 }
-- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
+- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After any worker turn, that reviewer turn returns a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
 ${REPORT_FORMAT_BLOCK}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input, so a worker checks value is reported evidence and never an accept.

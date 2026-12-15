@@ -2163,7 +2163,7 @@ test("a clipped finding keeps the full reviewer text in the created issue", asyn
   expect(stored.consolidation.findings[0].evidence).toBe(originalEvidence);
 });
 
-// Usefulness: per-call clipping keeps full text beside a fitting row and clips only an overflowing row.
+// Usefulness: per-call clipping keeps full text beside a fitting row and clips the finding beside an overflowing row.
 test("a finding stays unclipped beside a fitting issue row and clips only for an overflowing row", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");

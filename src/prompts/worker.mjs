@@ -53,7 +53,8 @@ const bodyEditRule =
 
 // A Git diff can hide a line-ending change through attributes or conversion.
 // The body-diff command reads both files as latin1 bytes and shows a carriage return as `\r`.
-// The fallback uses stock byte tools and shows `^M` (issue #2099, ADR 0260).
+// The fallback uses stock byte tools: the POSIX `diff | cat -v` form shows `^M`, and the Windows
+// `fc.exe /b` form prints differing bytes (issue #2099, ADR 0260).
 const bodyDiffRule = (options) => {
   const forms = bodyDiffCommandForms(options);
   const lead =
