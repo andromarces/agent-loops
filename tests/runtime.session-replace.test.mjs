@@ -1231,7 +1231,6 @@ test.each(["markdown", "json"])(
     }
   },
 );
-
 // Usefulness: verifies a reviewer replacement keeps the next review on the full rule set in a json run, with no repair turn.
 test("a reviewer replacement in a json run keeps the next review full", async () => {
   gitDouble.answer = cleanRepoGit;
@@ -1282,7 +1281,6 @@ test("a reviewer replacement in a json run keeps the next review full", async ()
     await removePath(repo);
   }
 });
-
 // Usefulness: verifies a failed worker preamble keeps the next worker turn on the full rule set with the task in a json run, with no repair turn.
 test("a failed worker preamble in a json run keeps the next worker turn full with the task", async () => {
   gitDouble.answer = cleanRepoGit;
@@ -1332,7 +1330,6 @@ test("a failed worker preamble in a json run keeps the next worker turn full wit
     await removePath(repo);
   }
 });
-
 // Usefulness: verifies a canceled preamble in a new conversation keeps the task pending for that conversation in a json run.
 test("a canceled preamble in a new conversation keeps the task pending in a json run", async () => {
   gitDouble.answer = cleanRepoGit;
@@ -1401,7 +1398,6 @@ test("a canceled preamble in a new conversation keeps the task pending in a json
     await removePath(repo);
   }
 });
-
 // Usefulness: verifies a failed full recovery dispatch for each role keeps the full rule set and init task pending in both formats.
 test.each([
   ["worker", "json"],
