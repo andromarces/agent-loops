@@ -16,11 +16,7 @@ import {
   STOP_FLAG_WALK,
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
-import {
-  COMPARE_HEAD_INPUT_REFUSAL,
-  REVIEW_ONLY_COMPARE_HEAD_REFUSAL,
-  REVIEW_ONLY_GATE_REFUSAL,
-} from "./lib/gate-refusal.mjs";
+import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
 import { setVerbose } from "./lib/log.mjs";
@@ -136,36 +132,25 @@ export function parseArgs(argv) {
 
   // The batch passes this statement only on a resumed run, and a review-only run dispatches no
   // worker. A blank value would reach the worker as an empty statement.
-  if (options.workerNote !== null) {
-    if (options.workerNote.trim() === "") {
-      throw new Error("--worker-note must not be blank.");
-    }
-    if (options.mode === "review-only") {
-      throw new Error("--worker-note is not accepted in review-only mode.");
-    }
-    if (options.continueFrom === null) {
-      throw new Error("--worker-note requires --continue-from.");
-    }
+  if (options.workerNote !== null && options.workerNote.trim() === "") {
+    throw new Error("--worker-note must not be blank.");
   }
-
-  // A review-only run dispatches no worker, so it gates no PR: neither
-  // declaration nor gate nor the accept rule has a finish to apply to. All three
-  // arrive on this one command line, so the interactive path's refusals move
-  // here and keep their wording, shared from one constant each. The PR
-  // declaration is refused in `initRefusal`.
-  if (options.mode === "review-only" && (options.requireAccept || options.requireCi !== null)) {
-    throw new Error(REVIEW_ONLY_GATE_REFUSAL);
+  // A review-only run dispatches no worker, so it takes no PR declaration, gate, compare, or
+  // worker note. One shared check states those refusals for a mode named by a flag here and
+  // for a restored mode on a continuation. `initRefusal` also refuses the declaration, which
+  // keeps the role path unchanged.
+  const reviewOnlyRefusal = reviewOnlyFlagRefusal(options);
+  if (reviewOnlyRefusal) {
+    throw new Error(reviewOnlyRefusal);
+  }
+  if (options.workerNote !== null && options.continueFrom === null) {
+    throw new Error("--worker-note requires --continue-from.");
   }
 
   // The compare is the operator's choice for a repository whose required-check sources are
-  // unreadable, so a run that declares or gates a PR, or has no PR work, never takes it.
-  if (options.compareHead !== null) {
-    if (options.pr !== null || options.requireCi !== null) {
-      throw new Error(COMPARE_HEAD_INPUT_REFUSAL);
-    }
-    if (options.mode === "review-only") {
-      throw new Error(REVIEW_ONLY_COMPARE_HEAD_REFUSAL);
-    }
+  // unreadable, so a run that declares or gates a PR never takes it beside either flag.
+  if (options.compareHead !== null && (options.pr !== null || options.requireCi !== null)) {
+    throw new Error(COMPARE_HEAD_INPUT_REFUSAL);
   }
 
   // The headless path takes both flags on one command line, so a gate for another
@@ -230,12 +215,14 @@ async function loadContinuation({
   const [
     {
       carryEarlierEvents,
+      earlierMode,
       earlierReportFormat,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
       latestChildReportFromTranscript,
       earlierWorkerNoShell,
       readContinuation,
+      resolveMode,
       resolveReportFormat,
       resolveReviewerSandbox,
       resolveSessionPromptBytes,
@@ -255,9 +242,17 @@ async function loadContinuation({
   ]);
   try {
     const earlier = await readContinuation(options.continueFrom);
-    // Before any session check or probe turn, so a refusal runs no child.
+    // The recorded mode governs the continuation. Resolving it before the declared-PR guard
+    // lets that guard read the restored mode, and before any held-session read, probe turn,
+    // or transcript write, so a refusal runs no child.
+    options.mode = resolveMode(earlierMode(earlier, options.continueFrom), options.mode);
     const earlierPr = declaredPrFromTranscript(earlier);
     refuseDeclaredPrConflict(earlierPr, options);
+    // A restored review-only mode meets the same flag refusals as a review-only flag.
+    const reviewOnlyRefusal = reviewOnlyFlagRefusal(options);
+    if (reviewOnlyRefusal) {
+      throw new Error(reviewOnlyRefusal);
+    }
     // Read for every reviewer kind, so a damaged record is refused, never skipped. A changed
     // reviewer applies ADR 0183's sandbox rule on this path too.
     reviewerSandbox = resolveReviewerSandbox({

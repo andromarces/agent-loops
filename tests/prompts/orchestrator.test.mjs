@@ -987,6 +987,26 @@ test("each mode renders only its own dispatch and summary rules", () => {
   }
 });
 
+// Usefulness: verifies a review-only prompt carries no worker dispatch rule for an accepted
+// note, while every other mode keeps that rule, so a run with no worker turn is not told to use one.
+test("only non-review-only prompts carry the accepted-note worker rule", () => {
+  const noteRule =
+    "Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.";
+  const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" });
+  expect(reviewOnly).not.toContain("accepted note");
+  expect(reviewOnly).not.toContain("dispatch the worker for that change");
+  expect(reviewOnly).toContain("still goes into open.\n- In review-only mode");
+  for (const mode of ["work-first", "review-first", null]) {
+    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(noteRule);
+  }
+  const continuedReviewOnly = initialPrompt({
+    task: "T",
+    maxSteps: 10,
+    mode: "review-only",
+    continued: true,
+  });
+  expect(continuedReviewOnly).not.toContain("accepted note");
+});
 // Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
 test("follow-up prompt builders list only actions the run mode accepts", () => {
   const base = { task: "T", maxSteps: 5 };

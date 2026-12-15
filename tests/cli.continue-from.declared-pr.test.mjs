@@ -183,6 +183,9 @@ test("--continue-from accepts --require-ci for the declared PR", async () => {
 test("--continue-from refuses --mode review-only for a declared PR", async () => {
   await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
     const cont = await declareThenContinue(repo, transcriptPath, errorSpy);
+    const recorded = JSON.parse(await readFile(transcriptPath, "utf8"));
+    recorded.options.mode = "review-only";
+    await writeFile(transcriptPath, JSON.stringify(recorded));
     const reviewer = JSON.stringify({ action: "run_reviewer", prompt: "r" });
     const { turns, error } = await cont(["--mode", "review-only"], [reviewer, finish]);
 

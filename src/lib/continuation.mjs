@@ -6,6 +6,7 @@ import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
 import {
+  MODES,
   REPORT_FORMATS,
   ROLE_KINDS,
   recordedReviewerSandbox,
@@ -341,6 +342,39 @@ export function earlierSessionPromptBytes(transcript, path) {
   return held;
 }
 
+/**
+ * The loop mode that the earlier run recorded in the transcript `options`. A transcript from
+ * a run that named no mode has none and reads as null.
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {string | null}
+ */
+export function earlierMode(transcript, path) {
+  const held = transcript.options?.mode;
+  if (held === undefined || held === null) {
+    return null;
+  }
+  if (!MODES.has(held)) {
+    throw new Error(`--continue-from ${path} has an invalid mode option: ${JSON.stringify(held)}.`);
+  }
+  return held;
+}
+
+/**
+ * The loop mode of a continued run. An omitted flag keeps the recorded mode, and a flag that
+ * names another mode, or any mode when the earlier run recorded none, is refused naming both.
+ * @param {string | null} held the mode that the earlier run recorded
+ * @param {string | null} requested the mode that the new call named
+ * @returns {string | null}
+ */
+export function resolveMode(held, requested) {
+  if (requested !== null && requested !== held) {
+    throw new Error(
+      `--mode ${requested} cannot be changed by --continue-from (the earlier run held: ${held ?? "none"}).`,
+    );
+  }
+  return held;
+}
 /**
  * The session prompt-byte bound of a continued run. An omitted flag keeps the held value and a
  * changed explicit value is refused (ADR 0255).

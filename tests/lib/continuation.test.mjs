@@ -4,10 +4,12 @@ import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
+  earlierMode,
   earlierReportFormat,
   earlierSessionPromptBytes,
   latestChildReportFromTranscript,
   readContinuation,
+  resolveMode,
   resolveReportFormat,
   resolveReviewerSandbox,
   resolveSessionPromptBytes,
@@ -1028,6 +1030,39 @@ test("the session prompt-byte option survives a continuation", () => {
     "--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: 4096).",
   );
   expect(earlierSessionPromptBytes(transcript(), "run.json")).toBeNull();
+});
+
+// Usefulness: verifies the recorded mode survives a continuation and a changed flag is refused
+// naming both modes, so a continued run cannot silently change its loop policy.
+test("the recorded mode survives a continuation and rejects a change", () => {
+  const held = earlierMode(transcript({ options: { mode: "review-only" } }), "run.json");
+  expect(held).toBe("review-only");
+  expect(resolveMode(held, null)).toBe("review-only");
+  expect(resolveMode(held, "review-only")).toBe("review-only");
+  expect(() => resolveMode(held, "work-first")).toThrow(
+    "--mode work-first cannot be changed by --continue-from (the earlier run held: review-only).",
+  );
+});
+
+// Usefulness: verifies a transcript that recorded no mode continues with no mode, and any mode
+// flag on it is refused with the earlier mode shown as none.
+test("a transcript with no recorded mode takes no mode flag", () => {
+  expect(earlierMode(transcript(), "run.json")).toBeNull();
+  expect(earlierMode(transcript({ options: { mode: null } }), "run.json")).toBeNull();
+  expect(resolveMode(null, null)).toBeNull();
+  expect(() => resolveMode(null, "work-first")).toThrow(
+    "--mode work-first cannot be changed by --continue-from (the earlier run held: none).",
+  );
+});
+
+// Usefulness: verifies an invalid recorded mode is refused at the continuation boundary, so a
+// damaged transcript never starts a run under an unknown loop policy.
+test("an invalid recorded mode is refused", () => {
+  for (const mode of ["bogus", 42, true]) {
+    expect(() => earlierMode(transcript({ options: { mode } }), "run.json")).toThrow(
+      "--continue-from run.json has an invalid mode option: " + JSON.stringify(mode) + ".",
+    );
+  }
 });
 
 // Usefulness: verifies an older transcript restores the latest child report from its events.
