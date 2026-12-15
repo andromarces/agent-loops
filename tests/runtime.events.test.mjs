@@ -64,14 +64,25 @@ test("runtime emits an invocation event per CLI call with adapter usage", async 
         role: "orchestrator",
         status: "ok",
         stepsUsed: 0,
+        promptBytes: Buffer.byteLength(orchAdapter.recorded[0].prompt, "utf8"),
+        contextTokens: null,
         usage: { totalCostUsd: 0.1 },
       },
-      { type: "invocation", role: "worker", status: "ok", stepsUsed: 1 },
+      {
+        type: "invocation",
+        role: "worker",
+        status: "ok",
+        stepsUsed: 1,
+        promptBytes: Buffer.byteLength(workerAdapter.recorded[0].prompt, "utf8"),
+        contextTokens: null,
+      },
       {
         type: "invocation",
         role: "orchestrator",
         status: "ok",
         stepsUsed: 1,
+        promptBytes: Buffer.byteLength(orchAdapter.recorded[1].prompt, "utf8"),
+        contextTokens: null,
         usage: { totalCostUsd: 0.2 },
       },
       {
@@ -79,6 +90,8 @@ test("runtime emits an invocation event per CLI call with adapter usage", async 
         role: "orchestrator",
         status: "ok",
         stepsUsed: 1,
+        promptBytes: Buffer.byteLength(orchAdapter.recorded[2].prompt, "utf8"),
+        contextTokens: null,
         usage: { totalCostUsd: 0.3 },
       },
     ]);
@@ -125,7 +138,14 @@ test("runtime emits an error invocation event when the CLI call throws", async (
 
     const workerInvocations = events.filter((e) => e.type === "invocation" && e.role === "worker");
     expect(workerInvocations).toEqual([
-      { type: "invocation", role: "worker", status: "error", stepsUsed: 1 },
+      {
+        type: "invocation",
+        role: "worker",
+        status: "error",
+        stepsUsed: 1,
+        promptBytes: Buffer.byteLength(workerAdapter.recorded[0].prompt, "utf8"),
+        contextTokens: null,
+      },
     ]);
   } finally {
     gitDouble.answer = null;
@@ -176,6 +196,8 @@ test("runtime keeps adapter usage on an error invocation event and clears it fro
         role: "worker",
         status: "error",
         stepsUsed: 1,
+        promptBytes: Buffer.byteLength(workerAdapter.recorded[0].prompt, "utf8"),
+        contextTokens: null,
         usage: { totalCostUsd: 0.05 },
       },
     ]);
