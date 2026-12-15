@@ -310,7 +310,7 @@ A `no-required-checks` event records a finish the `--require-ci` gate passed bec
 
 A `gate` event is the last event of a run that returned an exit code. It holds the final gate state: `workerRan`, `reviewerRan`, `reviewerTurnDispatched`, `acceptedSinceWorker`, `workerAfterReview`, and `lastReviewed`. A `--continue-from` run checks it against a replay of the events (see Continue a run). A run that ended on a thrown error writes none. A record written before `workerAfterReview` existed omits that field.
 
-An `invocation` event exists for every CLI call: orchestrator attempts, orchestrator repair turns, and child turns, with `status` `ok` or `error`. When the adapter exposes usage, the event carries a `usage` object. The Claude and Copilot adapters map it from the CLI result:
+An `invocation` event exists for every CLI call: orchestrator attempts, orchestrator repair turns, and child turns, with `status` `ok` or `error`. Every `invocation` event carries `promptBytes`, the UTF-8 byte length of the rendered prompt, and `contextTokens`, the current context use or null. The turn log line carries the same two fields. When the adapter exposes usage, the event carries a `usage` object. The Claude and Copilot adapters map it from the CLI result:
 
 - `models`: the per-model usage map keyed by model id. The Claude CLI exposes it; the Copilot CLI does not.
 - `mainLoop`: the top-level `usage` field. Copilot exposes a session-cumulative `result.usage` object here, with no token counts and possible `codeChanges.filesModified` paths. Claude exposes its main-loop usage here.
@@ -330,6 +330,16 @@ The Antigravity adapter maps `mainLoop` from the CLI `usage` field. Antigravity 
 The Codex adapter maps `turn.completed.usage` to `mainLoop`. The map contains input, cached input, cache-write input, output, and reasoning-output token counts. The token counts are cumulative for the thread, not per turn. Codex reports no cost or per-model usage.
 
 Other adapters emit `invocation` events without `usage` until their CLI output is mapped. Per-model usage shows which models ran inside a turn. It cannot separate parent tokens from subagent tokens on the same model.
+
+`contextTokens` is a number only when the adapter exposes one request's current context use. Claude uses the final assistant message. OpenCode uses the final `step_finish` step. Codex and Copilot record null, because their usage is cumulative for the session. Antigravity records null, because its result usage aggregates the turn.
+
+An error envelope and turn record carry `"errorKind": "context-limit"` for a classified context-limit failure. Codex and OpenCode classify cited error text. Claude Code, Copilot, and Antigravity stay unclassified (ADR 0255).
+
+On a worker or reviewer context-limit failure, the runtime clears that role session and reruns the turn once in a fresh session. The rerun gets the init task and a checkpoint. The checkpoint names its trigger and holds the last parsed Conclusion, Blockers, and Deferred, `stepsUsed`, `maxSteps`, and the work tree head and clean state. A second context-limit failure fails the turn. A headless orchestrator context-limit failure starts a fresh orchestrator conversation once with the same checkpoint.
+
+`--session-prompt-bytes <n>` is an optional init field for the headless command and `role` init. The value is a positive integer. The bound covers a role session's summed `promptBytes`. Before a turn raises the sum above n, the runtime starts a fresh session with the init task and a checkpoint.
+
+A fresh session resets the sum. A model or CLI change, a provider-safety switch, and a replaced conversation also reset the sum. The transcript role record and the role state store `sessionPromptBytes`, so a `--continue-from` run and a later `role dispatch` keep the sum. `--continue-from` keeps the stored value and refuses another value.
 
 ```json
 {

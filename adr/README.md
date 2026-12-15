@@ -9,7 +9,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0005 — [User-scope harness integrations only](0005-user-scope-integrations.md) — accepted
 - 0006 — [Require a parent session id for interactive runs](0006-require-parent-session-for-interactive-runs.md) — accepted
 - 0007 — [Concurrent role runs from one parent session](0007-concurrent-session-runs.md) — partially-superseded — Partially superseded by [ADR 0241](0241-serialize-session-entry-publication-and-removal.md).
-- 0008 — [Keep the turn history in the state file](0008-state-file-turn-history.md) — partially-superseded — Partially superseded by [ADR 0084](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md). Partially superseded by [ADR 0180](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md).
+- 0008 — [Keep the turn history in the state file](0008-state-file-turn-history.md) — partially-superseded — Partially superseded by [ADR 0084](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md). Partially superseded by [ADR 0180](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md). Partially superseded by [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md).
 - 0009 — [Declare a PR input on every run that is PR work](0009-declare-a-pr-input-on-every-run.md) — partially-superseded — Partially superseded by [ADR 0041](0041-declare-the-run-pr-after-init-with-declare-pr.md).
 - 0010 — [A runtime-owned bound on the interactive required-check wait](0010-runtime-owned-required-check-wait-bound.md) — partially-superseded — Partially superseded by [ADR 0048](0048-bind-the-wait-checks-states-to-the-pr-head-commit.md).
 - 0011 — [Supply the required-check status to the reviewer from the runtime](0011-supply-the-required-check-status-to-the-reviewer.md) — superseded — Superseded by [ADR 0024](0024-supply-the-required-check-status-for-a-named-pr.md).
@@ -28,7 +28,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0024 — [Supply the required-check status to the reviewer for every run that names a PR](0024-supply-the-required-check-status-for-a-named-pr.md) — accepted
 - 0025 — [Lock the install manifest beside the install home](0025-lock-the-install-manifest-beside-the-home.md) — accepted
 - 0026 — [Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md) — partially-superseded — Partially superseded by [ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md).
-- 0027 — [Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) — partially-superseded — Partially superseded by [ADR 0030](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md).
+- 0027 — [Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md) — partially-superseded — Partially superseded by [ADR 0030](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md). Partially superseded by [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md).
 - 0028 — [End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md) — accepted
 - 0029 — [Refuse --continue-from while a live process holds a Claude session](0029-refuse-continue-from-while-a-live-process-holds-a-claude-session.md) — superseded — Superseded by [ADR 0031](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md).
 - 0030 — [Keep the pre-assigned id of a failed first Copilot turn that saved a turn](0030-keep-the-pre-assigned-id-of-a-failed-first-copilot-turn-that-saved-a-turn.md) — accepted
@@ -203,6 +203,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
+- 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
 - 0261 — [Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md) — accepted
 - 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — accepted

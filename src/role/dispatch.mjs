@@ -9,6 +9,7 @@ import { refuseHeldIds, refuseHeldSessions } from "../lib/command-line.mjs";
 import { MAX_ENTRIES, reportedPathNames } from "../lib/evidence/entry-report.mjs";
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
+import { checkpointReport } from "../lib/checkpoint.mjs";
 import { findLocalFileChanges, hashCopiedLocalFiles } from "../lib/local-file-changes.mjs";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
@@ -75,6 +76,7 @@ function initialState(args) {
     // The report format of every child turn. A state written before the option existed reads as
     // markdown (ADR 0190, decision 5).
     reportFormat: args.reportFormat ?? "json",
+    sessionPromptBytes: args.sessionPromptBytes ?? null,
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -351,6 +353,9 @@ async function dispatchLocked(
       workerNoBrowser: state.workerNoBrowser === true,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
+      lastReport: role.lastReport ?? null,
+      maxSteps: state.maxSteps,
+      sessionPromptBytes: state.sessionPromptBytes ?? null,
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
@@ -415,6 +420,7 @@ async function dispatchLocked(
       status: "error",
       error: readableErrorMessage(err),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
       ...failedTurnEvidence(err),
     };
     // A canceled turn starts no PR read, so it never carries `workTree.pr` (ADR 0231).
@@ -559,6 +565,9 @@ async function recordResult(
   state.lastResult = { ...result, at };
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
+  if (result.status === "ok" && result.report) {
+    state.roles[roleName].lastReport = checkpointReport(result.report);
+  }
   // The kept pid set of the turn-end cleanup rides the existing save (ADR 0240).
   if (Array.isArray(role.keptTurnEndPids) && role.keptTurnEndPids.length > 0) {
     state.roles[roleName].keptTurnEndPids = role.keptTurnEndPids;
@@ -811,6 +820,16 @@ function recordRoleSession(target, source) {
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
   }
+  // The summed prompt bytes belong to the session that the next dispatch resumes (ADR 0255).
+  if (
+    source.sessionId &&
+    Number.isSafeInteger(source.sessionPromptBytes) &&
+    source.sessionPromptBytes >= 0
+  ) {
+    target.sessionPromptBytes = source.sessionPromptBytes;
+  } else {
+    target.sessionPromptBytes = 0;
+  }
 }
 
 /**
@@ -948,6 +967,8 @@ function recordTurn(state, roleName, result, at) {
     // A failed turn keeps the provider refusal class, so a later call can tell a provider-safety
     // refusal from another failure without reading response or error text.
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
+    // A context-limit failure keeps its error kind for a later call (ADR 0255).
+    ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
     verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
@@ -1002,6 +1023,7 @@ function dispatchPayload(roleName, result, reportFormat = "markdown") {
         "transient",
         "refusal",
         "refusedModel",
+        "errorKind",
         ...TURN_EVIDENCE_FIELDS,
       ]),
     };

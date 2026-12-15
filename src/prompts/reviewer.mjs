@@ -4,6 +4,7 @@ import {
   REMOTE_WRITE_ACTIONS,
   SHELL_EXCEPTION,
   SHELL_ONLY_LIMIT_SENTENCE,
+  checkpointBlock,
   initTaskBlock,
   jsonReportBlock,
   liveDataRule,
@@ -285,6 +286,8 @@ export function reviewerPrompt({
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
   reportFormat = "markdown",
+  checkpoint = null,
+  checkpointTrigger = null,
 }) {
   const supplied = prChecks === null ? "" : `\n${runtimeReadLines(prChecks).join("\n")}`;
   const noReadableChecks = requiredCheckSourceUnreadable || prChecks?.status === "unresolved";
@@ -313,7 +316,7 @@ ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, n
 
 ${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
 
-${initTaskBlock(task)}Instructions:
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}Instructions:
 ${prompt}
 `.trim(),
   );
