@@ -118,7 +118,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0140 — [Fold every closing-block list level](0140-fold-every-closing-block-list-level.md) — partially-superseded — Partially superseded by [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md).
 - 0141 — [Allow the Copilot write tool on a worker turn](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) — accepted
 - 0145 — [Keep a pre-existing work tree that holds uncommitted work](0145-keep-a-pre-existing-work-tree-with-uncommitted-work.md) — accepted
-- 0148 — [Omit dead rules from the headless orchestrator prompt](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md) — accepted
+- 0148 — [Omit dead rules from the headless orchestrator prompt](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md) — partially-superseded — Partially superseded by [ADR 0257](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md).
 - 0155 — [Run the macOS and Windows CI jobs on Node 26](0155-run-macos-and-windows-ci-on-node-26.md) — accepted
 - 0161 — [Keep Windows batch notifications in Notification Center](0161-keep-windows-notifications-in-notification-center.md) — accepted
 - 0162 — [Run every OpenCode call of a turn on a private server](0162-run-every-opencode-call-of-a-turn-on-a-private-server.md) — accepted
@@ -203,3 +203,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0252 — [Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md) — accepted
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
+- 0257 — [Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md) — accepted

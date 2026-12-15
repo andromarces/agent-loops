@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0257](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md). The first prompt no longer holds rules for conditional envelope fields, rules for both report formats, or worker body-edit shell commands. Decisions 2, 3, and 4 stay in force, and the remaining parts of decisions 1 and 5 stay in force.
 
 ## Supersedes
 

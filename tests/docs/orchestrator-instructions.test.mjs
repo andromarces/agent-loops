@@ -5,7 +5,7 @@ import { execa } from "execa";
 import { readUserDocs } from "../fs-helpers.mjs";
 import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
-import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
+import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
@@ -66,6 +66,45 @@ async function readSectionText(name) {
   const text = await readFile(join(referenceSectionsDir, name), "utf8");
   return text.replace(/\s+/g, " ");
 }
+
+// The headless result prompt with every conditional field present, for parity checks.
+function conditionalResultPrompt(reportFormat = "markdown") {
+  return resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      localSourceChangedInTurn: ["src/local.txt"],
+      sharedGitChanged: ["core.hooksPath"],
+      mainWorkTreeChanged: ["file.txt"],
+      mainWorkTreeFastForward: { before: "aaa", after: "bbb" },
+      mainWorkTreeChangedInTurn: ["file.txt"],
+      lockfileChanged: ["pnpm-lock.yaml"],
+      inheritedTmpdirEntries: ["m54-3db54ca8"],
+      packageStoreEntries: ["v11/projects/hash1"],
+      hookOutsideSlot: ["pre-push"],
+      reportOutsideBlockLabels: ["Why"],
+      reportCopiedTaskLabels: ["Conclusion"],
+      testRun: { status: "pass", exitCode: 0, advisory: true },
+      refusal: "provider-safety",
+    },
+    stepsUsed: 1,
+    maxSteps: 5,
+    reportFormat,
+  });
+}
+
+// The inherited temporary directory rule renders on the result prompt that carries the field.
+const HEADLESS_INHERITED_TMPDIR_PROMPT = resultPrompt({
+  result: {
+    role: "reviewer",
+    status: "ok",
+    response: "done",
+    inheritedTmpdirEntries: ["m54-3db54ca8"],
+  },
+  stepsUsed: 1,
+  maxSteps: 3,
+});
 
 // Asserts no commit or push in the text targets a branch of the rule's own, so a
 // target such as `main` or `origin/main` fails.
@@ -439,7 +478,7 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
@@ -493,7 +532,7 @@ test("each parent copy states that a worker turn reports the inherited temporary
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
@@ -525,7 +564,7 @@ test("each parent copy states the worker and reviewer temporary read limits", as
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) {
     for (const terms of rules) expectRuleInCopy(name, text, ...terms);
@@ -585,7 +624,12 @@ test("finish-output keeps a deferred item out of notDone on every run", async ()
 // keeps the parity check, and a removal breaks it (issue #318).
 test("interactive instructions and headless prompt share the reviewed-state rules", async () => {
   const instructions = (await readInstructions()).replace(/\s+/g, " ");
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
+  const prompt = [
+    initialPrompt({ task: "Implement feature X", maxSteps: 10 }),
+    conditionalResultPrompt(),
+  ]
+    .join("\n")
+    .replace(/\s+/g, " ");
   for (const rule of SHARED_PARENT_RULES) {
     rule(instructions);
     rule(prompt);
@@ -2248,8 +2292,11 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ];
   const promptSentences = new Set();
   const promptRuns = new Set();
-  for (const variant of variants) {
-    const rendered = initialPrompt(variant);
+  const renderedPrompts = [
+    ...variants.map((variant) => initialPrompt(variant)),
+    conditionalResultPrompt(),
+  ];
+  for (const rendered of renderedPrompts) {
     for (const sentence of flatSentences(rendered)) promptSentences.add(sentence);
     for (const run of fiveWordRuns(flatSentences(rendered).join(" "))) promptRuns.add(run);
   }

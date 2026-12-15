@@ -430,12 +430,12 @@ function workerBodyRuleCopy(prompt) {
   return prompt.slice(fallback, end === -1 ? undefined : end).replace(/\s+/g, " ");
 }
 
-// The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
+// The shared-body rule copy of the headless parent prompt: the rule bullet runs to the next
 // top-level bullet, so the copy holds no rule outside the shared-body group.
 function parentBodyRuleCopy(prompt) {
   const start = prompt.indexOf("- A worker that edits the body of a shared issue");
   expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("\n- A worker envelope carries sharedGitChanged", start);
+  const end = prompt.indexOf("\n- Treat an accept without a Checks line", start);
   expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
@@ -495,13 +495,17 @@ test("the resumed worker copy carries the body-lock rule of this checkout", () =
   );
 });
 
-// Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this
-// checkout, which the parent puts in the worker prompt, append form included.
-test("the headless parent copy carries the body-lock rule of this checkout", () => {
-  expectDefaultBodyLockRule(
-    parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 })),
-    "the headless parent copy",
-  );
+// Usefulness: acceptance #2301 — the headless parent rule copy sends the body-lock commands to the
+// worker prompt and renders no shell command itself (ADR 0257).
+test("the headless parent copy states the worker prompt carries the body-lock rule", () => {
+  const copy = parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
+  expect(copy).toMatch(/worker prompt/i);
+  expect(copy).toMatch(/body-lock commands/i);
+  expect(copy).toMatch(/append form/i);
+  expect(copy).not.toContain("body-lock --repo");
+  expect(copy).not.toContain("--append <line>");
+  expect(copy).not.toContain("gh pr edit");
+  expect(copy).not.toContain("wc -c");
 });
 
 // Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
