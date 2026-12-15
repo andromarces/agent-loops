@@ -55,6 +55,7 @@ Andro Marces
 ## Links
 
 - [Issue #2336: Move rare-field, other-format, and worker shell rules out of the headless orchestrator first prompt](https://github.com/andromarces/agent-loops/issues/2336)
+- [Pull request #2342: Move rare-field, format, and body-edit rules out of the first headless prompt](https://github.com/andromarces/agent-loops/pull/2342)
 - [ADR 0148: Omit dead rules from the headless orchestrator prompt](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md)
 - [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-validated-json-report-record.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
