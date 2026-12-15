@@ -30,7 +30,7 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
 
 ## `inheritedTmpdirEntries`
 
-- A reviewer or worker envelope reports entries in the inherited temporary directory or a literal system temporary directory, and a worker entry is reported too. The field counts entries from the turn only. A worker turn can write in the inherited directory.
+- A worker or reviewer envelope has `inheritedTmpdirEntries` only for entries directly in the inherited temporary directory, and a worker entry is reported too. The read also covers each literal system temporary directory. A worker turn can write in the inherited directory. The field counts entries from the turn only.
 - It is a diagnostic.
 - For `inheritedTmpdirEntries`, only the turn directories that this process created, matched by
   exact name, are left out.
@@ -66,7 +66,9 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
     own, so the prefix is a hint and never proof: the entry stays listed, and the parent creates no
     item for it by itself.
   - The runtime cannot attribute an entry to a turn, so the parent cannot prove ownership. The parent never deletes an entry that `inheritedTmpdirEntries` names: it leaves removal to the user. A reviewer `Notes` line never makes an entry safe to delete.
-  - Every reviewer turn that read the directory before it started carries the field, a failed, halted, or canceled turn too.
+  - Every reviewer or worker turn that read the directories before it started carries the field.
+    The turns are an ok turn, a handled error, a turn that a mutation or a snapshot error halted,
+    and a canceled turn.
   - The `role dispatch` envelope and the state file `lastResult` carry it for a halted or
     interrupted dispatch.
   - A turn that cannot carry it is one whose process ended

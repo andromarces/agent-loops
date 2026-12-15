@@ -370,8 +370,7 @@ copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer`
 For `source`, the main work tree changed after init. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn
-changed the copy: report a breach under `open`. For `both`, report a breach under `open`. When `localSourceChangedInTurn` names a path, report
-it under `open` and ask the user before a refresh.
+changed the copy: report a breach under `open`. For `both`, report a breach under `open`.
 
 Remove the work tree only after the run is terminal and, for concurrent runs in one repository, only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
 with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
@@ -437,7 +436,7 @@ of this file.
   `mainWorkTreeFastForward`, or `lockfileChanged`. Read it when a reviewer or worker envelope
   carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
   envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
-  review.
+  review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
   write a reviewer prompt, when a reviewer envelope carries `prChecks` or `testRun`, when the
   run sets `--test-cmd`, and when the reviewer could not run tests. Read it after any worker or
@@ -502,7 +501,7 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
-- For any other edit, the worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
+- For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 
