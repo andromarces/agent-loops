@@ -620,7 +620,7 @@ Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#sever
 
 When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers. An append-only edit uses the append form, which reads, appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the CLI.
 
-For any other edit, run the `body-diff` command before the write and check the re-read like the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a valid re-read, and it re-adds only the items that the valid re-read lacks.
+For any other edit, run the `body-diff` command before the write and check the re-read like the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 

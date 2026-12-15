@@ -1,5 +1,4 @@
 import { access } from "node:fs/promises";
-import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
@@ -1023,41 +1022,58 @@ test("the worker body-diff rule renders the CLI command and keeps a fallback sen
   );
   expect(fallback).toContain("body-diff");
   expect(fallback).toMatch(/cannot render/i);
-  expect(fallback).toContain("node -e");
+  expect(fallback).toContain("cmp <first file> <edited file>");
+  expect(fallback).toContain("diff <first file> <edited file> | cat -v");
+  expect(fallback).toContain("^M");
+  expect(fallback).toContain("fc.exe /b <first file> <edited file>");
+  expect(fallback).not.toContain("node -e");
   expect(fallback).not.toContain("100% QA");
 });
 
-// Usefulness: issue #2335 review — the body-diff fallback compares files without the old inline script.
-test("the worker body-diff fallback runs a portable whole-file compare", () => {
-  const prompt = workerPrompt(
-    "do the task",
-    true,
-    null,
-    { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
-    "markdown",
-    null,
-    { pr: 42 },
-  ).replace(/\s+/g, " ");
-  expect(prompt).not.toContain("100% QA");
-  expect(prompt).not.toContain("const [a,b]=process.argv.slice(1)");
-  expect(prompt).not.toContain("const lines=(s)=>");
-  const script = prompt.match(/node -e "([^"]+)"/)?.[1];
-  expect(script, "the fallback renders a node -e compare").toBeDefined();
-  const run = (first, second) => {
-    const output = [];
-    const sandbox = {
-      require: () => ({ readFileSync: (path) => (path === "first" ? first : second) }),
-      process: { argv: ["node", "first", "second"], exitCode: 0 },
-      console: { log: (line) => output.push(line) },
-    };
-    runInNewContext(script, sandbox);
-    return { output, exitCode: sandbox.process.exitCode };
+// Usefulness: issue #2335 review — the body-diff fallback gives stock tool commands and no inline script.
+test("the worker body-diff fallback renders stock byte compare commands", () => {
+  for (const first of [true, false]) {
+    const prompt = workerPrompt(
+      "do the task",
+      first,
+      null,
+      { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
+      "markdown",
+      null,
+      { pr: 42 },
+    );
+    expect(prompt).toContain("cmp <first file> <edited file>");
+    expect(prompt).toContain("diff <first file> <edited file> | cat -v");
+    expect(prompt).toContain("^M");
+    expect(prompt).toContain("fc.exe /b <first file> <edited file>");
+    expect(prompt).not.toContain("node -e");
+    expect(prompt).not.toContain("100% QA");
+    expect(prompt).not.toContain("const [a,b]=process.argv.slice(1)");
+    expect(prompt).not.toContain("const lines=(s)=>");
+  }
+});
+
+// Usefulness: issue #2335 review — no gated or fallback worker prompt variant holds an inline node -e compare.
+test("no worker prompt variant holds an inline node -e compare", () => {
+  const posix = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
   };
-  expect(run("a\r\nb\r\n", "a\nb\n")).toEqual({
-    output: [`-${JSON.stringify("a\r\nb\r\n")}`, `+${JSON.stringify("a\nb\n")}`],
-    exitCode: 1,
-  });
-  expect(run("a\n", "a\n")).toEqual({ output: [], exitCode: 0 });
+  const win = {
+    execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+    cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+    platform: "win32",
+  };
+  const fallback = { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" };
+  for (const first of [true, false]) {
+    for (const options of [posix, win, fallback]) {
+      for (const run of [{ pr: 42 }, {}]) {
+        const prompt = workerPrompt("do the task", first, null, options, "markdown", null, run);
+        expect(prompt).not.toContain("node -e");
+      }
+    }
+  }
 });
 
 // Usefulness: issue #2335 — the body-edit rules render only for a PR run or an issue task on both turns.

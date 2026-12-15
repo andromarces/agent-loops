@@ -2373,6 +2373,9 @@ test("the core instructions name the body-diff command", async () => {
   expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
   const rule = text.slice(start, text.indexOf("## Loop policy", start));
   expect(rule).toContain("body-diff");
+  expect(rule).toContain(
+    "A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.",
+  );
 });
 
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
