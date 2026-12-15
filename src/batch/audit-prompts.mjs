@@ -85,47 +85,8 @@ Rules for the document:
 }
 
 export const CONSOLIDATION_PROMPT_BYTE_LIMIT = 64_000;
+export const CONSOLIDATION_FOCUS_BYTE_LIMIT = 8_000;
 const TRUNCATION_MARKER = "...[truncated]";
-
-function consolidationPromptText({ auditId, revision, findings, issues, focus = null }) {
-  const focusText = typeof focus === "string" && focus.trim() !== "" ? focus.trim() : null;
-  const supplied = findings.map(({ reviewer, finding }) => ({
-    reviewer,
-    title: finding.title,
-    body: finding.body,
-    evidence: finding.evidence,
-  }));
-  const issueRows = issues
-    .map(({ number, title, state }) => `#${number} [${String(state).toUpperCase()}] ${title}`)
-    .join("\n");
-  return escapeLineSeparators(`You are the consolidation worker of audit run ${auditId} on revision ${revision}. Merge the reviewer findings into one issue set.
-
-The operator focus was: ${focusText === null ? "none supplied" : focusText}
-
-Reviewer findings, supplied by the runtime as JSON:
-${JSON.stringify(supplied)}
-
-Open and closed issues of the repository, supplied by the runtime as compact rows:
-${issueRows}
-
-Rules:
-- Merge findings that describe the same item. One item becomes one finding.
-- Keep every item someone can act on that any reviewer reported, even an item outside the focus. Do not drop a finding because it is not a defect.
-- Compare every finding with every supplied issue, open or closed. When an issue already covers it, set existingIssue to that number. Otherwise set existingIssue to null.
-- Never create, edit, comment on, label, or close an issue yourself. The runtime makes every remote write.
-- Keep an issue title at most 256 characters, and state the item, its location, and why someone can act on it in the body.
-
-Return exactly one fenced json code block with this document:
-{"findings":[{"title":"...","body":"...","evidence":"...","existingIssue":12}]}
-
-Use null for existingIssue when no supplied issue covers the finding, and include no other fenced json block.`);
-}
-
-const promptFits = (text) => Buffer.byteLength(text, "utf8") <= CONSOLIDATION_PROMPT_BYTE_LIMIT;
-
-export function consolidationPrompt({ auditId, revision, findings, issues, focus = null }) {
-  return consolidationPromptText({ auditId, revision, findings, issues, focus });
-}
 
 function clipText(text, fitsCandidate) {
   if (fitsCandidate(text)) return text;
@@ -142,19 +103,115 @@ function clipText(text, fitsCandidate) {
   return text.slice(0, low);
 }
 
-function fitSingleCall(base) {
-  const build = (body, evidence) =>
-    consolidationPromptText({
-      ...base,
-      findings: [
-        {
-          ...base.findings[0],
-          finding: { ...base.findings[0].finding, body, evidence },
-        },
-      ],
-    });
-  const original = base.findings[0].finding;
-  if (!promptFits(build("", ""))) {
+function clippedFocus(focus) {
+  const raw = typeof focus === "string" && focus.trim() !== "" ? focus.trim() : null;
+  if (raw === null) return null;
+  if (Buffer.byteLength(raw, "utf8") <= CONSOLIDATION_FOCUS_BYTE_LIMIT) return raw;
+  const clipped = clipText(
+    raw,
+    (candidate) =>
+      Buffer.byteLength(`${candidate}${TRUNCATION_MARKER}`, "utf8") <=
+      CONSOLIDATION_FOCUS_BYTE_LIMIT,
+  );
+  return `${clipped}${TRUNCATION_MARKER}`;
+}
+
+function normalizeFindingItem(entry, index) {
+  const nested = entry !== null && typeof entry === "object" && entry.finding !== undefined;
+  const source = nested ? (entry.finding ?? {}) : (entry ?? {});
+  return {
+    id: Number.isSafeInteger(entry?.id) ? entry.id : index,
+    reviewer: typeof entry?.reviewer === "string" ? entry.reviewer : "",
+    title: String(source.title ?? ""),
+    body: String(source.body ?? ""),
+    evidence: typeof source.evidence === "string" ? source.evidence : "",
+  };
+}
+
+function findingJson(findings) {
+  return JSON.stringify(
+    findings.map(({ id, reviewer, title, body, evidence }) => ({
+      id,
+      reviewer,
+      title,
+      body,
+      evidence,
+    })),
+  );
+}
+
+function issueRows(issues) {
+  return issues
+    .map(({ number, title, state }) => `#${number} [${String(state).toUpperCase()}] ${title}`)
+    .join("\n");
+}
+
+function matchPromptText({ auditId, revision, findings, issues, focus = null }) {
+  const focusText = clippedFocus(focus);
+  return escapeLineSeparators(`You are the consolidation matcher of audit run ${auditId} on revision ${revision}. Match reviewer findings to existing issues.
+
+The operator focus was: ${focusText === null ? "none supplied" : focusText}
+
+Reviewer findings, supplied by the runtime as JSON:
+${findingJson(findings)}
+
+Open and closed issues of the repository, supplied by the runtime as compact rows:
+${issueRows(issues)}
+
+Rules:
+- Compare every finding with every supplied issue, open or closed, and return a match entry only when a supplied issue covers the finding.
+- Keep every item someone can act on that any reviewer reported, even an item outside the focus. Do not drop a finding because it is not a defect.
+- Use the finding id from the JSON and the issue number from the compact rows.
+- Do not merge or retitle findings, and never create, edit, comment on, label, or close an issue yourself. The runtime makes every remote write.
+
+Return exactly one fenced json code block with this document:
+{"matches":[{"id":3,"existingIssue":12}]}
+
+Include only matches, and include no other fenced json block.`);
+}
+
+function mergePromptText({ auditId, revision, findings, focus = null }) {
+  const focusText = clippedFocus(focus);
+  return escapeLineSeparators(`You are the consolidation merger of audit run ${auditId} on revision ${revision}. Merge the unmatched reviewer findings into one issue set.
+
+The operator focus was: ${focusText === null ? "none supplied" : focusText}
+
+Unmatched reviewer findings, supplied by the runtime as JSON:
+${findingJson(findings)}
+
+Rules:
+- Merge findings that describe the same item into one merged finding.
+- Keep every item someone can act on that any reviewer reported, even an item outside the focus. Do not drop a finding because it is not a defect.
+- List every finding id that feeds a merged finding in its sources array.
+- Never create, edit, comment on, label, or close an issue yourself, because the runtime makes every remote write.
+- Keep an issue title at most 256 characters, and state the item, its location, and why someone can act on it in the body.
+
+Return exactly one fenced json code block with this document:
+{"findings":[{"sources":[1,2],"title":"...","body":"...","evidence":"..."}]}
+
+Include every finding id in exactly one sources array, and include no other fenced json block.`);
+}
+
+const promptFits = (text) => Buffer.byteLength(text, "utf8") <= CONSOLIDATION_PROMPT_BYTE_LIMIT;
+
+export function consolidationPrompt({ auditId, revision, findings, issues, focus = null }) {
+  const items = findings.map(normalizeFindingItem);
+  return matchPromptText({ auditId, revision, findings: items, issues, focus });
+}
+
+export function consolidationMergePrompt({ auditId, revision, findings, focus = null }) {
+  const items = findings.map(normalizeFindingItem);
+  return mergePromptText({ auditId, revision, findings: items, focus });
+}
+
+function splitInHalf(items) {
+  const middle = Math.ceil(items.length / 2);
+  return [items.slice(0, middle), items.slice(middle)];
+}
+
+function clipFindingForPrompt(finding, render) {
+  const empty = { ...finding, body: "", evidence: "" };
+  if (!promptFits(render(empty))) {
     throw new Error("the consolidation prompt cannot fit within its byte bound");
   }
   const mark = (originalText, candidate) =>
@@ -163,91 +220,50 @@ function fitSingleCall(base) {
       : candidate === ""
         ? ""
         : `${candidate}${TRUNCATION_MARKER}`;
-  const evidence = clipText(original.evidence, (candidate) =>
-    promptFits(build("", mark(original.evidence, candidate))),
+  const evidence = clipText(finding.evidence, (candidate) =>
+    promptFits(render({ ...finding, body: "", evidence: mark(finding.evidence, candidate) })),
   );
-  const keptEvidence = mark(original.evidence, evidence);
-  const body = clipText(original.body, (candidate) =>
-    promptFits(build(mark(original.body, candidate), keptEvidence)),
+  const keptEvidence = mark(finding.evidence, evidence);
+  const body = clipText(finding.body, (candidate) =>
+    promptFits(render({ ...finding, body: mark(finding.body, candidate), evidence: keptEvidence })),
   );
+  const keptBody = mark(finding.body, body);
+  const clippedFinding = { ...finding, body: keptBody, evidence: keptEvidence };
   return {
-    findings: [
-      {
-        ...base.findings[0],
-        finding: { ...original, body: mark(original.body, body), evidence: keptEvidence },
-      },
-    ],
-    issues: base.issues,
-    prompt: build(mark(original.body, body), keptEvidence),
+    finding: clippedFinding,
+    prompt: render(clippedFinding),
+    clipped: keptBody !== finding.body || keptEvidence !== finding.evidence,
   };
 }
 
-/** Returns bounded consolidation calls, splitting findings and issues until each prompt fits. */
-export function consolidationCalls({ auditId, revision, findings, issues, focus = null }) {
+/** Plans phase-one match calls, shrinking issues before clipping any finding. */
+export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
+  const items = findings.map(normalizeFindingItem);
+  if (items.length === 0 || issues.length === 0) return [];
   const calls = [];
+  const render = (findingBatch, issueGroup) =>
+    matchPromptText({ auditId, revision, findings: findingBatch, issues: issueGroup, focus });
   const walk = (findingBatch, issueGroup) => {
-    const prompt = consolidationPromptText({
-      auditId,
-      revision,
-      findings: findingBatch,
-      issues: issueGroup,
-      focus,
-    });
+    const prompt = render(findingBatch, issueGroup);
     if (promptFits(prompt)) {
-      calls.push({ findings: findingBatch, issues: issueGroup, prompt });
+      calls.push({ findings: findingBatch, issues: issueGroup, prompt, clippedIds: [] });
       return;
     }
-    const findingsAlone = consolidationPromptText({
-      auditId,
-      revision,
-      findings: findingBatch,
-      issues: [],
-      focus,
-    });
-    const split = (items) => {
-      const middle = Math.ceil(items.length / 2);
-      return [items.slice(0, middle), items.slice(middle)];
-    };
-    if (findingBatch.length > 1 && (!promptFits(findingsAlone) || issueGroup.length <= 1)) {
-      const [left, right] = split(findingBatch);
+    const findingsAlone = render(findingBatch, []);
+    if (findingBatch.length > 1 && !promptFits(findingsAlone)) {
+      const [left, right] = splitInHalf(findingBatch);
       walk(left, issueGroup);
       walk(right, issueGroup);
       return;
     }
     if (issueGroup.length > 1) {
-      if (findingBatch.length === 1) {
-        const minimal = consolidationPromptText({
-          auditId,
-          revision,
-          findings: [
-            {
-              ...findingBatch[0],
-              finding: { ...findingBatch[0].finding, body: "", evidence: "" },
-            },
-          ],
-          issues: issueGroup,
-          focus,
-        });
-        if (promptFits(minimal)) {
-          calls.push(
-            fitSingleCall({
-              auditId,
-              revision,
-              findings: findingBatch,
-              issues: issueGroup,
-              focus,
-            }),
-          );
-          return;
-        }
-      }
-      const [left, right] = split(issueGroup);
+      const [left, right] = splitInHalf(issueGroup);
       walk(findingBatch, left);
       walk(findingBatch, right);
       return;
     }
     if (findingBatch.length > 1) {
-      const [left, right] = split(findingBatch);
+      const [left, right] = splitInHalf(findingBatch);
       walk(left, issueGroup);
       walk(right, issueGroup);
       return;
@@ -255,46 +271,142 @@ export function consolidationCalls({ auditId, revision, findings, issues, focus 
     if (findingBatch.length === 0) {
       throw new Error("the consolidation prompt cannot fit within its byte bound");
     }
-    calls.push(
-      fitSingleCall({
-        auditId,
-        revision,
-        findings: findingBatch,
-        issues: issueGroup,
-        focus,
-      }),
+    const clipped = clipFindingForPrompt(findingBatch[0], (finding) =>
+      render([finding], issueGroup),
     );
+    calls.push({
+      findings: [clipped.finding],
+      issues: issueGroup,
+      prompt: clipped.prompt,
+      clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
+    });
   };
-  walk(findings, issues);
+  walk(items, issues);
   return calls;
 }
 
-/** Merges validated consolidation documents by normalized title and keeps the lowest match. */
-export function mergeConsolidations(documents, issues) {
-  const numbers = new Set(issues.map((issue) => issue.number));
-  const byTitle = new Map();
-  const merged = [];
-  for (const document of documents) {
-    for (const finding of document) {
-      const title = finding.title.trim();
-      const key = title.toLowerCase();
-      const entry = byTitle.get(key);
-      if (entry === undefined) {
-        const created = { ...finding, title };
-        byTitle.set(key, created);
-        merged.push(created);
-        continue;
-      }
-      if (
-        finding.existingIssue !== null &&
-        (entry.existingIssue === null || finding.existingIssue < entry.existingIssue)
-      ) {
-        entry.existingIssue = finding.existingIssue;
-      }
+/** Plans phase-two merge calls over unmatched findings only. */
+export function consolidationMergeCalls({ auditId, revision, findings, focus = null }) {
+  const items = findings.map(normalizeFindingItem);
+  if (items.length === 0) return [];
+  const calls = [];
+  const render = (findingBatch) =>
+    mergePromptText({ auditId, revision, findings: findingBatch, focus });
+  const walk = (findingBatch) => {
+    const prompt = render(findingBatch);
+    if (promptFits(prompt)) {
+      calls.push({ findings: findingBatch, prompt, clippedIds: [] });
+      return;
+    }
+    if (findingBatch.length > 1) {
+      const [left, right] = splitInHalf(findingBatch);
+      walk(left);
+      walk(right);
+      return;
+    }
+    if (findingBatch.length === 0) {
+      throw new Error("the consolidation prompt cannot fit within its byte bound");
+    }
+    const clipped = clipFindingForPrompt(findingBatch[0], (finding) => render([finding]));
+    calls.push({
+      findings: [clipped.finding],
+      prompt: clipped.prompt,
+      clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
+    });
+  };
+  walk(items);
+  return calls;
+}
+
+export const consolidationCalls = consolidationMatchCalls;
+
+function parseFencedDocument(response, key, normalize) {
+  if (typeof response !== "string") return null;
+  const candidates = [];
+  for (const match of response.matchAll(/```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi)) {
+    candidates.push(match[1]);
+  }
+  const trimmed = response.trim();
+  if (trimmed.startsWith("{")) candidates.push(trimmed);
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    let value;
+    try {
+      value = JSON.parse(candidates[index]);
+    } catch {
+      continue;
+    }
+    if (value !== null && typeof value === "object" && Array.isArray(value[key])) {
+      const normalized = normalize(value[key]);
+      if (normalized !== null) return normalized;
     }
   }
-  for (const finding of merged) {
-    if (finding.existingIssue !== null && !numbers.has(finding.existingIssue)) return null;
+  return null;
+}
+
+function normalizeMatches(raw) {
+  const matches = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+    if (!Number.isSafeInteger(entry.id) || entry.id < 0) return null;
+    if (!Number.isSafeInteger(entry.existingIssue) || entry.existingIssue < 1) return null;
+    matches.push({ id: entry.id, existingIssue: entry.existingIssue });
   }
-  return merged;
+  return matches;
+}
+
+export function parseMatches(response) {
+  return parseFencedDocument(response, "matches", normalizeMatches);
+}
+
+export function validateMatches(matches, findingIds, issueNumbers) {
+  if (matches === null) return null;
+  const ids = new Set(findingIds);
+  const numbers = new Set(issueNumbers);
+  const picked = new Map();
+  for (const match of matches) {
+    if (!ids.has(match.id) || !numbers.has(match.existingIssue)) return null;
+    const current = picked.get(match.id);
+    if (current === undefined || match.existingIssue < current) {
+      picked.set(match.id, match.existingIssue);
+    }
+  }
+  return [...picked.entries()].map(([id, existingIssue]) => ({ id, existingIssue }));
+}
+
+function normalizeMergedFindings(raw) {
+  const findings = [];
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+    if (typeof entry.title !== "string" || typeof entry.body !== "string") return null;
+    const title = entry.title.trim();
+    const body = entry.body.trim();
+    if (title === "" || body === "" || title.length > MAX_TITLE_LENGTH) return null;
+    const evidence = typeof entry.evidence === "string" ? entry.evidence.trim() : "";
+    if (!Array.isArray(entry.sources) || entry.sources.length === 0) return null;
+    const sources = [];
+    for (const id of entry.sources) {
+      if (!Number.isSafeInteger(id) || id < 0 || sources.includes(id)) return null;
+      sources.push(id);
+    }
+    findings.push({ sources, title, body, evidence });
+  }
+  return findings;
+}
+
+export function parseMergedFindings(response) {
+  return parseFencedDocument(response, "findings", normalizeMergedFindings);
+}
+
+export function validateMergedFindings(findings, findingIds) {
+  if (findings === null) return null;
+  const ids = new Set(findingIds);
+  const seen = new Set();
+  for (const finding of findings) {
+    for (const id of finding.sources) {
+      if (!ids.has(id) || seen.has(id)) return null;
+      seen.add(id);
+    }
+  }
+  if (seen.size !== ids.size) return null;
+  return findings;
 }

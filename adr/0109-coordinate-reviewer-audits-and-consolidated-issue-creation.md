@@ -15,6 +15,7 @@ Every other decision, consequence, and acceptance check stays in force.
 
 - Decision 4's rule that an audit reviewer turn uses the existing reviewer prompt with its required-check rule.
 - Decision 6's rule that one consolidation worker runs one turn over every finding and every issue.
+- Decision 7's rule that no two consolidated entries share a title.
 
 Every other decision, consequence, and acceptance check stays in force.
 

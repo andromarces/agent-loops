@@ -336,7 +336,8 @@ ${remoteWriteRule}
 ${probeCopyRule("repository")}
 ${processRule}
 ${secretFileRule}
-${testSlotRule()}${sandbox}
+${testSlotRule()}
+${unnamedHostRule()}${sandbox}
 
 Instructions:
 ${prompt}`,

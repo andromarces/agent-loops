@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import {
   consolidationCalls,
+  consolidationMatchCalls,
   consolidationPrompt,
   parseFindings,
 } from "../../src/batch/audit-prompts.mjs";
@@ -20,7 +21,7 @@ test("findings parse only from a valid fenced document", () => {
   expect(parseFindings(fenced({ findings: [{ title: "", body: "B" }] }))).toBeNull();
 });
 
-// Usefulness: the consolidation prompt keeps compact issue rows and unindented findings within the bound.
+// Usefulness: the consolidation prompt keeps compact issue rows and unindented findings.
 test("the consolidation prompt uses compact issue rows and unindented findings", () => {
   const prompt = consolidationPrompt({
     auditId: "audit-1",
@@ -35,7 +36,7 @@ test("the consolidation prompt uses compact issue rows and unindented findings",
   });
   expect(prompt).toContain("#12 [OPEN] Open item\n#34 [CLOSED] Closed item");
   expect(prompt).toContain(
-    '[{"reviewer":"claude","title":"One","body":"Body","evidence":"a.mjs:1"}]',
+    '[{"id":0,"reviewer":"claude","title":"One","body":"Body","evidence":"a.mjs:1"}]',
   );
   expect(prompt).not.toContain('"number": 12');
   expect(prompt).not.toContain('\n  "reviewer"');
@@ -57,4 +58,33 @@ test("a consolidation prompt over the bound clips one oversized finding", () => 
   expect(calls).toHaveLength(1);
   expect(Buffer.byteLength(calls[0].prompt, "utf8")).toBeLessThanOrEqual(64_000);
   expect(calls[0].prompt).toContain("[truncated]");
+});
+
+// Usefulness: the issue group shrinks before a finding is clipped, so no text is cut early.
+test("a match call shrinks the issue group before it clips a finding", () => {
+  const finding = {
+    id: 0,
+    reviewer: "claude",
+    title: "Big",
+    body: "q".repeat(62_500),
+    evidence: "e",
+  };
+  const issues = [
+    { number: 1, title: "I" + "a".repeat(240), state: "OPEN", url: "https://example/1" },
+    { number: 2, title: "J" + "b".repeat(240), state: "OPEN", url: "https://example/2" },
+  ];
+  const calls = consolidationMatchCalls({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [finding],
+    issues,
+  });
+  expect(calls).toHaveLength(2);
+  for (const call of calls) {
+    expect(Buffer.byteLength(call.prompt, "utf8")).toBeLessThanOrEqual(64_000);
+    expect(call.issues).toHaveLength(1);
+    expect(call.clippedIds).toEqual([]);
+    expect(call.findings[0].body).toBe(finding.body);
+    expect(call.prompt).not.toContain("[truncated]");
+  }
 });

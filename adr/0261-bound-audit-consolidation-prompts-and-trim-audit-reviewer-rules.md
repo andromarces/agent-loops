@@ -10,6 +10,7 @@ This ADR partially supersedes [ADR 0109: Coordinate reviewer audits and consolid
 
 - Decision 4's rule that an audit reviewer turn uses the existing reviewer prompt with its required-check rule.
 - Decision 6's rule that one consolidation worker runs one turn over every finding and every issue.
+- Decision 7's rule that no two consolidated entries share a title.
 
 Every other decision, consequence, and acceptance check of ADR 0109 stays in force.
 
@@ -19,32 +20,38 @@ Every other decision, consequence, and acceptance check of ADR 0109 stays in for
 
 ## Context
 
-The audit consolidation prompt can exceed the context of the consolidation model. `consolidationPrompt` puts every finding and every issue into one indented prompt. The runtime reads up to 999 issues, and each reviewer can return 100 findings with unbounded body and evidence.
+The audit consolidation prompt can exceed the context of the consolidation model. An earlier version put every finding and every issue into one indented prompt. The runtime reads up to 999 issues, and each reviewer can return 100 findings with unbounded body and evidence.
 
-An audit reviewer turn receives the full reviewer prompt. That prompt includes PR-review rules and Markdown closing-block rules that audit does not use. Audit reads only its `{"findings":[...]}` JSON document through `parseFindings`.
+An audit reviewer turn received the full reviewer prompt. That prompt included PR-review rules and Markdown closing-block rules that audit does not use. Audit reads only its `{"findings":[...]}` JSON document through `parseFindings`.
 
 ## Decision
 
-1. **Issue rows use a compact form.** The consolidation prompt sends each issue as `#<n> [OPEN] <title>` or `#<n> [CLOSED] <title>`. Findings stay JSON with no indentation.
-2. **Each consolidation prompt stays within 64,000 UTF-8 bytes.** The runtime splits the issue list into groups above that bound. The runtime also splits the finding list into batches when the findings alone pass the bound. Each call pairs one finding batch with one issue group. Every finding meets every issue group. A single finding that cannot fit loses trailing body or evidence with a marker.
-3. **The runtime merges every call result after the last call.** A finding that any call matches to an existing issue keeps that match and creates no issue. When several calls name different issues, the lowest issue number wins. Findings with the same normalized title merge into one entry. The first occurrence keeps the title, body, and evidence. New issues are decided only after every call ends.
-4. **The audit reviewer prompt carries only the safety rules.** It carries the read-only, scratch, sandbox, test-slot, secret-file, process, and probe-copy rules. It carries no closing-block rule and no PR-review rule. It reuses the existing rule helpers.
-5. **Resume state and writes stay compatible.** A stored audit state from earlier code still resumes. The runtime writes state only when a stored value changes.
+1. **Each finding has a stable runtime id.** The runtime numbers flattened reviewer findings from zero. Prompts send each finding as JSON with its id, reviewer, title, body, and evidence.
+2. **Phase one returns id-to-issue matches only.** Match calls pair finding groups with issue groups. Each call sends issues as compact `#<n> [OPEN] <title>` or `#<n> [CLOSED] <title>` rows and unindented finding JSON. A call returns only `{"matches":[{"id":3,"existingIssue":12}]}`. The runtime rejects an id outside its finding group or an issue number outside its issue group. A finding that any call matches links that issue, and the lowest issue number wins a conflict.
+3. **Phase two merges only unmatched findings.** Merge calls send unmatched findings with their ids. A reply holds `{"findings":[{"sources":[1,2],"title":"...","body":"...","evidence":"..."}]}`. The runtime validates that every unmatched id appears in exactly one merged finding. A dropped, doubled, or unknown id pauses the run before any creation. Two distinct findings that share a title both survive.
+4. **The merge bound has a known limit.** Each consolidation prompt stays within 64,000 UTF-8 bytes. The runtime shrinks the issue group before it splits findings. It clips a finding only when one finding, the fixed text, and one issue row pass the bound. When unmatched findings pass the bound, the runtime splits them into merge groups. Duplicates in different merge groups are not merged, and this known limit keeps the existing duplicate contract within each group.
+5. **The runtime restores clipped reviewer text.** Stored reviewer findings stay unclipped. A created issue with one clipped source uses the original stored body and evidence. A multi-source merged finding that holds a clipped source appends each clipped source's original text to its body.
+6. **The focus has a consolidation limit.** Consolidation prompts clip the focus to 8,000 UTF-8 bytes with a marker. The audit reviewer prompt keeps the full focus. Argument validation stays unchanged. A valid 66,000-byte focus file with an empty issue list consolidates.
+7. **The audit reviewer prompt carries the safety rules only.** It carries the read-only, scratch, sandbox, test-slot, secret-file, process, probe-copy, and unnamed-host rules. It carries no closing-block rule and no PR-review rule. It reuses the existing rule helpers.
+8. **Resume state and writes stay compatible.** A stored audit state from earlier code still resumes. The runtime writes state only when a stored value changes.
 
 ## Consequences
 
-- Every consolidation call holds at most 64,000 UTF-8 bytes of prompt.
-- A large issue list or finding set runs in several consolidation calls and still checks every finding against every issue.
-- A cross-group match links the existing issue instead of creating a duplicate.
-- An audit reviewer turn avoids the PR-review rules and the closing-block instructions.
-- A single finding over the bound is clipped with a marker.
+- Each consolidation prompt holds at most 64,000 UTF-8 bytes.
+- Every finding meets every issue group in phase one.
+- A cross-group match links one existing issue and creates no duplicate.
+- A dropped, doubled, or unknown source id pauses before creation.
+- A created issue keeps the full reviewer text of each clipped source.
+- A large unmatched finding set splits merge groups and can miss cross-group duplicates.
+- An audit reviewer turn avoids PR-review rules and closing-block instructions while keeping the unnamed-host rule.
 
 ## Alternatives
 
-1. **Reject an audit whose consolidation prompt exceeds 64,000 bytes.** Rejected. The runtime can split the prompt and complete the same audit.
-2. **Truncate every issue list to a fixed count.** Rejected. The bound needs byte coverage because titles vary in size.
-3. **Keep the existing reviewer prompt for audit reviewers.** Rejected. Audit reads only its JSON document, so the extra rules waste prompt bytes.
-4. **Merge matches by the first non-null call instead of the lowest number.** Rejected. The lowest number is deterministic across call order.
+1. **Reject an audit whose consolidation prompt passes 64,000 bytes.** Rejected. The runtime can split the prompt and complete the same audit.
+2. **Merge all findings by normalized title.** Rejected. Distinct findings with one title collapsed, and matches lost their source identity.
+3. **Clip a finding before shrinking the issue group.** Rejected. The clipping cut finding text that a smaller issue group kept whole.
+4. **Keep the full focus in consolidation prompts.** Rejected. A valid focus file can exceed the prompt context and stop a clean audit.
+5. **Keep the existing reviewer prompt for audit reviewers.** Rejected. Audit reads only its JSON document, so the extra rules waste prompt bytes.
 
 ## Authors
 
