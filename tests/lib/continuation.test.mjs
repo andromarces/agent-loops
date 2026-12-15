@@ -5,9 +5,11 @@ import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
   earlierReportFormat,
+  earlierSessionPromptBytes,
   readContinuation,
   resolveReportFormat,
   resolveReviewerSandbox,
+  resolveSessionPromptBytes,
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
@@ -981,4 +983,45 @@ test("resolveReportFormat allows an explicit markdown and refuses a different va
   expect(() => resolveReportFormat("markdown", "json")).toThrow(
     "cannot be changed by --continue-from",
   );
+});
+
+// Usefulness: verifies the prompt-byte sum and last report restore with their session id.
+test("restoreSessions copies sessionPromptBytes and lastReport for a restored session", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.worker.sessionPromptBytes = 1234;
+  earlier.roles.worker.lastReport = {
+    conclusion: "done",
+    blockers: "none",
+    deferred: "later",
+  };
+  earlier.roles.reviewer.sessionPromptBytes = 10;
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.sessionPromptBytes).toBe(1234);
+  expect(next.worker.lastReport).toEqual({
+    conclusion: "done",
+    blockers: "none",
+    deferred: "later",
+  });
+  expect(next.reviewer.sessionPromptBytes).toBeUndefined();
+});
+
+// Usefulness: verifies a malformed prompt-byte sum is refused at the continuation boundary.
+test("readContinuation rejects a malformed sessionPromptBytes value", async () => {
+  const bad = transcript();
+  bad.roles.worker.sessionPromptBytes = -1;
+  await expect(readJson(bad)).rejects.toThrow("invalid worker role");
+});
+
+// Usefulness: verifies the session prompt-byte option survives a continuation and rejects a change.
+test("the session prompt-byte option survives a continuation", () => {
+  const earlier = transcript({ options: { sessionPromptBytes: 4096 } });
+  const held = earlierSessionPromptBytes(earlier, "run.json");
+  expect(held).toBe(4096);
+  expect(resolveSessionPromptBytes(held, null)).toBe(4096);
+  expect(resolveSessionPromptBytes(held, 4096)).toBe(4096);
+  expect(() => resolveSessionPromptBytes(held, 8192)).toThrow(
+    "--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: 4096).",
+  );
+  expect(earlierSessionPromptBytes(transcript(), "run.json")).toBeNull();
 });

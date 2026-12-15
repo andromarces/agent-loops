@@ -1611,3 +1611,25 @@ test("claude combines the shell and browser denials on a worker turn", async () 
   expect(deny.split(",")).toEqual([...DENIED_TOOLS, ...BROWSER_DENIED_TOOLS]);
   expect(args).toContain("--no-chrome");
 });
+
+// Usefulness: verifies Claude records the current context size from per-turn token counts.
+test("claude records contextTokens from result usage", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: JSON.stringify({
+      session_id: "s1",
+      result: "ok",
+      usage: {
+        input_tokens: 10,
+        output_tokens: 5,
+        cache_read_input_tokens: 20,
+        cache_creation_input_tokens: 3,
+      },
+    }),
+    stderr: "",
+  });
+
+  const state = { kind: "claude", sessionId: "s1", model: null, effort: null };
+  await runClaude(state, "p", { cwd: "/path", readOnly: false });
+
+  expect(state.contextTokens).toBe(33);
+});

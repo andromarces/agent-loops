@@ -734,3 +734,33 @@ test("--compare-head conflicts with --pr, --require-ci, and review-only", () => 
     "--compare-head compares a PR head, and review-only has no PR work",
   );
 });
+
+// Usefulness: verifies --session-prompt-bytes requires a positive integer on the headless command.
+test.each(["0", "-1", "1.5", "abc"])(
+  "--session-prompt-bytes refuses %s on the headless command",
+  (value) => {
+    expect(() => parseArgs([`--session-prompt-bytes=${value}`])).toThrow(
+      "--session-prompt-bytes must be a positive integer.",
+    );
+  },
+);
+
+// Usefulness: verifies the headless command accepts a positive --session-prompt-bytes value.
+test("the headless command accepts --session-prompt-bytes", () => {
+  const options = parseArgs([
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--task",
+    "t",
+    "--session-prompt-bytes=12",
+  ]);
+  expect(options.sessionPromptBytes).toBe(12);
+  expect(
+    parseArgs(["--orchestrator", "codex", "--worker", "claude", "--reviewer", "agy", "--task", "t"])
+      .sessionPromptBytes,
+  ).toBeNull();
+});

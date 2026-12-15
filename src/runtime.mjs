@@ -1,5 +1,7 @@
 import { defaultAgents } from "./agents/index.mjs";
-import { throwIfCanceled } from "./agents/shared.mjs";
+import { clearRoleSession, throwIfCanceled } from "./agents/shared.mjs";
+import { checkpointReport, readCheckpoint } from "./lib/checkpoint.mjs";
+import { checkpointBlock } from "./prompts/rules.mjs";
 import { DEFAULT_MAX_STEPS } from "./lib/args.mjs";
 import {
   COMPARE_HEAD_INPUT_REFUSAL,
@@ -145,6 +147,8 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // The configured session prompt-byte bound (ADR 0255). Null disables it.
+    sessionPromptBytes = null,
     mode = null,
     continued = false,
     earlierGate = null,
@@ -245,6 +249,8 @@ export async function runLoop(options) {
   }
 
   let stepsUsed = 0;
+  // The latest parsed child report, for a fresh orchestrator checkpoint (ADR 0255).
+  let latestChildReport = null;
   // Completion gate state. Without `mode`, a worker turn marks work mode,
   // and work mode needs a later reviewer accept. A run with no worker turn maps
   // to review-only and needs at least one reviewer report. `mode: "review-only"`
@@ -336,6 +342,15 @@ export async function runLoop(options) {
     assignedHook,
     onEvent,
     getStepsUsed: () => stepsUsed,
+    getCheckpoint: () =>
+      readCheckpoint({
+        cwd,
+        signal,
+        report: latestChildReport,
+        stepsUsed,
+        maxSteps,
+        roleName: "orchestrator",
+      }),
   });
 
   let prompt = instructions;
@@ -453,6 +468,9 @@ export async function runLoop(options) {
         workerNoShell,
         workerNoBrowser,
         localFilesCopied: copiedLocalFiles,
+        lastReport: targetRole.lastReport ?? null,
+        maxSteps,
+        sessionPromptBytes,
         requiredCheckSourceUnreadable: compareHead !== null || undeclaredPr !== null,
         ...(assignedHook ? { onSessionAssigned: assignedHook(roleName) } : {}),
         gh,
@@ -472,6 +490,10 @@ export async function runLoop(options) {
       throw err;
     }
     if (sendWorkerNote) workerNotePending = false;
+    if (result.status === "ok" && result.report) {
+      targetRole.lastReport = checkpointReport(result.report);
+      latestChildReport = result.report;
+    }
     onEvent({ type: "result", role: roleName, result, stepsUsed });
 
     // Set whatever the turn returned: a reviewer turn that ended in a handled error
@@ -538,6 +560,7 @@ function createOrchestratorAdapter({
   assignedHook,
   onEvent,
   getStepsUsed,
+  getCheckpoint,
 }) {
   return {
     async run(state, p, opts) {
@@ -586,18 +609,49 @@ function createOrchestratorAdapter({
       // conversation has not received the instructions.
       let instructionsPending = false;
       let keepReplacedMark = false;
+      let contextLimitRetryUsed = false;
+      const retryAtContextLimit = async (err) => {
+        if (readProp(err, "errorKind") !== "context-limit" || contextLimitRetryUsed) {
+          return null;
+        }
+        contextLimitRetryUsed = true;
+        logWarn("orchestrator: context limit reached; starting a fresh conversation");
+        clearRoleSession(state);
+        const checkpoint = await getCheckpoint?.();
+        instructionsPending = true;
+        const text =
+          p === instructions
+            ? `${instructions}\n\n${checkpointBlock(checkpoint).trim()}`
+            : replacedConversationPrompt(instructions, p, checkpoint);
+        const response = await call(text);
+        instructionsPending = false;
+        return response;
+      };
       try {
-        let response = await call(p);
+        let response;
+        try {
+          response = await call(p);
+        } catch (err) {
+          const recovered = await retryAtContextLimit(err);
+          if (recovered === null) throw err;
+          response = recovered;
+        }
         if (state.conversationReplaced && p !== instructions) {
           delete state.conversationReplaced;
-          instructionsPending = true;
-          logWarn(
-            "orchestrator: conversation was replaced; rerunning the turn with its instructions",
-          );
-          response = await call(
-            `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.\n\n${p}`,
-          );
-          instructionsPending = false;
+          if (!contextLimitRetryUsed) {
+            instructionsPending = true;
+            logWarn(
+              "orchestrator: conversation was replaced; rerunning the turn with its instructions",
+            );
+            try {
+              response = await call(replacedConversationPrompt(instructions, p));
+            } catch (err) {
+              const recovered = await retryAtContextLimit(err);
+              if (recovered === null) throw err;
+              response = recovered;
+            }
+            instructionsPending = false;
+          }
         }
         // A cancel can land in the post-turn snapshot, after the adapter returned.
         throwIfCanceled(opts.signal, "orchestrator");
@@ -615,6 +669,12 @@ function createOrchestratorAdapter({
       }
     },
   };
+}
+
+/** Builds the prompt of a fresh orchestrator conversation, with an optional checkpoint. */
+function replacedConversationPrompt(instructions, p, checkpoint = null) {
+  const suffix = checkpoint === null ? "" : `\n\n${checkpointBlock(checkpoint).trim()}`;
+  return `${instructions}\n\nThe conversation restarted and earlier turns are lost. Ignore the request above to choose a first action. Answer the prompt below.${suffix}\n\n${p}`;
 }
 
 /**

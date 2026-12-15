@@ -315,6 +315,27 @@ function setUsage(state, resultEvent) {
     usage.totalCostUsd = resultEvent.total_cost_usd;
   }
   setUsageOrDelete(state, Object.keys(usage).length > 0 ? usage : undefined);
+  setContextTokens(state, resultEvent?.usage);
+}
+
+/**
+ * Records the current context size from the per-turn input counts of one result event. Cache
+ * reads and cache writes belong to the same context (ADR 0255). A missing count leaves no value.
+ */
+function setContextTokens(state, usage) {
+  const values = [
+    usage?.input_tokens,
+    usage?.cache_read_input_tokens,
+    usage?.cache_creation_input_tokens,
+  ];
+  const counts = values.filter(
+    (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  if (counts.length === 0) {
+    delete state.contextTokens;
+    return;
+  }
+  state.contextTokens = counts.reduce((sum, value) => sum + value, 0);
 }
 
 /**

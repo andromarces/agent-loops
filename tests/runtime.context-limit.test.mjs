@@ -1,0 +1,186 @@
+import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
+
+// Answers `git` from memory, so each snapshot read runs no Git process.
+const gitDouble = vi.hoisted(() => ({ answer: null }));
+vi.mock("execa", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    execa: (command, args, options) =>
+      gitDouble.answer && command === "git"
+        ? gitDouble.answer(command, args, options)
+        : real.execa(command, args, options),
+  };
+});
+
+import { runLoop } from "../src/runtime.mjs";
+import { removePath } from "./fs-helpers.mjs";
+import { CLEAN_REPO_HEAD, cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
+
+const FINISH = JSON.stringify({
+  action: "finish",
+  summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+});
+
+/** Records each call before it sets a session id or runs the reply. */
+function recordingOrchestrator(replies) {
+  let count = 0;
+  return {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push({ sessionId: state.sessionId, prompt });
+      state.sessionId ??= `orch-${++count}`;
+      const reply = replies.shift();
+      return typeof reply === "function" ? reply(state, prompt) : reply;
+    },
+  };
+}
+
+let repo;
+beforeAll(async () => {
+  repo = await createCleanRepoDir();
+  gitDouble.answer = cleanRepoGit;
+});
+afterAll(async () => {
+  gitDouble.answer = null;
+  await removePath(repo);
+});
+
+const WORKER_REPORT =
+  "Conclusion: worker prev\nWhy: tests pass\nBlockers: block one\nDeferred: defer one";
+
+// Usefulness: verifies an orchestrator context-limit error starts a fresh conversation with a checkpoint.
+test("an orchestrator context-limit error restarts the conversation once with a checkpoint", async () => {
+  const orchestrator = recordingOrchestrator([
+    (state) => {
+      state.contextTokens = 7;
+      return JSON.stringify({ action: "run_worker", prompt: "work" });
+    },
+    () => {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    },
+    FINISH,
+  ]);
+  const worker = {
+    async run(state) {
+      state.sessionId ??= "worker-sess";
+      return WORKER_REPORT;
+    },
+  };
+  const events = [];
+  const result = await runLoop({
+    task: "Task 1",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    roles: {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: { orch: orchestrator, work: worker, rev: { async run() {} } },
+    onEvent: (event) => events.push(event),
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(orchestrator.recorded).toHaveLength(3);
+  expect(orchestrator.recorded[0].sessionId).toBeNull();
+  expect(orchestrator.recorded[1].sessionId).toBe("orch-1");
+  expect(orchestrator.recorded[2].sessionId).toBeNull();
+  const rerunPrompt = orchestrator.recorded[2].prompt;
+  expect(rerunPrompt).toContain("The conversation restarted and earlier turns are lost.");
+  expect(rerunPrompt).toContain(
+    '"lastReport":{"conclusion":"worker prev","blockers":"block one","deferred":"defer one"}',
+  );
+  expect(rerunPrompt).toContain('"stepsUsed":1');
+  expect(rerunPrompt).toContain('"maxSteps":5');
+  expect(rerunPrompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);
+
+  const invocations = events.filter((event) => event.type === "invocation");
+  const orchInvocations = invocations.filter((event) => event.role === "orchestrator");
+  expect(orchInvocations).toHaveLength(3);
+  expect(orchInvocations.map((event) => event.status)).toEqual(["ok", "error", "ok"]);
+  expect(orchInvocations.map((event) => event.stepsUsed)).toEqual([0, 1, 1]);
+  expect(orchInvocations[0].promptBytes).toBe(
+    Buffer.byteLength(orchestrator.recorded[0].prompt, "utf8"),
+  );
+  expect(orchInvocations[0].contextTokens).toBe(7);
+  expect(orchInvocations[2].promptBytes).toBe(Buffer.byteLength(rerunPrompt, "utf8"));
+  const workerInvocation = invocations.find((event) => event.role === "worker");
+  expect(workerInvocation.promptBytes).toBeGreaterThan(0);
+  expect(workerInvocation.contextTokens).toBeNull();
+});
+
+// Usefulness: verifies a second orchestrator context-limit error fails the run without another rerun.
+test("a second orchestrator context-limit error fails the run", async () => {
+  const limit = () => {
+    throw Object.assign(new Error("still over limit"), { errorKind: "context-limit" });
+  };
+  const orchestrator = recordingOrchestrator([limit, limit, FINISH]);
+  const caught = await runLoop({
+    task: "Task 2",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    roles: {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: {
+      orch: orchestrator,
+      work: { async run() {} },
+      rev: { async run() {} },
+    },
+  }).catch((err) => err);
+
+  expect(caught.errorKind).toBe("context-limit");
+  expect(orchestrator.recorded).toHaveLength(2);
+});
+
+// Usefulness: verifies the headless runtime passes the configured bound and last report per role.
+test("the headless configured bound starts a fresh worker session with task and checkpoint", async () => {
+  const orchestrator = recordingOrchestrator([
+    JSON.stringify({ action: "run_worker", prompt: "one" }),
+    JSON.stringify({ action: "run_worker", prompt: "two" }),
+    FINISH,
+  ]);
+  const worker = {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push({ sessionId: state.sessionId, prompt });
+      state.sessionId ??= `worker-${this.recorded.length}`;
+      return WORKER_REPORT;
+    },
+  };
+  const result = await runLoop({
+    task: "Task bound",
+    cwd: repo,
+    maxSteps: 5,
+    copyLocalFiles: false,
+    reportFormat: "markdown",
+    sessionPromptBytes: 1,
+    roles: {
+      orchestrator: { kind: "orch", sessionId: null },
+      worker: { kind: "work", sessionId: null },
+      reviewer: { kind: "rev", sessionId: null },
+    },
+    agents: { orch: orchestrator, work: worker, rev: { async run() {} } },
+  });
+
+  expect(result.exitCode).toBe(0);
+  expect(worker.recorded).toHaveLength(2);
+  expect(worker.recorded[0].sessionId).toBeNull();
+  expect(worker.recorded[1].sessionId).toBeNull();
+  const prompt = worker.recorded[1].prompt;
+  expect(prompt).toContain("Task bound");
+  expect(prompt).toContain("Context checkpoint");
+  expect(prompt).toContain(
+    '"lastReport":{"conclusion":"worker prev","blockers":"block one","deferred":"defer one"}',
+  );
+  expect(prompt).toContain('"stepsUsed":2');
+  expect(prompt).toContain('"maxSteps":5');
+  expect(prompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);
+});

@@ -15,6 +15,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   markConnectionFailure,
+  markContextLimit,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -45,6 +46,38 @@ const OVERLOAD_CODE = "overloaded";
 // carries the `ECONNRESET` code, and the message of a transport failure holds the reset form:
 // `Transport: ECONNRESET: The socket connection was closed unexpectedly.`
 const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed unexpectedly"];
+
+// opencode classifies context overflow from provider error text (packages/ai/src/provider-error.ts,
+// 0.0.0-dev-1450). The adapter matches the cited message patterns and excludes throttles.
+const CONTEXT_LIMIT_PATTERNS = [
+  /prompt is too long/i,
+  /input is too long for (?:the )?(?:requested|selected) model/i,
+  /too large for the model'?s configured input limit/i,
+  /input tokens exceeds? the model'?s? context limit/i,
+  /exceeded this model context window limit/i,
+  /exceeds the context window/i,
+  /exceeds (?:the )?(?:model'?s )?maximum context length/i,
+  /input token count.*exceeds the maximum/i,
+  /number of input tokens exceeds maximum length/i,
+  /tokens in request more than max tokens allowed/i,
+  /maximum prompt length is \d+/i,
+  /reduce the length of the messages/i,
+  /maximum context length is \d+ tokens/i,
+  /exceeds the available context size/i,
+  /greater than the context length/i,
+  /context window exceeds limit/i,
+  /context window exceeded/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /model_context_window_exceeded/i,
+  /too many tokens/i,
+  /token limit exceeded/i,
+  /prompt (?:too long|exceeds max length)/i,
+];
+const CONTEXT_LIMIT_EXCLUSIONS = [
+  /rate limit/i,
+  /too many requests/i,
+  /too many tokens(?: per day)?, please wait/i,
+];
 
 // The built-in plan agent can launch explore and general subagents through the `subagent`
 // action. They inherit the session model, so a read-only turn spends the role model budget
@@ -238,11 +271,27 @@ function firstSessionId(events) {
  */
 function flagTerminalFailure(err, events) {
   const terminal = events.findLast((event) => event?.type === "error");
-  if (isCapacityError(terminal?.error)) {
+  if (isContextLimitError(terminal?.error)) {
+    markContextLimit(err);
+  } else if (isCapacityError(terminal?.error)) {
     markCapacityFailure(err);
   } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
     markConnectionFailure(err);
   }
+}
+
+/** True when a terminal opencode error carries a cited context-limit provider message. */
+function isContextLimitError(error) {
+  if (!isJsonObject(error)) {
+    return false;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  const body = typeof error.response?.body === "string" ? error.response.body : "";
+  const text = body ? `${message}\n${body}` : message;
+  if (CONTEXT_LIMIT_EXCLUSIONS.some((pattern) => pattern.test(text))) {
+    return false;
+  }
+  return CONTEXT_LIMIT_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 /**
@@ -447,6 +496,7 @@ function setUsage(state, events) {
   let cost = 0;
   let hasTokens = false;
   let hasCost = false;
+  let lastTokens;
 
   for (const event of events) {
     // A line can parse to a non-event value, such as the `null` of a diagnostic line, so the type
@@ -459,6 +509,7 @@ function setUsage(state, events) {
 
     if (part.tokens && typeof part.tokens === "object") {
       hasTokens = true;
+      lastTokens = part.tokens;
       tokens.input += usageNumber(part.tokens.input);
       tokens.output += usageNumber(part.tokens.output);
       tokens.reasoning += usageNumber(part.tokens.reasoning);
@@ -470,6 +521,13 @@ function setUsage(state, events) {
       hasCost = true;
       cost += part.cost;
     }
+  }
+
+  const contextTokens = currentContextTokens(lastTokens);
+  if (contextTokens === null) {
+    delete state.contextTokens;
+  } else {
+    state.contextTokens = contextTokens;
   }
 
   // Two large finite values can sum to Infinity, which is not a count, so each total is dropped the
@@ -506,6 +564,19 @@ function failureMessage(err, events, timeout) {
 
 function isUsageNumber(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** Current context size of the last completed step, or null when it names no token count. */
+function currentContextTokens(tokens) {
+  if (!tokens || typeof tokens !== "object") {
+    return null;
+  }
+  const values = [tokens.input, tokens.cache?.read, tokens.cache?.write];
+  const counts = values.filter(isUsageNumber);
+  if (counts.length === 0) {
+    return null;
+  }
+  return counts.reduce((sum, value) => sum + value, 0);
 }
 
 function usageNumber(value) {

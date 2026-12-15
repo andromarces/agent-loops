@@ -1,5 +1,6 @@
 import { defaultAgents, runAgent } from "./agents/index.mjs";
-import { throwIfCanceled } from "./agents/shared.mjs";
+import { byteLength, clearRoleSession, throwIfCanceled } from "./agents/shared.mjs";
+import { readCheckpoint } from "./lib/checkpoint.mjs";
 import { settleInOrder } from "./lib/map-in-batches.mjs";
 import { errorLine, firstErrorLine, readableErrorText, readProp } from "./lib/error-message.mjs";
 import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
@@ -57,12 +58,31 @@ const TASK_ONLY_REVIEW =
 export async function invoke({ agents, state, roleName, prompt, opts, onEvent, stepsUsed }) {
   delete state.usage;
   delete state.shellDenied;
+  delete state.contextTokens;
+  const promptBytes = byteLength(prompt);
+  const priorBytes = Number.isSafeInteger(state.sessionPromptBytes) ? state.sessionPromptBytes : 0;
+  state.sessionPromptBytes = priorBytes + promptBytes;
   const emit = (status) => {
-    const event = { type: "invocation", role: roleName, status, stepsUsed };
+    const contextTokens =
+      typeof state.contextTokens === "number" && Number.isFinite(state.contextTokens)
+        ? state.contextTokens
+        : null;
+    delete state.contextTokens;
+    const event = {
+      type: "invocation",
+      role: roleName,
+      status,
+      stepsUsed,
+      promptBytes,
+      contextTokens,
+    };
     if (state.usage) {
       event.usage = state.usage;
       delete state.usage;
     }
+    logInfo(
+      `${roleName}: invocation ${status} stepsUsed=${stepsUsed} promptBytes=${promptBytes} contextTokens=${contextTokens ?? "null"}`,
+    );
     onEvent(event);
   };
   let response;
@@ -151,7 +171,7 @@ export async function runProbeTurn({
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
  *   TurnEvidence |
  *   { role: string, status: "error", error: string, transient?: string, refusal?: string,
- *     refusedModel?: string, workTree?: { head: string, clean: boolean } } & TurnEvidence
+ *     refusedModel?: string, errorKind?: "context-limit", workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */
 export async function runChild(options) {
@@ -192,6 +212,12 @@ export async function runChild(options) {
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
     localFilesCopied = [],
+    // The role's last parsed report, for a fresh-session checkpoint.
+    lastReport = null,
+    // The run's step budget, for the same checkpoint.
+    maxSteps = null,
+    // The configured session prompt-byte bound (ADR 0255). Null disables it.
+    sessionPromptBytes = null,
     // Awaited by the Claude adapter, which pre-assigns a session id, before its CLI starts, and
     // with `null` when the CLI rejected that id. Other adapters never call it. A dispatcher uses it
     // to persist the id ahead of a crash.
@@ -287,11 +313,15 @@ export async function runChild(options) {
   // A canceled turn counts as delivered, because the CLI may have received the prompt. A turn
   // that fails otherwise counts too, unless `countFailure` is false, which a caller sets when the
   // turn exists only to deliver the task.
-  const invokeWithTask = async (first, buildPrompt, { countFailure = true } = {}) => {
+  const invokeWithTask = async (
+    first,
+    buildPrompt,
+    { countFailure = true, checkpoint = null } = {},
+  ) => {
     const turnTask = taskFor(first);
     let counted = countFailure;
     try {
-      const response = await invokeRole(buildPrompt(first, turnTask));
+      const response = await invokeRole(buildPrompt(first, turnTask, checkpoint));
       counted = true;
       return response;
     } catch (err) {
@@ -302,18 +332,47 @@ export async function runChild(options) {
     }
   };
 
+  const freshCheckpoint = () =>
+    readCheckpoint({ cwd, signal, report: lastReport, stepsUsed, maxSteps, roleName });
+
   const runTurn = async (buildPrompt) => {
+    let boundCheckpoint = null;
+    if (sessionPromptBytes !== null && role.sessionId !== null) {
+      const candidate = buildPrompt(false, taskFor(false), null);
+      const sum = Number.isSafeInteger(role.sessionPromptBytes) ? role.sessionPromptBytes : 0;
+      const bytes = byteLength(candidate);
+      if (sum + bytes > sessionPromptBytes) {
+        logWarn(
+          `${roleName}: session prompt bytes exceed the bound. Starting a fresh session (${sum + bytes} > ${sessionPromptBytes}).`,
+        );
+        clearRoleSession(role);
+        boundCheckpoint = await freshCheckpoint();
+      }
+    }
     const resumedId = role.sessionId;
+    let contextLimitRerun = false;
+    const invokeOnce = async (first, checkpoint) => {
+      try {
+        return await invokeWithTask(first, buildPrompt, { checkpoint });
+      } catch (err) {
+        if (readProp(err, "errorKind") !== "context-limit" || contextLimitRerun) {
+          throw err;
+        }
+        contextLimitRerun = true;
+        logWarn(`${roleName}: context limit reached. Rerunning the turn once in a fresh session.`);
+        clearRoleSession(role);
+        return invokeOnce(true, await freshCheckpoint());
+      }
+    };
     try {
-      return await invokeWithTask(firstTurn, buildPrompt);
+      return await invokeOnce(boundCheckpoint !== null ? true : firstTurn, boundCheckpoint);
     } catch (err) {
       if (!resumedId || !readProp(err, "sessionMissing")) {
         throw err;
       }
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
-      role.sessionId = null;
-      delete role.sessionUnconfirmed;
-      return invokeWithTask(true, buildPrompt);
+      clearRoleSession(role);
+      return invokeOnce(true, null);
     }
   };
 
@@ -395,8 +454,8 @@ export async function runChild(options) {
   // The worker prompt needs no runtime read, so its builder is fixed here. The
   // reviewer prompt is built inside the mutation check, where the pre-turn
   // snapshot gives the local head the status read compares against.
-  const buildWorkerPrompt = (first, turnTask) =>
-    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote);
+  const buildWorkerPrompt = (first, turnTask, checkpoint = null) =>
+    workerPrompt(prompt, first, turnTask, {}, reportFormat, workerNote, checkpoint);
 
   /**
    * Reads the required-check status a PR-bearing run supplies to the reviewer,
@@ -583,7 +642,7 @@ export async function runChild(options) {
               if (testRun) reportLateChangedPaths(testRun, before);
               prChecks = await readStatus(reviewed);
               // Only a turn with a stored session id carries the re-read rule (ADR 0193).
-              return runFn((first, turnTask) =>
+              return runFn((first, turnTask, checkpoint = null) =>
                 reviewerPrompt({
                   prompt,
                   pr: reviewerPr ?? pr,
@@ -595,6 +654,7 @@ export async function runChild(options) {
                   scratchDir,
                   requiredCheckSourceUnreadable,
                   reportFormat,
+                  checkpoint,
                 }),
               );
             },
@@ -802,6 +862,7 @@ export async function runChild(options) {
     // An adapter marks a model that the CLI refused, so a first turn can be refunded and repaired
     // with `role set-model`.
     const refusedModel = readProp(err, "refusedModel");
+    const errorKind = readProp(err, "errorKind");
     return {
       role: roleName,
       status: "error",
@@ -809,6 +870,7 @@ export async function runChild(options) {
       ...(typeof transient === "string" ? { transient } : {}),
       ...(typeof refusal === "string" ? { refusal } : {}),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...(errorKind === "context-limit" ? { errorKind } : {}),
       ...pickTurnEvidence({ ...failedEvidence, testRun }),
     };
   } finally {

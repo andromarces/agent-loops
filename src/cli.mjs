@@ -63,6 +63,7 @@ export function parseArgs(argv) {
     workerNote: null,
     workerNoShell: false,
     workerNoBrowser: false,
+    sessionPromptBytes: null,
   };
   for (const role of ROLES) {
     options[role] = null;
@@ -230,11 +231,13 @@ async function loadContinuation({
     {
       carryEarlierEvents,
       earlierReportFormat,
+      earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
       earlierWorkerNoShell,
       readContinuation,
       resolveReportFormat,
       resolveReviewerSandbox,
+      resolveSessionPromptBytes,
       resolveWorkerNoBrowser,
       resolveWorkerNoShell,
       restoreSessions,
@@ -289,6 +292,10 @@ async function loadContinuation({
         throw Object.assign(new Error(noBrowserRefusal), { usage: true });
       }
     }
+    options.sessionPromptBytes = resolveSessionPromptBytes(
+      earlierSessionPromptBytes(earlier, options.continueFrom),
+      options.sessionPromptBytes,
+    );
     await refuseHeldSessions(roles, { signal });
     // Every continuation refusal has passed, so the run may start a process. The sleep helper
     // starts here, before the first child turn, the model probes included (ADR 0247).
@@ -588,6 +595,7 @@ export async function main(
           reportFormat: options.reportFormat,
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
+          sessionPromptBytes: options.sessionPromptBytes,
           mode: options.mode,
           continued: Boolean(options.continueFrom),
           earlierGate,

@@ -929,3 +929,34 @@ test("opencode does not mark a connection reset on exit code 143", async () => {
 
   expect(caught.transient).toBeUndefined();
 });
+
+// Usefulness: verifies an OpenCode context-overflow error maps to the context-limit error kind.
+test("opencode marks a terminal context-overflow error as context-limit", async () => {
+  const error = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.invalid",
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      status: 400,
+    }),
+  });
+
+  expect(error.errorKind).toBe("context-limit");
+});
+
+// Usefulness: verifies OpenCode records the last step token count as current context use.
+test("opencode records contextTokens from the last step", async () => {
+  const stdout = [
+    JSON.stringify({ type: "step_start", sessionID: "sess-oc", part: { type: "step-start" } }),
+    stepFinishEvent({ input: 100, output: 10, reasoning: 0, cacheRead: 20, cost: 0.01 }),
+    JSON.stringify({ type: "step_start", sessionID: "sess-oc", part: { type: "step-start" } }),
+    stepFinishEvent({ input: 200, output: 20, reasoning: 0, cacheRead: 30, cost: 0.02 }),
+    textEvent("final reply"),
+  ].join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout, stderr: "" });
+
+  const state = { kind: "opencode", sessionId: null, model: null, effort: null };
+  await runOpenCode(state, "oc prompt", { cwd: "/dir" });
+
+  expect(state.contextTokens).toBe(230);
+});

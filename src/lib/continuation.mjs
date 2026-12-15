@@ -51,7 +51,13 @@ export async function readContinuation(path) {
         typeof earlier.sessionUnconfirmed !== "boolean") ||
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
-      (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string")
+      (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
+      (earlier.sessionPromptBytes !== undefined &&
+        (!Number.isSafeInteger(earlier.sessionPromptBytes) || earlier.sessionPromptBytes < 0)) ||
+      (earlier.lastReport !== undefined &&
+        (earlier.lastReport === null ||
+          typeof earlier.lastReport !== "object" ||
+          Array.isArray(earlier.lastReport)))
     ) {
       throw new Error(`--continue-from ${path} has an invalid ${role} role.`);
     }
@@ -236,6 +242,42 @@ export function resolveWorkerNoBrowser(held, requested) {
 }
 
 /**
+ * The session prompt-byte bound that the earlier run recorded in its transcript options. A
+ * transcript from before the flag has none and reads as off (ADR 0255).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {number | null}
+ */
+export function earlierSessionPromptBytes(transcript, path) {
+  const held = transcript.options?.sessionPromptBytes;
+  if (held === undefined || held === null) {
+    return null;
+  }
+  if (!Number.isSafeInteger(held) || held < 1) {
+    throw new Error(
+      `--continue-from ${path} has an invalid sessionPromptBytes option: ${JSON.stringify(held)}.`,
+    );
+  }
+  return held;
+}
+
+/**
+ * The session prompt-byte bound of a continued run. An omitted flag keeps the held value and a
+ * changed explicit value is refused (ADR 0255).
+ * @param {number | null} held the bound that the earlier run recorded
+ * @param {number | null} requested the bound that the new call named
+ * @returns {number | null}
+ */
+export function resolveSessionPromptBytes(held, requested) {
+  if (requested !== null && requested !== held) {
+    throw new Error(
+      `--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: ${held ?? "off"}).`,
+    );
+  }
+  return held;
+}
+
+/**
  * Gives a claude role the pre-assigned id that a crashed run saved outside the work tree. The
  * record is untrusted: it applies only when it binds to this transcript state, work tree, and run, the
  * role is a claude role with no id, and the id stays unconfirmed, so the ownership check of the
@@ -320,6 +362,8 @@ export function restoreSessions(roles, earlier, cwd) {
       delete roles[role].taskSentTo;
       delete roles[role].resolvedModel;
       delete roles[role].resolvedModelSource;
+      delete roles[role].sessionPromptBytes;
+      delete roles[role].lastReport;
       continue;
     }
     roles[role].sessionId = earlier.roles[role].sessionId;
@@ -348,6 +392,28 @@ export function restoreSessions(roles, earlier, cwd) {
           roles[role].resolvedModelSource = before.resolvedModelSource ?? null;
         }
       }
+    }
+    const promptBytes = earlier.roles[role].sessionPromptBytes;
+    if (roles[role].sessionId !== null && Number.isSafeInteger(promptBytes) && promptBytes >= 0) {
+      roles[role].sessionPromptBytes = promptBytes;
+    } else {
+      delete roles[role].sessionPromptBytes;
+    }
+    const lastReport = earlier.roles[role].lastReport;
+    if (
+      lastReport &&
+      typeof lastReport === "object" &&
+      !Array.isArray(lastReport) &&
+      ["conclusion", "blockers", "deferred"].every(
+        (key) =>
+          lastReport[key] === undefined ||
+          lastReport[key] === null ||
+          typeof lastReport[key] === "string",
+      )
+    ) {
+      roles[role].lastReport = lastReport;
+    } else {
+      delete roles[role].lastReport;
     }
   }
   return changes.modelChanges === undefined && changes.cliChanges === undefined ? null : changes;
