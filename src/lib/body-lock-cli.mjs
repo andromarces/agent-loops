@@ -61,9 +61,9 @@ Options:
                          this command is refused. With --append, no command runs,
                          and every given line that the body already holds is
                          skipped.
-  --kind issue|pr        Body kind for --append. Defaults to issue. The
+  --kind issue|pr        Body kind for --append. Defaults to issue. A pull
+                         request uses gh pr view and gh pr edit. The
                          command form accepts the flag and does not use it.
-                         A pull request uses gh pr view and gh pr edit.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
                          __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
                          now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
