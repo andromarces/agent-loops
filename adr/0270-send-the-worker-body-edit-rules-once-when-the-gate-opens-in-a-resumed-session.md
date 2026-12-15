@@ -48,6 +48,7 @@ Andro Marces
 ## Links
 
 - [Issue #2358](https://github.com/andromarces/agent-loops/issues/2358)
+- [Pull request #2363](https://github.com/andromarces/agent-loops/pull/2363)
 - [ADR 0255](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
 - [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md)

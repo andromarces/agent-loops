@@ -52,6 +52,7 @@ Andro Marces
 
 - [Issue #2335](https://github.com/andromarces/agent-loops/issues/2335)
 - [Pull request #2345](https://github.com/andromarces/agent-loops/pull/2345)
+- [Pull request #2363](https://github.com/andromarces/agent-loops/pull/2363)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - Implementation:
