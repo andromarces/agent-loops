@@ -1037,7 +1037,7 @@ test("initialPrompt states the --require-accept gate when enabled", () => {
     "the runtime refuses a finish until a reviewer turn reports on the state.",
   );
   expect(prompt).toContain(
-    "After any worker turn, that reviewer turn returns a record with verdict accept.",
+    "After a worker turn, that reviewer turn must return a record with verdict accept.",
   );
 });
 
