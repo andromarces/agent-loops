@@ -27,8 +27,8 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
 - Always pass `--cwd`. It defaults to the current directory.
 - Pass every child prompt on stdin, from a shell heredoc or an equivalent such as
   `printf`. The exception is an init with `--task-file -`, which takes
-  `--prompt-file`. While a run is active, the parent guard denies the parent file-edit
-  tools for every path. That includes a scratch path outside the work
+  `--prompt-file`. While a run is active, the parent guard denies the file-edit
+  tools of the parent for every path. That includes a scratch path outside the work
   tree. `dispatch` refuses an empty stdin:
   `Prompt on stdin is empty. Pipe a prompt or use --prompt-file.`
 - The init task (`--task` or `--task-file`) reaches each child conversation once, as

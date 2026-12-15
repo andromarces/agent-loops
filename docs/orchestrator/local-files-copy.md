@@ -52,4 +52,11 @@ or a hash.
 
 For `copy`, a turn changed the copy: report a breach under `open`. For `both`, report a breach under `open`.
 
-A worker or reviewer envelope carries `localSourceChangedInTurn` when a copied source of a linked run changed inside that turn window. The turn hashes each copied source in the main work tree before and after its child call. The field names the paths, at most 20, and never content. The field is absent when no source changed or the read failed. Never read, print, or quote the file to decide.
+Each worker and reviewer turn also hashes every copied source before and after its window. A
+source that changed inside the window is reported on that turn's envelope as
+`localSourceChangedInTurn: [path]`, by path only, at most 20 paths. The field is absent when no
+source changed or the read failed. The read proves no actor: the user or another process can
+change the source too.
+
+Report a `localSourceChangedInTurn` path under `open`, and ask the user before any refresh.
+Never read, print, or quote the file to decide.

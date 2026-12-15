@@ -1,6 +1,6 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when an envelope carries any runtime advisory field below.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`. Read it too when an envelope carries any other runtime advisory field listed below.
 
 ## `sharedGitChanged`
 
@@ -30,7 +30,7 @@ Read [Local files copied into the work tree](local-files-copy.md) for the copied
 
 ## `inheritedTmpdirEntries`
 
-- A worker or reviewer envelope has `inheritedTmpdirEntries` only for entries directly in the inherited temporary directory, and a worker entry is reported too. The read also covers each literal system temporary directory. A worker turn can write in the inherited directory. The field counts entries from the turn only.
+- A reviewer or worker envelope has `inheritedTmpdirEntries` only for entries appearing directly in the inherited temporary directory or a literal system temporary directory, reported too. The field counts entries during the turn only. A worker turn can write in the inherited directory.
 - It is a diagnostic.
 - For `inheritedTmpdirEntries`, only the turn directories that this process created, matched by
   exact name, are left out.
