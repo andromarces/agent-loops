@@ -12,6 +12,7 @@ import {
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
+import { resultVerdictForFormat } from "../lib/report.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
 import { CHILD_EXIT_CEILING_MS, DEFAULT_WAIT_SECONDS } from "../lib/checks/check-wait.mjs";
@@ -771,7 +772,7 @@ ${sharedBodyEditBlock(bodyLock)}
   - It redacts each path like the other path fields, names at most 20 paths, and keeps a fixed root lockfile name byte-identical.
 - A reviewer or worker envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory or a literal system temporary directory during the turn: a worker turn can write in the inherited directory, and such an entry is reported too. A worker turn reads the literal roots independently of the inherited directory: a failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds, and the bound covers every inherited filesystem call, including the readdir, the TMPDIR realpath, and the \`registered/\` identity lookup, and a read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads them once after the turn, with no re-read and no wait. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under \`notes\` in the finish summary, by name, and never under \`open\`. The one exception is a literal-tmp/opencode-pty-<uid> name, where <uid> is a numeric user id: the OpenCode pty daemon's runtime folder is an expected tool entry on any turn, and it adds no \`notes\` item and no \`open\` item. Any other unattributed name with that prefix still goes under \`notes\`. Every other unattributed entry, a registered/ name and a foreign file such as an SQLite -shm or -wal sidecar included, goes nowhere in the finish summary: it adds no \`open\` item and no \`notes\` item. \`open\` stays \`none\` when nothing else is open.
-  - The literal system temporary directories are /tmp and /private/tmp on POSIX. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. The runtime leaves out a literal root that resolves to the inherited directory while it reads that directory too, and a new entry there is reported once as an inherited entry. A root that holds the inherited directory is read, and a write directly in it is still seen.
+  - The literal system temporary directories are /tmp and /private/tmp on POSIX, and macOS adds the resolved getconf DARWIN_USER_TEMP_DIR root. A failed or empty read of that macOS root drops only that root and logs one warning. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. The runtime leaves out a literal root that resolves to the inherited directory while it reads that directory too, and a new entry there is reported once as an inherited entry. A root that holds the inherited directory is read, and a write directly in it is still seen.
   - A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS. The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable.
   - Turn directories that this process created are left out, and every other name of that one read is listed, an al- name too.
   - A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself.
@@ -851,15 +852,24 @@ export function resultPrompt({
   timeout = null,
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
+  reportFormat = "markdown",
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const payload = {
     role: result.role,
     status: result.status,
-    ...(result.status === "ok" ? { response: result.response } : { error: result.error }),
-    // The interactive envelope carries the parsed report. The headless parent keys the
-    // closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(result.status === "ok" ? {} : { error: result.error }),
+    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
+    // turn on `report: null` instead of the response text (issue #2156).
     ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
+    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
+    ...(result.status === "ok" && (!result.report || result.reportOutsideBlockException)
+      ? { raw: result.response }
+      : {}),
+    // A reviewer result carries the verdict from the validated record or the response line.
+    ...(result.status === "ok" && result.role === "reviewer"
+      ? { verdict: resultVerdictForFormat(result, reportFormat) }
+      : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.
     // They also carry the PR check status, the evidence fields (ADR 0017), and a refused
@@ -888,7 +898,7 @@ export function resultPrompt({
   return escapeLineSeparators(
     `
 Role execution result:
-${JSON.stringify(payload, null, 2)}
+${JSON.stringify(payload)}
 ${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPr === null ? "" : `\n${undeclaredPrNote(undeclaredPr, { orchestratorKind, timeout, waitCommand })}\n`}
 ${NEXT_ACTION_TAIL}
 `.trim(),

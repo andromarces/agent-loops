@@ -477,6 +477,9 @@ function applyCommonFlag(args, arg, readInline) {
     case "--test-cmd-timeout":
       args.testCmdTimeout = readPositiveInt(arg, readInline(arg));
       break;
+    case "--session-prompt-bytes":
+      args.sessionPromptBytes = readPositiveInt(arg, readInline(arg));
+      break;
     case "--reviewer-sandbox": {
       const value = readInline(arg);
       if (!REVIEWER_SANDBOX_FLAG_MODES.includes(value)) {

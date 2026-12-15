@@ -9,13 +9,14 @@ import { refuseHeldIds, refuseHeldSessions } from "../lib/command-line.mjs";
 import { MAX_ENTRIES, reportedPathNames } from "../lib/evidence/entry-report.mjs";
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
+import { checkpointReport } from "../lib/checkpoint.mjs";
 import { findLocalFileChanges, hashCopiedLocalFiles } from "../lib/local-file-changes.mjs";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
-import { parseVerdict } from "../lib/report.mjs";
+import { resultVerdictForFormat } from "../lib/report.mjs";
 import {
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
@@ -75,6 +76,7 @@ function initialState(args) {
     // The report format of every child turn. A state written before the option existed reads as
     // markdown (ADR 0190, decision 5).
     reportFormat: args.reportFormat ?? "json",
+    sessionPromptBytes: args.sessionPromptBytes ?? null,
     stepsUsed: 0,
     lifecycle: "active",
     pr: args.pr,
@@ -355,11 +357,18 @@ async function dispatchLocked(
       workerNoBrowser: state.workerNoBrowser === true,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
+      lastReport: role.lastReport ?? null,
+      maxSteps: state.maxSteps,
+      sessionPromptBytes: state.sessionPromptBytes ?? null,
       // A pre-assigned session id is written before the CLI starts. A crash during the turn
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
       onSessionAssigned: async (id) => {
-        recordRoleSession(state.roles[roleName], { sessionId: id, ...pickUnconfirmed(role, id) });
+        recordRoleSession(state.roles[roleName], {
+          sessionId: id,
+          ...pickUnconfirmed(role, id),
+          pendingFullRules: role.pendingFullRules === true,
+        });
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch
@@ -419,6 +428,7 @@ async function dispatchLocked(
       status: "error",
       error: readableErrorMessage(err),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
+      ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
       ...failedTurnEvidence(err),
     };
     // A canceled turn starts no PR read, so it never carries `workTree.pr` (ADR 0231).
@@ -560,6 +570,9 @@ async function recordResult(
   state.lastResult = { ...result, at };
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
+  if (result.status === "ok" && result.report) {
+    state.roles[roleName].lastReport = checkpointReport(result.report);
+  }
   // The kept pid set of the turn-end cleanup rides the existing save (ADR 0240).
   if (Array.isArray(role.keptTurnEndPids) && role.keptTurnEndPids.length > 0) {
     state.roles[roleName].keptTurnEndPids = role.keptTurnEndPids;
@@ -792,9 +805,9 @@ function pickUnconfirmed(role, id) {
 /**
  * Copies the session id of a role copy to the role state. `sessionUnconfirmed` marks an id that
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
- * `conversationReplaced` is set only by a canceled turn that ran in a replaced conversation.
- * The next worker turn then sends the preamble (ADR 0027, decision 5). `taskSentTo` is the session
- * id of the conversation that last carried the init task, so no path needs its own mark for it.
+ * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
+ * keeps the full rule set pending until a full turn succeeds. `taskSentTo` is the session id of
+ * the conversation that last carried the init task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
   target.sessionId = source.sessionId;
@@ -808,9 +821,26 @@ function recordRoleSession(target, source) {
   } else {
     delete target.conversationReplaced;
   }
+  if (typeof source.pendingFullRules === "boolean") {
+    if (source.pendingFullRules) {
+      target.pendingFullRules = true;
+    } else {
+      delete target.pendingFullRules;
+    }
+  }
   // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
   if (typeof source.taskSentTo === "string") {
     target.taskSentTo = source.taskSentTo;
+  }
+  // The summed prompt bytes belong to the session that the next dispatch resumes (ADR 0255).
+  if (
+    source.sessionId &&
+    Number.isSafeInteger(source.sessionPromptBytes) &&
+    source.sessionPromptBytes >= 0
+  ) {
+    target.sessionPromptBytes = source.sessionPromptBytes;
+  } else {
+    target.sessionPromptBytes = 0;
   }
 }
 
@@ -949,26 +979,15 @@ function recordTurn(state, roleName, result, at) {
     // A failed turn keeps the provider refusal class, so a later call can tell a provider-safety
     // refusal from another failure without reading response or error text.
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
+    // A context-limit failure keeps its error kind for a later call (ADR 0255).
+    ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
-    verdict: ok && roleName === "reviewer" ? resultVerdict(state, result) : null,
+    verdict:
+      ok && roleName === "reviewer" ? resultVerdictForFormat(result, state.reportFormat) : null,
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
-}
-
-/**
- * The reviewer verdict of a run: the validated value in a json run, and the Markdown verdict line in
- * a markdown run (ADR 0190, decision 6).
- * @param {{ reportFormat?: "markdown" | "json" }} state
- * @param {{ response?: string, verdict?: string | null }} result
- * @returns {"accept" | "reject" | "unknown" | null}
- */
-function resultVerdict(state, result) {
-  if (state.reportFormat === "json") {
-    return result.verdict ?? null;
-  }
-  return parseVerdict(result.response);
 }
 
 /**
@@ -990,9 +1009,9 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
   return pr ? { ...result, workTree: { ...result.workTree, pr } } : result;
 }
 
-// Builds the envelope for one dispatched turn. When the closing block does not
-// parse, `raw` carries the whole response. A bounded tail can drop the head of a
-// long block, and with it the text the report was meant to preserve.
+// Builds the envelope for one dispatched turn. `raw` carries the whole response when the closing
+// block does not parse or a worker outside-block exception matches. A bounded tail can drop the
+// head of a long block, and with it the text the report was meant to preserve.
 function dispatchPayload(roleName, result, reportFormat = "markdown") {
   if (result.status !== "ok") {
     return {
@@ -1003,6 +1022,7 @@ function dispatchPayload(roleName, result, reportFormat = "markdown") {
         "transient",
         "refusal",
         "refusedModel",
+        "errorKind",
         ...TURN_EVIDENCE_FIELDS,
       ]),
     };
@@ -1039,11 +1059,10 @@ function dispatchPayload(roleName, result, reportFormat = "markdown") {
     ...turnResultFields(result, ["shellDenied", "workTree", ...TURN_EVIDENCE_FIELDS]),
   };
   if (roleName === "reviewer") {
-    payload.verdict =
-      reportFormat === "json" ? (result.verdict ?? null) : parseVerdict(result.response);
+    payload.verdict = resultVerdictForFormat(result, reportFormat);
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
-  if (!report) {
+  if (!report || result.reportOutsideBlockException) {
     payload.raw = result.response;
   }
   return payload;

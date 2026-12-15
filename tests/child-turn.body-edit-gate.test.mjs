@@ -48,28 +48,35 @@ async function workerPrompts(runOptions) {
   return agent.recorded.map((entry) => entry.prompt);
 }
 
-// Usefulness: issue #2335 — a run with no PR and no issue task gets no body-edit rules on either turn.
-test("runChild omits body-edit rules with no PR and no issue task on both turns", async () => {
-  for (const prompt of await workerPrompts({})) {
-    expect(prompt).not.toContain(BODY_MARKER);
-    expect(prompt).not.toContain("body-diff");
-    expect(prompt).not.toContain("node -e");
-    expect(prompt).toContain("Push only with `git push -u origin <branch>`");
-  }
+// The resumed turn sends the ADR 0256 delta, which holds no body-edit rule in any run.
+function expectDelta(prompt) {
+  expect(prompt).not.toContain(BODY_MARKER);
+  expect(prompt).not.toContain("body-diff");
+  expect(prompt).toContain("The first-turn rules still hold.");
+}
+
+// Usefulness: issue #2335 — a run with no PR and no issue task gets no body-edit rules on its first turn.
+test("runChild omits body-edit rules with no PR and no issue task", async () => {
+  const [first, resumed] = await workerPrompts({});
+  expect(first).not.toContain(BODY_MARKER);
+  expect(first).not.toContain("body-diff");
+  expect(first).not.toContain("node -e");
+  expect(first).toContain("Push only with `git push -u origin <branch>`");
+  expectDelta(resumed);
 });
 
-// Usefulness: issue #2335 — a PR run, a hash issue task, and an issue URL task each render body-edit rules on both turns.
-test("runChild renders body-edit rules for a PR or an issue task on both turns", async () => {
+// Usefulness: issue #2335 — a PR run, a hash issue task, and an issue URL task each render body-edit rules on the first turn.
+test("runChild renders body-edit rules for a PR or an issue task on the first turn", async () => {
   const runs = [
     { pr: 42 },
     { task: "Fix the bug #1234" },
     { task: "Fix https://github.com/owner/repo/issues/1234" },
   ];
   for (const runOptions of runs) {
-    for (const prompt of await workerPrompts(runOptions)) {
-      expect(prompt).toContain(BODY_MARKER);
-      expect(prompt).toContain("body-diff");
-      expect(prompt).not.toContain("node -e");
-    }
+    const [first, resumed] = await workerPrompts(runOptions);
+    expect(first).toContain(BODY_MARKER);
+    expect(first).toContain("body-diff");
+    expect(first).not.toContain("node -e");
+    expectDelta(resumed);
   }
 });

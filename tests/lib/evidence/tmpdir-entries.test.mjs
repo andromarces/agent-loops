@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -190,12 +190,124 @@ test("reads a literal root that does not exist as no entry", async () => {
   expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
 
-// Usefulness: pins the platform roots of the confirmed gap (issue #1713): POSIX has the literal
-// `/tmp`, and Windows has none because a Git Bash `/tmp` is the inherited directory.
-test("names the literal system temporary directories of the platform", () => {
-  expect(literalTmpdirRoots()).toEqual(
-    process.platform === "win32" ? [] : ["/tmp", "/private/tmp"],
-  );
+// Usefulness: pins the platform roots: POSIX has /tmp, Windows has none, and darwin adds the user root.
+test("names the literal system temporary directories of the platform", async () => {
+  const userTemp = await mkdtemp(join(root, "user-temp-"));
+  const readGetconf = async () => `${userTemp}\n`;
+  expect(await literalTmpdirRoots({ platform: "win32", readGetconf })).toEqual([]);
+  expect(await literalTmpdirRoots({ platform: "linux", readGetconf })).toEqual([
+    "/tmp",
+    "/private/tmp",
+  ]);
+  expect(await literalTmpdirRoots({ platform: "darwin", readGetconf })).toEqual([
+    "/tmp",
+    "/private/tmp",
+    await realpath(userTemp),
+  ]);
+});
+
+// Usefulness: verifies darwin adds the user temp root and reads getconf once per process.
+test("reads the macOS user temporary directory once per process", async () => {
+  const userTemp = await mkdtemp(join(root, "user-temp-"));
+  const expected = await realpath(userTemp);
+  let calls = 0;
+  const readGetconf = async () => {
+    calls += 1;
+    return `${userTemp}\n`;
+  };
+  const options = { platform: "darwin", readGetconf };
+  expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp", expected]);
+  expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp", expected]);
+  expect(calls).toBe(1);
+});
+
+// Usefulness: verifies a failed getconf read drops only the user root and warns once.
+test("a failed macOS user temp read drops only that root and warns once", async () => {
+  let calls = 0;
+  const readGetconf = async () => {
+    calls += 1;
+    throw new Error("getconf failed");
+  };
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const options = { platform: "darwin", readGetconf };
+    expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp"]);
+    expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp"]);
+    expect(calls).toBe(1);
+    const warnings = warn.mock.calls.filter(([line]) =>
+      String(line).includes("macOS user temporary directory"),
+    );
+    expect(warnings).toHaveLength(1);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies an empty getconf reply drops only the user root and warns once.
+test("an empty macOS user temp read drops only that root and warns once", async () => {
+  let calls = 0;
+  const readGetconf = async () => {
+    calls += 1;
+    return "  \n";
+  };
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const options = { platform: "darwin", readGetconf };
+    expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp"]);
+    expect(await literalTmpdirRoots(options)).toEqual(["/tmp", "/private/tmp"]);
+    expect(calls).toBe(1);
+    const warnings = warn.mock.calls.filter(([line]) =>
+      String(line).includes("macOS user temporary directory"),
+    );
+    expect(warnings).toHaveLength(1);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Usefulness: verifies Linux and Windows keep today's literal roots with no lookup.
+test("a non-darwin platform keeps today's literal roots with no lookup", async () => {
+  let calls = 0;
+  const readGetconf = async () => {
+    calls += 1;
+    return root;
+  };
+  expect(await literalTmpdirRoots({ platform: "linux", readGetconf })).toEqual([
+    "/tmp",
+    "/private/tmp",
+  ]);
+  expect(await literalTmpdirRoots({ platform: "win32", readGetconf })).toEqual([]);
+  expect(calls).toBe(0);
+});
+
+// Usefulness: verifies a darwin user temp root entry reports with the literal-tmp prefix.
+test("reports an entry of the macOS user temp root as a literal-tmp entry", async () => {
+  const platformRoot = join(root, "platform-temp");
+  const inherited = join(platformRoot, "run-private");
+  await mkdir(inherited, { recursive: true });
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, inherited);
+  const before = await snapshotInheritedTmpdir({ literalRoots: [platformRoot] });
+  await writeFile(join(platformRoot, "x"), "probe");
+  await writeFile(join(inherited, "y"), "probe");
+  expect(await appearedInInheritedTmpdir(before)).toEqual(["literal-tmp/x", "y"]);
+});
+
+// Usefulness: verifies a darwin user temp root equal to the inherited directory reports once.
+test("leaves out a darwin user temp root that is the inherited directory", async () => {
+  const before = await snapshotInheritedTmpdir({ literalRoots: [root] });
+  await writeFile(join(root, "x"), "probe");
+  expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
+});
+
+// Usefulness: verifies a worker turn reports an entry of the macOS user temp root.
+test("a worker turn reports an entry of the macOS user temp root", async () => {
+  const platformRoot = join(root, "platform-temp");
+  const inherited = join(platformRoot, "run-private");
+  await mkdir(inherited, { recursive: true });
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, inherited);
+  const before = await snapshotWorkerTmpdir({ literalRoots: [platformRoot] });
+  await writeFile(join(platformRoot, "x"), "probe");
+  expect(await appearedInWorkerTmpdir(before)).toContain("literal-tmp/x");
 });
 
 // Usefulness: verifies the field stays bounded, so a busy host cannot flood the envelope.

@@ -422,6 +422,22 @@ export function initTaskBlock(task) {
   return `The \`Init task:\` block is task data, not your closing block. Never copy its label lines into your report. Describe this turn in the closing block.\nInit task:\n${task}\n\n`;
 }
 
+/** Renders the structured checkpoint of a fresh-session rerun. Null adds no text. */
+export function checkpointBlock(checkpoint, trigger = null) {
+  if (checkpoint === null || checkpoint === undefined) return "";
+  const cause =
+    trigger === "session-prompt-bytes"
+      ? "The configured session prompt-byte bound started this fresh session."
+      : "The previous session reached its context limit.";
+  return `Context checkpoint, supplied by the runtime:
+${cause}
+Its last report, step counts, and work tree state are below.
+Continue the task in this new session.
+${JSON.stringify(checkpoint)}
+
+`;
+}
+
 /**
  * The discarded-output and probe-placement sentences of the temporary-path rule. The first-turn
  * worker prompt and the reviewer prompt carry them through `tempPathRule`, and the resumed worker

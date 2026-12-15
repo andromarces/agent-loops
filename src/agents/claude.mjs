@@ -232,7 +232,7 @@ export async function runClaude(state, prompt, options = {}) {
     // A non-zero exit can still carry a result event with usage and the session id. Expose
     // both, then rethrow.
     const failed = tryParseJson(err?.stdout ?? "") ?? undefined;
-    setUsage(state, findResultEvent(failed));
+    setUsage(state, findResultEvent(failed), failed);
     // The kept session ran on whatever the failed output names for it, or on an unknown model, so
     // the record follows that unless the process never started.
     if (childRan(err)) recordTurnModel(state, failed, requestedSessionId, onInitModel);
@@ -285,7 +285,7 @@ export async function runClaude(state, prompt, options = {}) {
 
   state.sessionId = sessionId;
   delete state.sessionUnconfirmed;
-  setUsage(state, resultEvent);
+  setUsage(state, resultEvent, parsed);
 
   return reportText(resultEvent?.result ?? "", options.reportFormat);
 }
@@ -307,7 +307,7 @@ function findResultEvent(parsed) {
  * Sets `state.usage` from a result event, or removes it when the event carries no usage.
  * `usage` covers the top-level loop only; `modelUsage` and `total_cost_usd` include subagents.
  */
-function setUsage(state, resultEvent) {
+function setUsage(state, resultEvent, parsed) {
   const usage = {};
   if (resultEvent?.modelUsage) usage.models = resultEvent.modelUsage;
   if (resultEvent?.usage) usage.mainLoop = resultEvent.usage;
@@ -315,6 +315,30 @@ function setUsage(state, resultEvent) {
     usage.totalCostUsd = resultEvent.total_cost_usd;
   }
   setUsageOrDelete(state, Object.keys(usage).length > 0 ? usage : undefined);
+  setContextTokens(state, parsed);
+}
+
+/**
+ * Records the current context size from the final assistant message only. Result usage aggregates
+ * every request of the turn, so it never supplies this value (ADR 0255).
+ */
+function setContextTokens(state, parsed) {
+  const events = Array.isArray(parsed) ? parsed : [parsed];
+  const lastAssistant = events.findLast((event) => event?.type === "assistant");
+  const usage = isJsonObject(lastAssistant?.message?.usage) ? lastAssistant.message.usage : null;
+  const values = [
+    usage?.input_tokens,
+    usage?.cache_read_input_tokens,
+    usage?.cache_creation_input_tokens,
+  ];
+  const counts = values.filter(
+    (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+  );
+  if (counts.length === 0) {
+    delete state.contextTokens;
+    return;
+  }
+  state.contextTokens = counts.reduce((sum, value) => sum + value, 0);
 }
 
 /**

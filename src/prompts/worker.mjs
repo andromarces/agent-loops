@@ -2,12 +2,12 @@ import { escapeLineSeparators } from "./escape.mjs";
 import {
   bodyDiffCommandForms,
   bodyLockRule,
+  checkpointBlock,
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
   jsonReportBlock,
   jsonReportKeys,
-  nullDeviceAndProbePlacementRule,
   PR_BODY_SCOPE,
   probeCopyRule,
   processRule,
@@ -108,7 +108,7 @@ export function bodyEditRulesNeeded({ pr = null, task = null } = {}) {
   return ISSUE_HASH.test(task) || ISSUE_URL.test(task);
 }
 
-// The PR rules that every turn repeats, in the order that the first turn prints them.
+// The PR rules that the first turn carries, in the order that it prints them.
 const prTurnRules = (options, bodyEdit) => [
   namedPushRule,
   matchingPushNote,
@@ -183,14 +183,9 @@ const conclusionFirstRule =
 const laterTurnTmpdirRule =
   "The temporary directory that `TMPDIR`, `TEMP`, or `TMP` names can change between turns, so read it again on each turn, and never reuse a temporary path from an earlier turn.";
 
-// A resumed session can hold a conversation that started before the turn-directory clause, so every
-// later turn repeats the complete rule next to the temporary-path rule.
-const laterTurnTempRemovalRule =
-  "Never remove the directory that `TMPDIR`, `TEMP`, or `TMP` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create and remove only that subdirectory, or, when you cannot create it, put the scratch files directly in that directory and remove only those files. The runtime removes only the private turn directory that it created.";
-
 // The runtime removes the private turn directory after the turn, so an artifact that a worker
-// reports there as kept for later use is gone before the next turn reads it. A resumed turn gets no
-// preamble, so every turn carries the rule (issue #2183).
+// reports there as kept for later use is gone before the next turn reads it. The first turn
+// carries the rule (issue #2183).
 const turnArtifactRule =
   "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
 
@@ -213,16 +208,12 @@ const resumedReportLead = (reportFormat) => {
 };
 
 /**
- * Builds a worker turn prompt. `firstTurn` adds the full preamble, and a later turn gets a shorter
- * prompt with its rules and the restated report label order.
- *
- * `task` adds the init task block, and `slotOptions` overrides the Node and CLI paths as
- * `testSlotRule` accepts. `reportFormat` selects the Markdown block or the tagged JSON record
- * (ADR 0190, decision 5).
- *
- * `run` carries the run state: `pr`, the run PR value, and `task`, the init task. The body-edit
- * rules render when the run has a PR or the init task names an issue as `#<digits>` or a GitHub
- * issue URL.
+ * `firstTurn` adds the full preamble and rule set. A later turn gets a delta with the closing
+ * block restatement and one line that the first-turn rules still hold. `task` adds the init task
+ * block, and `slotOptions` overrides the Node and CLI paths as `testSlotRule` accepts.
+ * `reportFormat` selects the Markdown block or the tagged JSON record (ADR 0190, decision 5).
+ * `run` holds the run `pr` and the init `task`. The body-edit rules render for a PR run or for an
+ * init task that names an issue as `#<digits>` or a GitHub issue URL.
  */
 export function workerPrompt(
   prompt,
@@ -232,6 +223,9 @@ export function workerPrompt(
   reportFormat = "markdown",
   workerNote = null,
   run = {},
+  // A fresh-session checkpoint and the trigger that started the session (ADR 0255), or null.
+  checkpoint = null,
+  checkpointTrigger = null,
 ) {
   const bodyEdit = bodyEditRulesNeeded({ pr: run?.pr ?? null, task: run?.task ?? task });
   const reportRules =
@@ -250,26 +244,14 @@ ${reportBlock}`;
 `;
   const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
   if (!firstTurn) {
-    // A later turn can commit and push a fix with no preamble yet. So it repeats the push,
-    // hook-output, PR-body, closing-issues, commit-link, staging, temporary-path,
-    // temporary-removal, and closing-block rules. It repeats the closing block because a worker
-    // drifts from it as the conversation grows. The rules also name the `Conclusion:` line as
-    // its first line, and the lead restates the label order before the block (issue #2156).
+    // The resumed conversation holds the first-turn rules. The delta restates the closing block
+    // because a worker drifts from it as the conversation grows. The lead also names the
+    // `Conclusion:` line as the first line and restates the label order (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${fullSuiteRule(slotOptions)}
+${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}
 
-${targetedRunRule(slotOptions)}
-
-${prTurnRules(slotOptions, bodyEdit).join("\n\n")}
-
-${laterTurnTmpdirRule}
-
-${nullDeviceAndProbePlacementRule}
-
-${laterTurnTempRemovalRule}
-
-${turnArtifactRule}
+The first-turn rules still hold.
 
 ${resumedReportLead(reportFormat)}
 
@@ -317,7 +299,7 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 

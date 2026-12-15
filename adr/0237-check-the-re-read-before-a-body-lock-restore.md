@@ -12,6 +12,8 @@ The known-limit and unchanged-read consequences below are scoped to the command 
 append-mode part is superseded by ADR 0238. Every other decision, consequence, and alternative
 stays in force.
 
+Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 4's rule that the resumed worker prompt states the body restore rule. Full turns and the rule copies keep it, and every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

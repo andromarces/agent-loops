@@ -1,5 +1,6 @@
 import { entryCarrier } from "./entry-report.mjs";
 import { readProp } from "../error-message.mjs";
+import { testRunForModel } from "../test-cmd.mjs";
 
 // The evidence fields of a turn result, in both the ok and the error envelope, the result prompt,
 // and the fatal-path events. A consumer of `TURN_EVIDENCE_FIELDS` picks up a new field with no change.
@@ -100,10 +101,15 @@ const carriesValue = (value) => (Array.isArray(value) ? value.length > 0 : Boole
  * @returns {object}
  */
 export function turnResultFields(source, order) {
+  const valueOf = (field, value) => {
+    if (field === "shellDenied") return true;
+    if (field === "testRun") return testRunForModel(value);
+    return value;
+  };
   return Object.fromEntries(
     order
       .filter((field) => carriesValue(source[field]))
-      .map((field) => [field, field === "shellDenied" ? true : source[field]]),
+      .map((field) => [field, valueOf(field, source[field])]),
   );
 }
 

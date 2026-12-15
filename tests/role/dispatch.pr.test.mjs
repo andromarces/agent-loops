@@ -262,6 +262,8 @@ test("a legacy state recovers lastResult.workTree.pr for the worker gate", async
   const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
   delete state.workerPr;
   delete state.lastResult.workTree.pr.repo;
+  // A full turn applies the gate. A resumed turn sends the delta, which holds no body-edit rule.
+  state.roles.worker.sessionId = null;
   await writeFile(paths.stateFile, JSON.stringify(state));
   const worker = recordingAdapter([]);
   const result = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
@@ -285,6 +287,11 @@ test("a recorded worker-opened PR opens the worker body-edit gate", async () => 
     gh: prListGh({ entries }),
   });
   expect(first.recorded[0].prompt).not.toContain("Run the whole edit of a shared issue");
+  // A full turn applies the gate. A resumed turn sends the delta, which holds no body-edit rule.
+  const paths = statePaths({ cwd: repo });
+  const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
+  state.roles.worker.sessionId = null;
+  await writeFile(paths.stateFile, JSON.stringify(state));
   const second = recordingAdapter([]);
   const result = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
     agents: { fake1: second, fake2: recordingAdapter([]) },
