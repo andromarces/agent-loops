@@ -89,7 +89,7 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
   );
 });
 
-// Usefulness: verifies the no-shell worker config pins build and denies shell, subagent, session, and automation actions (ADR 0245, ADR 0259).
+// Usefulness: verifies the no-shell worker entry denies the session and automation delegation routes, not redundant with the plain no-flag control.
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
