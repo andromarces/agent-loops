@@ -1,0 +1,190 @@
+import { readFile, stat } from "node:fs/promises";
+import { afterEach, expect, vi } from "vite-plus/test";
+
+// Answers `git` from memory, so each snapshot read runs no Git process.
+const gitDouble = vi.hoisted(() => ({ answer: null }));
+vi.mock("execa", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    execa: (command, args, options) =>
+      gitDouble.answer && command === "git"
+        ? gitDouble.answer(command, args, options)
+        : real.execa(command, args, options),
+  };
+});
+
+import { statePaths } from "../../src/lib/runstate.mjs";
+import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
+import { createBarrierTest } from "../barrier-helpers.mjs";
+import {
+  cleanup,
+  dispatchArgv,
+  INIT_OVERRIDES,
+  newCleanRunRepo,
+  readRepoState,
+  recordingAdapter,
+  stdinPrompt,
+  withRepo,
+} from "./helpers.mjs";
+import { CLEAN_REPO_HEAD } from "../git-helpers.mjs";
+
+const test = createBarrierTest();
+
+afterEach(async () => {
+  gitDouble.answer = null;
+  await cleanup();
+});
+
+const PRIOR_REPORT = "Conclusion: prior done\nWhy: ok\nBlockers: none\nDeferred: later work";
+
+const limitError = () => {
+  throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+};
+
+/** Identifies a state file write by inode, modification time, and size. */
+async function fileIdentity(file) {
+  const info = await stat(file, { bigint: true });
+  return { ino: info.ino, mtimeNs: info.mtimeNs, size: info.size };
+}
+
+// Usefulness: verifies --session-prompt-bytes requires a positive integer at the trust boundary.
+test.each(["0", "-1", "1.5", "abc"])("--session-prompt-bytes refuses %s", (value) => {
+  expect(() => parseRoleArgs(["dispatch", `--session-prompt-bytes=${value}`])).toThrow(
+    "--session-prompt-bytes must be a positive integer.",
+  );
+});
+
+// Usefulness: verifies the flag accepts the inline form and a positive integer.
+test("--session-prompt-bytes parses a positive integer", () => {
+  expect(parseRoleArgs(["dispatch", "--session-prompt-bytes=12"]).sessionPromptBytes).toBe(12);
+});
+
+// Usefulness: verifies the bound persists in state and starts a fresh session with task and checkpoint.
+test("the configured bound starts a fresh role session and persists through state", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([PRIOR_REPORT]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+
+  const init = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--session-prompt-bytes", "1"]), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(init.exitCode).toBe(0);
+  expect(worker.recorded[0].incomingSessionId).toBeNull();
+  const firstBytes = Buffer.byteLength(worker.recorded[0].prompt, "utf8");
+  let state = await readRepoState(repo);
+  expect(state.sessionPromptBytes).toBe(1);
+  expect(state.roles.worker.sessionPromptBytes).toBe(firstBytes);
+  expect(state.roles.worker.sessionId).toBe("sess-1");
+
+  const second = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(second.exitCode).toBe(0);
+  expect(worker.recorded).toHaveLength(2);
+  expect(worker.recorded[1].incomingSessionId).toBeNull();
+  const prompt = worker.recorded[1].prompt;
+  expect(prompt).toContain("Fix the flaky test.");
+  expect(prompt).toContain(
+    '"lastReport":{"conclusion":"prior done","blockers":"none","deferred":"later work"}',
+  );
+  expect(prompt).toContain('"stepsUsed":2');
+  expect(prompt).toContain('"maxSteps":20');
+  expect(prompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);
+  state = await readRepoState(repo);
+  expect(state.roles.worker.sessionId).toBe("sess-2");
+  expect(state.roles.worker.sessionPromptBytes).toBe(Buffer.byteLength(prompt, "utf8"));
+
+  const paths = statePaths({ cwd: repo, parentSession: "parent-sess-1" });
+  const before = await readFile(paths.stateFile, "utf8");
+  const beforeIdentity = await fileIdentity(paths.stateFile);
+  const refused = await executeRoleCommand(
+    withRepo(dispatchArgv(["--session-prompt-bytes", "2"], "worker"), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("--session-prompt-bytes cannot be changed after init");
+  expect(await readFile(paths.stateFile, "utf8")).toBe(before);
+  expect(await fileIdentity(paths.stateFile)).toEqual(beforeIdentity);
+});
+
+// Usefulness: verifies a dispatch with no prompt-byte change writes no state file.
+test("a dispatch with no prompt-byte change writes no state", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([PRIOR_REPORT]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  const init = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--max-steps", "1"]), repo),
+    { agents, stdin: stdinPrompt },
+  );
+  expect(init.exitCode).toBe(0);
+  const paths = statePaths({ cwd: repo, parentSession: "parent-sess-1" });
+  const beforeContent = await readFile(paths.stateFile, "utf8");
+  const beforeIdentity = await fileIdentity(paths.stateFile);
+  const refused = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("Step budget exhausted");
+  expect(worker.recorded).toHaveLength(1);
+  expect(await readFile(paths.stateFile, "utf8")).toBe(beforeContent);
+  expect(await fileIdentity(paths.stateFile)).toEqual(beforeIdentity);
+});
+
+// Usefulness: verifies a context-limit error reruns once with task and checkpoint in a new session.
+test("a role context-limit error reruns once with the init task and checkpoint", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([PRIOR_REPORT, limitError]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+
+  worker.recorded.length = 0;
+  worker.run = async function run(state, prompt) {
+    this.recorded.push({ incomingSessionId: state.sessionId, prompt });
+    state.sessionId ??= `sess-${this.recorded.length + 1}`;
+    if (this.recorded.length === 1) {
+      throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
+    }
+    return PRIOR_REPORT;
+  };
+  const recovered = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(recovered.exitCode).toBe(0);
+  expect(worker.recorded).toHaveLength(2);
+  expect(worker.recorded[0].incomingSessionId).toBe("sess-1");
+  expect(worker.recorded[1].incomingSessionId).toBeNull();
+  const prompt = worker.recorded[1].prompt;
+  expect(prompt).toContain("Fix the flaky test.");
+  expect(prompt).toContain(
+    '"lastReport":{"conclusion":"prior done","blockers":"none","deferred":"later work"}',
+  );
+  expect(prompt).toContain('"stepsUsed":2');
+  expect(prompt).toContain('"maxSteps":20');
+  expect(prompt).toContain(`"workTree":{"head":"${CLEAN_REPO_HEAD}","clean":true}`);
+});
+
+// Usefulness: verifies a second context-limit error sets errorKind in the envelope and turn record.
+test("a second role context-limit error records errorKind on the envelope and turn", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([limitError, limitError]);
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.payload).toMatchObject({ status: "error", errorKind: "context-limit" });
+  expect(worker.recorded).toHaveLength(2);
+  const state = await readRepoState(repo);
+  const turn = state.turns.at(-1);
+  expect(turn).toMatchObject({ role: "worker", status: "error", errorKind: "context-limit" });
+});

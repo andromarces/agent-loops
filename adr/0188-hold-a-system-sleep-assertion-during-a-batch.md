@@ -9,6 +9,7 @@ Partially superseded by [ADR 0189: Hold a Windows sleep assertion through an att
 - The Windows helper spawn form. The code spawned it with `detached: true`, and the helper exited at once. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper spawns with `detached: false`, ignored stdio, and the unref, and macOS and Linux keep `detached: true`.
 - Decision 5's statements that unit tests inject the spawn function and that no test starts a real Windows helper. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper and checks that it outlives and then follows a stand-in parent.
 - The consequence that Windows runs as before, with one warning and an unknown asleep figure. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
+- Decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md): every `agent-loop role` subcommand takes the assertion too. The once-per-process rule and the rule that the helper ends with the process stay in force.
 
 Decision 1's Windows helper command, decision 2's one-warning rule, decisions 3 and 4, and every other consequence stay in force.
 

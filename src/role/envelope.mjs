@@ -39,6 +39,7 @@ export function errorResult(err) {
         status: "error",
         error: errorMessage(err),
         ...savedBudgetFields(err),
+        ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
         ...(readProp(err, "childExitUnconfirmed") === true ? { childExitUnconfirmed: true } : {}),
       },
     };

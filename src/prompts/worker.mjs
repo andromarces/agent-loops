@@ -1,6 +1,7 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   bodyLockRule,
+  checkpointBlock,
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
@@ -200,6 +201,8 @@ export function workerPrompt(
   slotOptions = {},
   reportFormat = "markdown",
   workerNote = null,
+  checkpoint = null,
+  checkpointTrigger = null,
 ) {
   const reportRules =
     reportFormat === "json"
@@ -224,7 +227,7 @@ ${reportBlock}`;
     // its first line, and the lead restates the label order before the block (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${fullSuiteRule(slotOptions)}
+${checkpointBlock(checkpoint, checkpointTrigger)}${fullSuiteRule(slotOptions)}
 
 ${targetedRunRule(slotOptions)}
 
@@ -284,7 +287,7 @@ ${markdownBullets}- You do NOT decide when the loop ends.
 
 ${firstReportRules}
 
-${initTaskBlock(task)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 
