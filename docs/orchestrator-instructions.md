@@ -56,59 +56,6 @@ If `agent-loop` does not resolve on PATH, replace it with
 `node "<repo>/src/cli.mjs"` and quote the repository path. Or run
 `pnpm agent-loop` from the repository root.
 
-## Starting a run
-
-The first dispatch carries the init flags, including the required
-`--parent-session`. The subcommand refuses an init without it:
-
-```bash
-printf '%s' "<first child prompt>" | agent-loop role dispatch \
-  --role <first role> \
-  --cwd "<work tree>" \
-  --task "<task>" \
-  --mode "<mode>" \
-  --parent-session "<parent session id>" \
-  --worker <cli> --worker-model <model> --worker-effort <level> \
-  --reviewer <cli> --reviewer-model <model> --reviewer-effort <level> \
-  --max-steps <count>
-```
-
-- The first role matches the mode: `worker` in `work-first`, `reviewer` in
-  `review-first` and `review-only`. The subcommand refuses only `--role worker`
-  in `review-only`; it accepts either role at a `review-first` init.
-- `--worker` is required in `work-first` and `review-first` and optional in
-  `review-only`, which never dispatches the worker. `--worker-model` and
-  `--worker-effort` are always optional, and require `--worker`. An OpenCode
-  `--<role>-effort` also requires an explicit `--<role>-model`.
-- Always pass `--cwd`. It defaults to the current directory.
-- Pass every child prompt on stdin, from a shell heredoc or an equivalent such as
-  `printf`. The exception is an init with `--task-file -`, which takes
-  `--prompt-file`. While a run is active, the parent guard denies the file-edit
-  tools of the parent for every path, including a scratch path outside the work
-  tree. `dispatch` refuses an empty stdin:
-  `Prompt on stdin is empty. Pipe a prompt or use --prompt-file.`
-- The init task (`--task` or `--task-file`) reaches each child conversation once, as
-  [Init task delivery](orchestrator/task-delivery.md) states.
-  - The `Instructions:` text is still the prompt of the dispatch, so write it to
-    state the work of that turn.
-- `--task-file <path>` can replace `--task` on init. Before you stage that file or init with it, read
-  [Init with a task file](orchestrator/task-file-init.md).
-- A parent session can drive several runs at once, one per work tree. Init
-  registers each run under the session as its own entry keyed by the work tree.
-  A new task in the same work tree starts a new run only after that work tree's
-  previous run is terminal; the subcommand archives that work tree's previous
-  state file and rejects init over a non-terminal run there.
-- Later dispatches read the configuration from the state file. Do not repeat
-  `--task` or `--task-file` on a later dispatch: they key init detection, so a dispatch
-  that carries either while a run is active fails instead of continuing the run.
-  `finish`, `abort`, and `extend` always refuse `--task-file`. They refuse
-  `--task` only when its value differs from the stored task.
-  Repeating any other init flag with its current value is accepted; changing
-  one is rejected, so omit changed flags and never invent new values. The one
-  exceptions are the step budget, which only `role extend` changes, and the model or reviewer CLI,
-  which only `role set-model` changes: a model of a role with no completed turn, and the model or
-  CLI after a reviewer envelope carries `"refusal": "provider-safety"` (see below).
-
 ## Dispatch
 
 ```bash
@@ -154,40 +101,6 @@ Example reviewer envelope:
 }
 ```
 
-- A dispatch envelope carries `stepsUsed` and `maxSteps` from the state that was saved under
-  the lock after the turn's charge or refund. When the runtime refunds a first-turn model refusal,
-  the envelope reports the refunded `stepsUsed`. An `extend` envelope carries the raised
-  `maxSteps` with the unchanged `stepsUsed`. Report budget figures from these fields, never from
-  your own count. A dispatch refused before it charges a step, such as `Step budget exhausted`, a
-  lock refusal, or an argument or state refusal, carries neither field. The forced-exit envelope of
-  a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
-  read the state file as the recovery section states.
-- `status: "error"` carries `error`. Treat it as not accepted.
-- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
-  the last failure event of the turn was a provider capacity reply or a dropped provider
-  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
-  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
-  A turn is not marked when its last failure event carries another cause. Consecutive transient
-  failures stay marked. The runtime ignores a malformed or truncated final line. The turn charged
-  its step and gave no review result.
-  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
-    budget with `extend` when no step is left. An error with no `transient` field is not known to be
-    transient.
-  - The provider failures that each adapter marks, and the `transient` value it sets, are in
-    [Supported agents](reference/architecture.md#supported-agents).
-- An error envelope can carry `"refusal": "provider-safety"`. It means the last
-  failure event of the turn was a provider safety refusal. The turn charged its step
-  and gave no review result. An envelope with this field carries no `transient` field.
-  - Do not resend the same prompt.
-  - Ask the maintainer whether to resend a reworded prompt that limits the review method
-    (read code, run existing tests, build no new probe inputs), switch the reviewer model or CLI,
-    or abort.
-  - When the latest reviewer envelope carries `"refusal": "provider-safety"`, with or without an
-    earlier `ok` turn, switch the reviewer model or CLI with
-    `role set-model --reviewer-model <model> --parent-session <id>` or
-    `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
-    A successful change starts a new session with the init task, and the worker session, the step
-    count, and the turn history stay.
 - In a `markdown` run, `verdict` is `accept`, `reject`, or `unknown` when the
   required `Verdict:` line is missing or malformed. Treat `unknown` as not accepted. Process success never
   implies acceptance.
@@ -522,6 +435,8 @@ of this file.
   conversation, a missing session, a cancel, or a task-only turn.
 - [Closing block list rules](orchestrator/closing-block.md): read it when a child report holds a
   list, or when `report` is null and `raw` carries the response.
+- [Starting a run](orchestrator/starting-a-run.md): read it before the first dispatch, and when an init or later dispatch is refused for a flag or state.
+- [Loop policy](orchestrator/loop-policy.md): read it before you name a mode at init, and when a worker turn follows a review.
 - [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when an envelope
   carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
   `mainWorkTreeFastForward`, `localSourceChangedInTurn`, or `lockfileChanged`. Read it when a
@@ -547,10 +462,12 @@ of this file.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, and before you
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
-  after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range.
+  after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range. Read it
+  when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
   blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run
-  `declare-pr`.
+  `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`, or
+  `refusal`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work
   tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
@@ -592,26 +509,7 @@ When two worker prompts of concurrent runs can edit one issue body, put the body
 
 ## Loop policy
 
-- `work-first`: worker, reviewer, worker corrections, reviewer, until
-  `verdict: accept`.
-- `review-first`: reviewer first, then worker corrections and another review
-  if needed.
-- `review-only`: reviewer, then report. Findings alone never authorize edits;
-  the subcommand rejects worker dispatch in this mode.
-
-Dispatch a remote-only worker edit, such as a checklist item, before the final
-reviewer turn. A worker turn after the review resets the reviewed state.
-
-Name the mode with `--mode <mode>` on the `role` init call, with the values
-`work-first`, `review-first`, or `review-only`. A `review-only` run dispatches no
-worker, so it takes none of `--pr`, `--require-accept`, and `--require-ci`.
-
-`--pr <pr>` on the init call declares the run PR work, so that run can only end
-through the gate for the same PR. The reviewer turn is the one that satisfies the gate.
-A worker turn resets the reviewed state to none. A worker turn is needed first only
-when the condition is about the change. An interactive
-`role finish` records the `unresolvedCompare` marker in its envelope and the state
-file instead of a transcript event.
+Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. Read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
 
 ## Completion
 
