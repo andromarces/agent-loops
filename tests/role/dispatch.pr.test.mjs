@@ -271,11 +271,10 @@ test("two reviewer prompts after one worker turn both name the envelope PR", asy
   }
 
   expect(reviewer.recorded).toHaveLength(2);
-  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
-  expect(reviewer.recorded[0].prompt).toContain("pull request body");
-  expect(reviewer.recorded[1].prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
-  expect(reviewer.recorded[1].prompt).not.toContain("pull request body");
-  expect(reviewer.recorded[1].prompt).toContain("The first-turn rules still hold.");
+  for (const turn of reviewer.recorded) {
+    expect(turn.prompt).toContain("This prompt names PR github.com/owner/repo#1755.");
+    expect(turn.prompt).toContain("pull request body");
+  }
   expect((await readRepoState(repo)).pr).toBeNull();
 });
 
@@ -308,11 +307,10 @@ test("a state saved before workerPr recovers the last worker result for later re
   }
 
   expect(reviewer.recorded).toHaveLength(2);
-  expect(reviewer.recorded[0].prompt).toContain("This prompt names PR 1755.");
-  expect(reviewer.recorded[0].prompt).toContain("pull request body");
-  expect(reviewer.recorded[1].prompt).toContain("This prompt names PR 1755.");
-  expect(reviewer.recorded[1].prompt).not.toContain("pull request body");
-  expect(reviewer.recorded[1].prompt).toContain("The first-turn rules still hold.");
+  for (const turn of reviewer.recorded) {
+    expect(turn.prompt).toContain("This prompt names PR 1755.");
+    expect(turn.prompt).toContain("pull request body");
+  }
   const saved = await readRepoState(repo);
   expect(saved.workerPr).toEqual({ number: 1755, repo: null });
   expect(saved.pr).toBeNull();

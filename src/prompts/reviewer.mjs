@@ -81,10 +81,23 @@ const namedPrLine = ({ number, repo }) =>
     ? `This prompt names PR ${number}.`
     : `This prompt names PR ${repo}#${number}. Pass --repo ${repo} to each gh pr read for it.`;
 
-// Fixed review scope every reviewer turn carries, so a parent prompt that
-// restates the spec does not hide a weakened guard or contract.
-const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
+// Fixed review scope for full turns, so a parent prompt that restates the spec
+// does not hide a weakened guard or contract.
+const TRACKING_CHECK_RULE =
+  "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only \`gh issue view\`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
+
+// The PR check rules stay in the full prompt and the resumed delta.
+const requiredCheckRules = (noReadableChecks, prWork, pr, namedPr) => {
   const condition = prCondition(pr);
+  return `${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
+  - Report a failing required check as a blocker. Exit code 8 means a check is pending: report it in Checks, not as a blocker.
+  - Exit code 1 covers a failing check, a repository with no required check, and a read error. Report a blocker only when the output lists a failing required check. Report any other exit 1 as unresolved in Checks.
+  - The command omits a check that has not started, so a read pass covers only the listed checks.
+  - The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.
+  - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${prBodyCheckRule(condition)}` : ""}`;
+};
+
+const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
   return `Review scope, in addition to the task below:
 - Trace each changed input, flag, or code path through the existing validators and guards that consume it.
 - Report a change that weakens an existing guard or documented contract as a blocker, unless the task explicitly approves that change.
@@ -93,15 +106,10 @@ const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
 - A finding that is not a defect against the task, not a weakened existing guard or documented contract, and not a regression from the base branch goes in Notes, not in Blockers. A blocker needs a concrete failure scenario.
 - A blocker's failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. A weakened existing guard and a regression on an input in normal use stay blockers.
 - A criterion that needs a check this turn cannot run, such as a live run against a production service, a device, or a manual step, goes in Checks as unverified and in Deferred. It is a blocker only when the task states that the check must pass in this run.
-- When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only \`gh issue view\`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.
+- ${TRACKING_CHECK_RULE}
 - ${unnamedHostRule()}
 - ${liveDataRule}
-${noReadableChecks ? `- ${NO_READABLE_CHECKS_RULE}\n` : ""}- ${condition}, read the required checks for the reviewed head with gh pr checks <pr> --required. The command reads status only. It changes nothing. The rules below it apply only then.${namedPr === null ? "" : ` ${namedPr}`}
-  - Report a failing required check as a blocker. Exit code 8 means a check is pending: report it in Checks, not as a blocker.
-  - Exit code 1 covers a failing check, a repository with no required check, and a read error. Report a blocker only when the output lists a failing required check. Report any other exit 1 as unresolved in Checks.
-  - The command omits a check that has not started, so a read pass covers only the listed checks.
-  - The read reflects the PR head on GitHub. When that head differs from the local reviewed head, report the mismatch in Checks.
-  - When gh cannot read the checks, report the status as unresolved in Checks. Report a pass only when the read shows one.${prWork ? `\n  - ${prBodyCheckRule(condition)}` : ""}`;
+${requiredCheckRules(noReadableChecks, prWork, pr, namedPr)}`;
 };
 
 // The status a declared-PR run read for the PR head, as two lines inside the
@@ -308,18 +316,13 @@ export function reviewerPrompt({
       ? ""
       : `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`;
   if (!full) {
-    const namedBlock = namedPr === null ? "" : `\n\n${namedPr}`;
-    const unreadableBlock = noReadableChecks ? `\n\n${NO_READABLE_CHECKS_RULE}` : "";
-    const suppliedBlock =
-      prChecks === null
-        ? ""
-        : `\n\nRequired-check status, supplied by the runtime:\n${runtimeReadLines(prChecks).join("\n")}`;
+    const gateBlock = `\n\n- ${TRACKING_CHECK_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}`;
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
     const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
     return escapeLineSeparators(
       `${RESUMED_SESSION_RULE}
 
-The first-turn rules still hold.${namedBlock}${unreadableBlock}${suppliedBlock}${testsBlock}${scratchBlock}${sandbox}
+The first-turn rules still hold.${gateBlock}${testsBlock}${scratchBlock}${sandbox}
 
 ${reviewerReportLead(reportFormat)}
 

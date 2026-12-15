@@ -957,6 +957,7 @@ test.each([["markdown"], ["json"]])(
       let turn = 0;
       const agent = {
         async run(state, prompt) {
+          delete state.conversationReplaced;
           calls.push(prompt);
           turn += 1;
           if (turn === 1) {
@@ -977,6 +978,7 @@ test.each([["markdown"], ["json"]])(
         reportFormat,
       });
       expect(first.status).toBe("ok");
+      expect(role.conversationReplaced).toBe(true);
       const next = await runChild({
         agents: { fake: agent },
         role,
@@ -1044,3 +1046,115 @@ test.each([
     await removePath(repo);
   }
 });
+
+// Usefulness: verifies a failed preamble turn keeps the mark for a full worker retry in either report format.
+test.each(["markdown", "json"])(
+  "a failed preamble turn keeps the mark for a full worker %s retry",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            throw new Error("preamble failed");
+          }
+          state.sessionId = "replacement";
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(first.status).toBe("ok");
+      expect(role.conversationReplaced).toBe(true);
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[2]).toContain("You are the implementation agent (worker)");
+      expect(calls[2]).not.toContain("The first-turn rules still hold.");
+      expect(role.conversationReplaced).toBeUndefined();
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed preamble turn does not count the init task as sent, so the full retry carries it.
+test.each(["markdown", "json"])(
+  "a failed preamble turn does not count the init task as sent in %s",
+  async (reportFormat) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            throw new Error("preamble failed");
+          }
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(role.taskSentTo).toBe("gone");
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls[2]).toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);

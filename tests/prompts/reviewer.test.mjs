@@ -1106,3 +1106,52 @@ test("a resumed reviewer prompt keeps the named PR evidence", () => {
   expect(prompt).toContain("The first-turn rules still hold.");
   expect(prompt).not.toContain("Review scope, in addition to the task below:");
 });
+
+// Usefulness: verifies a resumed reviewer prompt keeps the required-check and PR body gate rules in either report format.
+test.each(["markdown", "json"])(
+  "a resumed reviewer %s prompt keeps the PR gate rules",
+  (reportFormat) => {
+    const prompt = reviewerPrompt({
+      prompt: "review the change",
+      resumed: true,
+      reportFormat,
+      pr: { number: 42, repo: "owner/repo" },
+    });
+    expect(prompt).toContain(
+      "When the task or this prompt names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
+    );
+    expect(prompt).toContain(
+      "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+    );
+    expect(prompt).toContain(
+      "Check the pull request title against the reviewed head the same way.",
+    );
+    expect(prompt).toContain(PR_BODY_SCOPE);
+  },
+);
+
+// Usefulness: verifies a resumed reviewer prompt keeps the ADR 0197 tracking gate on every review in both formats.
+test.each(["markdown", "json"])(
+  "a resumed reviewer %s prompt keeps the tracking gate",
+  (reportFormat) => {
+    const prompt = reviewerPrompt({
+      prompt: "review the change",
+      resumed: true,
+      reportFormat,
+    });
+    expect(prompt).toContain(
+      "When the task names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
+    );
+    expect(prompt).not.toContain("pull request body");
+    expect(prompt).toContain(
+      "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`.",
+    );
+    expect(prompt).toContain(
+      "When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject.",
+    );
+    expect(prompt).toContain("A worker's judgment that no item is needed never overrides this.");
+    expect(prompt).toContain(
+      "When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.",
+    );
+  },
+);

@@ -26,11 +26,14 @@ contact goes in `Checks` as unverified and in `Deferred`.
 
 The required-check rule applies when the task or the prompt names a pull request.
 A prompt that names the PR number keeps the rule in force when the task names
-only an issue. Every reviewer turn then reads `gh pr checks <pr> --required` for
+only an issue. A full reviewer turn carries this rule, and a resumed reviewer delta
+keeps it. The reviewer then reads `gh pr checks <pr> --required` for
 the reviewed head. The command reads status only and changes nothing. The
 `--require-ci` finish gate stays the enforcement point.
 
-A run or a prompt that names a PR also gets a body check in the reviewer prompt. The reviewer
+A run or a prompt that names a PR keeps the body check in the reviewer prompt.
+A resumed reviewer delta keeps that check when the PR is in scope, including a
+worker-opened PR that first appears after an issue-only review. The reviewer
 checks that each claim in the pull request body matches the reviewed head. It
 also checks the pull request title against the reviewed head the same way.
 
@@ -40,9 +43,9 @@ machine-specific path. A claim in the body or the title that the reviewed head
 contradicts is a blocker. A wording or style finding goes in `Notes`.
 
 A worker can open a PR that the run does not declare, for example on a
-repository whose required-check sources are unreadable (#1987). The reviewer
-prompt names the PR number in its own sentence, so both rules hold when the task
-names only an issue. The prompt names `host/owner/repo` and gives the `--repo`
+repository whose required-check sources are unreadable (#1987). The full prompt
+and the resumed delta name the PR number in their own sentence, so both rules
+hold when the task names only an issue. The prompt names `host/owner/repo` and gives the `--repo`
 value for its `gh pr` reads when the repository is known. A value with no host
 keeps its current rendering, and a value without a repository names the bare
 number. The run declares nothing, and a `--compare-head` run names its PR

@@ -66,7 +66,7 @@ For a worker, the runtime then runs one preamble-only turn in the new conversati
 
 A failed preamble turn only warns. The preamble-only turn carries the `Init task:` block with the preamble. A reviewer gets a task-only turn instead, in the same step: it carries the `Init task:` block and asks for no review and no verdict, and its reply is dropped. It costs one extra child turn and runs under its own mutation check, apart from the review turn. A failed task-only turn, other than by a cancel, records no delivery and makes the whole reviewer turn an error result with no verdict.
 
-A failed preamble turn keeps the mark, so the next worker turn sends the full rule set.
+A failed preamble turn keeps the mark and does not count the task as sent. The next worker turn sends the full rule set with the task.
 
 The next reviewer turn then carries the block, because `taskSentTo` names the old conversation. A task-only turn that runs in a third conversation delivers the task there and records that conversation, so the next turn does not repeat it. The turn is an error result too, because the conversation that gave the verdict never had the task. A verdict from a conversation without the task never counts toward a finish.
 

@@ -36,16 +36,16 @@ ADR 0199 keeps the closing block restatement on a resumed worker turn. ADR 0193 
 
 1. **Send the full rule set on a full turn.** A first turn, a replaced conversation, and a missing session get the full rule set. A role model or CLI change that starts a new session counts as a first turn.
 2. **Send a delta on a resumed worker turn.** The delta holds the turn prompt, the worker note, the temporary-directory rule, and one line that the first-turn rules still hold. The delta also holds the ADR 0199 closing-block restatement.
-3. **Send a delta on a resumed reviewer turn.** The delta holds the turn prompt, the re-read rule, the closing block restatement, and one line that the first-turn rules still hold. The delta also carries every per-turn evidence field. Those fields are `prChecks`, `testRun`, the scratch folder, the sandbox mode, the named PR, and the required-check-unreadable state. The init task stays when a conversation has not received it.
+3. **Send a delta on a resumed reviewer turn.** The delta holds the turn prompt, the re-read rule, the closing block restatement, and one line that the first-turn rules still hold. The delta keeps the ADR 0197 tracking gate on every review. When a PR is in scope, the delta keeps the ADR 0185 required-check read and the body and title check. The delta also carries every per-turn evidence field. The fields are `prChecks`, `testRun`, the scratch folder, the sandbox mode, the named PR, and the required-check-unreadable state, and the init task stays when pending.
 4. **Keep the re-read rule on every resumed turn.** `RESUMED_SESSION_RULE` stays on every resumed reviewer turn. A full turn that resumes a stored session keeps it too. A missing-session rerun clears the session id and carries no re-read rule.
-5. **Keep the replaced-conversation mark until the full turn.** A replaced reviewer conversation keeps `conversationReplaced` until its next turn carries the full rule set. The next worker turn after a successful preamble-only turn sends the delta. A failed or canceled preamble turn keeps the mark for a full turn.
+5. **Keep the replaced-conversation mark until the full turn.** The runtime restores the mark after a follow-up turn that resets it. A replaced reviewer conversation keeps the mark until its next turn carries the full rule set. The next worker turn after a successful preamble-only turn sends the delta. A failed preamble turn keeps the mark and does not count the init task as sent. A canceled preamble turn keeps the mark for a full turn.
 6. **Keep the init task once per conversation.** `taskSentTo` still decides when a conversation gets the init task. A replaced conversation still gets the task-only reviewer turn or the worker preamble turn.
 7. **Keep ADR 0199 in force.** The resumed worker turn still carries the lead sentence and the closing block template. The json run still carries the tagged record block.
 8. **Verify the session-reset path.** `role set-model` clears the reviewer session id on the provider-safety path. The next turn therefore computes a first turn and sends the full rule set.
 
 ## Consequences
 
-- A resumed turn sends a smaller prompt. The delta drops the repeated PR, test-slot, temporary-path, and process rules.
+- A resumed turn sends a smaller prompt. The delta drops the repeated test-slot, temporary-path, process, and body-lock rules.
 - A CLI compaction that keeps the stored session id can lose the first-turn rules. The runtime sees no replacement or missing session in that case.
 - A replaced reviewer conversation gets the full rule set on its next review turn. The task-only turn still delivers the init task first.
 - The ADR 0040 and ADR 0044 safety rules stay in force through the first-turn rules line and the conversation history.
@@ -65,6 +65,8 @@ Andro Marces
 - [Issue #2334: Send a delta, not the full rule set, on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/issues/2334)
 - [Pull request #2344: Send a delta on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/pull/2344)
 - [ADR 0193: Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)
+- [ADR 0185: Give the undeclared pull request to the reviewer prompt](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)
+- [ADR 0197: Gate a not-verified live check on the task tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md)
 - [ADR 0199: Restate the closing block on a resumed worker turn and re-ask on a null report](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md)
 - Code: `workerPrompt` in `src/prompts/worker.mjs`, `reviewerPrompt` in `src/prompts/reviewer.mjs`, and `runChild` in `src/child-turn.mjs`
 - Tests: `tests/prompts/worker.test.mjs`, `tests/prompts/reviewer.test.mjs`, `tests/runtime.session-replace.test.mjs`, and `tests/role/index.set-model.test.mjs`

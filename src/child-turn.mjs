@@ -329,8 +329,10 @@ export async function runChild(options) {
     if (role.conversationReplaced && isWorker) {
       preamblePending = true;
       try {
-        await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
+        await invokeWithTask(
+          true,
+          (first, turnTask) => workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
+          { countFailure: false },
         );
         preamblePending = false;
         delete role.conversationReplaced;
@@ -339,6 +341,7 @@ export async function runChild(options) {
           throw err;
         }
         keepReplacedMark = true;
+        role.conversationReplaced = true;
         logWarn(`worker: the preamble turn in the new conversation failed: ${errorLine(err)}`);
       }
     }
@@ -618,7 +621,11 @@ export async function runChild(options) {
     if (isReviewer && role.conversationReplaced && !signal?.aborted) {
       // The mark stays until the next reviewer turn carries the full rule set.
       keepReplacedMark = true;
-      await sendTaskToReplacement();
+      try {
+        await sendTaskToReplacement();
+      } finally {
+        if (keepReplacedMark) role.conversationReplaced = true;
+      }
     }
     // Read after the last child call before the closing-block repair, the task-only turn included.
     // A repair turn runs after these reads, so an entry that it creates stays unseen (ADR 0094,
