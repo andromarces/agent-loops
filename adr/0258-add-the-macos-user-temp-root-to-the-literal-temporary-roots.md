@@ -25,12 +25,12 @@ A macOS Claude Code worker turn ran `mktemp -d` (issue #2326). The inherited `TM
 ## Decision
 
 1. **Add the macOS user temp root to the literal roots.** On darwin, the literal roots are `/tmp`, `/private/tmp`, and the resolved `getconf DARWIN_USER_TEMP_DIR` root. The process reads `getconf DARWIN_USER_TEMP_DIR` once under one read bound and caches the resolved root. A failed, timed-out, empty, or unresolved read drops only that root and logs one warning per process. Linux and Windows keep today's roots.
-2. **Keep the literal-root rules.** A root that resolves to the inherited directory is left out while that directory is read. A root that holds the inherited directory is read. An entry of the macOS user temp root reports under the `literal-tmp/` prefix.
+2. **Keep the literal-root rules.** A root that resolves to the inherited directory is left out while that directory is read. A root that holds the inherited directory is read. Outside the equal-root case, an entry of the macOS user temp root reports under the `literal-tmp/` prefix.
 3. **Keep the literal-root injection.** Tests inject the platform and the getconf reader, so no test depends on the host root.
 
 ## Consequences
 
-- A macOS worker turn that runs `mktemp -d` in the platform user temp root names the folder as `literal-tmp/<name>` in `inheritedTmpdirEntries`.
+- A new `mktemp -d` folder in the platform user temp root reports as `literal-tmp/<name>`, with one exception. When that root is the inherited directory and both inherited reads succeed, the folder reports as a plain inherited name. The report keeps its cap of 20 entries.
 - A failed or empty `getconf` read leaves the `/tmp` and `/private/tmp` roots in force and drops only the macOS user temp root.
 - Linux and Windows report the same entries as before.
 
@@ -46,6 +46,7 @@ A macOS Claude Code worker turn ran `mktemp -d` (issue #2326). The inherited `TM
 ## Links
 
 - [Issue #2326](https://github.com/andromarces/agent-loops/issues/2326)
+- [PR #2341](https://github.com/andromarces/agent-loops/pull/2341)
 - [ADR 0225: Report a worker-turn entry of the inherited temporary directory](0225-report-a-worker-turn-entry-of-the-inherited-temporary-directory.md)
 - [ADR 0108: Report a literal system temporary directory entry in the inherited temporary directory field](0108-report-a-literal-system-temporary-directory-entry-in-the-inherited-tmpdir-field.md)
 - Implementation:

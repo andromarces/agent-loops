@@ -20,9 +20,9 @@ const darwinUserTempRoots = new WeakMap();
 
 /**
  * The literal system temporary directories that a child can name without an environment variable.
- * POSIX names `/tmp`, and macOS names the same directory behind `/private/tmp` plus the user temp
- * root from `getconf DARWIN_USER_TEMP_DIR`. Windows has none, because a Git Bash `/tmp` resolves to
- * the inherited directory, which the inherited read covers.
+ * POSIX names `/tmp` and `/private/tmp`. Darwin also names the user temp root from
+ * `getconf DARWIN_USER_TEMP_DIR`. Windows has none, because a Git Bash `/tmp` resolves to the
+ * inherited directory, which the inherited read covers.
  * @param {{ platform?: string, readGetconf?: () => Promise<string> }} [options]
  * @returns {Promise<string[]>}
  */

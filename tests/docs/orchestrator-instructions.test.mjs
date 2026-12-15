@@ -393,6 +393,7 @@ test("the runtime advisory docs name the literal roots of the report", async () 
     /`\/tmp` and `\/private\/tmp`/i,
     /POSIX/i,
     /macOS adds/i,
+    /\bresolved\b/i,
     /getconf DARWIN_USER_TEMP_DIR/i,
   );
   expectRule(text, /none on Windows/i, /Git Bash `\/tmp`/i, /inherited directory/i);
@@ -2291,6 +2292,26 @@ test("a sentence that the headless prompt shares with the instructions is in the
     SHARED_SENTENCES_THAT_LIVE_IN_REFERENCE_FILES.filter((_, index) => !matched.has(index)),
     "allowlist entries that match no reference sentence",
   ).toEqual([]);
+});
+
+// Usefulness: verifies the headless prompt states the macOS user temp root and failed-read warning.
+test("the headless prompt states the macOS literal root and its failed-read warning", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expectRule(
+    prompt,
+    /\/tmp and \/private\/tmp/i,
+    /POSIX/i,
+    /macOS adds/i,
+    /\bresolved\b/i,
+    /getconf DARWIN_USER_TEMP_DIR/i,
+  );
+  expectRule(
+    prompt,
+    /failed or empty read/i,
+    /macOS root/i,
+    /drops only that root/i,
+    /logs one warning/i,
+  );
 });
 
 // Usefulness: acceptance (#2185) — the body-lock reference states the wait bound rule, so a

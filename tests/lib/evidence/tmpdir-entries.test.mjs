@@ -286,11 +286,7 @@ test("reports an entry of the macOS user temp root as a literal-tmp entry", asyn
   const inherited = join(platformRoot, "run-private");
   await mkdir(inherited, { recursive: true });
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, inherited);
-  const literalRoots = await literalTmpdirRoots({
-    platform: "darwin",
-    readGetconf: async () => `${platformRoot}\n`,
-  });
-  const before = await snapshotInheritedTmpdir({ literalRoots });
+  const before = await snapshotInheritedTmpdir({ literalRoots: [platformRoot] });
   await writeFile(join(platformRoot, "x"), "probe");
   await writeFile(join(inherited, "y"), "probe");
   expect(await appearedInInheritedTmpdir(before)).toEqual(["literal-tmp/x", "y"]);
@@ -298,11 +294,7 @@ test("reports an entry of the macOS user temp root as a literal-tmp entry", asyn
 
 // Usefulness: verifies a darwin user temp root equal to the inherited directory reports once.
 test("leaves out a darwin user temp root that is the inherited directory", async () => {
-  const literalRoots = await literalTmpdirRoots({
-    platform: "darwin",
-    readGetconf: async () => `${root}\n`,
-  });
-  const before = await snapshotInheritedTmpdir({ literalRoots });
+  const before = await snapshotInheritedTmpdir({ literalRoots: [root] });
   await writeFile(join(root, "x"), "probe");
   expect(await appearedInInheritedTmpdir(before)).toEqual(["x"]);
 });
@@ -313,11 +305,7 @@ test("a worker turn reports an entry of the macOS user temp root", async () => {
   const inherited = join(platformRoot, "run-private");
   await mkdir(inherited, { recursive: true });
   for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, inherited);
-  const literalRoots = await literalTmpdirRoots({
-    platform: "darwin",
-    readGetconf: async () => `${platformRoot}\n`,
-  });
-  const before = await snapshotWorkerTmpdir({ literalRoots });
+  const before = await snapshotWorkerTmpdir({ literalRoots: [platformRoot] });
   await writeFile(join(platformRoot, "x"), "probe");
   expect(await appearedInWorkerTmpdir(before)).toContain("literal-tmp/x");
 });
