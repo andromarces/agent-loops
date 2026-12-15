@@ -51,6 +51,7 @@ Andro Marces
 ## Links
 
 - [Issue #2332: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/issues/2332)
+- [PR #2348: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/pull/2348)
 - [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 10, headless result prompt part
 - Code: `src/prompts/orchestrator.mjs`
 - Tests: `tests/prompts/orchestrator.test.mjs`, `tests/role/dispatch.test.mjs`, `tests/runtime.test.mjs`, `tests/runtime.declare-pr.test.mjs`, `tests/runtime.session-replace.test.mjs`
