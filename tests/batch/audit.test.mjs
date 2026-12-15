@@ -1579,7 +1579,11 @@ test("an over-bound consolidation splits findings and compares every finding wit
 test("a match in any issue group links the issue and picks the lowest number", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const issues = paddedIssues(999, 60);
+  const baseIssues = paddedIssues(999, 60);
+  const issue7 = baseIssues.find((issue) => issue.number === 7);
+  const issue9 = baseIssues.find((issue) => issue.number === 9);
+  const rest = baseIssues.filter((issue) => issue.number !== 7 && issue.number !== 9);
+  const issues = [issue7, ...rest.slice(0, 499), issue9, ...rest.slice(499)];
   const gh = fakeGh({ issues });
   const workerPrompts = [];
   const runTurn = async (request) => {
@@ -1591,10 +1595,9 @@ test("a match in any issue group links the issue and picks the lowest number", a
         : fenced({ findings: [] });
     }
     workerPrompts.push(request.prompt);
-    const matches = [];
-    if (request.prompt.includes("#9 [OPEN]")) matches.push({ id: 0, existingIssue: 9 });
-    if (request.prompt.includes("#7 [OPEN]")) matches.push({ id: 0, existingIssue: 7 });
-    return matchDocument(matches);
+    if (request.prompt.includes("#9 [OPEN]")) return matchDocument([{ id: 0, existingIssue: 9 }]);
+    if (request.prompt.includes("#7 [OPEN]")) return matchDocument([{ id: 0, existingIssue: 7 }]);
+    return matchDocument([]);
   };
   const { exitCode, summary, stderr } = await runAuditCaptured({
     prepared,
@@ -1605,6 +1608,9 @@ test("a match in any issue group links the issue and picks the lowest number", a
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(0);
   expect(workerPrompts.length).toBeGreaterThan(1);
+  expect(
+    workerPrompts.some((prompt) => prompt.includes("#7 [OPEN]") && prompt.includes("#9 [OPEN]")),
+  ).toBe(false);
   expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
   expect(summary.issues).toHaveLength(1);
   expect(summary.issues[0].number).toBe(7);
@@ -1661,7 +1667,170 @@ test("an audit reviewer prompt carries no closing block and no PR review rule", 
   expect(prompt).toContain("Do not write to GitHub or any remote");
 });
 
-// Usefulness: stable finding ids link a retitled item from one issue group and create no issue.
+// Usefulness: a phase-two merged finding links a phase-one linked issue and creates nothing.
+test("a phase-two merged finding links a phase-one linked issue", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
+  const gh = fakeGh({ issues });
+  const mergePrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "Old defect wording", body: "Body one", evidence: "a" }] })
+        : fenced({ findings: [{ title: "Duplicate wording", body: "Body two", evidence: "b" }] });
+    }
+    if (request.prompt.includes('"matches"')) {
+      return matchDocument([{ id: 0, existingIssue: 7 }]);
+    }
+    mergePrompts.push(request.prompt);
+    return mergeDocument([
+      {
+        sources: [1],
+        title: "Duplicate wording",
+        body: "Body two",
+        evidence: "b",
+        existingIssue: 7,
+      },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(mergePrompts).toHaveLength(1);
+  expect(mergePrompts[0]).toContain("#7 [OPEN] Old defect");
+  expect(mergePrompts[0]).toContain("Old defect wording");
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
+  expect(summary.issues).toHaveLength(1);
+  expect(summary.issues[0].number).toBe(7);
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.consolidation.findings).toHaveLength(2);
+  expect(stored.consolidation.findings.every((finding) => finding.existingIssue === 7)).toBe(true);
+});
+
+// Usefulness: a phase-two existingIssue outside the phase-one linked set pauses before creation.
+test("a phase-two existingIssue outside the phase-one linked set pauses", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
+  const gh = fakeGh({ issues });
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "Old defect wording", body: "Body one", evidence: "a" }] })
+        : fenced({ findings: [{ title: "Other finding", body: "Body two", evidence: "b" }] });
+    }
+    if (request.prompt.includes('"matches"')) {
+      return matchDocument([{ id: 0, existingIssue: 7 }]);
+    }
+    return mergeDocument([
+      {
+        sources: [1],
+        title: "Other finding",
+        body: "Body two",
+        evidence: "b",
+        existingIssue: 99,
+      },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("paused");
+  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: a doubled finding id in one match reply pauses consolidation before any creation.
+test("a doubled match id in one reply pauses before creation", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
+  const gh = fakeGh({ issues });
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "Old defect", body: "Body one", evidence: "a" }] })
+        : fenced({ findings: [] });
+    }
+    return matchDocument([
+      { id: 0, existingIssue: 7 },
+      { id: 0, existingIssue: 7 },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("paused");
+  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: recovery clears stale source ids so a new finding is created or linked, never skipped.
+test("recovery clears stale source ids before a new finding is created", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const oldIssue = { number: 5, title: "Old finding", state: "OPEN", url: "https://example/5" };
+  const state = await pausedAudit(prepared, {
+    existingIssues: [oldIssue],
+    issues: [
+      { title: "Old finding", number: 5, url: "https://example/5", existing: false, sources: [0] },
+    ],
+    created: [
+      {
+        identity: "id-old",
+        title: "Old finding",
+        number: 5,
+        url: "https://example/5",
+        createdAt: new Date().toISOString(),
+        sources: [0],
+      },
+    ],
+  });
+  state.reviewers = state.reviewers.map((reviewer, index) =>
+    index === 0 ? { ...reviewer, auditedRevision: "b".repeat(40) } : reviewer,
+  );
+  await writeAudit(runsRoot, state);
+  const gh = fakeGh({ issues: [oldIssue] });
+  const turns = fakeTurns({
+    reviewers: {
+      claude: fenced({ findings: [{ title: "Fresh finding", body: "Fresh body", evidence: "e" }] }),
+      agy: fenced({ findings: [] }),
+    },
+    consolidations: [
+      matchDocument([]),
+      mergeDocument([{ sources: [0], title: "Fresh finding", body: "Fresh body", evidence: "e" }]),
+    ],
+  });
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(1);
+  expect(summary.issues.some((issue) => issue.title === "Fresh finding")).toBe(true);
+  expect(summary.created.some((entry) => entry.title === "Fresh finding")).toBe(true);
+});
+
+// Usefulness: two titles for one item link the existing issue across issue groups without a creation.
 test("a same item retitled across issue groups links the existing issue", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -1671,12 +1840,15 @@ test("a same item retitled across issue groups links the existing issue", async 
   const runTurn = async (request) => {
     if (request.roleName === "reviewer") {
       return request.kind === "claude"
-        ? fenced({ findings: [{ title: "Shared item", body: "Body", evidence: "e" }] })
-        : fenced({ findings: [] });
+        ? fenced({ findings: [{ title: "Original title", body: "Body", evidence: "e" }] })
+        : fenced({ findings: [{ title: "Retitled title", body: "Body", evidence: "e" }] });
     }
     matchPrompts.push(request.prompt);
     return request.prompt.includes("#7 [OPEN]")
-      ? matchDocument([{ id: 0, existingIssue: 7 }])
+      ? matchDocument([
+          { id: 0, existingIssue: 7 },
+          { id: 1, existingIssue: 7 },
+        ])
       : matchDocument([]);
   };
   const { exitCode, summary, stderr } = await runAuditCaptured({
@@ -1692,11 +1864,12 @@ test("a same item retitled across issue groups links the existing issue", async 
   expect(summary.issues).toHaveLength(1);
   expect(summary.issues[0].number).toBe(7);
   const stored = await readAudit(runsRoot, prepared.id);
-  expect(stored.consolidation.findings).toHaveLength(1);
-  expect(stored.consolidation.findings[0]).toMatchObject({
-    title: "Shared item",
-    existingIssue: 7,
-  });
+  expect(stored.consolidation.findings).toHaveLength(2);
+  expect(stored.consolidation.findings.map((finding) => finding.title)).toEqual([
+    "Original title",
+    "Retitled title",
+  ]);
+  expect(stored.consolidation.findings.every((finding) => finding.existingIssue === 7)).toBe(true);
 });
 
 // Usefulness: two distinct findings with one title both survive consolidation and creation.

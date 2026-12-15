@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import {
   consolidationCalls,
   consolidationMatchCalls,
+  consolidationMergePrompt,
   consolidationPrompt,
   parseFindings,
 } from "../../src/batch/audit-prompts.mjs";
@@ -87,4 +88,21 @@ test("a match call shrinks the issue group before it clips a finding", () => {
     expect(call.findings[0].body).toBe(finding.body);
     expect(call.prompt).not.toContain("[truncated]");
   }
+});
+
+// Usefulness: a multiline focus stays within 8,000 bytes in its escaped rendered form.
+test("a multiline focus is clipped on its escaped rendered form", () => {
+  const focus = "line\u2028".repeat(1200) + "tail\u2029";
+  const prompt = consolidationMergePrompt({
+    auditId: "audit-1",
+    revision: "abc123",
+    findings: [],
+    focus,
+  });
+  const match = prompt.match(/The operator focus was: ([\s\S]*?)\n\nUnmatched reviewer findings/);
+  expect(match).not.toBeNull();
+  const rendered = match[1];
+  expect(Buffer.byteLength(rendered, "utf8")).toBeLessThanOrEqual(8000);
+  expect(rendered).toContain("[truncated]");
+  expect(rendered).not.toContain("\u2028");
 });

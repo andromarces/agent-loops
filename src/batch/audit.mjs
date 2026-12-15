@@ -103,6 +103,13 @@ function initialState(prepared) {
 }
 
 /** Drops every saved audit result and the owner approval when the audit evidence changed. */
+function withoutSources(entry) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const copy = { ...entry };
+  delete copy.sources;
+  return copy;
+}
+
 function discardSavedFindings(state) {
   return {
     ...state,
@@ -122,6 +129,12 @@ function discardSavedFindings(state) {
           }
         : reviewer,
     ),
+    issues: Array.isArray(state.issues) ? state.issues.map(withoutSources) : state.issues,
+    created: Array.isArray(state.created) ? state.created.map(withoutSources) : state.created,
+    pendingCreate:
+      state.pendingCreate === null || state.pendingCreate === undefined
+        ? state.pendingCreate
+        : withoutSources(state.pendingCreate),
     consolidation: { status: "pending", error: null, findings: [] },
   };
 }
@@ -663,10 +676,26 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           }
         }
         const unmatched = items.filter((item) => !matches.has(item.id));
+        const linkedIssues = [];
+        const linkedByNumber = new Map();
+        for (const item of items) {
+          if (!matches.has(item.id)) continue;
+          const number = matches.get(item.id);
+          let linked = linkedByNumber.get(number);
+          if (linked === undefined) {
+            const issue = state.existingIssues.find((entry) => entry.number === number);
+            linked = { number, title: issue.title, state: issue.state, findings: [] };
+            linkedByNumber.set(number, linked);
+            linkedIssues.push(linked);
+          }
+          linked.findings.push(item.title);
+        }
+        const linkedIssueNumbers = linkedIssues.map((issue) => issue.number);
         const mergeCalls = consolidationMergeCalls({
           auditId: state.id,
           revision: state.revision,
           findings: unmatched,
+          linkedIssues,
           focus: state.focus ?? null,
         });
         const mergedFindings = [];
@@ -687,6 +716,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           const validated = validateMergedFindings(
             parsed,
             call.findings.map((finding) => finding.id),
+            linkedIssueNumbers,
           );
           if (validated === null) {
             throw new Pause(
@@ -758,7 +788,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             title: mergedFinding.title,
             body,
             evidence,
-            existingIssue: null,
+            existingIssue: mergedFinding.existingIssue,
           });
         }
         state = {
