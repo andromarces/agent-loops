@@ -53,6 +53,7 @@ Andro Marces
 ## Links
 
 - [Issue #2338: Bound the audit consolidation prompt and trim audit reviewer rules](https://github.com/andromarces/agent-loops/issues/2338)
+- [PR #2347: Bound audit consolidation prompts and trim audit reviewer rules](https://github.com/andromarces/agent-loops/pull/2347)
 - [Implementation: audit prompts](../src/batch/audit-prompts.mjs)
 - [Implementation: audit supervisor](../src/batch/audit.mjs)
 - [Implementation: reviewer prompts](../src/prompts/reviewer.mjs)
