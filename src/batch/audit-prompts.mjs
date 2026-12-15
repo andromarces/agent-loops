@@ -161,14 +161,72 @@ Return exactly one fenced json code block with this document:
 Include only matches, and include no other fenced json block.`);
 }
 
+function linkedIssueRow(issue, titles) {
+  const matched = Array.isArray(titles) ? titles : [];
+  const suffix = matched.length === 0 ? "" : ` (matched findings: ${matched.join(", ")})`;
+  return `#${issue.number} [${String(issue.state).toUpperCase()}] ${issue.title}${suffix}`;
+}
+
 function linkedIssueRows(linkedIssues) {
-  return linkedIssues
-    .map(({ number, title, state, findings }) => {
-      const matched = Array.isArray(findings) ? findings : [];
-      const suffix = matched.length === 0 ? "" : ` (matched findings: ${matched.join(", ")})`;
-      return `#${number} [${String(state).toUpperCase()}] ${title}${suffix}`;
-    })
-    .join("\n");
+  return linkedIssues.map((issue) => linkedIssueRow(issue, issue.findings)).join("\n");
+}
+
+function splitLinkedIssueRows({ auditId, revision, findings, linkedIssues, focus }) {
+  if (findings.length === 0 || linkedIssues.length === 0) return [];
+  const rows = linkedIssues.map((issue) => ({
+    ...issue,
+    findings: Array.isArray(issue.findings) ? issue.findings : [],
+  }));
+  let smallest = findings[0];
+  let smallestBytes = Buffer.byteLength(JSON.stringify(smallest), "utf8");
+  for (const item of findings) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(item), "utf8");
+    if (itemBytes < smallestBytes) {
+      smallest = item;
+      smallestBytes = itemBytes;
+    }
+  }
+  const render = (findingBatch, issueGroup) =>
+    matchPromptText({
+      auditId,
+      revision,
+      findings: findingBatch,
+      issues: issueGroup,
+      focus,
+      linked: true,
+    });
+  const emptyBytes = Buffer.byteLength(render([], []), "utf8");
+  const smallestBytesInPrompt = Buffer.byteLength(render([smallest], []), "utf8");
+  const budget =
+    smallestBytesInPrompt < CONSOLIDATION_PROMPT_BYTE_LIMIT
+      ? CONSOLIDATION_PROMPT_BYTE_LIMIT - smallestBytesInPrompt
+      : CONSOLIDATION_PROMPT_BYTE_LIMIT - emptyBytes;
+  const maxRowBytes = Math.max(1, budget);
+  const fits = (issue, titles) =>
+    Buffer.byteLength(escapeLineSeparators(linkedIssueRow(issue, titles)), "utf8") <= maxRowBytes;
+  const expanded = [];
+  for (const issue of rows) {
+    if (issue.findings.length === 0) {
+      expanded.push(issue);
+      continue;
+    }
+    if (fits(issue, issue.findings)) {
+      expanded.push({ ...issue, findings: [...issue.findings] });
+      continue;
+    }
+    let current = [];
+    for (const title of issue.findings) {
+      const candidate = [...current, title];
+      if (current.length > 0 && !fits(issue, candidate)) {
+        expanded.push({ ...issue, findings: current });
+        current = [title];
+      } else {
+        current = candidate;
+      }
+    }
+    if (current.length > 0) expanded.push({ ...issue, findings: current });
+  }
+  return expanded;
 }
 
 function mergePromptText({ auditId, revision, findings, focus = null }) {
@@ -305,11 +363,13 @@ export function consolidationLinkedMatchCalls({
   linkedIssues,
   focus = null,
 }) {
+  const items = findings.map(normalizeFindingItem);
+  const rows = splitLinkedIssueRows({ auditId, revision, findings: items, linkedIssues, focus });
   return planMatchCalls({
     auditId,
     revision,
-    findings,
-    issues: linkedIssues,
+    findings: items,
+    issues: rows,
     focus,
     linked: true,
   });
@@ -402,6 +462,7 @@ export function validateMatches(matches, findingIds, issueNumbers) {
 }
 
 function normalizeMergedFindings(raw) {
+  if (raw.length > MAX_FINDINGS) return null;
   const findings = [];
   for (const entry of raw) {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
@@ -416,7 +477,12 @@ function normalizeMergedFindings(raw) {
       if (!Number.isSafeInteger(id) || id < 0 || sources.includes(id)) return null;
       sources.push(id);
     }
-    findings.push({ sources, title, body, evidence });
+    let existingIssue = null;
+    if (entry.existingIssue !== undefined && entry.existingIssue !== null) {
+      if (!Number.isSafeInteger(entry.existingIssue) || entry.existingIssue < 1) return null;
+      existingIssue = entry.existingIssue;
+    }
+    findings.push({ sources, title, body, evidence, existingIssue });
   }
   return findings;
 }
@@ -425,11 +491,13 @@ export function parseMergedFindings(response) {
   return parseFencedDocument(response, "findings", normalizeMergedFindings);
 }
 
-export function validateMergedFindings(findings, findingIds) {
+export function validateMergedFindings(findings, findingIds, issueNumbers = []) {
   if (findings === null) return null;
   const ids = new Set(findingIds);
+  const numbers = new Set(issueNumbers);
   const seen = new Set();
   for (const finding of findings) {
+    if (finding.existingIssue !== null && !numbers.has(finding.existingIssue)) return null;
     for (const id of finding.sources) {
       if (!ids.has(id) || seen.has(id)) return null;
       seen.add(id);

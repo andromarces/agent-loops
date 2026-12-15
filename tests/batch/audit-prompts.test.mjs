@@ -5,6 +5,7 @@ import {
   consolidationMergePrompt,
   consolidationPrompt,
   parseFindings,
+  parseMergedFindings,
 } from "../../src/batch/audit-prompts.mjs";
 
 function fenced(value) {
@@ -105,4 +106,28 @@ test("a multiline focus is clipped on its escaped rendered form", () => {
   expect(Buffer.byteLength(rendered, "utf8")).toBeLessThanOrEqual(8000);
   expect(rendered).toContain("[truncated]");
   expect(rendered).not.toContain("\u2028");
+});
+
+// Usefulness: phase-2b parsing keeps the origin consolidation guards on every reply.
+test("phase-2b parsing keeps the origin consolidation guards", () => {
+  const base = { sources: [0], title: "T", body: "B", evidence: "E" };
+  const doc = (findings) => fenced({ findings });
+  expect(parseMergedFindings(doc([base]))).toEqual([
+    { sources: [0], title: "T", body: "B", evidence: "E", existingIssue: null },
+  ]);
+  expect(parseMergedFindings(doc([{ ...base, title: "" }]))).toBeNull();
+  expect(parseMergedFindings(doc([{ ...base, body: "   " }]))).toBeNull();
+  expect(parseMergedFindings(doc([{ ...base, title: "t".repeat(257) }]))).toBeNull();
+  expect(parseMergedFindings(doc([{ sources: [0], title: "T" }]))).toBeNull();
+  expect(parseMergedFindings(doc([{ sources: [0], title: 1, body: "B" }]))).toBeNull();
+  expect(parseMergedFindings(doc([null]))).toBeNull();
+  expect(parseMergedFindings(doc([{ ...base, evidence: null }]))).toEqual([
+    { sources: [0], title: "T", body: "B", evidence: "", existingIssue: null },
+  ]);
+  expect(parseMergedFindings(doc([{ ...base, existingIssue: "7" }]))).toBeNull();
+  expect(
+    parseMergedFindings(
+      doc(Array.from({ length: 101 }, (_, index) => ({ ...base, sources: [index] }))),
+    ),
+  ).toBeNull();
 });

@@ -277,9 +277,11 @@ When recovery discards reviewer results, the runtime clears stored source ids fr
 
 The merge phase receives only findings still unmatched with their ids. The merge phase returns merged findings whose `sources` arrays list their source ids. It keeps every item someone can act on that any reviewer reported, even an item outside the focus. It never drops a finding because it is not a defect. When unmatched findings pass the bound, the runtime splits them into merge groups. Duplicates across merge groups are not merged.
 
+Phase 2b rejects more than 100 findings and any entry without a non-empty title or body. It rejects a title over 256 characters and an unknown `existingIssue` value. A valid `existingIssue` links that snapshot issue and creates no issue.
+
 The consolidation prompt sends issues as compact rows `#<n> [OPEN] <title>` or `#<n> [CLOSED] <title>`. Findings stay JSON with no indentation. Each prompt holds at most 64,000 UTF-8 bytes, including linked rows in the link prompt. Consolidation prompts clip the escaped focus to 8,000 UTF-8 bytes with a marker.
 
-The runtime splits findings first when they alone pass the bound. When one finding and otherwise fitting rows together pass the bound, the row group shrinks first, and clipping is the last resort. It clips a finding only when one finding, the fixed text, and one issue row pass the bound.
+The runtime splits findings first when they alone pass the bound. When one finding and otherwise fitting rows together pass the bound, the row group shrinks first, and clipping is the last resort. It clips a finding only when one finding, the fixed text, and one issue row pass the bound. Phase 2b has no issue rows, so it clips a single finding when it alone passes the bound.
 
 The runtime keeps stored findings unclipped. A created issue with one clipped source uses the original stored body and evidence. A multi-source merged finding appends only the original text of each clipped source to its body.
 

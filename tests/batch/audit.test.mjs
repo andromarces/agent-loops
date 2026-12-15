@@ -2273,3 +2273,160 @@ test("an audit reviewer prompt holds the unnamed host restriction", async () => 
   expect(codex.prompt).toContain(unnamedHostRule());
   expect(codex.prompt).not.toContain("Review scope, in addition to the task below");
 });
+
+// Usefulness: oversized linked rows split titles so the unmatched finding meets every row group.
+test("oversized linked rows split titles across phase-2a row groups", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Target issue", state: "OPEN", url: "https://example/7" }];
+  const matched = Array.from({ length: 100 }, (_, index) => ({
+    title: `${"测".repeat(250)}${String(index).padStart(4, "0")}`,
+    body: "Body",
+    evidence: "e",
+  }));
+  const unmatched = { title: "Small unmatched", body: "Small body", evidence: "e" };
+  const gh = fakeGh({ issues });
+  const linkedPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: matched })
+        : fenced({ findings: [unmatched] });
+    }
+    if (request.prompt.includes("Phase-one linked issues")) {
+      linkedPrompts.push(request.prompt);
+      return matchDocument([]);
+    }
+    if (request.prompt.includes("Reviewer findings, supplied by the runtime as JSON:")) {
+      const findings = findingsFromPrompt(request.prompt);
+      return matchDocument(
+        findings.filter((item) => item.id < 100).map((item) => ({ id: item.id, existingIssue: 7 })),
+      );
+    }
+    return mergeDocument([
+      { sources: [100], title: "Small unmatched", body: "Small body", evidence: "e" },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(linkedPrompts.length).toBeGreaterThan(1);
+  const joined = linkedPrompts.join("\n");
+  for (const finding of matched) {
+    expect(joined).toContain(finding.title);
+  }
+  for (const prompt of linkedPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+    expect(prompt).toContain("Small unmatched");
+    expect(findingsFromPrompt(prompt).some((item) => item.id === 100)).toBe(true);
+  }
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(1);
+});
+
+// Usefulness: a phase-2b reply naming a snapshot issue links it and creates nothing.
+test("a phase-2b existingIssue links a snapshot issue without a create", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [
+    { number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" },
+    { number: 8, title: "Other issue", state: "OPEN", url: "https://example/8" },
+  ];
+  const gh = fakeGh({ issues });
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "New wording", body: "Body", evidence: "e" }] })
+        : fenced({ findings: [] });
+    }
+    if (request.prompt.includes('"matches"')) return matchDocument([]);
+    return mergeDocument([
+      { sources: [0], title: "New wording", body: "Body", evidence: "e", existingIssue: 7 },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
+  expect(summary.issues).toHaveLength(1);
+  expect(summary.issues[0].number).toBe(7);
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.consolidation.findings[0].existingIssue).toBe(7);
+});
+
+// Usefulness: a phase-2b existingIssue outside the snapshot pauses before any creation.
+test("a phase-2b existingIssue outside the snapshot pauses", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
+  const gh = fakeGh({ issues });
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: [{ title: "New wording", body: "Body", evidence: "e" }] })
+        : fenced({ findings: [] });
+    }
+    if (request.prompt.includes('"matches"')) return matchDocument([]);
+    return mergeDocument([
+      { sources: [0], title: "New wording", body: "Body", evidence: "e", existingIssue: 99 },
+    ]);
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("paused");
+  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: a phase-2b reply over the 100-finding cap pauses before any creation.
+test("a phase-2b reply over the 100-finding cap pauses", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const findings = Array.from({ length: 101 }, (_, index) => ({
+    title: `Finding ${index}`,
+    body: "Body",
+    evidence: "e",
+  }));
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return request.kind === "claude"
+        ? fenced({ findings: findings.slice(0, 100) })
+        : fenced({ findings: findings.slice(100) });
+    }
+    return mergeDocument(
+      findings.map((finding, index) => ({
+        sources: [index],
+        title: finding.title,
+        body: finding.body,
+        evidence: finding.evidence,
+      })),
+    );
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("paused");
+  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});

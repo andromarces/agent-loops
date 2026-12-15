@@ -756,6 +756,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           const validated = validateMergedFindings(
             parsed,
             call.findings.map((finding) => finding.id),
+            state.existingIssues.map((issue) => issue.number),
           );
           if (validated === null) {
             throw new Pause(
@@ -837,7 +838,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             title: mergedFinding.title,
             body,
             evidence,
-            existingIssue: null,
+            existingIssue: mergedFinding.existingIssue,
           });
         }
         state = {
