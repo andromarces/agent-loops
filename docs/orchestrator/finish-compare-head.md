@@ -18,5 +18,4 @@ its PR still needs its `--require-ci` gate.
 
 Before a finish with `--compare-head`, run the required wait on the reviewed head first.
 When that wait refuses because no source can state the required checks, run
-`agent-loop role wait-checks --all` on the same head. A pending or failing check goes into
-`notDone` or blocks the finish.
+`agent-loop role wait-checks --all` on the same head.

@@ -572,6 +572,56 @@ test.each(["orchestrator", "reviewer"])(
   },
 );
 
+// Usefulness: verifies the in-tree reviewer session record keeps pending full rules across continuation.
+test("an in-tree reviewer session record keeps pending full rules across continuation", async () => {
+  await useRealRepo();
+  const transcript = join(repo, "run.json");
+  let killedId;
+  let disk;
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockImplementationOnce(async (_command, args) => {
+    killedId = assignedIn(args);
+    disk = await captureDisk(transcript);
+    throw timedOut();
+  });
+  await main(
+    [...roleArgs({ reviewer: "claude" }), "--cwd", repo, "--transcript", transcript],
+    agentsFor([REVIEW, FINISH]),
+  );
+  expect((await readJson(transcript)).error ?? "").not.toContain("Mutation detected");
+  expect(JSON.parse(disk.get(recordIn(disk, transcript)))).toMatchObject({
+    pendingFullRules: true,
+  });
+
+  await restoreDisk(transcript, disk);
+  await saveSession(killedId, "reviewer");
+  vi.mocked(exec).mockReset();
+  let input;
+  vi.mocked(exec).mockImplementation(async (_command, args, options) => {
+    input ??= options.input;
+    const id = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : assignedIn(args);
+    return {
+      stdout: JSON.stringify({ session_id: id, result: "Verdict: accept" }),
+      stderr: "",
+    };
+  });
+  await main(
+    [
+      ...roleArgs({ reviewer: "claude" }),
+      "--cwd",
+      repo,
+      "--continue-from",
+      transcript,
+      "--transcript",
+      transcript,
+    ],
+    agentsFor([REVIEW, FINISH]),
+  );
+  expect(process.exitCode).toBe(0);
+  expect(input).toContain("Review scope, in addition to the task below:");
+  expect(input).not.toContain("The first-turn rules still hold.");
+});
+
 // Parent crash during an orchestrator first turn with an in-tree transcript. Returns the pre-assigned
 // id and the files on disk at that moment.
 async function crashOrchestrator(transcript) {

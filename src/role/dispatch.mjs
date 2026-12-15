@@ -32,7 +32,7 @@ import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
 import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
 import { readWorkTreePr } from "../lib/work-tree-pr.mjs";
-import { runChild } from "../child-turn.mjs";
+import { knownRunPr, runChild } from "../child-turn.mjs";
 import {
   carryTurnEvidence,
   failedTurnEvidence,
@@ -322,6 +322,8 @@ async function dispatchLocked(
   rememberSavedBudget(savedBudget, state);
 
   const role = { ...state.roles[roleName] };
+  const declaredPr = state.pr ?? null;
+  const recordedPr = declaredPr === null ? recordedWorkerPr(state) : null;
   let result;
   try {
     result = await runChild({
@@ -337,12 +339,14 @@ async function dispatchLocked(
       // The declared PR is the run's PR input, so a reviewer turn supplies the
       // required-check status the runtime read. A run that declares no PR
       // reads nothing, and the reviewer keeps its own read.
-      pr: state.pr ?? null,
+      pr: declaredPr,
+      // A declared PR or a recorded worker-opened PR opens the worker body-edit gate.
+      knownPr: knownRunPr({ pr: declaredPr, workerPr: recordedPr }),
       // The dispatcher reads the open PR of the run branch, and the worker envelope carries it as
       // `workTree.pr`. That PR reaches a reviewer turn, with its repository, as prompt PR work. It
       // outlives the reviewer turns that replace `lastResult`. It declares nothing: `state.pr` and
       // the finish gates stay unchanged (ADR 0185).
-      reviewerPr: reviewerPrOf(state, roleName),
+      reviewerPr: roleName === "reviewer" ? recordedPr : null,
       reviewerSandbox: storedReviewerSandbox(state),
       // The worker turns of a `--worker-no-shell` run deny their shell tool, and those of a
       // `--worker-no-browser` run deny their browser tools. The state file is the only source, and
@@ -358,7 +362,11 @@ async function dispatchLocked(
       // still leaves the id for the resume after `--resume-interrupted`. The
       // result write below replaces it, with null when the turn kept no id.
       onSessionAssigned: async (id) => {
-        recordRoleSession(state.roles[roleName], { sessionId: id, ...pickUnconfirmed(role, id) });
+        recordRoleSession(state.roles[roleName], {
+          sessionId: id,
+          ...pickUnconfirmed(role, id),
+          pendingFullRules: role.pendingFullRules === true,
+        });
         await writeState(paths.stateFile, state);
       },
       // The record of the private turn directory is written before the CLI starts. A dispatch
@@ -499,15 +507,12 @@ function isFirstRoleTurn(state, roleName) {
 }
 
 /**
- * The open PR of the run branch that the last `ok` worker turn read, for a reviewer prompt when the
- * run declares none. A state without `workerPr` falls back to its last worker result and saves the
- * recovered value to `workerPr`. The value survives later reviewer turns. It is prompt PR work
- * only, so no finish gate reads it (ADR 0185).
+ * The open PR of the run branch that the last `ok` worker turn read. A state without `workerPr`
+ * falls back to its last worker result and saves the recovered value to `workerPr`. The value
+ * survives later worker and reviewer turns. It opens the worker body-edit gate, and it is prompt PR
+ * work for a reviewer when the run declares none (ADR 0185).
  */
-function reviewerPrOf(state, roleName) {
-  if (roleName !== "reviewer" || (state.pr ?? null) !== null) {
-    return null;
-  }
+function recordedWorkerPr(state) {
   if (state.workerPr !== undefined) {
     return workerPrOf({ workTree: { pr: state.workerPr } });
   }
@@ -794,9 +799,9 @@ function pickUnconfirmed(role, id) {
 /**
  * Copies the session id of a role copy to the role state. `sessionUnconfirmed` marks an id that
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
- * `conversationReplaced` is set only by a canceled turn that ran in a replaced conversation.
- * The next worker turn then sends the preamble (ADR 0027, decision 5). `taskSentTo` is the session
- * id of the conversation that last carried the init task, so no path needs its own mark for it.
+ * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
+ * keeps the full rule set pending until a full turn succeeds. `taskSentTo` is the session id of
+ * the conversation that last carried the init task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
   target.sessionId = source.sessionId;
@@ -809,6 +814,13 @@ function recordRoleSession(target, source) {
     target.conversationReplaced = true;
   } else {
     delete target.conversationReplaced;
+  }
+  if (typeof source.pendingFullRules === "boolean") {
+    if (source.pendingFullRules) {
+      target.pendingFullRules = true;
+    } else {
+      delete target.pendingFullRules;
+    }
   }
   // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
   if (typeof source.taskSentTo === "string") {

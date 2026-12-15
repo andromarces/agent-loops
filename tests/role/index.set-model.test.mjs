@@ -310,6 +310,10 @@ test("set-model accepts a reviewer whose latest turn is a provider-safety refusa
   });
   expect(before.roles.reviewer.sessionId).toBe("sess-1");
   const workerBefore = before.roles.worker.sessionId;
+  const paths = statePaths({ cwd: repo });
+  const seeded = await readRepoState(repo);
+  seeded.roles.reviewer.pendingFullRules = true;
+  await writeState(paths.stateFile, seeded);
 
   const result = await setModel(repo, "--reviewer-model", "gpt-6.1-sol");
   expect(result.exitCode).toBe(0);
@@ -326,6 +330,7 @@ test("set-model accepts a reviewer whose latest turn is a provider-safety refusa
     { role: "reviewer", from: "gpt-6.1", to: "gpt-6.1-sol", at: expect.any(String) },
   ]);
   expect(changed.roles.reviewer).toMatchObject({ model: "gpt-6.1-sol", sessionId: null });
+  expect(changed.roles.reviewer.pendingFullRules).toBeUndefined();
   expect(changed.roles.worker.sessionId).toBe(workerBefore);
   expect(changed.stepsUsed).toBe(before.stepsUsed);
   expect(changed.turns).toEqual(before.turns);
@@ -333,6 +338,8 @@ test("set-model accepts a reviewer whose latest turn is a provider-safety refusa
   expect((await reviewerTurn(repo, agents)).exitCode).toBe(0);
   expect(seen.at(-1)).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
   expect(seen.at(-1).prompt).toContain("Init task:\nFix the flaky test.");
+  expect(seen.at(-1).prompt).toContain("Review scope, in addition to the task below:");
+  expect(seen.at(-1).prompt).not.toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies the first-refusal case of #2065 — a reviewer whose only turn is a
@@ -372,6 +379,8 @@ test("set-model starts a new reviewer session after a first provider-safety refu
   expect((await reviewerTurn(repo, agents)).exitCode).toBe(0);
   expect(seen.at(-1)).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
   expect(seen.at(-1).prompt).toContain("Init task:\nFix the flaky test.");
+  expect(seen.at(-1).prompt).toContain("Review scope, in addition to the task below:");
+  expect(seen.at(-1).prompt).not.toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies a reviewer with an ok turn and no provider-safety refusal stays refused, so
@@ -659,6 +668,8 @@ test("set-model switches the reviewer CLI and the next dispatch starts a new ses
   expect(newCliCalls).toHaveLength(1);
   expect(newCliCalls[0]).toMatchObject({ kind: "fake3", incomingSessionId: null });
   expect(newCliCalls[0].prompt).toContain("Init task:\nFix the flaky test.");
+  expect(newCliCalls[0].prompt).toContain("Review scope, in addition to the task below:");
+  expect(newCliCalls[0].prompt).not.toContain("The first-turn rules still hold.");
   expect(oldCalls).toBe(1);
 });
 

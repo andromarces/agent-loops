@@ -51,6 +51,7 @@ export async function readContinuation(path) {
         typeof earlier.sessionUnconfirmed !== "boolean") ||
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
+      (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
       (earlier.sessionPromptBytes !== undefined &&
         (!Number.isSafeInteger(earlier.sessionPromptBytes) || earlier.sessionPromptBytes < 0)) ||
@@ -374,6 +375,7 @@ async function applySessionRecord(path, bytes, transcript) {
       ...earlier,
       sessionId: record.sessionId,
       sessionUnconfirmed: true,
+      ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
     };
   }
 }
@@ -439,6 +441,7 @@ export function restoreSessions(roles, earlier, cwd) {
       roles[role].sessionId = null;
       delete roles[role].sessionUnconfirmed;
       delete roles[role].conversationReplaced;
+      delete roles[role].pendingFullRules;
       delete roles[role].taskSentTo;
       delete roles[role].resolvedModel;
       delete roles[role].resolvedModelSource;
@@ -452,9 +455,14 @@ export function restoreSessions(roles, earlier, cwd) {
     if (earlier.roles[role].sessionUnconfirmed === true && roles[role].sessionId !== null) {
       roles[role].sessionUnconfirmed = true;
     }
-    // A canceled turn left a replaced conversation without its preamble, so the new worker turn sends it.
-    if (earlier.roles[role].conversationReplaced === true && roles[role].sessionId !== null) {
+    // A replaced conversation or a failed full turn keeps the full rule set pending.
+    if (
+      (earlier.roles[role].conversationReplaced === true ||
+        earlier.roles[role].pendingFullRules === true) &&
+      roles[role].sessionId !== null
+    ) {
       roles[role].conversationReplaced = true;
+      roles[role].pendingFullRules = true;
     }
     // The task record names a conversation, so it carries over only with the session id it names.
     if (

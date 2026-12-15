@@ -21,6 +21,7 @@ import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
   headlessWaitCount,
   initialPrompt,
+  planModeRetryPrompt,
   refusalPrompt,
   repairPrompt,
   requiredCheckWait,
@@ -30,17 +31,14 @@ import {
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
 import { bodyLockCommandForms } from "../../src/prompts/rules.mjs";
+import { workerPrompt } from "../../src/prompts/worker.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir } from "../git-helpers.mjs";
 import { prGateGh } from "../gh-doubles.mjs";
 import {
-  BYTE_COUNT_TIMING_CLAUSE,
-  READ_BACK_CLAUSE,
   clauses,
-  expectNoNegatedByteCountCompare,
   expectNoNegation,
-  expectNoOptionalByteCountCompare,
   expectRule,
   expectReviewerGateRule,
   gatedPrompt,
@@ -156,11 +154,22 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   // Reviewer Deferred items go into deferred.
   // Deferred holds out-of-scope items in every mode.
   // Open holds unresolved in-scope findings.
-  expectRule(prompt, /review-only[^.!?]{0,80}\bblockers/i, /go into open/i);
-  expectRule(prompt, /review-only[^.!?]{0,80}\bnotes/i, /go into notes/i);
-  expectRule(prompt, /reviewer[^.!?]{0,40}\bdeferred[^.!?]{0,40}\bgo into deferred/i);
-  expectRule(prompt, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
-  expectRule(prompt, /\bopen\b/i, /unresolved/i, /in-scope/i);
+  const reviewOnly = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    mode: "review-only",
+  });
+  expectRule(reviewOnly, /review-only[^.!?]{0,80}\bblockers/i, /go into open/i);
+  expectRule(reviewOnly, /review-only[^.!?]{0,80}\bnotes/i, /go into notes/i);
+  expectRule(reviewOnly, /reviewer[^.!?]{0,40}\bdeferred[^.!?]{0,40}\bgo into deferred/i);
+  expectRule(reviewOnly, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
+  expectRule(reviewOnly, /\bopen\b/i, /unresolved/i, /in-scope/i);
+  for (const mode of ["work-first", "review-first", null]) {
+    const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode });
+    expectRule(prompt, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
+    expectRule(prompt, /\bopen\b/i, /unresolved/i, /in-scope/i);
+    expect(prompt, String(mode)).not.toContain("In review-only mode");
+  }
 });
 
 // Usefulness: verifies the headless prompt tells the parent to carry a criterion that the
@@ -246,8 +255,7 @@ test("initialPrompt states that only the reviewer Checks line gates", () => {
   expectReviewerGateRule(prompt);
 });
 
-// Usefulness: verifies the headless prompt names the parent's setup duty by toolchain (#1457).
-// A repository with no Node lockfile then runs its documented test setup.
+// Usefulness: verifies the headless prompt names the parent's setup duty and the lockfile result carries its rules (#1457).
 test("initialPrompt states the parent's dependency setup by toolchain", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   expect(prompt).toContain(
@@ -260,25 +268,36 @@ test("initialPrompt states the parent's dependency setup by toolchain", () => {
     "For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file.",
   );
   expect(prompt).toContain("No worker or reviewer installs them.");
-  expect(prompt).toContain(
+  expect(prompt).not.toContain("lockfileChanged");
+  const lock = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      lockfileChanged: ["pnpm-lock.yaml"],
+    },
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  expect(lock).toContain(
     "When the field appears, run only the dependency setup, such as the Node lockfile install, before the next reviewer dispatch.",
   );
-  expect(prompt).toContain(
+  expect(lock).toContain(
     "The dependency setup is the one that the repository documents for the tests in the work tree.",
   );
-  expect(prompt).toContain(
+  expect(lock).toContain(
     "lockfileChanged also covers a non-Node dependency file at any depth, such as a requirements file in a subdirectory.",
   );
-  expect(prompt).toContain(
+  expect(lock).toContain(
     "For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch.",
   );
-  expect(prompt).toContain(
+  expect(lock).toContain(
     "It redacts each path like the other path fields, names at most 20 paths, and keeps a fixed root lockfile name byte-identical.",
   );
-  expect(prompt).toContain(
+  expect(lock).toContain(
     "A changed dependency file that no test setup reads needs no action: record that judgment under open.",
   );
-  expect(prompt).toContain("Never install outside the work tree.");
+  expect(lock).toContain("Never install outside the work tree.");
 });
 
 // Usefulness: verifies the headless prompt names the machine-readable marker the
@@ -485,32 +504,42 @@ test("the headless prompt asks for the closing block alone when report is null",
     /keys in order/i,
     /no new work/i,
   );
+
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
   // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
+  expectRule(prompt, /reviewer follow-up/i, /restated verdict/i, /exact snapshot/i);
   expectRule(
     prompt,
-    /reviewer follow-up/i,
-    /reviewed/,
     /both/i,
-    /reviewed\.exact: true/i,
-    /same `reviewed\.head` and `reviewed\.digest`/i,
     /null-report reviewer turn/i,
+    /follow-up result/i,
+    /reviewed\.exact: true/i,
   );
+  expectRule(prompt, /same `reviewed\.head` and `reviewed\.digest`/i);
+  expectRule(prompt, /otherwise/i, /restated verdict as void/i);
   expectRule(
     prompt,
-    /differ|absent/i,
-    /restated verdict as void/i,
-    /full run_reviewer turn/i,
-    /current state/i,
+    /exact value is not true/i,
+    /head or digest differs/i,
+    /reviewed state is absent/i,
   );
-  expectRule(prompt, /`exact` value is not true/i, /restated verdict as void/i);
+  expectRule(prompt, /full run_reviewer turn/i, /current state/i);
 });
 
-// Usefulness: verifies the headless prompt names the outside-block field for both roles and its
-// restatement turn (issue #1910).
-test("the headless prompt states the outside-block report label rule", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+// Usefulness: verifies the headless result prompt names the outside-block field for a result that carries it and its restatement turn (issue #1910).
+test("the headless result prompt states the outside-block report label rule", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      report: { conclusion: "done", why: "ok", blockers: "none" },
+      reportOutsideBlockLabels: ["Why"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
   expectRule(prompt, /reportOutsideBlockLabels/, /report record/i);
   expectRule(prompt, /worker or reviewer report/i);
   expectRule(
@@ -537,10 +566,19 @@ test("resultPrompt carries the copied task label names", () => {
   expect(prompt).toContain('"Why"');
 });
 
-// Usefulness: verifies the headless prompt names the copied task label field and its restatement
+// Usefulness: verifies the headless result prompt names the copied task label field and its restatement
 // turn (issue #1914).
-test("the headless prompt states the copied task label rule", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+test("the headless result prompt states the copied task label rule", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      reportCopiedTaskLabels: ["Conclusion"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
   expectRule(prompt, /reportCopiedTaskLabels/, /init task/i);
   expectRule(prompt, /dispatch one turn of the same role/i, /copied/i);
 });
@@ -565,10 +603,19 @@ test("resultPrompt carries the inherited temporary directory entries of a review
   expect(prompt).not.toContain('"inheritedTmpdirSettled"');
 });
 
-// Usefulness: verifies the headless prompt states that the inherited temporary directory field is a
+// Usefulness: verifies the result prompt with the field states that the inherited temporary directory field is a
 // diagnostic that creates no open item (issue #1616).
 test("the headless prompt creates no open item from the inherited temporary directory entries", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = resultPrompt({
+    result: {
+      role: "reviewer",
+      status: "ok",
+      response: "done",
+      inheritedTmpdirEntries: ["m54-3db54ca8"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
   expect(prompt).toContain("inheritedTmpdirEntries");
   expect(prompt).toMatch(/It is a diagnostic/i);
   expect(prompt).toMatch(/creates no open item/i);
@@ -580,7 +627,16 @@ test("the headless prompt creates no open item from the inherited temporary dire
 // cleanup warning reaches the operator, never the parent, so the prompt must not report it under
 // open (issue #1616).
 test("the headless prompt adds no open item for a runtime cleanup failure", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = resultPrompt({
+    result: {
+      role: "reviewer",
+      status: "ok",
+      response: "done",
+      inheritedTmpdirEntries: ["m54-3db54ca8"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
   expect(prompt).not.toMatch(/cleanup[^.]*report it under open/i);
   expect(prompt).toMatch(/cleanup failure[^.]*runtime warning/i);
   expect(prompt).toMatch(/parent adds no open item/i);
@@ -668,6 +724,16 @@ test("the headless prompt dispatches a task-required tracking edit or records no
   expectRule(prompt, /keep the unrun item itself under deferred/i);
   // The fallback applies for any reason, so no turn count gates it.
   expect(prompt).not.toMatch(/no turn remains|remaining step/i);
+});
+
+// Usefulness: verifies review-only records a missing tracking edit without a worker edit order.
+test("a review-only prompt records a missing tracking edit without a worker order", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode: "review-only" });
+  expectRule(prompt, /missing tracking edit/i, /notDone/i);
+  expectRule(prompt, /unrun item itself under deferred/i);
+  expectRule(prompt, /later reviewer report/i, /earlier judgment/i, /no item is needed/i);
+  expect(prompt).not.toContain("dispatch one worker turn");
+  expect(prompt).not.toContain("Dispatch a remote-only worker edit");
 });
 
 // Usefulness: verifies the tracking rule applies when the task names the tracker and a later review overrules an earlier no-item judgment (issue #2103).
@@ -896,6 +962,58 @@ test("a review-only run states the review-only mapping", () => {
     const prompt = initialPrompt({ task: "T", maxSteps: 10, mode, pr: 42, requireCi: 42 });
     expect(prompt).toContain(`This run is ${mode}`);
     expect(prompt).toContain("--require-ci 42");
+  }
+});
+
+// Usefulness: verifies review-only omits worker dispatch and other modes omit review-only summary rules.
+test("each mode renders only its own dispatch and summary rules", () => {
+  const base = { task: "T", maxSteps: 10 };
+  const reviewOnly = initialPrompt({ ...base, mode: "review-only" });
+  expect(reviewOnly).not.toContain('"action": "run_worker"');
+  expect(reviewOnly).not.toContain("Dispatch worker");
+  expect(reviewOnly).not.toContain("run_worker and run_reviewer actions allow only");
+  expect(reviewOnly).toContain(
+    "In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.",
+  );
+  for (const mode of ["work-first", "review-first", null]) {
+    const prompt = initialPrompt({ ...base, mode });
+    expect(prompt, String(mode)).toContain('"action": "run_worker"');
+    expect(prompt, String(mode)).toContain("1. Dispatch worker:");
+    expect(prompt, String(mode)).toContain(
+      "The run_worker and run_reviewer actions allow only action and prompt.",
+    );
+    expect(prompt, String(mode)).not.toContain("In review-only mode");
+    expect(prompt, String(mode)).not.toMatch(/Blockers go into open/);
+  }
+});
+
+// Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
+test("follow-up prompt builders list only actions the run mode accepts", () => {
+  const base = { task: "T", maxSteps: 5 };
+  const builders = [
+    ["initialPrompt", (mode) => initialPrompt({ ...base, mode })],
+    [
+      "resultPrompt",
+      (mode) =>
+        resultPrompt({
+          result: { role: "reviewer", status: "ok", response: "done" },
+          stepsUsed: 1,
+          maxSteps: 5,
+          mode,
+        }),
+    ],
+    ["refusalPrompt", (mode) => refusalPrompt("Finish refused: no reviewer turn.", mode)],
+    ["planModeRetryPrompt", (mode) => planModeRetryPrompt("plan mode", mode)],
+    ["repairPrompt", (mode) => repairPrompt("Unsupported action: foo", mode)],
+  ];
+  const offersWorker = (text) =>
+    text.includes('"action": "run_worker"') || /Supported actions:[^\n]*run_worker/.test(text);
+  for (const [name, build] of builders) {
+    const reviewOnly = build("review-only");
+    expect(offersWorker(reviewOnly), name).toBe(false);
+    for (const mode of ["work-first", "review-first", null]) {
+      expect(offersWorker(build(mode)), name + " " + String(mode)).toBe(true);
+    }
   }
 });
 
@@ -1596,205 +1714,108 @@ test("repairPrompt shows both finish forms with unresolvedCompare inside the obj
   );
 });
 
-// A quotable body-lock render, so a lock-wording test reads the same rule on a checkout whose
-// own paths cannot be quoted in every shell.
-const QUOTABLE_BODY_LOCK = bodyLockCommandForms({
-  execPath: "/opt/node/bin/node",
-  cliPath: "/opt/agent-loop/src/cli.mjs",
-  platform: "linux",
-});
-
-// Usefulness: verifies the headless prompt states the shared issue-body lock rule and its limit (#2185).
-test("initialPrompt puts the shared issue-body rule in each worker prompt", () => {
-  const prompt = initialPrompt({
+// Usefulness: verifies the first prompt matches the locked and no-lock worker body rules with no shell command.
+test("initialPrompt matches the locked and no-lock body rules without a shell command", () => {
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const bodyRule = (prompt) => {
+    const start = prompt.indexOf(startMarker);
+    expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
+    const next = prompt.indexOf("\n- ", start + startMarker.length);
+    return prompt.slice(start, next === -1 ? undefined : next).replace(/\s+/g, " ");
+  };
+  const lockedPrompt = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
-    bodyLock: QUOTABLE_BODY_LOCK,
+    bodyLock: bodyLockCommandForms({
+      execPath: "/opt/node",
+      cliPath: "/opt/agent-loop/src/cli.mjs",
+      platform: "linux",
+    }),
   });
-  const startMarker = "\n- A worker that edits the body of a shared issue";
-  const endMarker = "\n- A worker envelope carries sharedGitChanged";
-  const start = prompt.indexOf(startMarker);
-  expect(start, "the headless prompt renders the body file rule bullet").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf(endMarker, start + startMarker.length);
-  expect(end, "the body file rule slice has no closing bullet").toBeGreaterThan(start);
-  const rule = prompt.slice(start, end).replace(/\s+/g, " ");
-  expect(rule, "the headless prompt renders no body file rule").not.toBe("");
-  expect(rule).toContain(
-    '`gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`',
-  );
-  expect(rule).toContain(
-    "`gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`",
-  );
-  expect(rule).toContain(
-    '`cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`',
-  );
-  expect(rule).toContain(
-    "`gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>`",
-  );
-  expect(rule).toContain("`gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`");
-  expect(rule).toContain(
-    "`gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>`",
-  );
-  expect(prompt.split("\n"), "the issue edit rule is its own sub-bullet").toContain(
-    "  - Use `gh issue edit <n> --repo <owner>/<repo>` in place of `gh pr edit <pr> --repo <owner>/<repo>` for an issue.",
-  );
-  expectRule(rule, /bash or sh/i, /\$\?/);
-  expectRule(rule, /\bcmd\b/i, /%ERRORLEVEL%/);
-  expectRule(rule, /PowerShell/i, /\$LASTEXITCODE/);
-  expectRule(rule, /nonzero status/i, /0-byte file/i, /failed read/i);
-  expectRule(rule, /write nothing/i, /report/i);
-  expect(rule).toContain("`wc -c < <file>`");
-  expect(rule).toContain("`for %I in (<file>) do @echo %~zI`");
-  expect(rule).toContain("`(Get-Item <file>).Length`");
-  expectRule(rule, READ_BACK_CLAUSE);
-  expectRule(rule, BYTE_COUNT_TIMING_CLAUSE);
-  expectNoOptionalByteCountCompare(rule);
-  expect(rule).not.toContain("2>&1");
-  expect(rule).not.toContain("-q .body");
-  expectRule(rule, /shared issue/i, /right before the write/i);
-  expectRule(rule, /read/i, /file/i, /stderr/i);
-  expectRule(rule, /write/i, /--body-file <file>/i);
-  expectRule(rule, READ_BACK_CLAUSE, /compares? the byte count/i);
-  expectNoNegatedByteCountCompare(rule);
+  const locked = bodyRule(lockedPrompt);
   expectRule(
-    rule,
-    /body-lock call/i,
+    locked,
+    /shared issue or pull request/i,
+    /one body-lock call/i,
     /repository and number/i,
-    /command form that the worker prompt renders/i,
-    /never a bare/i,
   );
-  expectRule(rule, /machine-wide exclusive lock/i, /between the worker's read and its write/i);
-  expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
-  expectRule(
-    rule,
-    /re-read the same way as the first read/i,
-    /nonzero exit status/i,
-    /0-byte re-read file/i,
-  );
-  expectRule(rule, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(
-    rule,
-    /restore runs only after/i,
-    /re-read that passed the check/i,
-    /re-adds only the items/i,
-  );
-  expectRule(rule, /worker prompt/i, /only writers on the same machine/i, /another machine/i);
-  expectRule(rule, /cannot render/i, /read-write-read/i, /restore/i);
-});
+  expectRule(locked, /worker prompt/i, /body-lock commands/i, /append form/i);
+  expectRule(locked, /read/i, /compare/i, /write/i, /re-read/i, /restore/i);
+  expectRule(locked, /same-machine limit/i);
+  expect(locked).not.toMatch(/read-write-read/i);
+  expect(locked).not.toMatch(/no lock is taken/i);
+  expect(locked).not.toMatch(/cannot render/i);
 
-// Usefulness: acceptance #2280 — the headless orchestrator rule names the append form for an
-// append-only edit, so the parent tells a worker to use it instead of a scratch restore script.
-test("the headless prompt names the append form for an append-only body edit", () => {
-  const prompt = initialPrompt({
+  const fallbackPrompt = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
-    bodyLock: QUOTABLE_BODY_LOCK,
+    bodyLock: bodyLockCommandForms({
+      execPath: "/opt/node",
+      cliPath: "/opt/agent-loop/100%/src/cli.mjs",
+      platform: "linux",
+    }),
   });
-  const startMarker = "\n- A worker that edits the body of a shared issue";
-  const endMarker = "\n- A worker envelope carries sharedGitChanged";
-  const start = prompt.indexOf(startMarker);
-  expect(start, "the headless prompt renders the body rule bullet").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf(endMarker, start + startMarker.length);
-  expect(end, "the body rule slice has no closing bullet").toBeGreaterThan(start);
-  const rule = prompt.slice(start, end).replace(/\s+/g, " ");
-  expectRule(rule, /append-only edit/i, /append form/i);
-  expectRule(rule, /appends? only the lines/i, /does not already hold/i);
-  expectRule(rule, /restores? a missing line/i, /CLI/i);
-  expectRule(rule, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
-});
+  const fallback = bodyRule(fallbackPrompt);
+  expectRule(fallback, /read-write-read/i);
+  expectRule(fallback, /cannot render/i, /no lock is taken/i);
+  expectRule(fallback, /append-only edit/i, /same read-write-read path/i);
+  expectRule(fallback, /concurrent writer/i, /still drop a line/i);
+  expectRule(fallback, /worker prompt/i, /restore/i);
+  expect(fallback).not.toMatch(/one body-lock call/i);
+  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/append form/i);
 
-// The shared-body rule slice of the headless prompt: the rule bullets run to the next top-level
-// bullet, so a term read from another rule fails here.
-function headlessBodyRule(prompt) {
-  const startMarker = "\n- A worker that edits the body of a shared issue";
-  const endMarker = "\n- A worker envelope carries sharedGitChanged";
-  const start = prompt.indexOf(startMarker);
-  expect(start, "the headless prompt renders no shared-body rule").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf(endMarker, start + startMarker.length);
-  expect(end, "the shared-body rule slice has no end").toBeGreaterThan(start);
-  return prompt.slice(start, end).replace(/\s+/g, " ");
-}
-
-// The two quoted paths of one rendered body-lock command: the Node binary and the CLI script.
-const bodyLockPaths = (command) => command.match(/"([^"]*)" "([^"]*)"/).slice(1);
-
-// Usefulness: acceptance #2301 — the production default of initialPrompt renders the body-lock
-// rule of this checkout: both command forms with the run's Node binary and CLI script when the
-// default paths quote in every shell, and the no-lock read-write-read fallback when they do not.
-test("the headless prompt default renders the body-lock rule of this checkout", () => {
-  const rule = headlessBodyRule(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
-  const forms = bodyLockCommandForms();
-  if (forms.append === null || forms.script === null) {
-    expectRule(rule, /read-write-read/i, /no lock/i, /concurrent writer/i);
-    expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
-    expect(rule).not.toContain("body-lock --repo");
-    return;
+  for (const prompt of [lockedPrompt, fallbackPrompt]) {
+    for (const forbidden of [
+      "gh issue edit",
+      "gh pr edit",
+      "wc -c",
+      "node -e",
+      "gh pr view",
+      "gh issue view",
+      "--body-file",
+      "--append",
+      "body-lock --repo",
+      "git push",
+      "git commit",
+      "git status",
+      "git add",
+      "git diff",
+      "git worktree",
+      "2>/dev/null",
+      "2>nul",
+      "$?",
+      "%ERRORLEVEL%",
+      "$LASTEXITCODE",
+    ]) {
+      expect(prompt, forbidden).not.toContain(forbidden);
+    }
   }
-  for (const { command } of forms.append) expect(rule).toContain(command);
-  for (const { command } of forms.script) expect(rule).toContain(command);
-  expect(forms.append.some(({ command }) => command.includes("--append <line>"))).toBe(true);
-  expect(forms.script.some(({ command }) => command.includes("-- <command>"))).toBe(true);
-  const [node, cli] = bodyLockPaths(forms.append[0].command);
-  const execPath =
-    process.platform === "win32" ? process.execPath.replaceAll("\\", "/") : process.execPath;
-  expect(node, "the rendered Node binary is the binary of this run").toBe(execPath);
-  expect(rule).toContain(`"${node}" "${cli}"`);
-  expectRule(rule, /worker prompt/i, /rendered command/i, /append form/i, /never/i);
-  expectRule(rule, /inside that one body-lock call/i, /shared issue/i, /right before the write/i);
 });
 
-// Usefulness: acceptance #2301 — the read-write-read fallback with the restore stays only where
-// the command cannot be rendered, so the parent never presents it as the locked path.
-test("the headless body-lock rule falls back to read-write-read with no lock", () => {
-  const prompt = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    bodyLock: bodyLockCommandForms({ cliPath: 'C:/bad"cli.mjs' }),
-  });
-  const rule = headlessBodyRule(prompt);
-  expectRule(rule, /read-write-read/i, /no lock/i, /concurrent writer/i);
-  expectRule(rule, /read-write-read/i, /right before the write/i);
-  expectRule(rule, /restores? any item/i, /first read/i, /re-read/i);
-  expectRule(rule, /append-only edit/i, /read-write-read/i);
-  expect(rule).not.toContain("body-lock --repo");
-  expect(rule).not.toMatch(/on PATH/);
-});
-
-// Usefulness: acceptance #2301 — the rendered command resolves on the Windows runner, whose temp
-// folder is an 8.3 short name, and on macOS, whose /var resolves to /private/var, so the parent
-// passes a command that runs on each.
-test("the headless body-lock command renders the runner path forms", () => {
-  const winRule = headlessBodyRule(
-    initialPrompt({
-      task: "Implement feature X",
-      maxSteps: 10,
-      bodyLock: bodyLockCommandForms({
-        execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
-        cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
-        platform: "win32",
-      }),
-    }),
-  );
-  expect(winRule).toContain(
-    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append <line>',
-  );
-  expect(winRule).toContain(
-    'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock',
-  );
-  const macRule = headlessBodyRule(
-    initialPrompt({
-      task: "Implement feature X",
-      maxSteps: 10,
-      bodyLock: bodyLockCommandForms({
-        execPath: "/private/var/folders/x/node",
-        cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
-        platform: "darwin",
-      }),
-    }),
-  );
-  expect(macRule).toContain(
-    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append <line>',
-  );
+// Usefulness: verifies the worker preamble carries every body edit step that the headless rule delegates.
+test("the worker prompt carries the body-lock commands and body edit steps", () => {
+  const worker = workerPrompt(
+    "do the task",
+    true,
+    null,
+    {
+      execPath: "/opt/node/bin/node",
+      cliPath: "/opt/agent-loop/src/cli.mjs",
+      platform: "linux",
+    },
+    null,
+    { pr: 42 },
+  ).replace(/\s+/g, " ");
+  expect(worker).toContain('"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo');
+  expect(worker).toContain("--append <line>");
+  expect(worker).toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
+  expect(worker).toContain("wc -c < <file>");
+  expect(worker).toContain("body-diff <first file> <edited file>");
+  expect(worker).not.toContain("node -e");
+  expect(worker).toContain("gh pr edit <pr> --repo <owner>/<repo> --body-file <file>");
+  expectRule(worker, /Read the body back to a second file/i, /byte counts/i);
+  expectRule(worker, /restore/i, /first read/i, /re-read/i);
 });
 
 // Usefulness: verifies a run that declares its PR is told the runtime supplies
@@ -1820,15 +1841,16 @@ test("a declared PR states that the runtime supplies the required-check status",
   expect(supplied).toMatch(/reads the required-check status/i);
 });
 
-// Usefulness: verifies requirement "the headless prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
-test("initialPrompt puts the body diff check before the write", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
+// Usefulness: verifies requirement "the worker prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
+test("the worker prompt puts the body diff check before the write", () => {
+  const prompt = workerPrompt("do the task", true, null, {}, null, { pr: 42 }).replace(/\s+/g, " ");
   expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
   expectRule(prompt, /line endings included/i, /before the write/i);
   expectRule(prompt, /only the target lines differ/i, /before the write/i);
   expectNoNegation(prompt, /first read/i);
   expectNoNegation(prompt, /only the target lines differ/i);
-  expect(prompt).toContain("node -e");
+  expect(prompt).toContain("body-diff");
+  expect(prompt).not.toContain("node -e");
 });
 
 // Usefulness: verifies a gate-only run states the supplied status for the gated PR,
@@ -2010,17 +2032,86 @@ test("the result prompt carries the runtime-run test result only when the result
   expect(without).not.toMatch(/testRun/);
 });
 
-// Usefulness: verifies the initial prompt names the test command only for a run
-// that has one, and a run without the flag keeps its prompt, so the prompt never
-// describes a result that will not arrive (issue #420).
-test("the initial prompt describes the test command only when the run has one", () => {
+// Usefulness: verifies the headless result prompt omits a passing tail and keeps every other status tail (issue #2333).
+test("the result prompt omits a passing test tail and keeps every other test tail", () => {
+  const resultFor = (testRun) => ({
+    role: "reviewer",
+    status: "ok",
+    response: "Verdict: accept",
+    testRun,
+  });
+  const base = {
+    command: "pnpm test",
+    workTreeChanged: true,
+    changedPaths: ["a.txt"],
+    changedCount: 1,
+  };
+  const passing = resultPrompt({
+    result: resultFor({
+      ...base,
+      status: "pass",
+      exitCode: 0,
+      summary: "exit 0",
+      tail: "PASS tail marker 2333",
+    }),
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  expect(passing).toMatch(/"command":\s*"pnpm test"/);
+  expect(passing).toMatch(/"summary":\s*"exit 0"/);
+  expect(passing).toMatch(/"workTreeChanged":\s*true/);
+  expect(passing).toMatch(/"changedPaths":\s*\[\s*"a\.txt"/);
+  expect(passing).not.toContain("PASS tail marker 2333");
+  expect(passing).not.toMatch(/"tail"/);
+  for (const [status, exitCode] of [
+    ["fail", 1],
+    ["timed-out", null],
+    ["canceled", null],
+    ["slot-timeout", null],
+    ["error", null],
+  ]) {
+    const kept = resultPrompt({
+      result: resultFor({
+        ...base,
+        status,
+        exitCode,
+        summary: status,
+        tail: `tail-${status}-2333`,
+      }),
+      stepsUsed: 1,
+      maxSteps: 5,
+    });
+    expect(kept, status).toContain(`tail-${status}-2333`);
+    expect(kept, status).toContain('"tail"');
+  }
+});
+
+// Usefulness: verifies the initial prompt omits test command rules and a result with testRun carries them (issue #420).
+test("the initial prompt omits the test command rules and a result with testRun carries them", () => {
   const base = { task: "t", maxSteps: 5 };
   expect(initialPrompt(base)).toBe(initialPrompt({ ...base, testCmd: false }));
-  expect(initialPrompt(base)).not.toContain("--test-cmd");
   const prompt = initialPrompt({ ...base, testCmd: true });
-  expect(prompt).toContain("This run has a test command (--test-cmd).");
-  expect(prompt).toContain("A status of timed-out is neither a pass nor a failure.");
-  expect(prompt).toContain("A status of slot-timeout means that the command did not run");
+  expect(prompt).not.toContain("--test-cmd");
+  expect(prompt).not.toContain("testRun");
+  const without = resultPrompt({
+    result: { role: "reviewer", status: "ok", response: "done" },
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  expect(without).not.toContain("This run has a test command");
+  const withRun = resultPrompt({
+    result: {
+      role: "reviewer",
+      status: "ok",
+      response: "done",
+      testRun: { status: "timed-out", advisory: true },
+    },
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  expect(withRun).toContain("This run has a test command (--test-cmd).");
+  expect(withRun).toContain("A status of timed-out is neither a pass nor a failure.");
+  expect(withRun).toContain("A status of slot-timeout means that the command did not run");
 });
 
 // Usefulness: verifies the initial prompt states the actual Codex reviewer mode, and no mode for a
@@ -2299,17 +2390,11 @@ test("the result prompt carries transient only when the error result has it", ()
 // Usefulness: verifies requirement "the headless prompt states the provider safety refusal action"
 // (issue #2056, ADR 0148): the result prompt forwards `refusal`, so the headless parent must not
 // resend the same prompt and must abort instead of retrying it.
-test("the headless prompt states the provider safety refusal action", () => {
+test("the headless result prompt states the provider safety refusal action", () => {
   const base = { task: "t", maxSteps: 3 };
   const prompt = initialPrompt(base);
-  expect(prompt).toContain('"refusal": "provider-safety"');
-  expectRule(
-    prompt,
-    /provider safety refusal/i,
-    /do not resend/i,
-    /\babort\b/i,
-    /provider-safety class/i,
-  );
+  expect(prompt).not.toContain('"refusal":"provider-safety"');
+  expect(prompt).not.toContain("provider-safety class in the reason");
 
   const refused = resultPrompt({
     result: {
@@ -2322,6 +2407,19 @@ test("the headless prompt states the provider safety refusal action", () => {
     maxSteps: 3,
   });
   expect(refused).toContain('"refusal":"provider-safety"');
+  expectRule(
+    refused,
+    /provider safety refusal/i,
+    /do not resend/i,
+    /\babort\b/i,
+    /provider-safety class/i,
+  );
+  const plain = resultPrompt({
+    result: { role: "reviewer", status: "error", error: "codex exited with code 1." },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(plain).not.toContain("provider safety refusal ended this turn");
 });
 
 // Usefulness: verifies the compare-head prompt states the continuation rule, so the orchestrator
@@ -2477,15 +2575,22 @@ describe("a shared prompt rule keeps one wording on every surface", () => {
   });
 });
 
-// Usefulness: verifies requirement "the headless prompt states the named-refspec push rule of the
-// interactive instructions" (issue #1226): without it a compliant worker runs a plain `git push`,
-// which under `push.default=matching` pushes a shared local default branch.
-test("initialPrompt tells the worker to push only with a named refspec", () => {
+// Usefulness: verifies the first prompt delegates the named-refspec push rule to the worker prompt with no command.
+test("initialPrompt delegates the named-refspec push rule to the worker prompt", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "The worker pushes only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
+    "For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head.",
   );
-  expect(prompt).toContain("`push.default=matching`");
+  expect(prompt).toContain(
+    "The worker prompt carries the named-refspec push rule and the matching push-default warning.",
+  );
+  expect(prompt).not.toContain("git push");
+  expect(prompt).not.toContain("push.default=matching");
+  const worker = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(worker).toContain(
+    "Push only with `git push -u origin <branch>`, which names the refspec, and never with a plain `git push`.",
+  );
+  expect(worker).toContain("`push.default=matching`");
 });
 
 // Usefulness: verifies the headless wait bound follows the turn --timeout the run
@@ -2588,4 +2693,134 @@ test("initialPrompt states that a failed worker turn carries workTree", () => {
   expectRule(prompt, /workTree/, /failed worker turn/i);
   // The headless runtime reads no PR for the envelope, so its copy names no PR field.
   expect(prompt).not.toContain("A failed worker turn carries pr");
+});
+
+// Usefulness: verifies the first prompt omits rules for conditional fields and each result prompt adds one.
+test("conditional field rules render only in a result prompt that carries the field", () => {
+  const cases = [
+    [
+      "localSourceChangedInTurn",
+      ["src/local.txt"],
+      /Report it under open, and ask the user before refreshing the copy/,
+    ],
+    [
+      "sharedGitChanged",
+      ["core.hooksPath"],
+      /A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree/,
+    ],
+    ["mainWorkTreeChanged", ["file.txt"], /For mainWorkTreeChanged, stop the run/],
+    [
+      "mainWorkTreeFastForward",
+      { before: "aaa", after: "bbb" },
+      /report mainWorkTreeFastForward under open in the finish summary with no stop/,
+    ],
+    [
+      "mainWorkTreeChangedInTurn",
+      ["file.txt"],
+      /An edit that the turn restores before it ends appears as mainWorkTreeChangedInTurn/,
+    ],
+    [
+      "lockfileChanged",
+      ["pnpm-lock.yaml"],
+      /A worker envelope carries lockfileChanged when the turn changed a lockfile/,
+    ],
+    [
+      "inheritedTmpdirEntries",
+      ["m54-3db54ca8"],
+      /A reviewer or worker envelope carries inheritedTmpdirEntries only when/,
+    ],
+    [
+      "packageStoreEntries",
+      ["v11/projects/hash1"],
+      /A reviewer envelope carries packageStoreEntries only when/,
+    ],
+    [
+      "hookOutsideSlot",
+      ["pre-push"],
+      /A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot interval/,
+    ],
+    [
+      "reportOutsideBlockLabels",
+      ["Why"],
+      /points outside the report record adds `reportOutsideBlockLabels`/,
+    ],
+    [
+      "reportCopiedTaskLabels",
+      ["Conclusion"],
+      /value equals an init task value adds `reportCopiedTaskLabels`/,
+    ],
+    ["refusal", "provider-safety", /do not resend the same prompt/],
+    [
+      "testRun",
+      { status: "pass", exitCode: 0, advisory: true },
+      /This run has a test command \(--test-cmd\)/,
+    ],
+  ];
+  const initial = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const plain = resultPrompt({
+    result: { role: "worker", status: "ok", response: "done" },
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  for (const [field, value, rule] of cases) {
+    expect(initial, field).not.toMatch(rule);
+    if (field !== "refusal") expect(initial, field).not.toMatch(new RegExp(`\\b${field}\\b`));
+    expect(plain, field).not.toMatch(rule);
+    const prompt = resultPrompt({
+      result: { role: "worker", status: "ok", response: "done", [field]: value },
+      stepsUsed: 1,
+      maxSteps: 5,
+    });
+    expect(prompt, field).toMatch(rule);
+  }
+  expect(initial).not.toMatch(/\bundeclaredPr\b/);
+  const undeclared = resultPrompt({
+    result: { role: "worker", status: "ok", response: "done" },
+    stepsUsed: 1,
+    maxSteps: 5,
+    undeclaredPr: 42,
+  });
+  expect(undeclared).toMatch(/"undeclaredPr":\s*42/);
+  expect(undeclared).toMatch(/A finish with "unresolvedCompare": true is refused/);
+});
+
+// Usefulness: verifies the headless prompt renders only the json report follow-up rules.
+test("initialPrompt renders only the json report follow-up rules", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expect(prompt).toContain(
+    "asks only for the report record of the previous turn, with the keys in order, and no new work",
+  );
+  expect(prompt).not.toContain("previous closing block");
+  expect(prompt).not.toContain("closing block labels");
+});
+
+// Usefulness: verifies the first prompt holds no worker shell command, git push included.
+test("initialPrompt holds no worker shell command", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  for (const command of [
+    "gh issue edit",
+    "gh pr edit",
+    "wc -c",
+    "node -e",
+    "gh pr view",
+    "gh issue view",
+    "--body-file",
+    "--append",
+    "body-lock --repo",
+    "git push",
+    "git push -u",
+    "git commit",
+    "git status",
+    "git add",
+    "git diff",
+    "git worktree",
+    "agent-loop role wait-checks --pr",
+  ]) {
+    expect(prompt, command).not.toContain(command);
+  }
+  const startMarker = "\n- A worker that edits the body of a shared issue";
+  const start = prompt.indexOf(startMarker);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rule = prompt.slice(start).split("\n- ")[1];
+  expectRule(rule, /worker prompt/i, /body-lock commands/i);
 });

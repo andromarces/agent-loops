@@ -1017,7 +1017,7 @@ test("a fatal run reports the test command result on stderr without a transcript
       [
         ...BASE,
         "--test-cmd",
-        `node -e "require('fs').writeFileSync('generated.txt', 'x'); console.log('9 passed')"`,
+        `node -e "require('fs').writeFileSync('generated.txt', 'x'); console.log(['9', 'passed'].join(' '))"`,
         "--cwd",
         repo,
       ],
@@ -1027,7 +1027,8 @@ test("a fatal run reports the test command result on stderr without a transcript
     const report = errorSpy.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(report).toContain("Mutation detected during reviewer turn");
     expect(report).toContain("Test command result");
-    expect(report).toContain("9 passed");
+    expect(report).toContain("console.log");
+    expect(report).not.toContain("9 passed");
     expect(report).toContain("generated.txt");
   } finally {
     errorSpy.mockRestore();

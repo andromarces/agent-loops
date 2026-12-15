@@ -56,59 +56,6 @@ If `agent-loop` does not resolve on PATH, replace it with
 `node "<repo>/src/cli.mjs"` and quote the repository path. Or run
 `pnpm agent-loop` from the repository root.
 
-## Starting a run
-
-The first dispatch carries the init flags, including the required
-`--parent-session`. The subcommand refuses an init without it:
-
-```bash
-printf '%s' "<first child prompt>" | agent-loop role dispatch \
-  --role <first role> \
-  --cwd "<work tree>" \
-  --task "<task>" \
-  --mode "<mode>" \
-  --parent-session "<parent session id>" \
-  --worker <cli> --worker-model <model> --worker-effort <level> \
-  --reviewer <cli> --reviewer-model <model> --reviewer-effort <level> \
-  --max-steps <count>
-```
-
-- The first role matches the mode: `worker` in `work-first`, `reviewer` in
-  `review-first` and `review-only`. The subcommand refuses only `--role worker`
-  in `review-only`; it accepts either role at a `review-first` init.
-- `--worker` is required in `work-first` and `review-first` and optional in
-  `review-only`, which never dispatches the worker. `--worker-model` and
-  `--worker-effort` are always optional, and require `--worker`. An OpenCode
-  `--<role>-effort` also requires an explicit `--<role>-model`.
-- Always pass `--cwd`. It defaults to the current directory.
-- Pass every child prompt on stdin, from a shell heredoc or an equivalent such as
-  `printf`. The exception is an init with `--task-file -`, which takes
-  `--prompt-file`. While a run is active, the parent guard denies the file-edit
-  tools of the parent for every path, including a scratch path outside the work
-  tree. `dispatch` refuses an empty stdin:
-  `Prompt on stdin is empty. Pipe a prompt or use --prompt-file.`
-- The init task (`--task` or `--task-file`) reaches each child conversation once, as
-  [Init task delivery](orchestrator/task-delivery.md) states.
-  - The `Instructions:` text is still the prompt of the dispatch, so write it to
-    state the work of that turn.
-- `--task-file <path>` can replace `--task` on init. Before you stage that file or init with it, read
-  [Init with a task file](orchestrator/task-file-init.md).
-- A parent session can drive several runs at once, one per work tree. Init
-  registers each run under the session as its own entry keyed by the work tree.
-  A new task in the same work tree starts a new run only after that work tree's
-  previous run is terminal; the subcommand archives that work tree's previous
-  state file and rejects init over a non-terminal run there.
-- Later dispatches read the configuration from the state file. Do not repeat
-  `--task` or `--task-file` on a later dispatch: they key init detection, so a dispatch
-  that carries either while a run is active fails instead of continuing the run.
-  `finish`, `abort`, and `extend` always refuse `--task-file`. They refuse
-  `--task` only when its value differs from the stored task.
-  Repeating any other init flag with its current value is accepted; changing
-  one is rejected, so omit changed flags and never invent new values. The one
-  exceptions are the step budget, which only `role extend` changes, and the model or reviewer CLI,
-  which only `role set-model` changes: a model of a role with no completed turn, and the model or
-  CLI after a reviewer envelope carries `"refusal": "provider-safety"` (see below).
-
 ## Dispatch
 
 ```bash
@@ -154,43 +101,11 @@ Example reviewer envelope:
 }
 ```
 
-- A dispatch envelope carries `stepsUsed` and `maxSteps` from the state that was saved under
-  the lock after the turn's charge or refund. When the runtime refunds a first-turn model refusal,
-  the envelope reports the refunded `stepsUsed`. An `extend` envelope carries the raised
-  `maxSteps` with the unchanged `stepsUsed`. Report budget figures from these fields, never from
-  your own count. A dispatch refused before it charges a step, such as `Step budget exhausted`, a
-  lock refusal, or an argument or state refusal, carries neither field. The forced-exit envelope of
-  a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
-  read the state file as the recovery section states.
-- `status: "error"` carries `error`. Treat it as not accepted.
-- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
-  the last failure event of the turn was a provider capacity reply or a dropped provider
-  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
-  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
-  A turn is not marked when its last failure event carries another cause. Consecutive transient
-  failures stay marked. The runtime ignores a malformed or truncated final line. The turn charged
-  its step and gave no review result.
-  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
-    budget with `extend` when no step is left. An error with no `transient` field is not known to be
-    transient.
-  - The provider failures that each adapter marks, and the `transient` value it sets, are in
-    [Supported agents](reference/architecture.md#supported-agents).
-- An error envelope can carry `"refusal": "provider-safety"`. It means the last
-  failure event of the turn was a provider safety refusal. The turn charged its step
-  and gave no review result. An envelope with this field carries no `transient` field.
-  - Do not resend the same prompt.
-  - Ask the maintainer whether to resend a reworded prompt that limits the review method
-    (read code, run existing tests, build no new probe inputs), switch the reviewer model or CLI,
-    or abort.
-  - When the latest reviewer envelope carries `"refusal": "provider-safety"`, with or without an
-    earlier `ok` turn, switch the reviewer model or CLI with
-    `role set-model --reviewer-model <model> --parent-session <id>` or
-    `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
-    A successful change starts a new session with the init task, and the worker session, the step
-    count, and the turn history stay.
 - A reviewer record holds `verdict` as a key, `accept` or `reject`. A missing or unreadable
   record yields no accept. Treat a missing verdict as not accepted. Process success never
+
   implies acceptance.
+
 - A null record takes no repair turn. It leaves `report`
   null and `raw` with the response, and the report is not accepted. A missing
   required key adds `reportMissingLabels`, which names each and holds no
@@ -261,19 +176,16 @@ Apply these parent rules:
   `workTree` does not show it.
   - Report it in the finish summary under `open`. A failed or canceled
     worker turn carries the field too. A turn that changed none carries no field.
-  - The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and
-    `extensions.*` config keys. It names every other local (shared) config key that the turn
-    added, changed, or removed, including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`.
+  - It names every other local (shared) config key that the turn added, changed, or removed,
+    including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`.
     It names a key only, never a value. It leaves out `branch.<name>.*`.
-    The userinfo of a URL in a key name becomes `<redacted>`.
-    Two keys that differ only in that userinfo stay two entries with the
-    same redacted name.
+    Two keys that differ only in that userinfo stay two entries with the same redacted name.
   - The read covers the global config, the local (shared) scope, the run work tree's own worktree
     scope, and the main work tree's worktree scope. A `core.worktree` change in the linked work
     tree's own file reports a field without affecting the main work tree. A watched key in the
     main work tree's worktree config names only that key.
   - The field reports a change observed between the two reads. It does not prove the turn made the
-    change. Another process or another run on the host can cause a change.
+    change.
   - A `sharedGitChanged` entry for `core.bare`, `core.worktree`, or an identity or signing key needs
     action before the next dispatch.
     - Dispatch a worker to read that key in the shared config and report its current state. From
@@ -292,17 +204,14 @@ Apply these parent rules:
   carries `mainWorkTreeChanged` too, and a turn that changed none carries no field. A read of the
   main work tree that fails or passes its 10 second deadline reports no `mainWorkTreeChanged`, so
   the absent field then proves nothing. The `mainWorkTreeChanged` field reports a change observed
-  between two reads, and the user or another process can cause it. For `mainWorkTreeChanged`, stop
-  the run and leave the change to the user.
+  between two reads, and the user or another process can cause it.
   - An edit that the turn restores before it ends appears as `mainWorkTreeChangedInTurn`, by path
     only, at most 20, and never content. A failed or canceled worker turn carries the field too.
     Report it under `open` in the finish summary. The user or another process can cause the change
-    too. A path that still differs at the end appears in `mainWorkTreeChanged` only. A read-only access names no path.
+    too. A path that still differs at the end appears in `mainWorkTreeChanged` only.
   - An absent path does not prove that no in-window edit happened.
-  - A file created and removed before an in-window read sees it stays unseen. A watch, read, or
-    bound failure reports no field, so the absent field proves nothing.
-  - At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms
-    deadline. A missed deadline reports no field and logs a warning.
+  - A file created and removed before an in-window read sees it stays unseen.
+  - A missed deadline reports no field and logs a warning.
   - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
     the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
     SHAs, and never content.
@@ -322,19 +231,13 @@ Apply these parent rules:
     report. The range includes a change that a later commit reverts, both sides of a local or commit
     rename, and each merge's change against its first parent. A detached head, a branch switch, a
     reset to an older commit, and a non-fast-forward move keep the field.
-- A worker or reviewer envelope carries `localSourceChangedInTurn` when a copied source of a linked
-  run changed inside that turn window. The turn hashes each copied source in the main work tree
-  before and after its child call. The field names the paths, at most 20, and never content. The
-  user or another process can cause the change too. Report it under `open`, and ask the user before
-  refreshing the copy. Never read, print, or quote the file to decide.
-- A worker envelope carries `lockfileChanged` when the turn changed a lockfile at the work tree root
-  or a non-Node dependency file at any depth. Examples are `pnpm-lock.yaml` after a base branch
-  merge and a `requirements.txt` in a subdirectory. The field names the lockfiles by path only, and
-  a non-Node dependency file by its root-relative path. A dependency file whose read fails before or
+- The `localSourceChangedInTurn` field has these rules. The user or another process can cause
+  the change too. Report it under `open`, and ask the user before refreshing the copy.
+- The `lockfileChanged` field has these rules. The field names the lockfiles by path only, and a
+  non-Node dependency file by its root-relative path. A dependency file whose read fails before or
   after the turn counts as changed.
   - When the runtime cannot read the work tree root, the field names every lockfile. That list can
-    include a lockfile that does not exist: reinstall anyway. When the runtime cannot read the dependency file list, the field names every
-    lockfile and every non-Node path known from the other read.
+    include a lockfile that does not exist: reinstall anyway.
   - When the field appears, run only the dependency setup, such as the Node lockfile install, before
     the next reviewer dispatch. The dependency setup is the one that the repository documents for
     the tests in the work tree.
@@ -342,29 +245,24 @@ Apply these parent rules:
     work tree before the next reviewer dispatch. A changed dependency file that no test setup reads
     needs no action: record that judgment under `open`. Never install outside the work tree. A
     failed worker turn carries the field too. A turn that changed none carries no field.
-  - The field covers `requirements*.txt`, `constraints*.txt`, `Pipfile.lock`, `poetry.lock`,
-    `pdm.lock`, `uv.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, and `composer.lock` at any depth.
-    Ignored paths are never read.
-  - The field redacts each path like the other path fields, names at most 20 paths, and keeps a
-    fixed root lockfile name byte-identical.
-- A reviewer or worker envelope carries `inheritedTmpdirEntries` only when entries appeared
-  directly in the inherited temporary directory or a literal system temporary directory during
-  the turn: a worker turn can write in the inherited directory, and such an entry is reported
-  too. A worker turn reads the literal roots independently of the inherited directory: a failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds, and the bound covers every inherited filesystem call, including the readdir, the TMPDIR realpath, and the `registered/` identity lookup, and a read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
+- A worker envelope carries `inheritedTmpdirEntries` when an entry appears directly in the inherited temporary directory, and it is reported too.
+- A reviewer envelope carries `inheritedTmpdirEntries` for entries added directly in the inherited temporary directory.
+- A worker turn can write in the inherited directory, and such an entry is reported too.
+- A worker turn reads the literal roots independently of the inherited directory.
+- A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
+- The worker inherited read is bounded at 5 seconds.
+- A read that passes the bound drops only the inherited entries and logs a warning.
+- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their
-  content, at most 20. It is a diagnostic. The directories are shared with other processes.
+  content, at most 20. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
   them once after the turn, with no re-read and no wait. The field creates no `open` item by
-  itself, and it never refuses a finish. An unattributed name with the `literal-tmp/` prefix goes
-  under `notes` in the finish summary, by name, and never under `open`. The one exception is a
-  `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty
-  daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and
-  no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every
-  other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or
-  `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no
-  `notes` item. `open` stays `none` when nothing else is open.
-  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
-    Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
+  itself, and it never refuses a finish.
+  - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`.
+  - Every other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no `notes` item. `open` stays `none` when nothing else is open.
+  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
+    the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
+    only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
     literal root that resolves to the inherited directory while it reads that directory too, and a
     new entry there is reported once as an inherited entry. A root that holds the inherited
     directory is read, and a write directly in it is still seen.
@@ -381,21 +279,6 @@ Apply these parent rules:
     `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning,
     which names the directory to delete by hand: the warning goes to the operator, and the parent
     adds no `open` item for it.
-  - Every reviewer turn that read the directory before it started carries the field, a failed,
-    halted, or canceled turn too. The parent never deletes an entry that `inheritedTmpdirEntries`
-    names: it leaves removal to the user, and a reviewer `Notes` line never makes an entry safe to
-    delete.
-- A reviewer envelope carries `packageStoreEntries` only when entries changed during the turn in
-  the pnpm package store that the work tree records as `storeDir`. It is advisory: the runtime
-  cannot attribute a change to the turn, and it does not revert one.
-  - The parent runs the dependency install of a new run's work tree before it dispatches a
-    reviewer turn of a concurrent run, where it can.
-  - pnpm records each project that it installs under `projects/` in the store. When the parent ran
-    its own dependency install in another work tree while a reviewer turn ran, a
-    `packageStoreEntries` entry under `projects/` can come from that install. Report that entry
-    under `notes` in the finish summary, and name the install, not under `open`.
-  - Report every other `packageStoreEntries` entry under `open` in the finish summary, and do not
-    treat it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer
@@ -411,15 +294,15 @@ An `--all` pass has a second hold. It holds while a `github-actions` check suite
 
 One proof is enough to skip a workflow. The text names no `pull_request` trigger, or a `paths` list matches no PR file. A `paths-ignore` list can match every PR file, or a `branches` list can omit the base branch. A `branches-ignore` list can name the base branch.
 
-A `types` filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with `timedOut: true`, never a pass.
+A `types` filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed.
 
 The suite read is pinned to the head SHA, like the check-run and status reads. Only a `github-actions` suite holds the pass, so a suite of another app never holds it. `--expect` stays needed for a check of a third-party app.
 
 The hold ignores a workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check. These rules cover every `--all` wait.
 
-A wait that reaches the bound is not a pass, whatever its check list holds. Run the same command again, up to the wait count of the turn. Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. Stop too at `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop when a result names a non-null head that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.
+A wait that reaches the bound is not a pass, whatever its check list holds. Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. The target head is the latest worker result head, or the reviewed head before any worker turn.
 
-A headless turn at the default 3600-second timeout allows five waits of 300 seconds, 1500 seconds in total. The count covers the required wait and any `--all` wait. A finish names each still pending check, optional checks included, and each name in awaiting, in notDone. Never record the CI status as passed from the `noRequiredChecks` envelope. When the timeout holds with no pending check entry, name the timed-out wait in notDone.
+Never record the CI status as passed from the `noRequiredChecks` envelope. When the timeout holds with no pending check entry, name the timed-out wait in notDone.
 
 ## Work tree ownership
 
@@ -488,8 +371,7 @@ copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer`
 For `source`, the main work tree changed after init. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn
-changed the copy: report a breach under `open`. For `both`, report a breach under `open`. When `localSourceChangedInTurn` names a path, report
-it under `open` and ask the user before a refresh.
+changed the copy: report a breach under `open`. For `both`, report a breach under `open`.
 
 Remove the work tree only after the run is terminal and, for concurrent runs in one repository, only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
 with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
@@ -548,9 +430,16 @@ of this file.
   conversation, a missing session, a cancel, or a task-only turn.
 - [Closing block list rules](orchestrator/closing-block.md): read it when `report` is null,
   when `reportMissingLabels` is present, or when a repair outcome is present.
-- [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when a reviewer
-  or worker envelope carries `inheritedTmpdirEntries`, or a reviewer envelope carries
   `packageStoreEntries`.
+- [Starting a run](orchestrator/starting-a-run.md): read it before the first dispatch, and when an init or later dispatch is refused for a flag or state.
+- [Loop policy](orchestrator/loop-policy.md): read it before you name a mode at init, and when a worker turn follows a review.
+- [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when an envelope
+  carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
+  `mainWorkTreeFastForward`, or `lockfileChanged`. Read it when a reviewer or worker envelope
+  carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
+  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
+  review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
+
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
   write a reviewer prompt, when a reviewer envelope carries `prChecks` or `testRun`, when the
   run sets `--test-cmd`, and when the reviewer could not run tests. Read it after any worker or
@@ -560,9 +449,9 @@ of this file.
 - [Codex reviewer sandbox mode](orchestrator/reviewer-sandbox.md): read it when the run uses a
   Codex reviewer, sets `--reviewer-sandbox`, or halts on a reviewer mutation.
 - [Waiting for required checks](orchestrator/waiting-for-checks.md): read it before a run that ends
-  with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check.
+  with `--require-ci` or `--compare-head` waits for checks. Read it when a reviewer reports a pending required check.
   Read it when a required check fails on a known flaky test. Read it when `wait-checks` returns an
-  error, `noRequiredChecks`, or `noCheckSource`.
+  error, `noRequiredChecks`, or `noCheckSource`, or when the run runs `wait-checks --all`.
 - [Declaring a PR run](orchestrator/pr-declaration.md): read it before you pass `--pr`, when a
   declared run refuses a finish, or when the PR does not exist at init.
 - [Finish output](orchestrator/finish-output.md): read it before you call `finish`, before you
@@ -571,10 +460,12 @@ of this file.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, and before you
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
-  after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range.
+  after compaction or restart. Read it when a stored `maxSteps` or sandbox mode is out of range.
+  Read it when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
-  blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run
-  `declare-pr`.
+  blocked, interrupted, or halted. Read it when a step limit stops it, a CLI refuses a role model,
+  or you run `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`,
+  or `refusal`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work
   tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
@@ -612,30 +503,12 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; keep the restore and cover only same-machine writers. An append-only edit uses the append form, which reads, appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the CLI. For any other edit, the worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
+- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
+- For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 
-- `work-first`: worker, reviewer, worker corrections, reviewer, until
-  `verdict: accept`.
-- `review-first`: reviewer first, then worker corrections and another review
-  if needed.
-- `review-only`: reviewer, then report. Findings alone never authorize edits;
-  the subcommand rejects worker dispatch in this mode.
-
-Dispatch a remote-only worker edit, such as a checklist item, before the final
-reviewer turn. A worker turn after the review resets the reviewed state.
-
-Name the mode with `--mode <mode>` on the `role` init call, with the values
-`work-first`, `review-first`, or `review-only`. A `review-only` run dispatches no
-worker, so it takes none of `--pr`, `--require-accept`, and `--require-ci`.
-
-`--pr <pr>` on the init call declares the run PR work, so that run can only end
-through the gate for the same PR. The reviewer turn is the one that satisfies the gate.
-A worker turn resets the reviewed state to none. A worker turn is needed first only
-when the condition is about the change. An interactive
-`role finish` records the `unresolvedCompare` marker in its envelope and the state
-file instead of a transcript event.
+Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. Read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
 
 ## Completion
 

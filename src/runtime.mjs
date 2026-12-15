@@ -30,7 +30,7 @@ import {
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
-import { invoke, runChild } from "./child-turn.mjs";
+import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
   pickTurnEvidence,
@@ -328,7 +328,6 @@ export async function runLoop(options) {
       declaredPrRule: declaredPr !== null || continuedPr !== null,
       requireCi: promptRequireCi,
       compareHead,
-      testCmd: testCmdText !== null,
       reviewerSandbox: sandboxMode,
       mode,
       continued,
@@ -368,7 +367,7 @@ export async function runLoop(options) {
         agent: orchAdapter,
         state: orchestrator,
         prompt,
-        options: { cwd, timeout, signal },
+        options: { cwd, timeout, signal, mode },
       });
     } catch (err) {
       if (readProp(err, "name") !== "MutationError") {
@@ -419,7 +418,7 @@ export async function runLoop(options) {
         logWarn(
           `retrying the first orchestrator turn after a plan-mode abort: ${errorLine(action.reason)}`,
         );
-        prompt = planModeRetryPrompt(action.reason);
+        prompt = planModeRetryPrompt(action.reason, mode);
         continue;
       }
       return stopLoop(1, { reason: action.reason });
@@ -462,6 +461,8 @@ export async function runLoop(options) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
+        // Every PR the run knows reaches the worker body-edit gate through one input.
+        knownPr: knownRunPr({ declaredPr, requireCi, compareHead, undeclaredPr }),
         // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
         // title and body check then renders (ADR 0185). A `--compare-head` PR is known at start,
         // and a refused worker PR names another. The status read and the finish gates use their
@@ -538,6 +539,7 @@ export async function runLoop(options) {
       maxSteps,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
+      mode,
       orchestratorKind: orchestrator?.kind ?? null,
       timeout,
       cwd,

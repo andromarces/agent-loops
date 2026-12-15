@@ -265,6 +265,7 @@ export async function evaluateFinish({
   return {
     prompt: refusalPrompt(
       `Finish refused: ${reason}. ${refusals.map((entry) => entry.recovery).join(" ")}${ending}`,
+      mode,
     ),
   };
 }

@@ -25,3 +25,25 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.
+
+## Dispatch error replies
+
+- `status: "error"` carries `error`. Treat it as not accepted.
+- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
+  the last failure event of the turn was a provider capacity reply or a dropped provider
+  connection. It is a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
+  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
+  A turn is not marked when its last failure event carries another cause.
+  - Consecutive transient failures stay marked. The runtime ignores a malformed or truncated final line.
+  - The turn charged its step and gave no review result.
+  - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
+    budget with `extend` when no step is left. An error with no `transient` field is not known to be
+    transient.
+  - The provider failures that each adapter marks, and the `transient` value it sets, are in
+    [Supported agents](../reference/architecture.md#supported-agents).
+- An error envelope can carry `"refusal": "provider-safety"`. It means the last
+  failure event of the turn was a provider safety refusal. The turn charged its step
+  and gave no review result. An envelope with this field carries no `transient` field.
+  - Do not resend the same prompt.
+  - Ask the maintainer to choose a retry, a reviewer model or CLI switch, or abort. The retry sends a reworded prompt that limits the review method to reading code, running existing tests, and building no new probe inputs. Act only on the maintainer's choice.
+  - When the maintainer chooses a reviewer model or CLI switch and the latest reviewer envelope carries `"refusal": "provider-safety"`, switch the reviewer model or CLI. Do this with or without an earlier `ok` turn. Use `role set-model --reviewer-model <model> --parent-session <id>`. Or use `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`. A successful change starts a new session with the init task. The worker session, the step count, and the turn history stay.

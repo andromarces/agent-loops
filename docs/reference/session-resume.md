@@ -26,9 +26,9 @@ The next write, at the latest the write at exit, records what the adapter decide
 
 The mutation check of an orchestrator or reviewer turn covers the whole Git work tree (the repository root, not only `--cwd`) and has no exemption. A transcript inside that tree therefore cannot be written during those turns. For those two turns the loop writes a session record outside the tree, `<tmpdir>/agent-loops/session-records/<key>.json`. For a transcript inside the tree, the loop also writes the transcript once before the first turn. That write adds `runNonce`, a random UUID of the run.
 
-The record has exactly eight fields: `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, and `sessionUnconfirmed` (always `true`). `transcriptSha256` is the digest of the transcript file that the loop wrote last. The record holds no task text. `--continue-from` ignores a record unless five tests pass. The record is a small regular file of the current user.
+The record holds `version` (always 1), `transcript` (the key), `cwd`, `runNonce`, `transcriptSha256`, `role`, `sessionId`, `sessionUnconfirmed` (always `true`), and `pendingFullRules` when the full rules are pending. `transcriptSha256` is the digest of the transcript file that the loop wrote last. The record holds no task text. `--continue-from` ignores a record unless five tests pass. The record is a small regular file of the current user.
 
-It has exactly those fields. The id and the nonce are UUID strings, and no other type passes. It names this transcript and work tree. Its `runNonce` equals the one in the transcript. Its digest equals the digest of the transcript now.
+It has only those fields, with `pendingFullRules` optional and boolean. The id and the nonce are UUID strings, and no other type passes. It names this transcript and work tree. Its `runNonce` equals the one in the transcript. Its digest equals the digest of the transcript now.
 
 Every later transcript write removes the record and makes an older one stale. A valid record gives the id and the unconfirmed mark to a Claude role that has no id. The ownership check then always runs before the id resumes (ADR 0027).
 
@@ -60,15 +60,21 @@ A Claude resume of an unconfirmed id needs a session file that this work tree an
 
 The adapter stores the valid id the result carries. When that id differs from the resumed one, with or without the stderr text, the adapter logs a warning. It also marks the state `conversationReplaced`. A resumed turn carries no preamble.
 
+Resumed worker and reviewer turns send a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). A first turn, a replaced conversation, and a missing session get the full rule set. The runtime keeps the pending full rules until a full turn succeeds. A repair turn, a failed turn, and a canceled turn keep that state. A failed full turn keeps the init task pending, and a canceled turn counts it delivered.
+
 For a worker, the runtime then runs one preamble-only turn in the new conversation, in the same step. It never reruns the task, so its edits are not repeated. Limits: the task prompt reaches the new conversation before the preamble. The preamble-only turn can still write, because a worker turn has no mutation check.
 
 A failed preamble turn only warns. The preamble-only turn carries the `Init task:` block with the preamble. A reviewer gets a task-only turn instead, in the same step: it carries the `Init task:` block and asks for no review and no verdict, and its reply is dropped. It costs one extra child turn and runs under its own mutation check, apart from the review turn. A failed task-only turn, other than by a cancel, records no delivery and makes the whole reviewer turn an error result with no verdict.
+
+A failed preamble turn keeps the mark and does not count the task as sent. The next worker turn sends the full rule set with the task.
 
 The next reviewer turn then carries the block, because `taskSentTo` names the old conversation. A task-only turn that runs in a third conversation delivers the task there and records that conversation, so the next turn does not repeat it. The turn is an error result too, because the conversation that gave the verdict never had the task. A verdict from a conversation without the task never counts toward a finish.
 
 An orchestrator turn is read-only. The runtime reruns it once with the initial instructions before the same prompt. The earlier orchestrator turns are lost. Each of the two calls has its own mutation check, so an edit that the rerun restores is still detected.
 
 A cancel after the replacement ends the turn as canceled. This includes a cancel in the preamble-only turn or the rerun. The turn keeps the id the CLI reported (ADR 0027) and leaves `conversationReplaced` set on the role. The next worker turn then sends the preamble with its task.
+
+A cancel also keeps the reviewer replacement mark, so its next turn sends the full rule set.
 
 The role state also keeps `taskSentTo`, the id of the conversation that last carried the init task. The next worker turn sends the preamble without the `Init task:` block when `taskSentTo` names the session it resumes. The replaced conversation then sees the task at most once. A canceled turn that carried the task counts as delivered.
 
@@ -135,5 +141,7 @@ The error envelope is verified on macOS and Windows (issues #339, #605, #638, #6
 ## Reviewer replacement and the task-only turn
 
 The adapter that sets `conversationReplaced` is agy. A resumed turn whose `conversation_id` differs from the requested id logs a warning, sets the mark, and adopts the new id. The runtime then runs the task-only reviewer turn in that conversation before the dispatch returns.
+
+The next reviewer turn after a replaced conversation sends the full rule set, including the re-read rule.
 
 Reviewer conversation replacement and an interrupt during the task-only turn are verified on agy 1.4.12 with model `gemini-3.8-flash-low` on macOS 27.2. Windows, Linux, and the other CLIs are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#reviewer-replacement-live-checks).

@@ -194,3 +194,10 @@ test("the top-level help mentions the body-lock append mode", () => {
   expect(help).toMatch(/--append <line>/);
   expect(help).toMatch(/append mode/i);
 });
+
+// Usefulness: issue #2335 review — help shows the literal backslash-r text its body-diff entry documents.
+test("the top-level help shows the literal \\r text for body-diff", () => {
+  const help = render(printHelp);
+  expect(help).toContain("\\r");
+  expect(help).not.toContain("\r");
+});

@@ -8,6 +8,8 @@ Partially supersedes [ADR 0017: Run an operator test command before each reviewe
 
 Superseded by [ADR 0044: Route a targeted run through the test slot while any slot is held](0044-route-a-targeted-run-through-the-test-slot-while-a-slot-is-held.md). ADR 0044 changes the targeted-run part of decision 6: a targeted run goes through the wrapper with `--if-held`. The other parts of decision 6 (the full-suite routing through the wrapper, the wrapper command forms, and the exit code 75 report) and every other decision remain in force.
 
+Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 6's rule that every worker preamble and every reviewer turn states the test slot rule. Full turns keep the rule, and every other part stays in force.
+
 ## Date
 
 2026-10-15

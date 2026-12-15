@@ -31,6 +31,7 @@ const FIELDS = [
   "transcriptSha256",
   "version",
 ];
+const PENDING_FIELD = "pendingFullRules";
 const MAX_BYTES = 4096;
 // A test on a non-string value would coerce it, so an array that holds a UUID would pass.
 export const isUuid = (value) => typeof value === "string" && UUID.test(value);
@@ -89,11 +90,11 @@ function recordPath(key) {
  * the transcript file also holds. `transcriptSha256` is the digest of the transcript file that the
  * loop wrote last. Together they bind the record to one run and one state of the file.
  * @param {string} transcript
- * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string }} fields
+ * @param {{ cwd: string, runNonce: string, transcriptSha256: string, role: string, sessionId: string, pendingFullRules?: boolean }} fields
  */
 export async function writeSessionRecord(
   transcript,
-  { cwd, runNonce, transcriptSha256, role, sessionId },
+  { cwd, runNonce, transcriptSha256, role, sessionId, pendingFullRules = false },
 ) {
   const key = await recordKey(transcript);
   const file = recordPath(key);
@@ -106,6 +107,7 @@ export async function writeSessionRecord(
     role,
     sessionId,
     sessionUnconfirmed: true,
+    ...(pendingFullRules ? { [PENDING_FIELD]: true } : {}),
   };
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   await writeFileAtomic(file, JSON.stringify(record));
@@ -125,7 +127,7 @@ export async function removeSessionRecord(transcript) {
  * A record that fails any other test is refused with a warning.
  * @param {string} transcript
  * @param {{ digest: string, cwd: string, runNonce: unknown }} bound
- * @returns {Promise<{ role: string, sessionId: string } | null>}
+ * @returns {Promise<{ role: string, sessionId: string, pendingFullRules?: true } | null>}
  */
 export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
   let file;
@@ -146,14 +148,19 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
   } catch {
     return refuse(file, "not valid JSON");
   }
-  const shaped =
-    isJsonObject(record) &&
-    Object.keys(record).sort().join() === FIELDS.join() &&
-    record.version === 1 &&
-    ROLES.includes(record.role) &&
-    isUuid(record.sessionId) &&
-    isUuid(record.runNonce) &&
-    record.sessionUnconfirmed === true;
+  let shaped = false;
+  if (isJsonObject(record)) {
+    const keys = Object.keys(record).sort();
+    const baseKeys = keys.filter((key) => key !== PENDING_FIELD);
+    shaped =
+      baseKeys.join() === FIELDS.join() &&
+      (!Object.hasOwn(record, PENDING_FIELD) || typeof record[PENDING_FIELD] === "boolean") &&
+      record.version === 1 &&
+      ROLES.includes(record.role) &&
+      isUuid(record.sessionId) &&
+      isUuid(record.runNonce) &&
+      record.sessionUnconfirmed === true;
+  }
   if (!shaped) return refuse(file, "has an unexpected shape");
   // Recomputed after the read: a link or directory swap since the path lookup changes the key.
   if (
@@ -164,7 +171,11 @@ export async function readSessionRecord(transcript, { digest, cwd, runNonce }) {
     return refuse(file, "belongs to another transcript, work tree, or run");
   }
   return record.transcriptSha256 === digest
-    ? { role: record.role, sessionId: record.sessionId }
+    ? {
+        role: record.role,
+        sessionId: record.sessionId,
+        ...(record.pendingFullRules === true ? { pendingFullRules: true } : {}),
+      }
     : null;
 }
 

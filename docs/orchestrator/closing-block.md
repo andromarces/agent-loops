@@ -32,4 +32,4 @@ A child can copy a value from a tagged record in the init task into its own repo
 
 A task with no tagged record supplies no comparison value.
 
-Dispatch one turn of the same role that asks for the copied result, restated inside the report record. The task supplies no comparison value for an empty value, or a value of `none` or `n/a`. A correct report can hold `none`, so the field leaves it out. The comparison reads the same key only, and a value under another key stays out. A task `verdict` supplies no comparison, because `accept` is a normal reviewer answer. The field is a heuristic: an exact match costs one restatement turn.
+Dispatch one turn of the same role that asks for the copied result, restated inside the report record. The task supplies no comparison value for a line inside a fence, an empty value, or a value of `none` or `n/a`. A correct report can hold `none`, so the field leaves it out. The comparison reads the same key only, and a value under another key stays out. A task `verdict` supplies no comparison, because `accept` is a normal reviewer answer. The field is a heuristic: an exact match costs one restatement turn.
