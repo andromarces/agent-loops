@@ -133,8 +133,12 @@ function issueRows(issues) {
     .join("\n");
 }
 
-function matchPromptText({ auditId, revision, findings, issues, focus = null }) {
+function matchPromptText({ auditId, revision, findings, issues, focus = null, linked = false }) {
   const focusText = clippedFocus(focus);
+  const rows = linked ? linkedIssueRows(issues) : issueRows(issues);
+  const issueLead = linked
+    ? "Phase-one linked issues, supplied by the runtime as compact rows with matched finding titles:"
+    : "Open and closed issues of the repository, supplied by the runtime as compact rows:";
   return escapeLineSeparators(`You are the consolidation matcher of audit run ${auditId} on revision ${revision}. Match reviewer findings to existing issues.
 
 The operator focus was: ${focusText === null ? "none supplied" : focusText}
@@ -142,8 +146,8 @@ The operator focus was: ${focusText === null ? "none supplied" : focusText}
 Reviewer findings, supplied by the runtime as JSON:
 ${findingJson(findings)}
 
-Open and closed issues of the repository, supplied by the runtime as compact rows:
-${issueRows(issues)}
+${issueLead}
+${rows}
 
 Rules:
 - Compare every finding with every supplied issue, open or closed, and return a match entry only when a supplied issue covers the finding.
@@ -167,42 +171,26 @@ function linkedIssueRows(linkedIssues) {
     .join("\n");
 }
 
-function mergePromptText({ auditId, revision, findings, focus = null, linkedIssues = [] }) {
+function mergePromptText({ auditId, revision, findings, focus = null }) {
   const focusText = clippedFocus(focus);
-  const linkedSection =
-    linkedIssues.length === 0
-      ? ""
-      : `\n\nPhase-one linked issues, supplied by the runtime as compact rows with matched finding titles:\n${linkedIssueRows(linkedIssues)}`;
-  const sourcesRule =
-    linkedIssues.length === 0
-      ? "- List every finding id that feeds a merged finding in its sources array."
-      : "- List every finding id in its sources array, and set existingIssue to a phase-one linked issue number or null.";
-  const document =
-    linkedIssues.length === 0
-      ? '{"findings":[{"sources":[1,2],"title":"...","body":"...","evidence":"..."}]}'
-      : '{"findings":[{"sources":[1,2],"title":"...","body":"...","evidence":"...","existingIssue":12}]}';
-  const documentRule =
-    linkedIssues.length === 0
-      ? ""
-      : "\nUse null for existingIssue when no phase-one linked issue covers the merged finding.";
   return escapeLineSeparators(`You are the consolidation merger of audit run ${auditId} on revision ${revision}. Merge the unmatched reviewer findings into one issue set.
 
 The operator focus was: ${focusText === null ? "none supplied" : focusText}
 
 Unmatched reviewer findings, supplied by the runtime as JSON:
-${findingJson(findings)}${linkedSection}
+${findingJson(findings)}
 
 Rules:
 - Merge findings that describe the same item into one merged finding.
 - Keep every item someone can act on that any reviewer reported, even an item outside the focus. Do not drop a finding because it is not a defect.
-${sourcesRule}
+- List every finding id that feeds a merged finding in its sources array.
 - Never create, edit, comment on, label, or close an issue yourself, because the runtime makes every remote write.
 - Keep an issue title at most 256 characters, and state the item, its location, and why someone can act on it in the body.
 
 Return exactly one fenced json code block with this document:
-${document}
+{"findings":[{"sources":[1,2],"title":"...","body":"...","evidence":"..."}]}
 
-Include every finding id in exactly one sources array, and include no other fenced json block.${documentRule}`);
+Include every finding id in exactly one sources array, and include no other fenced json block.`);
 }
 
 const promptFits = (text) => Buffer.byteLength(text, "utf8") <= CONSOLIDATION_PROMPT_BYTE_LIMIT;
@@ -212,15 +200,9 @@ export function consolidationPrompt({ auditId, revision, findings, issues, focus
   return matchPromptText({ auditId, revision, findings: items, issues, focus });
 }
 
-export function consolidationMergePrompt({
-  auditId,
-  revision,
-  findings,
-  focus = null,
-  linkedIssues = [],
-}) {
+export function consolidationMergePrompt({ auditId, revision, findings, focus = null }) {
   const items = findings.map(normalizeFindingItem);
-  return mergePromptText({ auditId, revision, findings: items, focus, linkedIssues });
+  return mergePromptText({ auditId, revision, findings: items, focus });
 }
 
 function splitInHalf(items) {
@@ -255,13 +237,19 @@ function clipFindingForPrompt(finding, render) {
   };
 }
 
-/** Plans phase-one match calls, shrinking issues before clipping any finding. */
-export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
+function planMatchCalls({ auditId, revision, findings, issues, focus = null, linked = false }) {
   const items = findings.map(normalizeFindingItem);
   if (items.length === 0 || issues.length === 0) return [];
   const calls = [];
   const render = (findingBatch, issueGroup) =>
-    matchPromptText({ auditId, revision, findings: findingBatch, issues: issueGroup, focus });
+    matchPromptText({
+      auditId,
+      revision,
+      findings: findingBatch,
+      issues: issueGroup,
+      focus,
+      linked,
+    });
   const walk = (findingBatch, issueGroup) => {
     const prompt = render(findingBatch, issueGroup);
     if (promptFits(prompt)) {
@@ -304,71 +292,59 @@ export function consolidationMatchCalls({ auditId, revision, findings, issues, f
   return calls;
 }
 
-/** Plans phase-two merge calls over unmatched findings and linked issue rows. */
-export function consolidationMergeCalls({
+/** Plans phase-one match calls, shrinking issues before clipping any finding. */
+export function consolidationMatchCalls({ auditId, revision, findings, issues, focus = null }) {
+  return planMatchCalls({ auditId, revision, findings, issues, focus, linked: false });
+}
+
+/** Plans phase-2a linked match calls with the same grouping and clipping rules. */
+export function consolidationLinkedMatchCalls({
   auditId,
   revision,
   findings,
+  linkedIssues,
   focus = null,
-  linkedIssues = [],
 }) {
+  return planMatchCalls({
+    auditId,
+    revision,
+    findings,
+    issues: linkedIssues,
+    focus,
+    linked: true,
+  });
+}
+
+/** Plans phase-2b merge calls over findings that remain unmatched. */
+export function consolidationMergeCalls({ auditId, revision, findings, focus = null }) {
   const items = findings.map(normalizeFindingItem);
   if (items.length === 0) return [];
   const calls = [];
-  const render = (findingBatch, linkedGroup) =>
-    mergePromptText({
-      auditId,
-      revision,
-      findings: findingBatch,
-      focus,
-      linkedIssues: linkedGroup,
-    });
-  const walk = (findingBatch, linkedGroup) => {
-    const prompt = render(findingBatch, linkedGroup);
+  const render = (findingBatch) =>
+    mergePromptText({ auditId, revision, findings: findingBatch, focus });
+  const walk = (findingBatch) => {
+    const prompt = render(findingBatch);
     if (promptFits(prompt)) {
-      calls.push({ findings: findingBatch, linkedIssues: linkedGroup, prompt, clippedIds: [] });
-      return;
-    }
-    const findingsAloneOver = !promptFits(render(findingBatch, []));
-    if (findingBatch.length > 1 && findingsAloneOver) {
-      const [left, right] = splitInHalf(findingBatch);
-      walk(left, linkedGroup);
-      walk(right, linkedGroup);
-      return;
-    }
-    const linkedAloneOver = linkedGroup.length > 1 && !promptFits(render([], linkedGroup));
-    if (linkedAloneOver) {
-      const [left, right] = splitInHalf(linkedGroup);
-      walk(findingBatch, left);
-      walk(findingBatch, right);
+      calls.push({ findings: findingBatch, prompt, clippedIds: [] });
       return;
     }
     if (findingBatch.length > 1) {
       const [left, right] = splitInHalf(findingBatch);
-      walk(left, linkedGroup);
-      walk(right, linkedGroup);
-      return;
-    }
-    if (linkedGroup.length > 1) {
-      const [left, right] = splitInHalf(linkedGroup);
-      walk(findingBatch, left);
-      walk(findingBatch, right);
+      walk(left);
+      walk(right);
       return;
     }
     if (findingBatch.length === 0) {
       throw new Error("the consolidation prompt cannot fit within its byte bound");
     }
-    const clipped = clipFindingForPrompt(findingBatch[0], (finding) =>
-      render([finding], linkedGroup),
-    );
+    const clipped = clipFindingForPrompt(findingBatch[0], (finding) => render([finding]));
     calls.push({
       findings: [clipped.finding],
-      linkedIssues: linkedGroup,
       prompt: clipped.prompt,
       clippedIds: clipped.clipped ? [findingBatch[0].id] : [],
     });
   };
-  walk(items, linkedIssues);
+  walk(items);
   return calls;
 }
 
@@ -440,12 +416,7 @@ function normalizeMergedFindings(raw) {
       if (!Number.isSafeInteger(id) || id < 0 || sources.includes(id)) return null;
       sources.push(id);
     }
-    let existingIssue = null;
-    if (entry.existingIssue !== undefined && entry.existingIssue !== null) {
-      if (!Number.isSafeInteger(entry.existingIssue) || entry.existingIssue < 1) return null;
-      existingIssue = entry.existingIssue;
-    }
-    findings.push({ sources, title, body, evidence, existingIssue });
+    findings.push({ sources, title, body, evidence });
   }
   return findings;
 }
@@ -454,13 +425,11 @@ export function parseMergedFindings(response) {
   return parseFencedDocument(response, "findings", normalizeMergedFindings);
 }
 
-export function validateMergedFindings(findings, findingIds, linkedIssueNumbers = []) {
+export function validateMergedFindings(findings, findingIds) {
   if (findings === null) return null;
   const ids = new Set(findingIds);
-  const linked = new Set(linkedIssueNumbers);
   const seen = new Set();
   for (const finding of findings) {
-    if (finding.existingIssue !== null && !linked.has(finding.existingIssue)) return null;
     for (const id of finding.sources) {
       if (!ids.has(id) || seen.has(id)) return null;
       seen.add(id);

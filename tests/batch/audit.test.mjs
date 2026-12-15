@@ -132,6 +132,18 @@ function unmatchedFindingsFromPrompt(prompt) {
   return JSON.parse(line);
 }
 
+function findingsFromPrompt(prompt) {
+  const marker = "Reviewer findings, supplied by the runtime as JSON:\n";
+  const start = prompt.indexOf(marker);
+  if (start === -1) return [];
+  const line = prompt.slice(start + marker.length).split("\n", 1)[0];
+  return JSON.parse(line);
+}
+
+function issueNumbersFromPrompt(prompt) {
+  return [...prompt.matchAll(/^#(\d+) \[(?:OPEN|CLOSED)\] /gm)].map((match) => Number(match[1]));
+}
+
 function fakeGh({ issues = [] } = {}) {
   const calls = [];
   const all = issues.map((issue) => ({ ...issue }));
@@ -1213,6 +1225,7 @@ test("an existing issue is linked and no duplicate is created", async () => {
     },
     consolidations: [
       matchDocument([{ id: 0, existingIssue: 7 }]),
+      matchDocument([]),
       mergeDocument([
         { sources: [1], title: "known title", body: "Body", evidence: "" },
         { sources: [2], title: "A genuinely new one", body: "Body", evidence: "" },
@@ -1667,12 +1680,13 @@ test("an audit reviewer prompt carries no closing block and no PR review rule", 
   expect(prompt).toContain("Do not write to GitHub or any remote");
 });
 
-// Usefulness: a phase-two merged finding links a phase-one linked issue and creates nothing.
-test("a phase-two merged finding links a phase-one linked issue", async () => {
+// Usefulness: a phase-2a linked match links the duplicate report to issue #7 without a create.
+test("a phase-2a linked match links the duplicate report to issue #7", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
   const gh = fakeGh({ issues });
+  const linkedPrompts = [];
   const mergePrompts = [];
   const runTurn = async (request) => {
     if (request.roleName === "reviewer") {
@@ -1680,19 +1694,15 @@ test("a phase-two merged finding links a phase-one linked issue", async () => {
         ? fenced({ findings: [{ title: "Old defect wording", body: "Body one", evidence: "a" }] })
         : fenced({ findings: [{ title: "Duplicate wording", body: "Body two", evidence: "b" }] });
     }
+    if (request.prompt.includes("Phase-one linked issues")) {
+      linkedPrompts.push(request.prompt);
+      return matchDocument([{ id: 1, existingIssue: 7 }]);
+    }
     if (request.prompt.includes('"matches"')) {
       return matchDocument([{ id: 0, existingIssue: 7 }]);
     }
     mergePrompts.push(request.prompt);
-    return mergeDocument([
-      {
-        sources: [1],
-        title: "Duplicate wording",
-        body: "Body two",
-        evidence: "b",
-        existingIssue: 7,
-      },
-    ]);
+    return mergeDocument([]);
   };
   const { exitCode, summary, stderr } = await runAuditCaptured({
     prepared,
@@ -1702,9 +1712,10 @@ test("a phase-two merged finding links a phase-one linked issue", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(0);
-  expect(mergePrompts).toHaveLength(1);
-  expect(mergePrompts[0]).toContain("#7 [OPEN] Old defect");
-  expect(mergePrompts[0]).toContain("Old defect wording");
+  expect(linkedPrompts).toHaveLength(1);
+  expect(linkedPrompts[0]).toContain("#7 [OPEN] Old defect");
+  expect(linkedPrompts[0]).toContain("Old defect wording");
+  expect(mergePrompts).toHaveLength(0);
   expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
   expect(summary.issues).toHaveLength(1);
   expect(summary.issues[0].number).toBe(7);
@@ -1713,8 +1724,8 @@ test("a phase-two merged finding links a phase-one linked issue", async () => {
   expect(stored.consolidation.findings.every((finding) => finding.existingIssue === 7)).toBe(true);
 });
 
-// Usefulness: a phase-two existingIssue outside the phase-one linked set pauses before creation.
-test("a phase-two existingIssue outside the phase-one linked set pauses", async () => {
+// Usefulness: a phase-2a match outside its linked-row group pauses consolidation before creation.
+test("a phase-2a match outside the linked-row group pauses", async () => {
   const prepared = await preparedAudit();
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const issues = [{ number: 7, title: "Old defect", state: "OPEN", url: "https://example/7" }];
@@ -1725,18 +1736,13 @@ test("a phase-two existingIssue outside the phase-one linked set pauses", async 
         ? fenced({ findings: [{ title: "Old defect wording", body: "Body one", evidence: "a" }] })
         : fenced({ findings: [{ title: "Other finding", body: "Body two", evidence: "b" }] });
     }
+    if (request.prompt.includes("Phase-one linked issues")) {
+      return matchDocument([{ id: 1, existingIssue: 99 }]);
+    }
     if (request.prompt.includes('"matches"')) {
       return matchDocument([{ id: 0, existingIssue: 7 }]);
     }
-    return mergeDocument([
-      {
-        sources: [1],
-        title: "Other finding",
-        body: "Body two",
-        evidence: "b",
-        existingIssue: 99,
-      },
-    ]);
+    return mergeDocument([]);
   };
   const { exitCode, summary, stderr } = await runAuditCaptured({
     prepared,
@@ -1749,6 +1755,63 @@ test("a phase-two existingIssue outside the phase-one linked set pauses", async 
   expect(summary.status).toBe("paused");
   expect(summary.pauseReason).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: linked rows over several phase-2a groups complete without a pause.
+test("linked rows over several phase-2a groups complete without a pause", async () => {
+  const prepared = await preparedAudit({
+    reviewers: [{ kind: "claude", model: null, effort: null }],
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const issues = Array.from({ length: 12 }, (_, index) => ({
+    number: index + 1,
+    title: `Linked issue ${index + 1} ${"l".repeat(150)}`,
+    state: "OPEN",
+    url: `https://example/${index + 1}`,
+  }));
+  const small = Array.from({ length: 12 }, (_, index) => ({
+    title: `Matched finding ${index + 1}`,
+    body: `Body ${index + 1}`,
+    evidence: "e",
+  }));
+  const large = { title: "Large finding", body: "L".repeat(61_500), evidence: "e" };
+  const gh = fakeGh({ issues });
+  const linkedPrompts = [];
+  const runTurn = async (request) => {
+    if (request.roleName === "reviewer") {
+      return fenced({ findings: [...small, large] });
+    }
+    const findings = findingsFromPrompt(request.prompt);
+    const numbers = new Set(issueNumbersFromPrompt(request.prompt));
+    if (request.prompt.includes("Phase-one linked issues")) {
+      linkedPrompts.push(request.prompt);
+      return matchDocument(
+        findings
+          .filter((item) => item.id === 12 && numbers.has(1))
+          .map((item) => ({ id: item.id, existingIssue: 1 })),
+      );
+    }
+    return matchDocument(
+      findings
+        .filter((item) => item.id < 12 && numbers.has(item.id + 1))
+        .map((item) => ({ id: item.id, existingIssue: item.id + 1 })),
+    );
+  };
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: { ...depsWith(prepared.workTree), runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(linkedPrompts.length).toBeGreaterThan(1);
+  for (const prompt of linkedPrompts) {
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(64_000);
+  }
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
+  expect(summary.issues).toHaveLength(12);
+  expect(summary.issues.every((issue) => issue.existing === true)).toBe(true);
 });
 
 // Usefulness: a doubled finding id in one match reply pauses consolidation before any creation.
@@ -1779,6 +1842,57 @@ test("a doubled match id in one reply pauses before creation", async () => {
   expect(summary.status).toBe("paused");
   expect(summary.pauseReason).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: a cleared recorded issue matches fresh findings by title and keeps issue #7.
+test("recovery keeps a recorded issue by title when source ids are cleared", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const state = await pausedAudit(prepared, {
+    existingIssues: [],
+    issues: [
+      { title: "Same finding", number: 7, url: "https://example/7", existing: false, sources: [0] },
+    ],
+    created: [
+      {
+        identity: "id-old",
+        title: "Same finding",
+        number: 7,
+        url: "https://example/7",
+        createdAt: new Date().toISOString(),
+        sources: [0],
+      },
+    ],
+  });
+  state.reviewers = state.reviewers.map((reviewer, index) =>
+    index === 0 ? { ...reviewer, auditedRevision: "b".repeat(40) } : reviewer,
+  );
+  await writeAudit(runsRoot, state);
+  const gh = fakeGh({ issues: [] });
+  const failingCreate = async (args) =>
+    args[0] === "issue" && args[1] === "create"
+      ? { status: 1, stdout: "", stderr: "creation refused" }
+      : gh.gh(args);
+  const turns = fakeTurns({
+    reviewers: {
+      claude: fenced({ findings: [{ title: "Same finding", body: "Fresh body", evidence: "e" }] }),
+      agy: fenced({ findings: [] }),
+    },
+    consolidations: [
+      mergeDocument([{ sources: [0], title: "Same finding", body: "Fresh body", evidence: "e" }]),
+    ],
+  });
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: failingCreate,
+    deps: { ...depsWith(prepared.workTree), runTurn: turns.runTurn },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(0);
+  expect(gh.calls.filter((args) => args[1] === "create")).toHaveLength(0);
+  expect(summary.issues).toHaveLength(1);
+  expect(summary.issues[0]).toMatchObject({ number: 7, title: "Same finding" });
 });
 
 // Usefulness: recovery clears stale source ids so a new finding is created or linked, never skipped.

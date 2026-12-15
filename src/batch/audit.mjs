@@ -25,6 +25,7 @@ import {
 } from "./audit-store.mjs";
 import {
   auditPrompt,
+  consolidationLinkedMatchCalls,
   consolidationMatchCalls,
   consolidationMergeCalls,
   parseFindings,
@@ -102,7 +103,7 @@ function initialState(prepared) {
   };
 }
 
-/** Drops every saved audit result and the owner approval when the audit evidence changed. */
+/** Removes stored source ids from one audit issue or creation entry. */
 function withoutSources(entry) {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
   const copy = { ...entry };
@@ -110,6 +111,7 @@ function withoutSources(entry) {
   return copy;
 }
 
+/** Drops every saved audit result and the owner approval when the audit evidence changed. */
 function discardSavedFindings(state) {
   return {
     ...state,
@@ -354,10 +356,10 @@ function sameSources(left, right) {
 }
 
 function sameFindingEntry(entry, finding) {
-  if (Array.isArray(finding.sources)) {
-    return sameSources(entry.sources, finding.sources);
+  if (Array.isArray(entry.sources)) {
+    return Array.isArray(finding.sources) && sameSources(entry.sources, finding.sources);
   }
-  return !Array.isArray(entry.sources) && sameTitle(entry.title, finding.title);
+  return sameTitle(entry.title, finding.title);
 }
 
 /** Adds an issue to the frozen set, or updates the entry for the same number or identity. */
@@ -675,7 +677,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             }
           }
         }
-        const unmatched = items.filter((item) => !matches.has(item.id));
+        const phaseOneUnmatched = items.filter((item) => !matches.has(item.id));
         const linkedIssues = [];
         const linkedByNumber = new Map();
         for (const item of items) {
@@ -690,12 +692,50 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           }
           linked.findings.push(item.title);
         }
-        const linkedIssueNumbers = linkedIssues.map((issue) => issue.number);
+        const linkedMatchCalls = consolidationLinkedMatchCalls({
+          auditId: state.id,
+          revision: state.revision,
+          findings: phaseOneUnmatched,
+          linkedIssues,
+          focus: state.focus ?? null,
+        });
+        const linkedMatches = new Map();
+        for (const call of linkedMatchCalls) {
+          for (const id of call.clippedIds) clippedIds.add(id);
+          const response = await runTurn({
+            kind: state.settings.worker.kind,
+            model: state.settings.worker.model,
+            effort: state.settings.worker.effort,
+            roleName: "worker",
+            prompt: call.prompt,
+            cwd: state.workTree.path,
+            timeout: state.settings.timeout,
+            signal,
+          });
+          const parsed = parseMatches(response);
+          const validated = validateMatches(
+            parsed,
+            call.findings.map((finding) => finding.id),
+            call.issues.map((issue) => issue.number),
+          );
+          if (validated === null) {
+            throw new Pause(
+              "consolidation-invalid",
+              "the consolidation returned an invalid match set",
+            );
+          }
+          for (const match of validated) {
+            const current = linkedMatches.get(match.id);
+            if (current === undefined || match.existingIssue < current) {
+              linkedMatches.set(match.id, match.existingIssue);
+            }
+          }
+        }
+        const stillUnmatched = phaseOneUnmatched.filter((item) => !linkedMatches.has(item.id));
         const mergeCalls = consolidationMergeCalls({
           auditId: state.id,
           revision: state.revision,
-          findings: unmatched,
-          linkedIssues,
+          findings: stillUnmatched,
           focus: state.focus ?? null,
         });
         const mergedFindings = [];
@@ -716,7 +756,6 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           const validated = validateMergedFindings(
             parsed,
             call.findings.map((finding) => finding.id),
-            linkedIssueNumbers,
           );
           if (validated === null) {
             throw new Pause(
@@ -737,7 +776,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             mergedFindings.push(finding);
           }
         }
-        if (unmatched.some((item) => !mergedSourceIds.has(item.id))) {
+        if (stillUnmatched.some((item) => !mergedSourceIds.has(item.id))) {
           throw new Pause(
             "consolidation-invalid",
             "the consolidation returned an invalid merged set",
@@ -757,6 +796,16 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
               body: item.body,
               evidence: item.evidence,
               existingIssue: matches.get(item.id),
+            });
+            continue;
+          }
+          if (linkedMatches.has(item.id)) {
+            consolidated.push({
+              sources: [item.id],
+              title: item.title,
+              body: item.body,
+              evidence: item.evidence,
+              existingIssue: linkedMatches.get(item.id),
             });
             continue;
           }
@@ -788,7 +837,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
             title: mergedFinding.title,
             body,
             evidence,
-            existingIssue: mergedFinding.existingIssue,
+            existingIssue: null,
           });
         }
         state = {
