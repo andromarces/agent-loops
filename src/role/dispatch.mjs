@@ -366,6 +366,7 @@ async function dispatchLocked(
           sessionId: id,
           ...pickUnconfirmed(role, id),
           pendingFullRules: role.pendingFullRules === true,
+          bodyEditRulesPending: role.bodyEditRulesPending === true,
         });
         await writeState(paths.stateFile, state);
       },
@@ -800,7 +801,8 @@ function pickUnconfirmed(role, id) {
  * Copies the session id of a role copy to the role state. `sessionUnconfirmed` marks an id that
  * no CLI output has confirmed, so recovery verifies it before a resume (ADR 0016).
  * `conversationReplaced` is the adapter signal for a replaced conversation. `pendingFullRules`
- * keeps the full rule set pending until a full turn succeeds. `taskSentTo` is the session id of
+ * keeps the full rule set pending until a full turn succeeds. `bodyEditRulesPending` keeps the
+ * worker body-edit rules pending until a resumed turn carries them. `taskSentTo` is the session id of
  * the conversation that last carried the init task, so no path needs its own mark for it.
  */
 function recordRoleSession(target, source) {
@@ -821,6 +823,13 @@ function recordRoleSession(target, source) {
     } else {
       delete target.pendingFullRules;
     }
+  }
+  // The hook passes the mark as a boolean and a cleared mark leaves the role copy unset, so
+  // anything but true removes it from the state.
+  if (source.bodyEditRulesPending === true) {
+    target.bodyEditRulesPending = true;
+  } else {
+    delete target.bodyEditRulesPending;
   }
   // Absent in the id-only copy that the session hook passes, so only a present value is recorded.
   if (typeof source.taskSentTo === "string") {

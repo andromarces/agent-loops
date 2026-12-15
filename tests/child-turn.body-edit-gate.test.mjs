@@ -31,6 +31,23 @@ afterAll(async () => {
   await removePath(repo);
 });
 
+async function runWorkerTurns(agent, role, turns) {
+  const results = [];
+  for (const turn of turns) {
+    results.push(
+      await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "go",
+        cwd: repo,
+        ...turn,
+      }),
+    );
+  }
+  return results;
+}
+
 async function workerPrompts(runOptions) {
   const agent = scripted([REPORT, REPORT]);
   const role = { kind: "fake", sessionId: null };
@@ -48,7 +65,15 @@ async function workerPrompts(runOptions) {
   return agent.recorded.map((entry) => entry.prompt);
 }
 
-// The resumed turn sends the ADR 0256 delta, which holds no body-edit rule in any run.
+// An ordinary resumed turn sends the ADR 0256 delta without body-edit rules.
+// The rule block between the temporary-directory rule and the first-turn line.
+function deltaBlock(prompt) {
+  const start = prompt.indexOf("The temporary directory that");
+  const end = prompt.indexOf("The first-turn rules still hold.");
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return prompt.slice(start, end);
+}
 function expectDelta(prompt) {
   expect(prompt).not.toContain(BODY_MARKER);
   expect(prompt).not.toContain("body-diff");
@@ -79,4 +104,124 @@ test("runChild renders body-edit rules for a PR or an issue task on the first tu
     expect(first).not.toContain("node -e");
     expectDelta(resumed);
   }
+});
+
+// Usefulness: a session whose first turn had the gate closed carries the rules once on the first resumed turn after the gate opens, then never again in that session.
+test("runChild sends body-edit rules once on the resumed turn after the gate opens", async () => {
+  const agent = scripted([REPORT, REPORT, REPORT]);
+  const role = { kind: "fake", sessionId: null };
+  const [first, second, third] = await runWorkerTurns(agent, role, [{}, { pr: 42 }, { pr: 42 }]);
+  for (const result of [first, second, third]) expect(result.status).toBe("ok");
+  const [p1, p2, p3] = agent.recorded.map((e) => e.prompt);
+  expect(p1).not.toContain(BODY_MARKER);
+  expect(role.bodyEditRulesPending).toBeUndefined();
+  const block = deltaBlock(p2);
+  expect(block).toContain(BODY_MARKER);
+  expect(block).toContain("body-diff");
+  expect(deltaBlock(p3)).not.toContain(BODY_MARKER);
+  expect(deltaBlock(p3)).not.toContain("body-diff");
+  expect(new Set(agent.recorded.map((e) => e.sessionId)).size).toBe(1);
+});
+
+// Usefulness: a session whose first turn had the gate open never receives the rules in a delta, because the full turn already carried them.
+test("runChild never sends body-edit rules in a delta after a gate-open first turn", async () => {
+  const agent = scripted([REPORT, REPORT]);
+  const role = { kind: "fake", sessionId: null };
+  await runWorkerTurns(agent, role, [{ pr: 42 }, { pr: 42 }]);
+  expect(agent.recorded[0].prompt).toContain(BODY_MARKER);
+  expect(deltaBlock(agent.recorded[1].prompt)).not.toContain(BODY_MARKER);
+  expect(role.bodyEditRulesPending).toBeUndefined();
+});
+
+// Usefulness: a failed or canceled resumed turn keeps the mark, so the next resumed turn repeats the rules instead of losing them.
+test("runChild keeps the body-edit mark after a failed and a canceled resumed turn", async () => {
+  const controller = new AbortController();
+  const agent = scripted([
+    REPORT,
+    () => {
+      throw new Error("adapter failed");
+    },
+    () => {
+      controller.abort();
+      return REPORT;
+    },
+    REPORT,
+    REPORT,
+  ]);
+  const role = { kind: "fake", sessionId: null };
+  const first = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+  });
+  expect(first.status).toBe("ok");
+  expect(role.bodyEditRulesPending).toBe(true);
+  const failed = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(failed.status).toBe("error");
+  expect(role.bodyEditRulesPending).toBe(true);
+  const canceledTurn = runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+    signal: controller.signal,
+  });
+  await expect(canceledTurn).rejects.toThrow();
+  expect(role.bodyEditRulesPending).toBe(true);
+  const repeated = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(repeated.status).toBe("ok");
+  const prompts = agent.recorded.map((e) => e.prompt);
+  // prompts[1] and prompts[2] are the failed and canceled turns; prompts[3] repeats the rules.
+  expect(deltaBlock(prompts[3])).toContain(BODY_MARKER);
+  expect(role.bodyEditRulesPending).toBeUndefined();
+  const after = await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    cwd: repo,
+    pr: 42,
+  });
+  expect(after.status).toBe("ok");
+  expect(deltaBlock(agent.recorded.at(-1).prompt)).not.toContain(BODY_MARKER);
+});
+
+// Usefulness: a missing-session rerun starts a new session with a full turn, so it leaves no mark for a later delta to repeat.
+test("runChild leaves no body-edit mark after a missing-session rerun", async () => {
+  const missing = Object.assign(new Error("no such session"), { sessionMissing: true });
+  const agent = scripted([
+    REPORT,
+    () => {
+      throw missing;
+    },
+    REPORT,
+    REPORT,
+  ]);
+  const role = { kind: "fake", sessionId: null };
+  const results = await runWorkerTurns(agent, role, [{}, { pr: 42 }, { pr: 42 }]);
+  for (const r of results) expect(r.status).toBe("ok");
+  const prompts = agent.recorded.map((e) => e.prompt);
+  // prompts[1] is the failed resume; prompts[2] is the full rerun in the new session.
+  expect(prompts[2]).toContain("You are the implementation agent");
+  expect(prompts[2]).toContain(BODY_MARKER);
+  expect(deltaBlock(prompts[3])).not.toContain(BODY_MARKER);
+  expect(role.bodyEditRulesPending).toBeUndefined();
 });

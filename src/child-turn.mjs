@@ -42,7 +42,7 @@ import {
 import { beginEvidenceRead, forceCancelSignal } from "./lib/sigint.mjs";
 import { addKeptPids, checkKeptPids } from "./lib/turn-end-kept.mjs";
 import { reviewerPrompt } from "./prompts/reviewer.mjs";
-import { workerPrompt } from "./prompts/worker.mjs";
+import { bodyEditRulesNeeded, workerPrompt } from "./prompts/worker.mjs";
 
 // Default time bound of the whole post-turn shared Git read, which takes no turn signal.
 const SHARED_GIT_READ_BOUND_MS = 10_000;
@@ -278,6 +278,9 @@ export async function runChild(options) {
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
   const bodyEditPr = knownPr ?? pr;
+  // The body-edit gate for every turn of this call: the known PR and the init task never change
+  // inside one call. A full worker turn sets or removes the pending mark from this gate.
+  const bodyEditGateOpen = bodyEditRulesNeeded({ pr: bodyEditPr, task });
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
   // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
@@ -292,6 +295,9 @@ export async function runChild(options) {
   };
   const firstTurn = role.sessionId === null || role.pendingFullRules;
   let fullRulesCarried = firstTurn;
+  // True once a resumed turn of this call really sent the body-edit rules in its delta. Only an
+  // ok settlement clears the mark for that turn, so a failed or canceled turn keeps it.
+  let bodyEditRulesCarried = false;
   let savedPromptDelivered = false;
   let failedTurn = null;
   // The byte length of the last prompt sent, which seeds the sum of a replaced conversation.
@@ -377,12 +383,24 @@ export async function runChild(options) {
     { checkpoint = null, checkpointTrigger = null } = {},
   ) => {
     if (first) role.pendingFullRules = true;
+    // A full worker turn decides the mark before the adapter call, so a session assignment
+    // checkpoint persists the value for the session the turn runs in. The reviewer never carries it.
+    if (first && isWorker) {
+      if (bodyEditGateOpen) {
+        delete role.bodyEditRulesPending;
+      } else {
+        role.bodyEditRulesPending = true;
+      }
+    }
     savedPromptDelivered = false;
     failedTurn = null;
     delete role.failedTurnSavedPrompt;
     const turnTask = taskFor(first);
     try {
       const finalPrompt = buildPrompt(first, turnTask, checkpoint, checkpointTrigger);
+      if (isWorker && !first && bodyEditGateOpen && role.bodyEditRulesPending === true) {
+        bodyEditRulesCarried = true;
+      }
       lastPromptBytes = byteLength(finalPrompt);
       const response = await invokeRole(finalPrompt);
       failedTurn = null;
@@ -476,6 +494,7 @@ export async function runChild(options) {
           workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, null, {
             pr: bodyEditPr,
             task,
+            bodyEditRulesPending: role.bodyEditRulesPending === true,
           }),
         );
         if (replacementSeen === beforePreamble) {
@@ -546,7 +565,7 @@ export async function runChild(options) {
       turnTask,
       {},
       workerNote,
-      { pr: bodyEditPr, task },
+      { pr: bodyEditPr, task, bodyEditRulesPending: role.bodyEditRulesPending === true },
       checkpoint,
       checkpointTrigger,
     );
@@ -772,6 +791,11 @@ export async function runChild(options) {
       logWarn(
         `${roleName}: the report record copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
       );
+    }
+    // Only a resumed turn that carried the rules clears the mark here. A full or preamble turn
+    // with the gate closed just set the mark in invokeWithTask, and it must survive this ok.
+    if (isWorker && bodyEditRulesCarried) {
+      delete role.bodyEditRulesPending;
     }
     if (role.pendingFullRules !== true) {
       delete role.conversationReplaced;

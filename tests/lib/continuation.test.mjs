@@ -111,6 +111,25 @@ test("restoreSessions keeps the replaced mark of a restored session id", () => {
   expect(next.orchestrator.conversationReplaced).toBeUndefined();
 });
 
+// Usefulness: the body-edit pending mark reaches the new role with its session id, so a continued run sends the rules once on the next resumed turn. A role with no id restores none.
+test("restoreSessions keeps the body-edit pending mark of a restored session id", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.worker.bodyEditRulesPending = true;
+  earlier.roles.reviewer.sessionId = null;
+  earlier.roles.reviewer.bodyEditRulesPending = true;
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.bodyEditRulesPending).toBe(true);
+  expect(next.reviewer.bodyEditRulesPending).toBeUndefined();
+});
+
+// Usefulness: a body-edit pending mark that is not a boolean is refused, so a crafted value cannot reach the prompt choice.
+test("readContinuation rejects a body-edit pending mark that is not a boolean", async () => {
+  const bad = transcript();
+  bad.roles.worker.bodyEditRulesPending = "yes";
+  await expect(readJson(bad)).rejects.toThrow("invalid worker role");
+});
+
 // Usefulness: a mark that is not a boolean is refused, so a crafted value cannot reach the prompt choice (#587).
 test("readContinuation rejects a replaced mark that is not a boolean", async () => {
   const bad = transcript();

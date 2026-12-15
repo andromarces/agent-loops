@@ -206,8 +206,9 @@ const resumedReportLead = () => {
  * `firstTurn` adds the full preamble and rule set. A later turn gets a delta with the report
  * record restatement and one line that the first-turn rules still hold. `task` adds the init task
  * block, and `slotOptions` overrides the Node and CLI paths as `testSlotRule` accepts.
- * `run` holds the run `pr` and the init `task`. The body-edit rules render for a PR run or for an
- * init task that names an issue as `#<digits>` or a GitHub issue URL.
+ * `run` holds the run `pr`, the init `task`, and the `bodyEditRulesPending` mark. The body-edit
+ * rules render for a PR run or for an init task that names an issue as `#<digits>` or a GitHub
+ * issue URL. A resumed turn renders them only when the mark is set and that gate is open.
  */
 export function workerPrompt(
   prompt,
@@ -226,10 +227,13 @@ export function workerPrompt(
   if (!firstTurn) {
     // The resumed conversation holds the first-turn rules. The delta restates the report record
     // because a worker drifts from it as the conversation grows. The lead also names the
-    // record keys in order (issue #2156).
+    // record keys in order (issue #2156). A resumed turn that carries the pending mark with the
+    // gate open also carries the body-edit rules once, from the same builder as a full turn.
+    const pendingBodyEditRules =
+      bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}
+${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
 
 The first-turn rules still hold.
 

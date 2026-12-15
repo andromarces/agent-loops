@@ -52,6 +52,8 @@ export async function readContinuation(path) {
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
+      (earlier.bodyEditRulesPending !== undefined &&
+        typeof earlier.bodyEditRulesPending !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
       (earlier.sessionPromptBytes !== undefined &&
         (!Number.isSafeInteger(earlier.sessionPromptBytes) || earlier.sessionPromptBytes < 0)) ||
@@ -442,6 +444,7 @@ export function restoreSessions(roles, earlier, cwd) {
       delete roles[role].sessionUnconfirmed;
       delete roles[role].conversationReplaced;
       delete roles[role].pendingFullRules;
+      delete roles[role].bodyEditRulesPending;
       delete roles[role].taskSentTo;
       delete roles[role].resolvedModel;
       delete roles[role].resolvedModelSource;
@@ -463,6 +466,15 @@ export function restoreSessions(roles, earlier, cwd) {
     ) {
       roles[role].conversationReplaced = true;
       roles[role].pendingFullRules = true;
+    }
+    // The worker body-edit mark belongs to the session it names, so it carries over only with
+    // that session id. The reviewer and orchestrator never carry it.
+    if (
+      role === "worker" &&
+      earlier.roles[role].bodyEditRulesPending === true &&
+      roles[role].sessionId !== null
+    ) {
+      roles[role].bodyEditRulesPending = true;
     }
     // The task record names a conversation, so it carries over only with the session id it names.
     if (

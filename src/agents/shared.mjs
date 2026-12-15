@@ -273,6 +273,7 @@ export function clearRoleSession(state) {
   state.sessionId = null;
   delete state.sessionUnconfirmed;
   delete state.conversationReplaced;
+  delete state.bodyEditRulesPending;
   delete state.taskSentTo;
   settleSessionPromptBytes(state, 0);
 }
