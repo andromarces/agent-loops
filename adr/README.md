@@ -162,7 +162,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — accepted
 - 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — partially-superseded — Partially superseded by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md).
 - 0207 — [Report a hooked commit or push that ran outside the test slot](0207-report-a-hooked-commit-or-push-outside-the-test-slot.md) — accepted
-- 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — partially-superseded — Partially superseded by [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md).
+- 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — partially-superseded — Partially superseded by [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md). Partially superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md).
 - 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted
 - 0210 — [Prove a push from an open pull request and name a failed remote read](0210-prove-a-push-from-an-open-pull-request.md) — accepted
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
@@ -186,7 +186,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0235 — [Retry a transient read before the interactive PR declaration](0235-retry-a-transient-read-before-the-interactive-pr-declaration.md) — accepted
 - 0236 — [Name the body-lock release outcome on stderr from the outcome channel](0236-name-the-body-lock-release-outcome-on-stderr-from-the-outcome-channel.md) — accepted
 - 0237 — [Check the re-read before a body-lock restore](0237-check-the-re-read-before-a-body-lock-restore.md) — partially-superseded — Partially superseded by [ADR 0238](0238-add-an-append-mode-to-body-lock.md). Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md).
-- 0238 — [Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) — partially-superseded — Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md).
+- 0238 — [Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md) — partially-superseded — Partially superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md). Partially superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md).
 - 0239 — [End a timed-out or canceled turn command tree on POSIX](0239-end-a-timed-out-or-canceled-turn-command-tree-on-posix.md) — accepted
 - 0240 — [Warn for a kept pid of an earlier turn end on POSIX](0240-warn-for-a-kept-pid-of-an-earlier-turn-end-on-posix.md) — accepted
 - 0241 — [Serialize session entry publication and removal](0241-serialize-session-entry-publication-and-removal.md) — accepted
@@ -207,6 +207,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — accepted
 - 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
+- 0260 — [Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) — accepted
 - 0261 — [Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md) — accepted
 - 0262 — [Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md) — accepted
 - 0263 — [Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md) — accepted

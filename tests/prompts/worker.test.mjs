@@ -1,10 +1,9 @@
 import { access } from "node:fs/promises";
-import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { bodyLockRule } from "../../src/prompts/rules.mjs";
-import { bodyRestoreRule, workerPrompt } from "../../src/prompts/worker.mjs";
+import { workerPrompt } from "../../src/prompts/worker.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
   NAMED_TARGET,
@@ -721,7 +720,7 @@ test("the first worker turn carries the PR body update rule", () => {
 // Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096) on the first turn only.
 test("the first worker turn reads and writes a PR or issue body through a file", () => {
   {
-    const prompt = workerPrompt("do the task", true);
+    const prompt = workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 });
     const rules = prompt
       .split("\n")
       .filter(
@@ -791,22 +790,31 @@ function expectRereadRule(text) {
   );
 }
 
-// Usefulness: issue #2276 — each rendered copy carries the re-read rule on its own, and the resumed delta omits the body lock copy.
-test("each shared-body rule copy and the first worker prompt state the re-read check on its own", () => {
+// The four re-read and restore sentences of the shared-body rule.
+const RESTORE_SENTENCES = [
+  "For an edit that is not append-only, restore any item that the first read held and the re-read lacks.",
+  "Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read.",
+  "On a failed re-read, restore nothing, write nothing more, and report the failure.",
+  "A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.",
+];
+
+// Usefulness: issue #2335 — each restore sentence renders once in a gated first worker prompt, and the resumed delta omits it.
+test("each restore sentence appears once in the body-lock rule and the gated first worker prompt", () => {
   const options = {
     execPath: "/opt/node/bin/node",
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   };
-  expectRereadRule(bodyRestoreRule);
   expectRereadRule(bodyLockRule(options));
   expectRereadRule(bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }));
-  const first = workerPrompt("do the task", true, null, options);
-  expect(first).toContain(bodyRestoreRule);
+  const first = workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 });
   expect(first).toContain(bodyLockRule(options));
-  const resumed = workerPrompt("do the task", false, null, options);
-  expect(resumed).not.toContain(bodyRestoreRule);
+  for (const sentence of RESTORE_SENTENCES) {
+    expect(first.split(sentence).length - 1, sentence).toBe(1);
+  }
+  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, { pr: 42 });
   expect(resumed).not.toContain(bodyLockRule(options));
+  for (const sentence of RESTORE_SENTENCES) expect(resumed).not.toContain(sentence);
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
@@ -822,12 +830,12 @@ function expectAppendRule(text) {
   expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
 }
 
-// The body-lock rule slice of one worker prompt. The restore rule that follows it starts a new
-// sentence, so the slice holds the lock rule alone.
+// The body-lock rule slice of one worker prompt. It ends before the body-read rule, so the slice
+// holds the lock rule alone.
 function bodyRuleSlice(prompt) {
   const start = prompt.indexOf("Run the whole edit of a shared issue");
   expect(start, "the prompt renders no body-lock rule").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("For an edit that is not append-only", start);
+  const end = prompt.indexOf("Read a PR or issue body to a file", start);
   expect(end, "the body-lock rule slice has no end").toBeGreaterThan(start);
   return prompt.slice(start, end);
 }
@@ -841,7 +849,9 @@ test("the first-turn worker prompt names the append form", () => {
     platform: "linux",
   };
   expectAppendRule(bodyLockRule(options));
-  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", true, null, options)));
+  expectAppendRule(
+    bodyRuleSlice(workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 })),
+  );
 });
 
 // Usefulness: acceptance #2280: the resumed delta omits the body-lock append form, which the first turn carries.
@@ -852,8 +862,10 @@ test("the resumed worker prompt omits the body-lock append form", () => {
     platform: "linux",
   };
   expectAppendRule(bodyLockRule(options));
-  expectAppendRule(bodyRuleSlice(workerPrompt("do the task", true, null, options)));
-  const resumed = workerPrompt("do the task", false, null, options);
+  expectAppendRule(
+    bodyRuleSlice(workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 })),
+  );
+  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, { pr: 42 });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("--append <line>");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -875,10 +887,14 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     platform: "linux",
   };
   {
-    const prompt = workerPrompt("do the task", true, null, options).replace(/\s+/g, " ");
+    const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+      pr: 42,
+    }).replace(/\s+/g, " ");
     expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
     expectRule(prompt, /scratch script outside the repository/i);
-    const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options));
+    const copy = bodyRuleSlice(
+      workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 }),
+    );
     expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
     expectRule(
@@ -898,7 +914,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
   }
-  const resumed = workerPrompt("do the task", false, null, options).replace(/\s+/g, " ");
+  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
   expect(resumed).not.toContain("body-lock");
   expect(resumed).not.toContain("restore");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -908,9 +926,17 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
 // lock, so the rule must fall back to the read-write-read form with the restore and state the race,
 // never point at a bare command that depends on `agent-loop` being on PATH.
 test("the worker body-edit rule falls back to read-write-read when the lock command cannot be quoted", () => {
-  const prompt = workerPrompt("do the task", true, null, {
-    cliPath: 'C:/bad"cli.mjs',
-  }).replace(/\s+/g, " ");
+  const prompt = workerPrompt(
+    "do the task",
+    true,
+    null,
+    {
+      cliPath: 'C:/bad"cli.mjs',
+    },
+    "markdown",
+    null,
+    { pr: 42 },
+  ).replace(/\s+/g, " ");
   expectRule(prompt, /read-write-read/i, /right before the write/i, /restore/i);
   expectRule(
     prompt,
@@ -942,42 +968,166 @@ test("first worker turn bars linking another checkout node_modules into the work
 
 // Usefulness: verifies requirement "a worker compares the first read with the edited body, line endings included" (issue #2099) on the first turn.
 test("the first worker turn compares the edited body with the first read before the write", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
   expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
   expectRule(prompt, /line endings included/i, /before the write/i);
   expectRule(prompt, /only the target lines differ/i, /before the write/i);
   expectNoNegation(prompt, /first read/i);
   expectNoNegation(prompt, /only the target lines differ/i);
-  expect(prompt).toContain("node -e");
-  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
-  expect(resumed).not.toContain("node -e");
+  expect(prompt).toContain("body-diff <first file> <edited file>");
+  expect(prompt).not.toContain("node -e");
+  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
+  expect(resumed).not.toContain("body-diff");
   expect(resumed).not.toContain("line endings included");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies requirement "the worker body diff shows line endings and empty additions" (issue #2099): it checks behavior, not private names.
-test("the worker body diff script reports line endings and empty additions", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  const script = prompt.match(/node -e "([^"]+)"/)?.[1];
-  expect(script, "the worker prompt renders no node -e script").toBeDefined();
-  const run = (first, second) => {
-    const output = [];
-    const sandbox = {
-      require: () => ({ readFileSync: (path) => (path === "first" ? first : second) }),
-      process: { argv: ["node", "first", "second"], exitCode: 0 },
-      console: { log: (line) => output.push(line) },
-    };
-    runInNewContext(script, sandbox);
-    return { output, exitCode: sandbox.process.exitCode };
+// Usefulness: issue #2335 — a gated worker prompt names the rendered body-diff command and keeps its fallback.
+test("the worker body-diff rule renders the CLI command and keeps a fallback sentence", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
   };
-  expect(run("a\r\nb\r\n", "a\nb\n")).toEqual({
-    output: ['-"a\\r\\n"', '-"b\\r\\n"', '+"a\\n"', '+"b\\n"'],
-    exitCode: 1,
+  const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+    pr: 42,
   });
-  expect(run("a\nb\n", "a\nc\nb\n")).toEqual({ output: ['+"c\\n"'], exitCode: 1 });
-  expect(run("", "first\n")).toEqual({ output: ['+"first\\n"'], exitCode: 1 });
-  expect(run("a\n", "a\n")).toEqual({ output: [], exitCode: 0 });
-  expect(run("a\n", "b\n")).toEqual({ output: ['-"a\\n"', '+"b\\n"'], exitCode: 1 });
+  expect(prompt).toContain(
+    'sh: "/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-diff <first file> <edited file>',
+  );
+  expect(prompt).not.toContain("node -e");
+  const win = workerPrompt(
+    "do the task",
+    true,
+    null,
+    {
+      execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+      cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+      platform: "win32",
+    },
+    "markdown",
+    null,
+    { pr: 42 },
+  );
+  expect(win).toContain(
+    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-diff <first file> <edited file>',
+  );
+  expect(win).toContain(
+    'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-diff <first file> <edited file>',
+  );
+  const fallback = workerPrompt(
+    "do the task",
+    true,
+    null,
+    { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
+    "markdown",
+    null,
+    { pr: 42 },
+  );
+  expect(fallback).toContain("body-diff");
+  expect(fallback).toMatch(/cannot render/i);
+  expect(fallback).toContain("cmp <first file> <edited file>");
+  expect(fallback).toContain("diff <first file> <edited file> | cat -v");
+  expect(fallback).toContain("^M");
+  expect(fallback).toContain("fc.exe /b <first file> <edited file>");
+  expect(fallback).not.toContain("node -e");
+  expect(fallback).not.toContain("100% QA");
+});
+
+// Usefulness: issue #2335 review — the first-turn body-diff fallback gives stock tool commands and no inline script.
+test("the worker body-diff fallback renders stock byte compare commands", () => {
+  {
+    const first = true;
+    const prompt = workerPrompt(
+      "do the task",
+      first,
+      null,
+      { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
+      "markdown",
+      null,
+      { pr: 42 },
+    );
+    expect(prompt).toContain("cmp <first file> <edited file>");
+    expect(prompt).toContain("diff <first file> <edited file> | cat -v");
+    expect(prompt).toContain("^M");
+    expect(prompt).toContain("fc.exe /b <first file> <edited file>");
+    expect(prompt).not.toContain("node -e");
+    expect(prompt).not.toContain("100% QA");
+    expect(prompt).not.toContain("const [a,b]=process.argv.slice(1)");
+    expect(prompt).not.toContain("const lines=(s)=>");
+  }
+});
+
+// Usefulness: issue #2335 review — no gated or fallback worker prompt variant holds an inline node -e compare.
+test("no worker prompt variant holds an inline node -e compare", () => {
+  const posix = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  const win = {
+    execPath: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\node.exe",
+    cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
+    platform: "win32",
+  };
+  const fallback = { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" };
+  for (const first of [true, false]) {
+    for (const options of [posix, win, fallback]) {
+      for (const run of [{ pr: 42 }, {}]) {
+        const prompt = workerPrompt("do the task", first, null, options, "markdown", null, run);
+        expect(prompt).not.toContain("node -e");
+      }
+    }
+  }
+});
+
+// Usefulness: issue #2335 — the first-turn body-edit rules render only for a PR run or an issue task.
+test("the first-turn worker body-edit rules render only for a PR run or an issue task", () => {
+  const bodyEditMarkers = [
+    "Run the whole edit of a shared issue",
+    "Read a PR or issue body to a file",
+    "Count bytes with",
+    "Use `gh issue edit",
+    "Before the write, compare the first read",
+    "A restore runs only after",
+  ];
+  const cases = [
+    { name: "no PR and no issue reference", run: {}, visible: false },
+    { name: "a PR run", run: { pr: 42 }, visible: true },
+    { name: "a hash issue task", run: { task: "Fix the bug #1234" }, visible: true },
+    {
+      name: "an issue URL task",
+      run: { task: "Fix https://github.com/owner/repo/issues/1234" },
+      visible: true,
+    },
+  ];
+  {
+    const first = true;
+    for (const { name, run, visible } of cases) {
+      const prompt = workerPrompt("do the task", first, null, {}, "markdown", null, run);
+      for (const marker of bodyEditMarkers) {
+        if (visible) expect(prompt, `${name} first=${first}`).toContain(marker);
+        else expect(prompt, `${name} first=${first}`).not.toContain(marker);
+      }
+      expect(prompt).toContain("Push only with `git push -u origin <branch>`");
+      expect(prompt).toContain("update the pull request body in place");
+      expect(prompt).toContain("After you set or edit a pull request body");
+      expect(prompt).toContain("Stage only the paths that the change needs");
+      expect(prompt).not.toContain("node -e");
+    }
+  }
+  expect(workerPrompt("do the task", true, "Fix the bug #1234")).toContain(
+    "Run the whole edit of a shared issue",
+  );
 });
 
 // Usefulness: verifies requirement "a worker probe copy never links a work tree directory into it"

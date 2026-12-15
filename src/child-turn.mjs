@@ -167,6 +167,24 @@ export async function runProbeTurn({
 /** @typedef {import("./lib/evidence/turn-evidence.mjs").TurnEvidence} TurnEvidence */
 
 /**
+ * Returns the PR the worker body-edit gate uses. A declared PR, `--pr`, `--require-ci`,
+ * `--compare-head`, or a recorded worker-opened PR opens the gate.
+ */
+export function knownRunPr({
+  declaredPr = null,
+  pr = null,
+  requireCi = null,
+  compareHead = null,
+  undeclaredPr = null,
+  workerPr = null,
+} = {}) {
+  for (const value of [declaredPr, pr, requireCi, compareHead, undeclaredPr, workerPr]) {
+    if (value !== null && value !== undefined) return value;
+  }
+  return null;
+}
+
+/**
  * Run one worker or reviewer turn with the same guards as the headless loop.
  * Returns `{ role, status, response }` on success and `{ role, status: "error", error }` on a
  * handled failure. Throws on fatal errors: detected mutation, snapshot failure, or cancel.
@@ -205,6 +223,8 @@ export async function runChild(options) {
     stepsUsed = 0,
     // The declared PR or `--require-ci`. The runtime reads its required-check status.
     pr = null,
+    // The PR the run knows for the worker body-edit gate. A null value falls back to `pr`.
+    knownPr = null,
     // The PR number the reviewer prompt names as PR work when the run declares none. A null value
     // falls back to `pr`.
     reviewerPr = null,
@@ -267,6 +287,7 @@ export async function runChild(options) {
   const isWorker = roleName === "worker";
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
+  const bodyEditPr = knownPr ?? pr;
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
   // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
   // A saved-prompt signal on a failed or canceled turn also clears it, and a later cancel does not
@@ -463,7 +484,10 @@ export async function runChild(options) {
       const beforePreamble = replacementSeen;
       try {
         await invokeWithTask(true, (first, turnTask) =>
-          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat),
+          workerPrompt(PREAMBLE_ONLY_TASK, first, turnTask, {}, reportFormat, null, {
+            pr: bodyEditPr,
+            task,
+          }),
         );
         if (replacementSeen === beforePreamble) {
           role.pendingFullRules = false;
@@ -535,6 +559,7 @@ export async function runChild(options) {
       {},
       reportFormat,
       workerNote,
+      { pr: bodyEditPr, task },
       checkpoint,
       checkpointTrigger,
     );

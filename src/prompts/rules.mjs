@@ -301,8 +301,20 @@ export function bodyLockCommandForms(options) {
   };
 }
 
+export const BODY_DIFF_COMMAND = () => "body-diff <first file> <edited file>";
+
 /**
- * The shared-body edit rule of every worker turn (ADR 0208, ADR 0238). The whole edit runs inside
+ * The body-diff command forms of one run, each a list per shell form. A list is null when a path
+ * cannot be quoted the same way in every shell (`cliCommandForms`). The worker prompt names the
+ * Node binary and CLI script through these forms, with the body-lock path options.
+ * @returns {Array<{ shell: string, command: string }> | null}
+ */
+export function bodyDiffCommandForms(options) {
+  return cliCommandForms(BODY_DIFF_COMMAND, options);
+}
+
+/**
+ * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260). The whole edit runs inside
  * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
  * append-only edit uses the append form, which reads, appends only the missing lines, writes,
  * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a

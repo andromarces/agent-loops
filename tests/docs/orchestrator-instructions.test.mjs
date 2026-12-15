@@ -2401,6 +2401,18 @@ test("the core instructions name the append form for a body edit", async () => {
   expectRule(rule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
 });
 
+// Usefulness: issue #2335 — the core instructions name body-diff for an edit that is not append-only.
+test("the core instructions name the body-diff command", async () => {
+  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const start = text.indexOf("When two worker prompts of concurrent runs");
+  expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
+  const rule = text.slice(start, text.indexOf("## Loop policy", start));
+  expect(rule).toContain("body-diff");
+  expect(rule).toContain(
+    "A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.",
+  );
+});
+
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.
 test("the shared-artifact rule checks the edited body against the first read", async () => {
   const section = (
@@ -2411,7 +2423,8 @@ test("the shared-artifact rule checks the edited body against the first read", a
   expectRule(section, /only the target lines differ/i, /before the write/i);
   expectNoNegation(section, /first read/i);
   expectNoNegation(section, /only the target lines differ/i);
-  expect(section).toContain("node -e");
+  expect(section).toContain("body-diff");
+  expect(section).not.toContain("node -e");
 });
 
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.

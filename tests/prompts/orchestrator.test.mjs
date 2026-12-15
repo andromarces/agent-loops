@@ -1837,7 +1837,8 @@ test("initialPrompt puts the body diff check before the write", () => {
   expectRule(prompt, /only the target lines differ/i, /before the write/i);
   expectNoNegation(prompt, /first read/i);
   expectNoNegation(prompt, /only the target lines differ/i);
-  expect(prompt).toContain("node -e");
+  expect(prompt).toContain("body-diff");
+  expect(prompt).not.toContain("node -e");
 });
 
 // Usefulness: verifies a gate-only run states the supplied status for the gated PR,

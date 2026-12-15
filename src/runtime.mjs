@@ -30,7 +30,7 @@ import {
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
-import { invoke, runChild } from "./child-turn.mjs";
+import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
   failedTurnEvidence,
   pickTurnEvidence,
@@ -463,6 +463,8 @@ export async function runLoop(options) {
         // reads nothing, and the reviewer keeps its own
         // read. The CLI refuses a `--pr` and a `--require-ci` that name different PRs.
         pr: declaredPr ?? requireCi,
+        // Every PR the run knows reaches the worker body-edit gate through one input.
+        knownPr: knownRunPr({ declaredPr, requireCi, compareHead, undeclaredPr }),
         // A known PR that the run does not declare reaches the reviewer prompt as PR work. The
         // title and body check then renders (ADR 0185). A `--compare-head` PR is known at start,
         // and a refused worker PR names another. The status read and the finish gates use their

@@ -464,13 +464,17 @@ const UNQUOTABLE_WORKER = {
 
 // Usefulness: acceptance #2301 — the first-turn worker prompt carries the read-write-read fallback when its CLI path cannot be quoted.
 test("the first-turn worker prompt carries the no-command fallback in its rule copy", () => {
-  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER);
+  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, "markdown", null, {
+    pr: 42,
+  });
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
   expectDefaultBodyLockRule(workerBodyRuleCopy(prompt), "the first-turn worker copy", {
     append: null,
     script: null,
   });
-  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER);
+  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, "markdown", null, {
+    pr: 42,
+  });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("Run the body edit as a read-write-read");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -479,14 +483,14 @@ test("the first-turn worker prompt carries the no-command fallback in its rule c
 // Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the script form of this checkout.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", true)),
+    workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 })),
     "the first-turn worker copy",
   );
 });
 
 // Usefulness: acceptance #2301 changes for a resumed turn: the delta omits the body-lock rule and states that the first-turn rules hold.
 test("the resumed worker prompt omits the body-lock rule of this checkout", () => {
-  const resumed = workerPrompt("do the task", false);
+  const resumed = workerPrompt("do the task", false, null, {}, "markdown", null, { pr: 42 });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("body-lock");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -552,6 +556,7 @@ test("the checkpoint names its trigger in POSIX and Windows worker prompts", () 
         slotOptions,
         "json",
         null,
+        {},
         checkpoint,
         trigger,
       );
