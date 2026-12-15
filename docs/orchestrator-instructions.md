@@ -430,7 +430,6 @@ of this file.
   conversation, a missing session, a cancel, or a task-only turn.
 - [Closing block list rules](orchestrator/closing-block.md): read it when `report` is null,
   when `reportMissingLabels` is present, or when a repair outcome is present.
-  `packageStoreEntries`.
 - [Starting a run](orchestrator/starting-a-run.md): read it before the first dispatch, and when an init or later dispatch is refused for a flag or state.
 - [Loop policy](orchestrator/loop-policy.md): read it before you name a mode at init, and when a worker turn follows a review.
 - [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when an envelope
@@ -439,7 +438,6 @@ of this file.
   carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
   envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
   review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
-
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
   write a reviewer prompt, when a reviewer envelope carries `prChecks` or `testRun`, when the
   run sets `--test-cmd`, and when the reviewer could not run tests. Read it after any worker or
