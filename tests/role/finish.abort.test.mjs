@@ -349,6 +349,68 @@ async function dispatchWorker(repo, reply) {
   });
 }
 
+// Usefulness: verifies a legacy markdown or no-format state still finishes and aborts, because only continued dispatch refuses that format.
+test("a legacy finish and abort work on a markdown or no-format state", async () => {
+  await setup();
+  for (const format of ["markdown", null]) {
+    const repo = await useCleanRepo();
+    await initWorkerRun(repo);
+    const paths = statePaths({ cwd: repo });
+    const state = await readRepoState(repo);
+    if (format === null) delete state.reportFormat;
+    else state.reportFormat = format;
+    await writeFile(paths.stateFile, JSON.stringify(state, null, 2) + "\n");
+    const finished = await finishCall(repo);
+    expect(finished.exitCode, String(format)).toBe(0);
+    expect((await readRepoState(repo)).lifecycle).toBe("finished");
+  }
+  const abortRepo = await useCleanRepo();
+  await initWorkerRun(abortRepo);
+  const abortState = await readRepoState(abortRepo);
+  abortState.reportFormat = "markdown";
+  await writeFile(
+    statePaths({ cwd: abortRepo }).stateFile,
+    JSON.stringify(abortState, null, 2) + "\n",
+  );
+  const aborted = await executeRoleCommand(
+    withRepo(["abort", "--cwd", "<repo>", "--reason", "legacy done"], abortRepo),
+  );
+  expect(aborted.exitCode).toBe(0);
+  expect((await readRepoState(abortRepo)).lifecycle).toBe("aborted");
+});
+
+// Usefulness: verifies a legacy require-accept finish reads the stored verdict and report only, so a stored accept passes and a missing verdict reads as unknown.
+test("a legacy require-accept finish reads stored fields only", async () => {
+  await setup();
+  const acceptedRepo = await useCleanRepo();
+  await initWorkerRun(acceptedRepo);
+  await dispatchReviewer(acceptedRepo, ACCEPT);
+  const acceptedState = await readRepoState(acceptedRepo);
+  acceptedState.reportFormat = "markdown";
+  await writeFile(
+    statePaths({ cwd: acceptedRepo }).stateFile,
+    JSON.stringify(acceptedState, null, 2) + "\n",
+  );
+  const accepted = await finishCall(acceptedRepo, ["--require-accept"]);
+  expect(accepted.exitCode).toBe(0);
+  expect((await readRepoState(acceptedRepo)).lifecycle).toBe("finished");
+
+  const refusedRepo = await useCleanRepo();
+  await initWorkerRun(refusedRepo);
+  await dispatchReviewer(refusedRepo, ACCEPT);
+  const refusedState = await readRepoState(refusedRepo);
+  refusedState.reportFormat = "markdown";
+  delete refusedState.lastResult.verdict;
+  await writeFile(
+    statePaths({ cwd: refusedRepo }).stateFile,
+    JSON.stringify(refusedState, null, 2) + "\n",
+  );
+  const refused = await finishCall(refusedRepo, ["--require-accept"]);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("did not return a record with verdict accept");
+  expect((await readRepoState(refusedRepo)).lifecycle).toBe("active");
+});
+
 // Usefulness: verifies --require-accept refuses a finish after a worker turn
 // with no later reviewer turn, and keeps the run active (issue #218).
 test("--require-accept refuses a finish after a worker turn with no later review", async () => {
@@ -378,7 +440,7 @@ test("--require-accept names a worker turn after an accepted review", async () =
   const refused = await finishCall(repo, ["--require-accept"]);
   expect(refused.exitCode).toBe(1);
   expect(refused.payload.error).toContain(
-    "a worker turn ran after the last review, and a reviewer accept with a Checks line on the current state must come before finish",
+    "a worker turn ran after the last review, and a reviewer accept with a non-empty checks value on the current state must come before finish",
   );
   expect(refused.payload.error).not.toContain("no reviewer turn after the latest worker turn");
   expect((await readRepoState(repo)).lifecycle).toBe("active");
@@ -401,7 +463,7 @@ test("--require-accept names a worker turn after a rejected review", async () =>
   const result = await finishCall(repo, ["--require-accept"]);
   expect(result.exitCode).toBe(1);
   expect(result.payload.error).toContain(
-    "a worker turn ran after the last review, and a reviewer accept with a Checks line on the current state must come before finish",
+    "a worker turn ran after the last review, and a reviewer accept with a non-empty checks value on the current state must come before finish",
   );
   expect((await readRepoState(repo)).lifecycle).toBe("active");
 });
@@ -416,7 +478,7 @@ test("--require-accept follows the latest reviewer verdict", async () => {
   await dispatchReviewer(repo, REJECT);
   const rejected = await finishCall(repo, ["--require-accept"]);
   expect(rejected.exitCode).toBe(1);
-  expect(rejected.payload.error).toContain("Verdict: accept");
+  expect(rejected.payload.error).toContain("did not return a record with verdict accept");
 
   await dispatchReviewer(repo, ACCEPT);
   const accepted = await finishCall(repo, ["--require-accept"]);
@@ -509,7 +571,7 @@ test("--require-accept refuses an accept with no Why label and names Why", async
   expect(refusedReview.payload.reportMissingLabels).toEqual(["Why"]);
   const refused = await finishCall(repo, ["--require-accept"]);
   expect(refused.exitCode).toBe(1);
-  expect(refused.payload.error).toContain("Verdict: accept");
+  expect(refused.payload.error).toContain("did not return a record with verdict accept");
   expect((await readRepoState(repo)).lifecycle).toBe("active");
 
   await dispatchReviewer(repo, ACCEPT);
@@ -545,7 +607,7 @@ test("--require-accept refuses an accept with no Checks line", async () => {
 
   const result = await finishCall(repo, ["--require-accept"]);
   expect(result.exitCode).toBe(1);
-  expect(result.payload.error).toContain("Checks");
+  expect(result.payload.error).toContain("checks value");
 });
 
 // Usefulness: verifies --require-accept refuses when the reviewed snapshot is

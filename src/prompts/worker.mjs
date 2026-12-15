@@ -113,7 +113,7 @@ const programTargetRule =
 
 // A restore in another checkout can discard an uncommitted change of the user.
 const foreignCheckoutEditRule =
-  "If an edit lands in another checkout, report the paths in the closing block and stop. Never restore or discard a file there. A restore can discard an uncommitted change of the user.";
+  "If an edit lands in another checkout, report the paths in the report record and stop. Never restore or discard a file there. A restore can discard an uncommitted change of the user.";
 
 // Every turn runs with a private temporary directory that the runtime removes, unless its creation
 // fails and the turn uses the inherited directory (ADR 0047, ADR 0068).
@@ -151,7 +151,7 @@ const laterTurnTempRemovalRule =
 // reports there as kept for later use is gone before the next turn reads it. A resumed turn gets no
 // preamble, so every turn carries the rule (issue #2183).
 const turnArtifactRule =
-  "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
+  "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
 
 // A resumed turn restates the keys and their order in one sentence before the record, because a
 // child can drop `conclusion` and `why` even when the long block follows (issue #2156). The
@@ -231,7 +231,7 @@ Your role:
   matches that commit. A task is PR work when its change is delivered on a pull
   request.
 - ${prTurnRules(slotOptions).join("\n- ")}
-- For PR work, before the closing block, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
+- For PR work, before the report record, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
 - The work tree this turn runs in belongs to the parent. Never remove, move, or
   switch it, and leave it in place after the push. Every later turn of
   this run targets the same \`--cwd\`.
@@ -239,14 +239,14 @@ Your role:
 - ${programTargetRule}
 - ${foreignCheckoutEditRule}
 - Report what changed, what was verified, and state any disagreements with evidence.
-- State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line. The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it. Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.
+- State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.
 - Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
 - ${tmpdirRule}
 - ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}
 - ${turnArtifactRule}
 - ${processRule}
 - ${secretFileRule}
-- If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.
+- If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.
 - You do NOT decide when the loop ends.
 
 ${reportRules}

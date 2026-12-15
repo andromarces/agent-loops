@@ -1176,11 +1176,14 @@ test("--continue-from rewrites a large written transcript with every earlier eve
   });
 });
 
-// Usefulness: verifies --continue-from refuses a markdown transcript with the format named, so no session resumes under the removed format.
-test("--continue-from refuses a markdown transcript and a transcript with no format", async () => {
-  await withContinueRepo(async (repo, transcriptPath) => {
-    const role = (kind) => ({ kind, model: null, effort: null, sessionId: "s" });
-    for (const options of [{ reportFormat: "markdown" }, {}]) {
+// Usefulness: verifies --continue-from refuses a markdown transcript and a transcript with no format, each with the format named and no session resumed.
+for (const [name, options] of [
+  ["markdown transcript", { reportFormat: "markdown" }],
+  ["transcript with no format", {}],
+]) {
+  test("--continue-from refuses a " + name, async () => {
+    await withContinueRepo(async (repo, transcriptPath) => {
+      const role = (kind) => ({ kind, model: null, effort: null, sessionId: "s" });
       await writeFile(
         transcriptPath,
         JSON.stringify({
@@ -1208,9 +1211,9 @@ test("--continue-from refuses a markdown transcript and a transcript with no for
       );
       expect(process.exitCode).toBe(1);
       expect(seen.codex).toHaveLength(0);
-    }
+    });
   });
-});
+}
 
 async function expectEarlierEventsSurvive(ctx, linkRole) {
   const repo = await createCleanRepoDir();

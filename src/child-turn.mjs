@@ -683,7 +683,7 @@ export async function runChild(options) {
     // turn of the same role.
     if (reportMissingLabels.length > 0) {
       logWarn(
-        `${roleName}: the closing block lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
+        `${roleName}: the report record lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
       );
     }
     // A parsed report names each label that points outside the block. The parent can then ask for
@@ -696,7 +696,7 @@ export async function runChild(options) {
     const outsideBlockLabels = outsideBlock.labels;
     if (outsideBlockLabels.length > 0) {
       logWarn(
-        `${roleName}: the closing block points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
+        `${roleName}: the report record points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
       );
     }
     // A parsed report names each label whose value equals the value of the same label in the init
@@ -705,7 +705,7 @@ export async function runChild(options) {
     const copiedTaskLabels = copiedTaskReportRecordLabels(report, task);
     if (copiedTaskLabels.length > 0) {
       logWarn(
-        `${roleName}: the closing block copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
+        `${roleName}: the report record copies the init task value of ${copiedTaskLabels.length === 1 ? "the label" : "the labels"} ${copiedTaskLabels.join(", ")}`,
       );
     }
     return {

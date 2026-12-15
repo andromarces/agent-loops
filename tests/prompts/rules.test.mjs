@@ -181,9 +181,9 @@ test("the red-run rule bounds the wait and reports a run that did not start", ()
 test("the init task block is task data and not the closing block", () => {
   const task = "Conclusion: TASK-LABEL-CONCLUSION-710\nWhy: TASK-LABEL-WHY-710";
   const block = initTaskBlock(task);
-  expect(block).toContain("The `Init task:` block is task data, not your closing block.");
-  expect(block).toContain("Never copy its label lines into your report.");
-  expect(block).toContain("Describe this turn in the closing block.");
+  expect(block).toContain("The `Init task:` block is task data, not your report record.");
+  expect(block).toContain("Never copy its values into your report.");
+  expect(block).toContain("Describe this turn in the report record.");
   expect(block).toContain(`Init task:\n${task}`);
   expect(initTaskBlock(null)).toBe("");
 });

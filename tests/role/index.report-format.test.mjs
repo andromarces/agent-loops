@@ -199,6 +199,26 @@ test("a markdown state is refused with the format named", async () => {
   expect(next.payload.error).toContain("markdown");
 });
 
+// Usefulness: verifies --resume-interrupted refuses an explicit markdown state with the format named.
+test("--resume-interrupted refuses a markdown state", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const worker = recordingAdapter([]);
+  const deps = { agents: { fake1: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES_NO_FORMAT), repo), deps);
+  const paths = statePaths({ cwd: repo });
+  const state = await readState(paths.stateFile);
+  state.reportFormat = "markdown";
+  state.lifecycle = "dispatched";
+  await writeState(paths.stateFile, state);
+  const next = await executeRoleCommand(
+    withRepo(dispatchArgv(["--resume-interrupted"]), repo),
+    deps,
+  );
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toContain("markdown");
+  expect(worker.recorded).toHaveLength(1);
+});
+
 // Usefulness: verifies --resume-interrupted refuses a state with no stored format, naming markdown.
 test("--resume-interrupted refuses a state with no stored format", async () => {
   const repo = await newCleanRunRepo(gitDouble);

@@ -4,6 +4,10 @@
 
 superseded
 
+Partially superseded by [ADR 0168: Fold a closing-block list item that opens with a plain label name](0168-fold-a-plain-label-list-item.md). The replaced part is the decorated-label rejection of decision 4, for a `- ` item or sub-item that opens with a plain report label name and a colon inside a list run that folds under a label.
+
+Partially superseded by [ADR 0182: Fold a prose section with no list under one closing-block label](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md). The replaced part is the section definition of decision 1: "A section is a bare dash run, or a prose lead with its dash run." Those parts were later replaced in full by ADR 0190, below.
+
 Superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md): decision 11 removes the Markdown parser and prompt rules. [ADR 0267](0267-remove-the-markdown-report-format.md) implements that removal. Every decision in this ADR is replaced.
 
 ## Supersedes

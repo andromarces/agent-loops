@@ -236,8 +236,8 @@ export async function finishRun(args, state, paths, { stdin, gh, signal }) {
 }
 
 /**
- * `--require-accept`: the latest turn must be a reviewer `verdict: accept` of
- * the current exact state, and the accepted review must carry a Checks line.
+ * `--require-accept`: the latest turn must be a reviewer record with `verdict: accept` of
+ * the current exact state, and the accepted review must carry a non-empty checks value. The gate reads the stored verdict and report fields only, so a legacy markdown or no-format state finishes without reparsing its response, and a missing verdict reads as unknown.
  * The current snapshot is compared against the reviewed head and digest, so a
  * change to an uncommitted state at the same head is detected. Returns null
  * when the gate holds, or a reason that names the failing condition.
@@ -252,10 +252,10 @@ async function acceptGateReason(state, cwd, signal, workerAfterReview) {
   }
   const failure = acceptanceFailure(last.report, last.verdict);
   if (failure === "verdict") {
-    return "the latest reviewer turn did not return Verdict: accept";
+    return "the latest reviewer turn did not return a record with verdict accept";
   }
   if (failure === "checks") {
-    return "the accepted review has no Checks line";
+    return "the accepted review has no non-empty checks value";
   }
   if (!last.reviewed) {
     return "the reviewer turn carries no reviewed state";

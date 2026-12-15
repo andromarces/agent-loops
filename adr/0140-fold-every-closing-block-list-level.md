@@ -4,6 +4,8 @@
 
 superseded
 
+Partially superseded by [ADR 0167: Fold a second dash list and a prose line under one closing-block label](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md). The replaced part is the "prose between two lists" item of decision 3. Those parts were later replaced in full by ADR 0190, below.
+
 Superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md): decision 11 removes the Markdown parser and prompt rules. [ADR 0267](0267-remove-the-markdown-report-format.md) implements that removal. Every decision in this ADR is replaced.
 
 ## Supersedes

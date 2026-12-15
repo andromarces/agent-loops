@@ -128,8 +128,11 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
 async function finish(args, { stdin = readStdin, gh, signal } = {}) {
   rejectMisplacedFlags(args, "finish");
 
-  return withOpenRun(args, { needsBudget: true, releaseTerminalLock: true }, (state, paths) =>
-    finishRun(args, state, paths, { stdin, gh, signal }),
+  return withOpenRun(
+    args,
+    { needsBudget: true, releaseTerminalLock: true },
+    (state, paths) => finishRun(args, state, paths, { stdin, gh, signal }),
+    ["reportFormat"],
   );
 }
 

@@ -398,8 +398,8 @@ Apply these parent rules:
     treat it as a reason to reject.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
-- Treat an accept without a Checks line as not accepted. Only the reviewer
-  Checks line is a gate input, so a worker Checks line is reported evidence and
+- Treat an accept without a non-empty checks value as not accepted. Only the reviewer
+  checks value is a gate input, so a worker checks value is reported evidence and
   never an accept.
 - When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved
   compare under notDone and open in the finish summary. A recorded compare also

@@ -459,6 +459,19 @@ test("resultPrompt carries the reviewer verdict from the record", () => {
   expect(accept).not.toBe(reject);
 });
 
+// Usefulness: verifies the json null-report re-ask sentence itself asks for the report record with keys in order, inside that sentence only.
+test("the headless prompt re-ask sentence asks for the report record", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const start = prompt.indexOf("A worker or reviewer result with `report: null` gets one");
+  expect(start).toBeGreaterThan(-1);
+  const end = prompt.indexOf("current state.", start) + "current state.".length;
+  const sentence = prompt.slice(start, end);
+  expect(sentence).toContain("report record");
+  expect(sentence).toContain("keys in order");
+  expect(sentence).not.toContain("closing block");
+  expect(sentence).not.toContain("labels in order");
+});
+
 // Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {
@@ -629,7 +642,12 @@ test("initialPrompt states the completion rule and its mode mapping", () => {
   expectRule(prompt, /do not finish[^.!?]{0,60}changed state[^.!?]{0,60}reviewer accept/i);
   // The accept that satisfies it is the one a later reviewer turn returns for that
   // state, and finish waits for it.
-  expectRule(prompt, /finish[^.!?]{0,40}\b(?:only|once|until)\b/i, /reviewer/i, /Verdict: accept/i);
+  expectRule(
+    prompt,
+    /finish[^.!?]{0,40}\b(?:only|once|until)\b/i,
+    /reviewer/i,
+    /record with verdict accept/i,
+  );
   // With no worker turn, the task is review-only: finish on the reviewer report
   // whatever the verdict, and record that verdict in verified.
   expectRule(prompt, /worker/i, /review-only/i, /\bfinish\b/i);
@@ -932,7 +950,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   const rule =
     "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
   const supplied =
-    " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer Checks line.";
+    " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer checks value.";
   const advisory = " The advisory status read above reports to the reviewer and never enforces.";
 
   const noGate = initialPrompt({ task: "T", maxSteps: 10 });

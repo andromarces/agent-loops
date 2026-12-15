@@ -578,7 +578,7 @@ test("--require-ci still runs the gate after the --require-accept refusal", asyn
     });
 
     expect(result.exitCode).toBe(1);
-    expect(result.reason).toContain("no reviewer accept with a Checks line");
+    expect(result.reason).toContain("no reviewer accept with a non-empty checks value");
     expect(result.reason).toContain("the PR head differs from the reviewed commit");
     expect(gateReads(calls).length).toBeGreaterThan(0);
   } finally {

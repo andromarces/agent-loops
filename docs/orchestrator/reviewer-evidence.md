@@ -62,13 +62,13 @@ That status is advisory evidence, in place of the reviewer reading the checks:
 the reviewer reports it, keeps its own read as the fallback. It reads the checks
 itself when the supplied status is unresolved. The `--require-ci` finish gate
 re-reads GitHub and enforces the condition. The runtime reports the status it read
-beside the reviewer result, so compare it with the reviewer Checks line.
+beside the reviewer result, so compare it with the reviewer checks value.
 
 The reviewer's own read is never removed. A supplied status
 is evidence for that turn, not a gate: a failed read is an
 unresolved status rather than a turn failure. The runtime reports the
 status it read beside the reviewer result, in the dispatch envelope and in the
-state file, so compare it with the reviewer Checks line and act on a
+state file, so compare it with the reviewer checks value and act on a
 disagreement. A turn that made no read carries no `prChecks` field.
 
 A worker or reviewer turn on a CLI that refuses a tool call (Copilot, under

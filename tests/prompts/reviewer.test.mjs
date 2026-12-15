@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
-import { PR_BODY_SCOPE, jsonReportBlock, testSlotRule } from "../../src/prompts/rules.mjs";
-import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
+import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
+import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 // The file-change rule is scoped (issue #837): a tracked file, an unignored untracked file (a cache
@@ -41,18 +41,6 @@ test("reviewer prompt keeps the read-only guard and requires the closing report 
   expect(prompt).toContain(`checks`);
   expect(prompt).toContain(`notes`);
   expect(prompt).toContain(`deferred`);
-});
-
-// Usefulness: verifies the reviewer prompt states that a table makes the block unparseable.
-// It also keeps the rule that tabular data goes in `- ` items (issue #1359).
-// Usefulness: verifies first-turn and resumed reviewer prompts render only the tagged json record rule copy.
-test("reviewer prompts render only the json record rule copy", () => {
-  for (const resumed of [false, true]) {
-    const prompt = reviewerPrompt({ prompt: "check the tests", resumed });
-    expect(prompt).toContain(jsonReportBlock);
-    expect(prompt).toContain("A reviewer record also holds");
-    expect(prompt).not.toContain("End your response with this block, kept short.");
-  }
 });
 
 // Usefulness: verifies the reviewer block carries exactly one Checks line, so
@@ -804,7 +792,7 @@ test("reviewer prompt orders an ignored path inside the repository before a temp
 test("reviewer prompt tells the reviewer to remove temporary files it created outside the repository", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
   );
 });
 
@@ -814,7 +802,7 @@ test("reviewer prompt tells the reviewer to remove temporary files it created ou
 test("reviewer prompt tells the reviewer to remove the output it created under an ignored path", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove.",
   );
   expect(prompt).toContain(
     "Keep output that a later step needs, for example a coverage report that the task asks for. Name that output in Notes.",
@@ -843,10 +831,10 @@ test("reviewer prompt tells the reviewer to leave the runtime scratch folder to 
     scratchDir: "/work/.agent-loop/rev/ab12cd34",
   });
   expect(prompt).toContain(
-    "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.",
+    "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.",
   );
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository",
   );
 });
 
@@ -863,7 +851,7 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
     "Do not name the scratch folder in Notes or as an open or leftover item, because the runtime removes it.",
   );
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
   );
 });
 
@@ -1055,4 +1043,27 @@ test("reviewer prompt tells a probe copy to avoid the package manager dependency
     "The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command, or report the probe as unresolved in Checks.";
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
+});
+// Usefulness: verifies each reviewer render path (first, resumed, and audit) renders only the tagged json record inside its own report rule copy.
+test("reviewer prompts render only the json record in their report rule copies", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("Instructions:", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const prompts = [
+    reviewerPrompt({ prompt: "check the tests" }),
+    reviewerPrompt({ prompt: "check the tests", resumed: true }),
+    auditReviewerPrompt({ prompt: "audit the revision" }),
+  ];
+  for (const prompt of prompts) {
+    const copy = copyOf(prompt);
+    expect(copy).toContain("```agent-loop-report");
+    expect(copy).toContain("`verdict`");
+    expect(copy).toContain("A reviewer record also holds");
+    expect(copy).not.toContain("Conclusion:");
+    expect(copy).not.toContain("End your response with this block, kept short.");
+  }
 });

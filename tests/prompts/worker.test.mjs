@@ -2,7 +2,7 @@ import { access } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
-import { bodyLockRule, jsonReportBlock } from "../../src/prompts/rules.mjs";
+import { bodyLockRule } from "../../src/prompts/rules.mjs";
 import { bodyRestoreRule, workerPrompt } from "../../src/prompts/worker.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
@@ -14,6 +14,24 @@ import {
   expectNoOptionalByteCountCompare,
   expectRule,
 } from "./orchestrator-helpers.mjs";
+
+// Usefulness: verifies each worker render path (first and resumed) renders only the tagged json record inside its own report rule copy.
+test("worker prompts render only the json record in their report rule copies", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("open item in the record.", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end + "open item in the record.".length);
+  };
+  for (const firstTurn of [true, false]) {
+    const copy = copyOf(workerPrompt("do the task", firstTurn));
+    expect(copy).toContain("```agent-loop-report");
+    expect(copy).toContain("`conclusion`");
+    expect(copy).not.toContain("Conclusion:");
+    expect(copy).not.toContain("Each label appears once");
+  }
+});
 
 // Usefulness: verifies the first worker turn asks for the closing report block
 // (conclusion, why, blockers) plus the optional notes and deferred labels, so
@@ -110,7 +128,7 @@ test("first worker turn bounds a program it runs to the turn temporary directory
 test("first worker turn reports an edit that landed in another checkout and never restores it", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "If an edit lands in another checkout, report the paths in the closing block and stop.",
+    "If an edit lands in another checkout, report the paths in the report record and stop.",
   );
   expect(prompt).toContain(
     "Never restore or discard a file there. A restore can discard an uncommitted change of the user.",
@@ -121,11 +139,11 @@ test("first worker turn reports an edit that landed in another checkout and neve
 // requires the closing block for the whole turn as the last message after a late
 // event, so the one message the runtime parses never describes only the event
 // (issue #433).
-test("first worker turn keeps the closing block as the last message", () => {
+test("first worker turn keeps the report record as the last message", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain("Start no background watcher, Monitor, or poller.");
   expect(prompt).toContain(
-    "If a late event arrives after the closing block, end again with the closing block for the whole turn.",
+    "If a late event arrives after the report record, end again with the report record for the whole turn.",
   );
 });
 
@@ -159,18 +177,18 @@ test("a worker turn rerun as a first turn gets no resumed restatement", () => {
 // Usefulness: verifies requirement "a worker states each result the parent needs inside the closing
 // block" (issue #976) and that the preamble does not forbid the quoted-text exception of issue
 // #1532. A request for final PR wording triggers both lines, so the two rules must agree.
-test("first worker turn reconciles quoted text with the inside-the-block rule", () => {
+test("first worker turn reconciles quoted text with the inside-the-record rule", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line.",
+    "State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field.",
   );
   expect(prompt).toContain(
-    "The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it.",
+    "The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it.",
   );
   expect(prompt).toContain(
-    'Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.',
+    'Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.',
   );
-  expect(prompt).not.toContain("Never refer to text outside the block");
+  expect(prompt).not.toContain("Never refer to text outside the record");
 });
 
 // Usefulness: acceptance #1610 and #2059: a later worker turn resumes the same session and gets
@@ -206,7 +224,7 @@ test("later worker turns keep cleanup off the turn temporary directory", () => {
 // the scratch path and cleanup, not an artifact kept for a later turn or the operator.
 test("worker turns keep no artifact in the private turn directory for later use", () => {
   const rule =
-    "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
+    "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
   for (const firstTurn of [true, false]) {
     const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
     expect(prompt).toContain(rule);
@@ -432,12 +450,12 @@ test("first worker turn bars load generators and processes that outlive the turn
 });
 
 // Usefulness: verifies requirement "a PR-work worker leaves the work tree clean" (issue #910): the
-// worker commits or discards every change before the closing block, so a leftover change is not
+// worker commits or discards every change before the report record, so a leftover change is not
 // found only after a reviewer turn.
 test("first worker turn requires a clean work tree for PR work", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "For PR work, before the closing block, `git status --porcelain` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.",
+    "For PR work, before the report record, `git status --porcelain` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.",
   );
 });
 
@@ -447,7 +465,7 @@ test("first worker turn requires a clean work tree for PR work", () => {
 test("first worker turn tells the worker to remove temporary files it created outside the work tree", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "Before the closing block, remove the temporary entries that this turn created outside the work tree.",
+    "Before the report record, remove the temporary entries that this turn created outside the work tree.",
   );
   expect(prompt).toContain("Name in Notes any entry that you cannot remove.");
 });
@@ -915,17 +933,5 @@ test("worker turns skip the closingIssuesReferences read on a non-default PR bas
     expect(prompt).toContain("When the PR base is not the default branch, GitHub lists no issue.");
     expect(prompt).toContain("Skip that read, and never report the empty list as a blocker.");
     expect(prompt).toContain("Name the manual close in `Notes`.");
-  }
-});
-
-// Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
-// no JSON record instructions, so the Markdown prompt keeps its rendering (ADR 0190).
-// Usefulness: verifies first-turn and resumed worker prompts render only the tagged json record rule copy.
-test("worker prompts render only the json record rule copy", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn);
-    expect(prompt).toContain(jsonReportBlock);
-    expect(jsonReportBlock).not.toContain("Each label appears once");
-    expect(prompt).not.toContain("End your response with this block, kept short.");
   }
 });

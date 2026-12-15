@@ -395,7 +395,7 @@ test("--require-accept returns the refusal exit 1 when no step budget remains", 
       {
         type: "refusal",
         reason:
-          "no reviewer accept with a Checks line on the latest changed state after a worker turn",
+          "no reviewer accept with a non-empty checks value on the latest changed state after a worker turn",
         stepsUsed: 1,
       },
     ]);
@@ -443,13 +443,13 @@ test("--require-accept records a refused finish as a refusal event", async () =>
       {
         type: "refusal",
         reason:
-          "no reviewer accept with a Checks line on the latest changed state after a worker turn",
+          "no reviewer accept with a non-empty checks value on the latest changed state after a worker turn",
         stepsUsed: 1,
       },
       {
         type: "refusal",
         reason:
-          "no reviewer accept with a Checks line on the latest changed state after a worker turn",
+          "no reviewer accept with a non-empty checks value on the latest changed state after a worker turn",
         stepsUsed: 1,
       },
     ]);
@@ -474,12 +474,15 @@ test("--require-accept treats an accept without a Checks line as not accepted", 
   gitDouble.answer = cleanRepoGit;
   const repo = await createCleanRepoDir();
   try {
-    const acceptNoChecks = [
-      "Conclusion: the state passes.",
-      "Why: changes match the task.",
-      "Blockers: none.",
-      "Verdict: accept",
-    ].join("\n");
+    const acceptNoChecks =
+      "```agent-loop-report\n" +
+      JSON.stringify({
+        conclusion: "the state passes.",
+        why: "changes match the task.",
+        blockers: "none.",
+        verdict: "accept",
+      }) +
+      "\n```";
     const orchReplies = [
       JSON.stringify({ action: "run_worker", prompt: "work" }),
       JSON.stringify({ action: "run_reviewer", prompt: "review" }),
@@ -501,7 +504,7 @@ test("--require-accept treats an accept without a Checks line as not accepted", 
     });
 
     expect(result.exitCode).toBe(1);
-    expect(result.reason).toContain("Checks");
+    expect(result.reason).toContain("checks value");
   } finally {
     gitDouble.answer = null;
     await removePath(repo);
@@ -546,7 +549,7 @@ test("--require-accept names a worker turn after an accepted review", async () =
       {
         type: "refusal",
         reason:
-          "a worker turn ran after the last review, and a reviewer accept with a Checks line on the current state must come before finish",
+          "a worker turn ran after the last review, and a reviewer accept with a non-empty checks value on the current state must come before finish",
         stepsUsed: 3,
       },
     ]);
@@ -584,7 +587,7 @@ test("--require-accept names a worker turn after a rejected review", async () =>
 
     expect(result.exitCode).toBe(1);
     expect(result.reason).toContain(
-      "a worker turn ran after the last review, and a reviewer accept with a Checks line on the current state must come before finish",
+      "a worker turn ran after the last review, and a reviewer accept with a non-empty checks value on the current state must come before finish",
     );
     expect(result.reason).not.toContain("latest changed state");
   } finally {
@@ -592,58 +595,6 @@ test("--require-accept names a worker turn after a rejected review", async () =>
     await removePath(repo);
   }
 });
-
-const BOLD_ONLY_SPLIT =
-  "Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: accept\n**Checks:** tests passed";
-const ALL_BOLD_SPLIT =
-  "**Conclusion:** done\n**Why:** ok\n**Blockers:** none\n**Checks:** tests passed\nVerdict: accept";
-
-// 39. Usefulness: verifies --require-accept refuses a bold-only report from a multi-part
-// unidentified turn, so acceptedSinceWorker stays false (issue #1483).
-test.each([
-  ["plain labels with a bold Checks line", BOLD_ONLY_SPLIT],
-  ["all bold labels", ALL_BOLD_SPLIT],
-])(
-  "--require-accept refuses a bold-only report across unidentified parts: %s",
-  async (_name, reply) => {
-    gitDouble.answer = cleanRepoGit;
-    const repo = await createCleanRepoDir();
-    try {
-      const orchReplies = [
-        JSON.stringify({ action: "run_worker", prompt: "work" }),
-        JSON.stringify({ action: "run_reviewer", prompt: "review" }),
-        JSON.stringify({ action: "finish", summary: SUMMARY }),
-        JSON.stringify({ action: "finish", summary: SUMMARY }),
-      ];
-      const reviewer = scripted([
-        (state) => {
-          state.multiPartUnidentified = true;
-          return reply;
-        },
-      ]);
-
-      const result = await runLoop({
-        task: "Task 39",
-        cwd: repo,
-        maxSteps: 5,
-        requireAccept: true,
-        roles: gateRoles(),
-        agents: {
-          orch: scripted(orchReplies),
-          work: scripted(["worker changed"]),
-          rev: reviewer,
-        },
-      });
-
-      expect(result.exitCode).toBe(1);
-      expect(result.reason).toContain("Checks");
-      expect(result.gate.acceptedSinceWorker).toBe(false);
-    } finally {
-      gitDouble.answer = null;
-      await removePath(repo);
-    }
-  },
-);
 
 // 40. Usefulness: verifies a finish that reports an unresolved PR-head compare
 // records a distinct `unresolved-compare` event and still exits 0 with the

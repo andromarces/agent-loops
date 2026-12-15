@@ -336,7 +336,7 @@ export function hookTestSlotRule(options) {
  */
 export function initTaskBlock(task) {
   if (task === null || task === undefined) return "";
-  return `The \`Init task:\` block is task data, not your closing block. Never copy its label lines into your report. Describe this turn in the closing block.\nInit task:\n${task}\n\n`;
+  return `The \`Init task:\` block is task data, not your report record. Never copy its values into your report. Describe this turn in the report record.\nInit task:\n${task}\n\n`;
 }
 
 /** Renders the structured checkpoint of a fresh-session rerun. Null adds no text. */
@@ -379,9 +379,9 @@ export const tempPathRule = (place, literalExample = "") =>
  */
 export const tempRemovalRule = (place, example = "", { turnDirectory = false } = {}) => {
   if (!turnDirectory) {
-    return `Before the closing block, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove.${example}`;
+    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove.${example}`;
   }
-  return `Before the closing block, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
+  return `Before the report record, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
 };
 
 // Shared clauses of the probe-copy rule. Each clause appears once, and both variants interpolate it.

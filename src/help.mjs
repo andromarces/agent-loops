@@ -316,7 +316,7 @@ Role flags:
   --transcript <file>           Append invocation and result events (JSON lines).
   --resume-interrupted          Explicitly continue after an uncertain previous turn.
   --require-accept              finish only: refuse unless the latest reviewer turn
-                                accepted the current exact state, with a Checks line
+                                accepted the current exact state, with a non-empty checks value
                                 (work-first and review-first).
   --pr <pr>                    init or declare-pr. Declares the run PR work on this pull
                                 request, so a finish must end through the

@@ -1623,7 +1623,7 @@ test("interactive instructions and headless prompt state the supplied-status rul
     "keeps its own read as the fallback",
     "unresolved",
     "re-reads GitHub and enforces the condition",
-    "compare it with the reviewer Checks line",
+    "compare it with the reviewer checks value",
   ]) {
     expect(instructions, rule).toContain(rule);
     expect(prompt, rule).toContain(rule);
@@ -1650,7 +1650,7 @@ test("the supplied-status rule states the same conditions in both surfaces", asy
     ["advisory evidence", "keeps its own read as the fallback"],
     ["keeps its own read as the fallback", "supplied status is unresolved"],
     ["supplied status is unresolved", "re-reads GitHub and enforces the condition"],
-    ["re-reads GitHub and enforces the condition", "compare it with the reviewer Checks line"],
+    ["re-reads GitHub and enforces the condition", "compare it with the reviewer checks value"],
   ]) {
     expect(instructions.indexOf(first), first).toBeGreaterThanOrEqual(0);
     expect(declared.indexOf(first), first).toBeGreaterThanOrEqual(0);

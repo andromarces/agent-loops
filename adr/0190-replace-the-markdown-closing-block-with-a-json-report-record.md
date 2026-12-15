@@ -8,7 +8,7 @@ Superseded by [ADR 0194: Accept the OpenCode split-record test in place of a liv
 
 Superseded by [ADR 0262: Send one copy of each child report](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md): the headless result prompt part of decision 10 is replaced. ADR 0262 also replaces the interactive `raw`-only-on-null part of decision 10 for the worker outside-block exception only. The `state.lastResult` part of decision 10 and the interactive `raw` rule on a null report stay in force.
 
-Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 5, the otherwise-Markdown clause of decision 9, and the side-by-side and markdown-repair clauses of the Consequences. Decisions 1 to 4, 6 to 8, and 10 to 12 stay in force.
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 5’s markdown|json choice, its absent-reads-as-markdown continuation reading (retained only to name the refusal), its markdown-run behavior clause, and its default-markdown clause; decision 7’s format-argument clause (adapters receive no report format); the otherwise-Markdown clause of decision 9; and the side-by-side and markdown-repair clauses of the Consequences. Decision 5’s json format storage and continuation rules, decision 7’s other rules, and decisions 1 to 4, 6, 8, and 10 to 12 stay in force.
 
 ## Supersedes
 

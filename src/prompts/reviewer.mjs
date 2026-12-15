@@ -174,8 +174,8 @@ const scratchPlacement = (scratchDir) =>
 // refuse, and the runtime removes it anyway.
 const ignoredPathRemoval = (scratchDir) =>
   scratchDir === null
-    ? "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove."
-    : "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.";
+    ? "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove."
+    : "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.";
 
 // A tool writes its own cache to a default location whatever the scratch folder is, and the removal
 // rules above read that cache as turn output. A Codex reviewer then runs a delete that automatic
@@ -308,7 +308,7 @@ ${prompt}
 
 /**
  * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
- * It carries no closing block and no PR review rule.
+ * It carries the tagged json record rule and no PR review rule.
  */
 export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
   const sandbox =
@@ -326,6 +326,8 @@ ${processRule}
 ${secretFileRule}
 ${testSlotRule()}
 ${unnamedHostRule()}${sandbox}
+
+${reviewerJsonReportBlock}
 
 Instructions:
 ${prompt}`,

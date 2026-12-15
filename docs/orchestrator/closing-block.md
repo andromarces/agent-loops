@@ -12,7 +12,7 @@ For a reviewer follow-up, credit the restated verdict only when both the null-re
 
 A report that parses but lacks a reviewer `checks` value or a `verdict` of `accept` is not accepted. A missing `verdict` yields `verdict`, and an accept without a non-empty `checks` value yields `checks`.
 
-## Report text outside the block
+## Report text outside the record
 
 A parsed worker or reviewer report can hold a value that points at response text outside the report record. One example is a `why` value that refers to text above. The runtime adds `reportOutsideBlockLabels`, which names each such label and holds no response text, for example `["Why"]`. A turn with no match carries no field. The report stays in the envelope unchanged, and the step stays charged.
 

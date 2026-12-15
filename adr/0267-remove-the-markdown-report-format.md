@@ -14,7 +14,8 @@ This ADR partially supersedes these ADRs. Each old ADR gains a Superseded by lin
 - [ADR 0136](0136-keep-the-init-task-label-lines-out-of-the-child-report.md): decisions 1, 2, 5, and 6, and the list-fold, repair, verdict-shape, and OpenCode-guard parts of decision 4. Decision 3 stays in force, and decision 4's accept-gate part stays in force.
 - [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md): decision 1's Markdown task reading, decision 4, and the repair and split-guard parts of the fifth consequence. Decisions 2, 3, and 5 to 10 stay in force.
 - [ADR 0169](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md): decisions 1, 2, 4, and 5, and the failed, null, and mismatched outcomes of decision 3. Decision 3's not-run outcome stays in force.
-- [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md): decision 5, the otherwise-Markdown clause of decision 9, and the side-by-side and markdown-repair clauses of its Consequences. Decisions 1 to 4, 6 to 8, and 10 to 12 stay in force.
+- [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md): decision 5’s markdown|json choice, absent-reads-as-markdown continuation reading, markdown-run behavior clause, and default-markdown clause; decision 7’s format-argument clause; the otherwise-Markdown clause of decision 9; and the side-by-side and markdown-repair clauses of its Consequences. Decision 5’s json storage and continuation rules, decision 7’s other rules, and decisions 1 to 4, 6, 8, and 10 to 12 stay in force.
+- [ADR 0262](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md): decision 8’s markdown sentence and both-envelopes-share-one-helper sentence, and the both-formats Consequences bullet. The stored-verdict read stays in force.
 - [ADR 0199](0199-restate-the-closing-block-on-a-resumed-worker-turn-and-re-ask-on-a-null-report.md): decision 1's label restatement, decision 2's reportLabelOrder source, decision 5's closing-block wording, and decision 8. Decisions 3, 4, 6, and 7 stay in force.
 
 The folding ADRs 0140, 0167, 0168, 0182, and 0184 are superseded in full by ADR 0190 decision 11, which this ADR implements. Their status sections name ADR 0190.
@@ -35,16 +36,18 @@ Ten defaults to markdown remained in the prompt builders, runChild, runLoop, dis
 2. **Refuse a stored markdown format.** A state or transcript that stores markdown, and a state or transcript with no stored format, are refused by --continue-from and --resume-interrupted with a message that names markdown. No stored format reads as markdown only for that refusal. An invalid stored value is refused as before.
 3. **Read stored fields for a markdown batch transcript.** The batch report of a markdown transcript reads the stored report and verdict fields only. A missing verdict reads as unknown, and no response is parsed again.
 4. **Compare a copied task value against a tagged record only.** copiedTaskReportLabels compares against a tagged record in the init task only. A Markdown task value is no longer compared.
-5. **Render only the tagged record on every prompt path.** The first-turn and resumed worker prompts and the first-turn and resumed reviewer prompts render the tagged json record rule and no Markdown report block. The audit reviewer prompt renders no report block at all (ADR 0261 trim): the findings document is the reply, and no record follows it. There is no repair prompt: a null record takes no repair turn, carries reportRepairOutcome not-run and raw, and the parent re-asks the same role. The audit findings parser is unchanged.
+5. **Render only the tagged record on every prompt path.** The first-turn and resumed worker prompts, the first-turn and resumed reviewer prompts, and the audit reviewer prompt render the tagged json record rule and no Markdown report block. The audit findings document is still returned before the record, and its parser is unchanged. There is no repair prompt: a null record takes no repair turn, carries reportRepairOutcome not-run and raw, and the parent re-asks the same role. The audit findings parser is unchanged.
 6. **Keep only the json parent rules in the closing-block page.** docs/orchestrator/closing-block.md holds only the rules the parent acts on for a json report. Its core-list read condition names a null report, reportMissingLabels, or a repair outcome, not a report that holds a list.
 7. **Default to json everywhere.** No function defaults to markdown. Gate replay on --continue-from validates the tagged record again from the stored response and trusts no stored report or verdict field.
+
+8. **Finish and abort a legacy run from its stored fields.** `role finish` and `role abort` keep working on an active run whose state records `markdown` or no format. Only `--continue-from` and `--resume-interrupted` refuse a legacy format. For a legacy state, a finish gate reads the stored `verdict` and `report` fields only, parses no response again, and reads a missing verdict as `unknown`, which is not accepted.
 
 ## Consequences
 
 - A markdown state, transcript, or flag value fails closed with the format named, instead of resuming under a removed parser.
 - Old batch transcripts still report their stored fields in a batch report, with a missing verdict as unknown.
 - The copied-task check no longer covers a Markdown init task.
-- Audit reviewers return only the findings document, with neither a Markdown block nor a tagged record.
+- Audit reviewers end with a tagged record after the findings document, as every other reviewer turn does.
 - A null record costs one more turn of the same role, with reportRepairOutcome not-run and no repair outcomes failed, null, or mismatched.
 
 ## Alternatives

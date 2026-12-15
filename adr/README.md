@@ -115,7 +115,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0137 — [Name a report value copied from the init task](0137-name-a-report-value-copied-from-the-init-task.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md).
 - 0138 — [Run one test command at a time in the child test-run rule](0138-run-one-test-command-at-a-time-in-the-child-test-run-rule.md) — accepted
 - 0139 — [Name no outside-block label without outside text](0139-name-no-outside-block-label-without-outside-text.md) — accepted
-- 0140 — [Fold every closing-block list level](0140-fold-every-closing-block-list-level.md) — superseded — Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
+- 0140 — [Fold every closing-block list level](0140-fold-every-closing-block-list-level.md) — superseded — Partially superseded by [ADR 0167](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md). Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0141 — [Allow the Copilot write tool on a worker turn](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) — accepted
 - 0145 — [Keep a pre-existing work tree that holds uncommitted work](0145-keep-a-pre-existing-work-tree-with-uncommitted-work.md) — accepted
 - 0148 — [Omit dead rules from the headless orchestrator prompt](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md) — accepted
@@ -126,7 +126,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0164 — [Retry a first-turn Claude orchestrator abort that names plan mode](0164-retry-a-first-turn-plan-mode-orchestrator-abort.md) — accepted
 - 0165 — [Render the task placeholders in a per-item task text](0165-render-task-placeholders-in-a-per-item-task-text.md) — partially-superseded — Partially superseded by [ADR 0196](0196-allow-a-literal-brace-word-in-a-batch-task-template.md). Partially superseded by [ADR 0211](0211-name-the-github-repository-slug-in-a-batch-task-template.md).
 - 0166 — [Restate the full-suite rule beside the worker task text](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md) — accepted
-- 0167 — [Fold a second dash list and a prose line under one closing-block label](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md) — superseded — Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
+- 0167 — [Fold a second dash list and a prose line under one closing-block label](0167-fold-a-second-dash-list-and-prose-line-under-one-label.md) — superseded — Partially superseded by [ADR 0168](0168-fold-a-plain-label-list-item.md). Partially superseded by [ADR 0182](0182-fold-a-prose-section-with-no-list-under-one-closing-block-label.md). Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0168 — [Fold a closing-block list item that opens with a plain label name](0168-fold-a-plain-label-list-item.md) — superseded — Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0169 — [Name the outcome of a repair that does not recover a closing block](0169-name-the-outcome-of-a-repair-that-does-not-recover-a-block.md) — partially-superseded — Partially superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md).
 - 0172 — [Remove the empty batch work-tree root when a batch ends](0172-remove-the-empty-batch-work-tree-root.md) — accepted
@@ -206,6 +206,6 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
 - 0261 — [Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md) — accepted
-- 0262 — [Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md) — accepted
+- 0262 — [Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md).
 - 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — accepted
 - 0267 — [Remove the markdown report format](0267-remove-the-markdown-report-format.md) — accepted

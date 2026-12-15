@@ -2,13 +2,11 @@ import { redactEnvSecrets } from "../lib/redact.mjs";
 import { hasReportRecordAttempt, parseReportRecord } from "../lib/report-record.mjs";
 import { isNonEmptyString } from "./shared.mjs";
 
-// A part that opens a report label. The reviewer `Verdict:` line is excluded: it gates acceptance,
-// so a `Verdict:` that sat mid-line before the join stays mid-line and reads as `unknown` rather
-// than becoming a verdict the model never wrote on its own line. The heading form names the label
+// A part that opens a report label starts its own line in the error text join. The heading form names the label
 // alone on its line, so it opens a label line too.
 const LABEL_LINE = /^(?:Conclusion|Why|Blockers|Checks|Notes|Deferred)(?::|\s*$)/i;
-const INTERLEAVED_MESSAGE = "opencode returned closing block attempts from interleaved messages.";
-const UNIDENTIFIED_MESSAGE = "opencode returned a closing block that spans unidentified parts.";
+const INTERLEAVED_MESSAGE = "opencode returned report record attempts from interleaved messages.";
+const UNIDENTIFIED_MESSAGE = "opencode returned a report record that spans unidentified parts.";
 
 // Upper bound, in UTF-16 code units, on the joined text of a stream error.
 const ERROR_TEXT_LIMIT = 4000;
