@@ -1,6 +1,35 @@
 # Runtime advisory fields of a reviewer or worker envelope
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when an envelope carries any runtime advisory field below.
+
+## `sharedGitChanged`
+
+- The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and `extensions.*` config keys.
+- The userinfo of a URL in a key name becomes `<redacted>`.
+- Another process or another run on the host can cause a change.
+
+## `mainWorkTreeChanged`
+
+- For `mainWorkTreeChanged`, stop the run and leave the change to the user.
+- A read-only access names no path.
+- A watch, read, or bound failure reports no field, so the absent field proves nothing.
+- At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms deadline.
+
+## `localSourceChangedInTurn`
+
+- A worker or reviewer envelope carries `localSourceChangedInTurn` when a copied source of a linked run changed inside that turn window.
+- The turn hashes each copied source in the main work tree before and after its child call.
+- The field names the paths, at most 20, and never content.
+- Never read, print, or quote the file to decide.
+
+## `lockfileChanged`
+
+- A worker envelope carries `lockfileChanged` when the turn changed a lockfile at the work tree root or a non-Node dependency file at any depth.
+- Examples are `pnpm-lock.yaml` after a base branch merge and a `requirements.txt` in a subdirectory.
+- When the runtime cannot read the dependency file list, the field names every lockfile and every non-Node path known from the other read.
+- The field covers `requirements*.txt`, `constraints*.txt`, `Pipfile.lock`, `poetry.lock`, `pdm.lock`, `uv.lock`, `Cargo.lock`, `go.sum`, `Gemfile.lock`, and `composer.lock` at any depth.
+- Ignored paths are never read.
+- The field redacts each path like the other path fields, names at most 20 paths, and keeps a fixed root lockfile name byte-identical.
 
 - A reviewer or worker envelope has `inheritedTmpdirEntries` only for entries appearing directly
   in the inherited temporary directory or a literal system temporary directory during the turn: a
@@ -44,9 +73,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     A turn can write a registration for a directory of its
     own, so the prefix is a hint and never proof: the entry stays listed, and the parent creates no
     item for it by itself.
-  - The runtime cannot attribute an entry to a turn, so the parent cannot prove ownership. The
-    parent deletes no entry that `inheritedTmpdirEntries` names, and removal stays with the user. A
-    `Notes` line from a reviewer never makes an entry safe to delete.
+  - The runtime cannot attribute an entry to a turn, so the parent cannot prove ownership. The parent never deletes an entry that `inheritedTmpdirEntries` names: it leaves removal to the user. A reviewer `Notes` line never makes an entry safe to delete.
+  - Every reviewer turn that read the directory before it started carries the field, a failed, halted, or canceled turn too.
   - Every reviewer or worker turn that read the directories before it started carries the field.
     The turns are an ok turn, a handled error, a turn that a mutation or a snapshot error halted,
     and a canceled turn.

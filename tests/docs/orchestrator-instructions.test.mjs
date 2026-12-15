@@ -444,15 +444,13 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
-// Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own
+// Usefulness: verifies issue #2234: the runtime advisory reference alone names the parent's own
 // dependency install in another work tree as the source of a `projects/` entry and sends that
 // entry to `notes`, while every other entry stays under `open`. The copy also pins the overlap
-// condition of that rule: the install ran while a reviewer turn ran, so an entry that the reviewer
-// turn wrote stays under `open` (issue #2244). A removed term fails here in either copy, and the
-// headless parent stays out of this case.
-test("each interactive parent copy sends a parent-install projects/ entry to notes", async () => {
+// condition of that rule. The install ran while a reviewer turn ran, so an entry that the reviewer
+// turn wrote stays under `open` (issue #2244). A removed term fails here.
+test("the runtime advisory reference sends a parent-install projects/ entry to notes", async () => {
   const copies = [
-    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     [
       "docs/orchestrator/runtime-advisory-fields.md",
       await readSectionText("runtime-advisory-fields.md"),
@@ -1832,7 +1830,7 @@ test("docs/orchestrator-instructions.md relays operator decisions to the reviewe
 // lines of 1581 for about 62 KB). A larger core makes the parent read the file by pages again.
 test("the core instructions stay within one read of the read tool", async () => {
   const { size } = await stat(instructionsPath);
-  expect(size).toBeLessThanOrEqual(50_000);
+  expect(size).toBeLessThanOrEqual(40_000);
 });
 
 // Usefulness: verifies the core and detail name the outside-block field for both roles, the
@@ -2352,13 +2350,14 @@ test("the shared-artifact rule names the append form", async () => {
   expectRule(section, /not append-only/i, /restore/i);
 });
 
-// Usefulness: acceptance #2280 — the core instructions keep the append form in the same-body rule,
-// so a parent that reads the core alone still sends an append-only edit to the CLI.
-test("the core instructions name the append form for a body edit", async () => {
-  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
-  const start = text.indexOf("When two worker prompts of concurrent runs");
-  expect(start, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
-  const rule = text.slice(start, text.indexOf("## Loop policy", start));
+// Usefulness: acceptance #2280 — the shared tracking reference keeps the append form in the same-body rule.
+test("the shared tracking reference names the append form for a body edit", async () => {
+  const text = (
+    await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
+  ).replace(/\s+/g, " ");
+  const start = text.indexOf("## Concurrent edits of one issue body");
+  expect(start, "the shared tracking file has no body edit section").toBeGreaterThanOrEqual(0);
+  const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expectRule(rule, /append-only edit/i, /append form/i);
   expectRule(rule, /appends? only the missing lines/i, /restores? a missing line/i, /CLI/i);
   expectRule(rule, /any other edit/i, /re-read/i);

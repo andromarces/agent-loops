@@ -14,6 +14,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - When two workers of concurrent runs can edit the same issue body, tell each worker to run its whole body edit inside one body-lock call for that repository and number.
 - The command holds the machine-wide exclusive lock of that body while it runs one command, so no other loop on this machine writes the body between the worker's read and its write. Every loop of a batch on this machine takes the same lock.
 - An append-only edit uses the append form of that call: `--append <line>`, repeatable, with `--kind issue|pr`. It reads the body, appends only the lines that the body does not already hold, writes with `--body-file`, re-reads, verifies every line, and restores a missing line in the CLI, so no scratch script holds that logic and a retry adds no duplicate.
+- An append-only edit uses the append form, which reads, appends only the missing lines, writes, re-reads, verifies, and restores a missing line in the CLI.
 - For any other edit, put the read, edit, compare, write, and re-read in a scratch script outside the repository. Tell the worker to pass the script to the body-lock command form that its worker prompt renders: the Node binary and CLI script of the run, never a bare `agent-loop body-lock`.
 - Read the body straight to a file with stderr discarded.
 - In bash or sh, read the body inside that command with `gh issue view <n> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`.
