@@ -193,6 +193,7 @@ const toolCacheItems = (scratchDir) => [
   "Do not report it in Notes.",
   chosenPathOutput(scratchDir),
   "Never delete an entry that you cannot show this turn created. A shared directory can hold entries that existed before this turn.",
+  "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead. A tool's write to its own default cache is exempt. So is a write by Git or the test slot wrapper to its own metadata or lock files.",
 ];
 
 // Each item holds at most six sentences, so the rendered prompt stays within the style limits.
