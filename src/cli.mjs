@@ -378,9 +378,8 @@ export async function main(
     return;
   }
 
-  // Taken once per process, and ended by the helper when this process ends. Role commands take it
-  // when the CLI is the entry point. A continuation takes it only after its stored-setting refusals
-  // pass, so a refused change starts no process. Every other run takes it here.
+  // Starts the idle-sleep helper once per process when holdSleep is true. The helper ends with
+  // this process.
   let sleepHeld = false;
   const startHoldSleep = () => {
     if (sleepHeld || !holdSleep) return;

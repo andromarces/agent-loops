@@ -179,7 +179,7 @@ The `finish` envelope is `{ "status": "ok", "lifecycle": "finished" }`, and the 
 
 ## Host sleep
 
-Every `agent-loop role` subcommand holds a system sleep assertion until the process ends, including `dispatch`, `wait-checks`, and `finish`. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues. The hold applies when the CLI runs as the entry point, so an in-process call starts no helper.
+Every `agent-loop role` subcommand holds a system sleep assertion until the process ends, including `dispatch`, `wait-checks`, and `finish`. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues. The hold applies when the CLI runs as the entry point, so the default in-process call starts no helper.
 
 ## `wait-checks`
 
