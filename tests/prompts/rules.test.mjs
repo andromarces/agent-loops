@@ -318,3 +318,53 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   );
   expect(mac).toContain("--append <line>");
 });
+
+// Usefulness: verifies the checkpoint names its real trigger with short sentences on both platforms.
+test("the checkpoint names its trigger in POSIX and Windows worker prompts", () => {
+  const checkpoint = {
+    lastReport: { conclusion: "done", blockers: "none", deferred: "later" },
+    stepsUsed: 2,
+    maxSteps: 5,
+    workTree: { head: "a".repeat(40), clean: true },
+  };
+  for (const platform of ["linux", "win32"]) {
+    const slotOptions =
+      platform === "win32"
+        ? { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs", platform }
+        : { execPath: "/opt/node", cliPath: "/repo/src/cli.mjs", platform };
+    for (const [trigger, sentence] of [
+      ["context-limit", "The previous session reached its context limit."],
+      [
+        "session-prompt-bytes",
+        "The configured session prompt-byte bound started this fresh session.",
+      ],
+    ]) {
+      const prompt = workerPrompt(
+        "do the task",
+        true,
+        "Task",
+        slotOptions,
+        null,
+        checkpoint,
+        trigger,
+      );
+      const start = prompt.indexOf("Context checkpoint, supplied by the runtime:");
+      const end = prompt.indexOf('{"lastReport"', start);
+      expect(start).toBeGreaterThan(-1);
+      const block = prompt.slice(start, end).trim();
+      expect(block).toContain(sentence);
+      if (trigger === "context-limit") {
+        expect(block).not.toContain("configured session prompt-byte bound");
+      } else {
+        expect(block).not.toContain("reached its context limit");
+      }
+      const sentences = block.split(/(?<=[.!?])\s+/).filter((line) => /[A-Za-z]/.test(line));
+      expect(sentences).toHaveLength(3);
+      for (const line of sentences) {
+        expect(line.split(/\s+/).length).toBeLessThanOrEqual(25);
+      }
+      expect(prompt).toContain("Its last report, step counts, and work tree state are below.");
+      expect(prompt).toContain("Continue the task in this new session.");
+    }
+  }
+});

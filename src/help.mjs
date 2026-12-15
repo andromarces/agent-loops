@@ -377,6 +377,7 @@ Role flags:
   --reviewer-sandbox <mode>     ${wrapHelp(`init only. ${REVIEWER_SANDBOX_TEXT} A later call can repeat the stored value or omit the flag, and any other value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
   --report-format json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
+  --session-prompt-bytes <n>    ${wrapHelp("init only. The bound is a positive integer that covers a role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The state file stores the value, and a later call cannot change it.")}
 
 Options:
 
@@ -513,6 +514,7 @@ Options:
   --reviewer-sandbox <mode>     ${wrapHelp(`${REVIEWER_SANDBOX_TEXT} With --continue-from, an omitted flag keeps the earlier mode, and another value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
   --report-format json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it.")}
+  --session-prompt-bytes <n>    ${wrapHelp("The bound is a positive integer that covers a worker or reviewer role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The transcript stores the value, and --continue-from keeps it.")}
 
   A value flag also accepts the inline form --flag=value, for example
   --task=-x, which allows a value that starts with a dash. A boolean flag,

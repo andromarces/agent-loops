@@ -5,9 +5,12 @@ import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
   earlierReportFormat,
+  earlierSessionPromptBytes,
+  latestChildReportFromTranscript,
   readContinuation,
   resolveReportFormat,
   resolveReviewerSandbox,
+  resolveSessionPromptBytes,
   restoreSessions,
   verifyResolvedModels,
 } from "../../src/lib/continuation.mjs";
@@ -983,5 +986,150 @@ test("resolveReportFormat allows an explicit json and refuses a different value"
   expect(resolveReportFormat("json", null)).toBe("json");
   expect(() => resolveReportFormat("json", "markdown")).toThrow(
     "cannot be changed by --continue-from",
+  );
+});
+
+// Usefulness: verifies the prompt-byte sum and last report restore with their session id.
+test("restoreSessions copies sessionPromptBytes and lastReport for a restored session", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.worker.sessionPromptBytes = 1234;
+  earlier.roles.worker.lastReport = {
+    conclusion: "done",
+    blockers: "none",
+    deferred: "later",
+  };
+  earlier.roles.reviewer.sessionPromptBytes = 10;
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.sessionPromptBytes).toBe(1234);
+  expect(next.worker.lastReport).toEqual({
+    conclusion: "done",
+    blockers: "none",
+    deferred: "later",
+  });
+  expect(next.reviewer.sessionPromptBytes).toBeUndefined();
+});
+
+// Usefulness: verifies a malformed prompt-byte sum is refused at the continuation boundary.
+test("readContinuation rejects a malformed sessionPromptBytes value", async () => {
+  const bad = transcript();
+  bad.roles.worker.sessionPromptBytes = -1;
+  await expect(readJson(bad)).rejects.toThrow("invalid worker role");
+});
+
+// Usefulness: verifies the session prompt-byte option survives a continuation and rejects a change.
+test("the session prompt-byte option survives a continuation", () => {
+  const earlier = transcript({ options: { sessionPromptBytes: 4096 } });
+  const held = earlierSessionPromptBytes(earlier, "run.json");
+  expect(held).toBe(4096);
+  expect(resolveSessionPromptBytes(held, null)).toBe(4096);
+  expect(resolveSessionPromptBytes(held, 4096)).toBe(4096);
+  expect(() => resolveSessionPromptBytes(held, 8192)).toThrow(
+    "--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: 4096).",
+  );
+  expect(earlierSessionPromptBytes(transcript(), "run.json")).toBeNull();
+});
+
+// Usefulness: verifies an older transcript restores the latest child report from its events.
+test("latestChildReportFromTranscript selects the latest report from older events", () => {
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at: "2026-01-01T00:00:01.000Z",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at: "2026-01-01T00:00:02.000Z",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  expect(latestChildReportFromTranscript(earlier).conclusion).toBe("worker later");
+});
+
+// Usefulness: verifies a different-transcript continuation carries both reports with their times.
+test("restoreSessions carries event reports for a later continuation", () => {
+  const next = roles();
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at: "2026-01-01T00:00:01.000Z",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at: "2026-01-01T00:00:02.000Z",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.lastReport.conclusion).toBe("worker later");
+  expect(next.worker.lastReportAt).toBe("2026-01-01T00:00:02.000Z");
+  expect(next.reviewer.lastReport.conclusion).toBe("reviewer earlier");
+  expect(next.reviewer.lastReportAt).toBe("2026-01-01T00:00:01.000Z");
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
+  );
+});
+
+// Usefulness: verifies event order breaks a timestamp tie for a later continuation.
+test("restoreSessions breaks a report timestamp tie by event order", () => {
+  const next = roles();
+  const at = "2026-01-01T00:00:01.000Z";
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at,
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at,
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.reviewer.lastReportAt).toBe(at);
+  expect(next.worker.lastReportAt).toBe(at);
+  expect(next.worker.lastReportOrder).toBe(1);
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
+  );
+});
+
+// Usefulness: verifies event order selects the latest report when the events hold no timestamps.
+test("restoreSessions orders event reports without timestamps", () => {
+  const next = roles();
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.reviewer.lastReportOrder).toBe(0);
+  expect(next.worker.lastReportOrder).toBe(1);
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
   );
 });

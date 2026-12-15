@@ -782,3 +782,22 @@ test("set-model clears a none reviewer sandbox on a CLI switch", async () => {
     { role: "reviewer", from: "codex", to: "fake3", at: expect.any(String) },
   ]);
 });
+
+// Usefulness: verifies a model change resets the session prompt-byte sum to zero.
+test("set-model resets the session prompt-byte sum", async () => {
+  const reviewer = recordingAdapter([]);
+  reviewer.run = async (state) => {
+    state.sessionId ??= "reviewer-session";
+    throw new Error(REFUSED);
+  };
+  const agents = { fake1: recordingAdapter([]), fake2: reviewer };
+  const { repo } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"], agents });
+  expect((await reviewerTurn(repo, agents)).exitCode).toBe(1);
+  const before = await readRepoState(repo);
+  expect(before.roles.reviewer.sessionPromptBytes).toBeGreaterThan(0);
+
+  const result = await setModel(repo, "--reviewer-model", "gpt-6.1-sol");
+  expect(result.exitCode).toBe(0);
+  const after = await readRepoState(repo);
+  expect(after.roles.reviewer.sessionPromptBytes).toBe(0);
+});

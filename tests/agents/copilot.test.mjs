@@ -1553,3 +1553,19 @@ test("copilot combines the shell and browser denials when both policies are on",
   expect(args).not.toContain("--disable-builtin-mcps");
   expect(args).toContain("write");
 });
+
+// Usefulness: verifies Copilot leaves contextTokens absent because its usage is session-cumulative.
+test("copilot leaves contextTokens unset", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      '{"type":"assistant.message","data":{"content":"copilot response"}}',
+      '{"type":"result","sessionId":"copilot-sess-1","exitCode":0,"usage":{"premiumRequests":1}}',
+    ].join("\n"),
+    stderr: "",
+  });
+
+  const state = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+  await runCopilot(state, "copilot prompt", { cwd: "/dir", readOnly: true });
+
+  expect(state.contextTokens).toBeUndefined();
+});

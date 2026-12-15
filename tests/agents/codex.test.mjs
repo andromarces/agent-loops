@@ -807,3 +807,26 @@ test("codex bounds an error when the stream names no failure event", async () =>
   expect(caught.message.length).toBeLessThan(700);
   expect(caught.message).not.toContain(AGGREGATED_SENTINEL);
 });
+
+// Usefulness: verifies a Codex context-window failure maps to the context-limit error kind.
+test.each([
+  ["context window exceeded", "context window exceeded"],
+  [
+    "context_length_exceeded",
+    "Your input exceeds the context window of this model. Please adjust your input and try again.",
+  ],
+])("codex marks a terminal %s failure as context-limit", async (_name, message) => {
+  const stdout = [
+    { type: "thread.started", thread_id: "th-cl" },
+    { type: "error", message },
+    { type: "turn.failed", error: { message } },
+  ]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+  vi.mocked(exec).mockRejectedValueOnce(streamFailure(stdout));
+
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  const caught = await runCodex(state, "p", { cwd: "/dir" }).catch((e) => e);
+
+  expect(caught.errorKind).toBe("context-limit");
+});

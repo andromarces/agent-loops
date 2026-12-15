@@ -35,7 +35,7 @@ Ten defaults to markdown remained in the prompt builders, runChild, runLoop, dis
 2. **Refuse a stored markdown format.** A state or transcript that stores markdown, and a state or transcript with no stored format, are refused by --continue-from and --resume-interrupted with a message that names markdown. No stored format reads as markdown only for that refusal. An invalid stored value is refused as before.
 3. **Read stored fields for a markdown batch transcript.** The batch report of a markdown transcript reads the stored report and verdict fields only. A missing verdict reads as unknown, and no response is parsed again.
 4. **Compare a copied task value against a tagged record only.** copiedTaskReportLabels compares against a tagged record in the init task only. A Markdown task value is no longer compared.
-5. **Render only the tagged record on every prompt path.** The first-turn and resumed worker prompts, the first-turn and resumed reviewer prompts, and the audit reviewer prompt render the tagged json record rule and no Markdown report block. There is no repair prompt: a null record takes no repair turn, carries reportRepairOutcome not-run and raw, and the parent re-asks the same role. The audit findings document is still returned before the record, and its parser is unchanged.
+5. **Render only the tagged record on every prompt path.** The first-turn and resumed worker prompts and the first-turn and resumed reviewer prompts render the tagged json record rule and no Markdown report block. The audit reviewer prompt renders no report block at all (ADR 0261 trim): the findings document is the reply, and no record follows it. There is no repair prompt: a null record takes no repair turn, carries reportRepairOutcome not-run and raw, and the parent re-asks the same role. The audit findings parser is unchanged.
 6. **Keep only the json parent rules in the closing-block page.** docs/orchestrator/closing-block.md holds only the rules the parent acts on for a json report. Its core-list read condition names a null report, reportMissingLabels, or a repair outcome, not a report that holds a list.
 7. **Default to json everywhere.** No function defaults to markdown. Gate replay on --continue-from validates the tagged record again from the stored response and trusts no stored report or verdict field.
 
@@ -44,7 +44,7 @@ Ten defaults to markdown remained in the prompt builders, runChild, runLoop, dis
 - A markdown state, transcript, or flag value fails closed with the format named, instead of resuming under a removed parser.
 - Old batch transcripts still report their stored fields in a batch report, with a missing verdict as unknown.
 - The copied-task check no longer covers a Markdown init task.
-- Audit reviewers end with a tagged record after the findings document, as every other reviewer turn does.
+- Audit reviewers return only the findings document, with neither a Markdown block nor a tagged record.
 - A null record costs one more turn of the same role, with reportRepairOutcome not-run and no repair outcomes failed, null, or mismatched.
 
 ## Alternatives

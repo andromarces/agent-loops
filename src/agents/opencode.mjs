@@ -15,6 +15,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   markConnectionFailure,
+  markContextLimit,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -45,6 +46,84 @@ const OVERLOAD_CODE = "overloaded";
 // carries the `ECONNRESET` code, and the message of a transport failure holds the reset form:
 // `Transport: ECONNRESET: The socket connection was closed unexpectedly.`
 const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed unexpectedly"];
+
+// The pinned list is from anomalyco/opencode commit
+// 933a2e313f92eb607d6c8bc4b294f20fe7b91a0f, packages/ai/src/provider-error.ts.
+const CONTEXT_LIMIT_PATTERNS = [
+  /prompt is too long/i,
+  /input is too long for (?:the )?(?:requested|selected) model/i,
+  /too large for the model'?s configured input limit/i,
+  /input tokens exceeds? the model'?s? context limit/i,
+  /exceeded this model context window limit/i,
+  /exceeds the context window/i,
+  /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i,
+  /input token count.*exceeds the maximum/i,
+  /number of input tokens exceeds maximum length/i,
+  /tokens in request more than max tokens allowed/i,
+  /maximum prompt length is \d+/i,
+  /reduce the length of the messages/i,
+  /requested input length \d+ exceeds maximum input length/i,
+  /maximum context length is \d+ tokens/i,
+  /exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?/i,
+  /input(?: \(\d+ tokens\))? is longer than the model'?s context length/i,
+  /exceeds the limit of \d+/i,
+  /exceeds the available context size/i,
+  /greater than the context length/i,
+  /`inputs` tokens \+ `max_new_tokens` must be <= \d+/i,
+  /context window exceeds limit/i,
+  /context window exceeded/i,
+  /exceeded model token limit/i,
+  /context[_ ]length[_ ]exceeded/i,
+  /context length is only \d+ tokens/i,
+  /input length.*exceeds.*context length/i,
+  /prompt (?:too long|exceeds max length|超长)/i,
+  /too large for model with \d+ maximum context length/i,
+  /prompt has [\d,]+ tokens?, but the configured context size is [\d,]+ tokens?/i,
+  /model_context_window_exceeded/i,
+  /range of input length should be/i,
+  /too many tokens/i,
+  /token limit exceeded/i,
+];
+const NO_BODY_OVERFLOW = /^4(?:00|13)\s*(status code)?\s*\(no body\)/i;
+const CONTEXT_LIMIT_EXCLUSIONS = [
+  /^(throttling error|service unavailable):/i,
+  /rate limit/i,
+  /too many requests/i,
+  /\brequest size exceeds the limit of\b/i,
+  /\brequest bodies must be at most\b/i,
+  /max[_ ]tokens must be less than/i,
+  /too many tokens(?: per day)?, please wait/i,
+];
+const MEDIA_LIMIT_CODES = new Set([
+  "too_many_images",
+  "too_many_videos",
+  "too_many_pdfs",
+  "too_many_audios",
+]);
+const MEDIA_LIMIT_PATTERNS = [
+  /\btoo many (?:images?|pdfs?|videos?|audios?|media files?)\b(?!\s*(?:pages?|tokens?|pixels?|px|bytes?))/i,
+  /\btoo much media\b/i,
+  /\b(?:image|pdf|video|audio) count exceeds (?:the )?(?:max(?:imum)?|limit)\b/i,
+  /\brequest contains \d+ (?:images?|pdfs?|videos?|audios?),?\s*exceeding (?:the )?(?:max(?:imum)?|limit)\b/i,
+  /\b(?:total )?number of (?:the )?(?:input )?(?:images?|pdfs?|videos?|audios?)\b(?!\s*(?:pages?|tokens?|pixels?|px|bytes?)).{0,20}\bexceeds?\b.{0,25}\b(?:max(?:imum)?|limit)\b/i,
+  /\bexceed(?:s|ed|ing) (?:the )?max(?:imum)? (?:allowed )?(?:number|count) of (?:images?|pdfs?|videos?|audios?)\b(?!\s*(?:pages?|tokens?|pixels?|px|bytes?))/i,
+  /\bat most \d+ (?:new )?(?:image|pdf|video|audio)(?:s|\(s\))?\b(?!\s*(?:pixels?|px|mb|mib|kb|kib|gb|gib|bytes?|pages?|tokens?))/i,
+  /\b(?:images?|pdfs?|videos?|audios?) exceed(?:s|ed)? the api limit\b/i,
+  /\ba request may include (?:one|\d+) (?:images?|pdfs?|videos?|audios?)\b/i,
+];
+const PAYLOAD_TOO_LARGE_PATTERNS = [
+  /request entity too large/i,
+  /payload too large/i,
+  /request too large/i,
+  /\bdecoded body exceeds \d+ bytes\b/i,
+  /\brequest bodies must be at most \d+(?:\.\d+)?\s*(?:b|bytes|kb|kib|mb|mib|gb|gib)\b/i,
+  /\bmessage size \(\d+ bytes\) exceeds [\d.]+\s*mb limit\b/i,
+  /\brequest body(?: is)? too large\b/i,
+  /\brequest size exceeds the limit of\b/i,
+  /\bexceeds the body size limit\b/i,
+  /\brequest exceeds the maximum (?:size|number of bytes)\b/i,
+  /\buse a smaller request size\b/i,
+];
 
 // The built-in plan agent can launch explore and general subagents through the `subagent`
 // action. They inherit the session model, so a read-only turn spends the role model budget
@@ -239,11 +318,101 @@ function firstSessionId(events) {
  */
 function flagTerminalFailure(err, events) {
   const terminal = events.findLast((event) => event?.type === "error");
-  if (isCapacityError(terminal?.error)) {
+  if (isContextLimitError(terminal?.error)) {
+    markContextLimit(err);
+  } else if (isCapacityError(terminal?.error)) {
     markCapacityFailure(err);
   } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
     markConnectionFailure(err);
   }
+}
+
+/** True when a terminal opencode error takes the cited context-overflow branch. */
+function isContextLimitError(error) {
+  if (!isJsonObject(error)) {
+    return false;
+  }
+  const status = typeof error.status === "number" ? error.status : undefined;
+  if (status === 429) {
+    return false;
+  }
+  if (typeof error.type === "string" && /rate[-_]?limit/i.test(error.type)) {
+    return false;
+  }
+  const codes = openCodeErrorCodes(error).map((code) => code.toLowerCase());
+  if (
+    codes.some(
+      (code) =>
+        code === "throttlingexception" ||
+        code.includes("rate_limit") ||
+        code === "too_many_requests",
+    )
+  ) {
+    return false;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  const body = typeof error.response?.body === "string" ? error.response.body : "";
+  const text = [message, body].filter((value) => value.length > 0).join("\n");
+  const clientScoped = status === undefined || (status >= 400 && status < 500);
+  const mediaStatus = status === undefined || status === 400 || status === 413 || status === 422;
+  if (
+    mediaStatus &&
+    !codes.includes("throttlingexception") &&
+    (codes.some((code) => MEDIA_LIMIT_CODES.has(code)) ||
+      MEDIA_LIMIT_PATTERNS.some((pattern) => pattern.test(text)))
+  ) {
+    return false;
+  }
+  if (
+    status !== 429 &&
+    !codes.includes("throttlingexception") &&
+    (codes.includes("request_too_large") ||
+      codes.includes("user_request_timeout") ||
+      PAYLOAD_TOO_LARGE_PATTERNS.some((pattern) => pattern.test(text)))
+  ) {
+    return false;
+  }
+  if (
+    clientScoped &&
+    (codes.includes("context_length_exceeded") ||
+      codes.includes("model_context_window_exceeded") ||
+      NO_BODY_OVERFLOW.test(message) ||
+      (status !== 429 &&
+        !codes.includes("throttlingexception") &&
+        !CONTEXT_LIMIT_EXCLUSIONS.some((pattern) => pattern.test(text)) &&
+        CONTEXT_LIMIT_PATTERNS.some((pattern) => pattern.test(text))))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Provider error codes that the structured error object and response body name. */
+function openCodeErrorCodes(error) {
+  const codes = [];
+  const body = typeof error.response?.body === "string" ? tryParseJson(error.response.body) : null;
+  for (const value of [
+    error.code,
+    error.data?.code,
+    error.data?.error?.code,
+    body?.error?.code,
+    body?.code,
+    body?.__type,
+    body?.exception?.type,
+    body?.headers?.[":exception-type"]?.value,
+    error.http?.headers?.["x-amzn-errortype"],
+  ]) {
+    if (typeof value === "string") {
+      codes.push(value);
+    }
+  }
+  const gateway = /^[^:\n]+: \[([A-Za-z0-9_.-]+)\]/.exec(
+    typeof error.message === "string" ? error.message : "",
+  )?.[1];
+  if (gateway) {
+    codes.push(gateway);
+  }
+  return codes;
 }
 
 /**
@@ -444,6 +613,7 @@ function setUsage(state, events) {
   let cost = 0;
   let hasTokens = false;
   let hasCost = false;
+  let lastTokens;
 
   for (const event of events) {
     // A line can parse to a non-event value, such as the `null` of a diagnostic line, so the type
@@ -456,6 +626,7 @@ function setUsage(state, events) {
 
     if (part.tokens && typeof part.tokens === "object") {
       hasTokens = true;
+      lastTokens = part.tokens;
       tokens.input += usageNumber(part.tokens.input);
       tokens.output += usageNumber(part.tokens.output);
       tokens.reasoning += usageNumber(part.tokens.reasoning);
@@ -467,6 +638,13 @@ function setUsage(state, events) {
       hasCost = true;
       cost += part.cost;
     }
+  }
+
+  const contextTokens = currentContextTokens(lastTokens);
+  if (contextTokens === null) {
+    delete state.contextTokens;
+  } else {
+    state.contextTokens = contextTokens;
   }
 
   // Two large finite values can sum to Infinity, which is not a count, so each total is dropped the
@@ -503,6 +681,19 @@ function failureMessage(err, events, timeout) {
 
 function isUsageNumber(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** Current context size of the last completed step, or null when it names no token count. */
+function currentContextTokens(tokens) {
+  if (!tokens || typeof tokens !== "object") {
+    return null;
+  }
+  const values = [tokens.input, tokens.cache?.read, tokens.cache?.write];
+  const counts = values.filter(isUsageNumber);
+  if (counts.length === 0) {
+    return null;
+  }
+  return counts.reduce((sum, value) => sum + value, 0);
 }
 
 function usageNumber(value) {

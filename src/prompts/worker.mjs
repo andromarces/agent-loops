@@ -1,6 +1,7 @@
 import { escapeLineSeparators } from "./escape.mjs";
 import {
   bodyLockRule,
+  checkpointBlock,
   fullSuiteRule,
   hookTestSlotRule,
   initTaskBlock,
@@ -178,6 +179,8 @@ export function workerPrompt(
   task = null,
   slotOptions = {},
   workerNote = null,
+  checkpoint = null,
+  checkpointTrigger = null,
 ) {
   const reportRules = jsonReportBlock;
   if (!firstTurn) {
@@ -188,7 +191,7 @@ export function workerPrompt(
     // block (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${fullSuiteRule(slotOptions)}
+${checkpointBlock(checkpoint, checkpointTrigger)}${fullSuiteRule(slotOptions)}
 
 ${targetedRunRule(slotOptions)}
 
@@ -248,7 +251,7 @@ Your role:
 
 ${reportRules}
 
-${initTaskBlock(task)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
+${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 
 ${fullSuiteRule(slotOptions)}
 

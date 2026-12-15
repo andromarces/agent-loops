@@ -235,6 +235,48 @@ export function markProviderSafetyRefusal(err) {
   err.refusal = "provider-safety";
 }
 
+/**
+ * Marks a failed turn whose CLI reported a context-limit failure. A turn that timed out, was
+ * canceled, or ended on a signal fails for another reason, so it is never marked. The caller names
+ * the terminal event that decides.
+ * @param {unknown} err the error `exec` threw
+ */
+export function markContextLimit(err) {
+  if (failedForAnotherReason(err)) {
+    return;
+  }
+  err.errorKind = "context-limit";
+}
+
+/**
+ * Stores the prompt-byte sum for the session that the next call resumes. A missing session id
+ * stores zero. A replacement stores the bytes that already ran in the new session (ADR 0255).
+ * @param {object} state role state to update
+ * @param {number | null} [replacementBytes]
+ */
+export function settleSessionPromptBytes(state, replacementBytes = null) {
+  if (replacementBytes !== null) {
+    state.sessionPromptBytes = replacementBytes;
+    return;
+  }
+  if (!state.sessionId) {
+    state.sessionPromptBytes = 0;
+  }
+}
+
+/**
+ * Clears the session of a role state so the next turn starts a new session. The prompt byte sum
+ * restarts at zero for the new session (ADR 0255).
+ * @param {object} state role state to update
+ */
+export function clearRoleSession(state) {
+  state.sessionId = null;
+  delete state.sessionUnconfirmed;
+  delete state.conversationReplaced;
+  delete state.taskSentTo;
+  settleSessionPromptBytes(state, 0);
+}
+
 export function byteLength(text) {
   return Buffer.byteLength(text ?? "");
 }

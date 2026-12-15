@@ -6,6 +6,7 @@
 // directory of a terminal run. Stdout carries exactly one JSON envelope per invocation, except
 // `--help`, which prints plain usage. All logs go to stderr.
 import { defaultAgents, normalizeAgent, supportedAgents } from "../agents/index.mjs";
+import { settleSessionPromptBytes } from "../agents/shared.mjs";
 import { CHILD_ROLE_KINDS, openCodeOptionsError, reviewerSandboxError } from "../lib/args.mjs";
 import { recordCliChange, recordModelChange } from "../lib/change-records.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "../lib/gate-refusal.mjs";
@@ -451,6 +452,7 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
       }
+      settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
       role.model = model;
       role.effort = nextEffort;

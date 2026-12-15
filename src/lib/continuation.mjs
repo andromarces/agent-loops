@@ -51,13 +51,97 @@ export async function readContinuation(path) {
         typeof earlier.sessionUnconfirmed !== "boolean") ||
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
-      (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string")
+      (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
+      (earlier.sessionPromptBytes !== undefined &&
+        (!Number.isSafeInteger(earlier.sessionPromptBytes) || earlier.sessionPromptBytes < 0)) ||
+      (earlier.lastReport !== undefined &&
+        (earlier.lastReport === null ||
+          typeof earlier.lastReport !== "object" ||
+          Array.isArray(earlier.lastReport))) ||
+      (earlier.lastReportAt !== undefined && typeof earlier.lastReportAt !== "string") ||
+      (earlier.lastReportOrder !== undefined &&
+        (!Number.isSafeInteger(earlier.lastReportOrder) || earlier.lastReportOrder < 0))
     ) {
       throw new Error(`--continue-from ${path} has an invalid ${role} role.`);
     }
   }
   await applySessionRecord(path, bytes, transcript);
   return transcript;
+}
+
+/** Returns true for a parsed report object that a checkpoint can carry. */
+function isReportObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Reads the latest child report for each role from transcript result events. The latest event
+ * supplies the overall latest report (ADR 0255).
+ * @param {object[] | undefined} events
+ */
+function childReportsFromEvents(events) {
+  const byRole = {};
+  let latest = null;
+  const list = Array.isArray(events) ? events : [];
+  for (let index = list.length - 1; index >= 0; index--) {
+    const event = list[index];
+    if (event?.type !== "result" || (event.role !== "worker" && event.role !== "reviewer")) {
+      continue;
+    }
+    if (event.result?.status !== "ok" || !isReportObject(event.result.report)) {
+      continue;
+    }
+    const entry = {
+      report: event.result.report,
+      at: typeof event.at === "string" ? event.at : null,
+      order: index,
+    };
+    if (!byRole[event.role]) {
+      byRole[event.role] = entry;
+    }
+    latest ??= entry;
+  }
+  return { byRole, latest };
+}
+
+/**
+ * Returns the latest parsed child report in the transcript, or null. The latest result event wins,
+ * and role records order the reports of a transcript with no child result event (ADR 0255).
+ * @param {{ events?: object[], roles?: object }} transcript
+ * @returns {object | null}
+ */
+export function latestChildReportFromTranscript(transcript) {
+  const { latest } = childReportsFromEvents(transcript?.events);
+  if (latest) {
+    return latest.report;
+  }
+  const candidates = ["worker", "reviewer"]
+    .map((role) => ({
+      report: transcript?.roles?.[role]?.lastReport,
+      at: transcript?.roles?.[role]?.lastReportAt,
+      order: transcript?.roles?.[role]?.lastReportOrder,
+    }))
+    .filter((entry) => isReportObject(entry.report));
+  if (candidates.length === 0) {
+    return null;
+  }
+  const timed = candidates.filter((entry) => typeof entry.at === "string" && entry.at !== "");
+  if (timed.length > 0) {
+    return timed
+      .sort((left, right) => {
+        const byTime = left.at.localeCompare(right.at);
+        if (byTime !== 0) return byTime;
+        const leftOrder = Number.isSafeInteger(left.order) ? left.order : -1;
+        const rightOrder = Number.isSafeInteger(right.order) ? right.order : -1;
+        return leftOrder - rightOrder;
+      })
+      .at(-1).report;
+  }
+  const ordered = candidates.filter((entry) => Number.isSafeInteger(entry.order));
+  if (ordered.length > 0) {
+    return ordered.sort((left, right) => left.order - right.order).at(-1).report;
+  }
+  return candidates[0].report;
 }
 
 /**
@@ -237,6 +321,42 @@ export function resolveWorkerNoBrowser(held, requested) {
 }
 
 /**
+ * The session prompt-byte bound that the earlier run recorded in its transcript options. A
+ * transcript from before the flag has none and reads as off (ADR 0255).
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {number | null}
+ */
+export function earlierSessionPromptBytes(transcript, path) {
+  const held = transcript.options?.sessionPromptBytes;
+  if (held === undefined || held === null) {
+    return null;
+  }
+  if (!Number.isSafeInteger(held) || held < 1) {
+    throw new Error(
+      `--continue-from ${path} has an invalid sessionPromptBytes option: ${JSON.stringify(held)}.`,
+    );
+  }
+  return held;
+}
+
+/**
+ * The session prompt-byte bound of a continued run. An omitted flag keeps the held value and a
+ * changed explicit value is refused (ADR 0255).
+ * @param {number | null} held the bound that the earlier run recorded
+ * @param {number | null} requested the bound that the new call named
+ * @returns {number | null}
+ */
+export function resolveSessionPromptBytes(held, requested) {
+  if (requested !== null && requested !== held) {
+    throw new Error(
+      `--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: ${held ?? "off"}).`,
+    );
+  }
+  return held;
+}
+
+/**
  * Gives a claude role the pre-assigned id that a crashed run saved outside the work tree. The
  * record is untrusted: it applies only when it binds to this transcript state, work tree, and run, the
  * role is a claude role with no id, and the id stays unconfirmed, so the ownership check of the
@@ -311,6 +431,7 @@ export function restoreSessions(roles, earlier, cwd) {
       reviewerChanged.add(role);
     }
   }
+  const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
     // A changed reviewer starts a new session, so no id, mark, task record, or resolved model of
     // the refused CLI reaches it.
@@ -321,6 +442,9 @@ export function restoreSessions(roles, earlier, cwd) {
       delete roles[role].taskSentTo;
       delete roles[role].resolvedModel;
       delete roles[role].resolvedModelSource;
+      delete roles[role].sessionPromptBytes;
+      delete roles[role].lastReport;
+      delete roles[role].lastReportAt;
       continue;
     }
     roles[role].sessionId = earlier.roles[role].sessionId;
@@ -349,6 +473,41 @@ export function restoreSessions(roles, earlier, cwd) {
           roles[role].resolvedModelSource = before.resolvedModelSource ?? null;
         }
       }
+    }
+    const promptBytes = earlier.roles[role].sessionPromptBytes;
+    if (roles[role].sessionId !== null && Number.isSafeInteger(promptBytes) && promptBytes >= 0) {
+      roles[role].sessionPromptBytes = promptBytes;
+    } else {
+      delete roles[role].sessionPromptBytes;
+    }
+    const eventReport = eventReports[role];
+    const lastReport = eventReport?.report ?? earlier.roles[role].lastReport;
+    const lastReportAt = eventReport?.at ?? earlier.roles[role].lastReportAt;
+    const lastReportOrder = eventReport?.order ?? earlier.roles[role].lastReportOrder;
+    if (
+      isReportObject(lastReport) &&
+      ["conclusion", "blockers", "deferred"].every(
+        (key) =>
+          lastReport[key] === undefined ||
+          lastReport[key] === null ||
+          typeof lastReport[key] === "string",
+      )
+    ) {
+      roles[role].lastReport = lastReport;
+      if (typeof lastReportAt === "string" && lastReportAt !== "") {
+        roles[role].lastReportAt = lastReportAt;
+      } else {
+        delete roles[role].lastReportAt;
+      }
+      if (Number.isSafeInteger(lastReportOrder) && lastReportOrder >= 0) {
+        roles[role].lastReportOrder = lastReportOrder;
+      } else {
+        delete roles[role].lastReportOrder;
+      }
+    } else {
+      delete roles[role].lastReport;
+      delete roles[role].lastReportAt;
+      delete roles[role].lastReportOrder;
     }
   }
   return changes.modelChanges === undefined && changes.cliChanges === undefined ? null : changes;
