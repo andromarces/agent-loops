@@ -310,6 +310,51 @@ test("an orchestrator first-call replacement starts the sum in the new session",
   );
 });
 
+// Usefulness: verifies a canceled orchestrator replacement stores only the new session bytes.
+test("a canceled orchestrator replacement stores only the new session bytes", async () => {
+  const controller = new AbortController();
+  const orchestrator = {
+    recorded: [],
+    async run(state, prompt) {
+      this.recorded.push(prompt);
+      state.sessionId = "replacement-session";
+      state.conversationReplaced = true;
+      controller.abort();
+      return FINISH;
+    },
+  };
+  const orchestratorRole = {
+    kind: "orch",
+    sessionId: "old",
+    sessionPromptBytes: 5000,
+  };
+  await expect(
+    runLoop({
+      task: "Task canceled replacement",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      reportFormat: "markdown",
+      signal: controller.signal,
+      roles: {
+        orchestrator: orchestratorRole,
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: {
+        orch: orchestrator,
+        work: { async run() {} },
+        rev: { async run() {} },
+      },
+    }),
+  ).rejects.toMatchObject({ isCanceled: true });
+  expect(orchestratorRole.sessionId).toBe("replacement-session");
+  expect(orchestratorRole.conversationReplaced).toBe(true);
+  expect(orchestratorRole.sessionPromptBytes).toBe(
+    Buffer.byteLength(orchestrator.recorded[0], "utf8"),
+  );
+});
+
 // Usefulness: verifies an orchestrator launch failure stores a zero prompt-byte sum.
 test("an orchestrator launch failure stores a zero prompt-byte sum", async () => {
   const orchestrator = {

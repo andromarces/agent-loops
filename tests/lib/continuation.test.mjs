@@ -1077,6 +1077,35 @@ test("restoreSessions carries event reports for a later continuation", () => {
   );
 });
 
+// Usefulness: verifies event order breaks a timestamp tie for a later continuation.
+test("restoreSessions breaks a report timestamp tie by event order", () => {
+  const next = roles();
+  const at = "2026-01-01T00:00:01.000Z";
+  const earlier = transcript({
+    events: [
+      {
+        type: "result",
+        role: "reviewer",
+        at,
+        result: { status: "ok", report: { conclusion: "reviewer earlier" } },
+      },
+      {
+        type: "result",
+        role: "worker",
+        at,
+        result: { status: "ok", report: { conclusion: "worker later" } },
+      },
+    ],
+  });
+  restoreSessions(next, earlier, CWD);
+  expect(next.reviewer.lastReportAt).toBe(at);
+  expect(next.worker.lastReportAt).toBe(at);
+  expect(next.worker.lastReportOrder).toBe(1);
+  expect(latestChildReportFromTranscript({ roles: next, events: [] }).conclusion).toBe(
+    "worker later",
+  );
+});
+
 // Usefulness: verifies event order selects the latest report when the events hold no timestamps.
 test("restoreSessions orders event reports without timestamps", () => {
   const next = roles();

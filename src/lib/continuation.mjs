@@ -127,7 +127,15 @@ export function latestChildReportFromTranscript(transcript) {
   }
   const timed = candidates.filter((entry) => typeof entry.at === "string" && entry.at !== "");
   if (timed.length > 0) {
-    return timed.sort((left, right) => left.at.localeCompare(right.at)).at(-1).report;
+    return timed
+      .sort((left, right) => {
+        const byTime = left.at.localeCompare(right.at);
+        if (byTime !== 0) return byTime;
+        const leftOrder = Number.isSafeInteger(left.order) ? left.order : -1;
+        const rightOrder = Number.isSafeInteger(right.order) ? right.order : -1;
+        return leftOrder - rightOrder;
+      })
+      .at(-1).report;
   }
   const ordered = candidates.filter((entry) => Number.isSafeInteger(entry.order));
   if (ordered.length > 0) {

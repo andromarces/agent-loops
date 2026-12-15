@@ -857,6 +857,9 @@ export async function runChild(options) {
     if (isFatalTurnError(err)) {
       if (isCanceled) {
         logError(`${roleName} canceled by signal`);
+        if (role.conversationReplaced) {
+          settleSessionPromptBytes(role, lastPromptBytes);
+        }
         // The canceled turn keeps the id the CLI reported, so a replaced conversation, or one whose
         // preamble turn did not finish, keeps its mark for the next turn (ADR 0027, decision 5).
         keepReplacedMark =

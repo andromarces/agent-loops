@@ -670,6 +670,9 @@ function createOrchestratorAdapter({
         throwIfCanceled(opts.signal, "orchestrator");
         return response;
       } catch (err) {
+        if (readProp(err, "isCanceled") && state.conversationReplaced) {
+          settleSessionPromptBytes(state, byteLength(p));
+        }
         // A canceled turn keeps the id the CLI reported, so a replaced conversation that has not
         // received the instructions keeps its mark (ADR 0027, decision 5).
         if (readProp(err, "isCanceled") && (instructionsPending || state.conversationReplaced)) {

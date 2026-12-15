@@ -369,6 +369,34 @@ test("a canceled context-limit rerun keeps the replaced-conversation mark", asyn
   expect(role.conversationReplaced).toBe(true);
 });
 
+// Usefulness: verifies a canceled child replacement keeps only the new session bytes.
+test("a canceled child replacement stores only the new session bytes", async () => {
+  const agent = recordingAgent([
+    (state) => {
+      state.sessionId = "new-sess";
+      state.conversationReplaced = true;
+      throw Object.assign(new Error("canceled"), { isCanceled: true });
+    },
+  ]);
+  const role = {
+    kind: "fake",
+    sessionId: "old",
+    taskSentTo: "old",
+    sessionPromptBytes: 5000,
+  };
+  await runChild({
+    agents: { fake: agent },
+    role,
+    roleName: "worker",
+    prompt: "go",
+    task: "Do the task.",
+    cwd: repo,
+  }).catch(() => {});
+  expect(role.sessionId).toBe("new-sess");
+  expect(role.conversationReplaced).toBe(true);
+  expect(role.sessionPromptBytes).toBe(Buffer.byteLength(agent.recorded[0].prompt, "utf8"));
+});
+
 // Usefulness: verifies the checkpoint redacts a secret-named environment value from the report.
 test("the checkpoint redacts a secret-named environment value from the last report", async () => {
   const secret = "/Users/private/agent-loop-secret-file";
