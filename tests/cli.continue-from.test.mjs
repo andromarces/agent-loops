@@ -1523,6 +1523,128 @@ test("an explicit equal mode and a restored mode refuse the same flags the same 
     }
   });
 });
+// Usefulness: verifies a differing mode flag on a --task-file - continuation is refused
+// naming both modes before stdin is read, so a stdin producer cannot mask the refusal.
+test("a differing mode refusal settles before stdin is read on a continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "work-first" });
+    const before = await readFile(transcriptPath, "utf8");
+    let stdinCalls = 0;
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--mode",
+        "review-only",
+        "--require-accept",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], seen),
+      {
+        stdin: async () => {
+          stdinCalls += 1;
+          return "from stdin";
+        },
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(stdinCalls).toBe(0);
+    expect(seen.codex).toHaveLength(0);
+    const error = errorSpy.mock.calls.flat().join("\n");
+    expect(error).toContain("--mode review-only cannot be changed by --continue-from");
+    expect(error).toContain("(the earlier run held: work-first)");
+    expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// Usefulness: verifies an equal explicit mode with a refused flag settles before stdin is
+// read with the flag message, so the refusal never waits on the stdin producer.
+test("an equal mode flag refusal settles before stdin is read on a continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+    const before = await readFile(transcriptPath, "utf8");
+    let stdinCalls = 0;
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--mode",
+        "review-only",
+        "--require-accept",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], seen),
+      {
+        stdin: async () => {
+          stdinCalls += 1;
+          return "from stdin";
+        },
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(stdinCalls).toBe(0);
+    expect(seen.codex).toHaveLength(0);
+    expect(errorSpy.mock.calls.flat().join("\n")).toContain(
+      "--require-accept and --require-ci apply only to work-first and review-first",
+    );
+    expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// Usefulness: verifies a continuation with no mode conflict still reads stdin before the
+// transcript, so a transcript written by the stdin producer is the one that is read.
+test("a continuation with no mode conflict reads stdin before the transcript", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "work-first" });
+    let stdinCalls = 0;
+    const stdin = async () => {
+      stdinCalls += 1;
+      await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+      return "from stdin";
+    };
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([work], seen),
+      { stdin },
+    );
+    expect(stdinCalls).toBe(1);
+    expect(process.exitCode).toBe(1);
+    expect(seen.claude).toHaveLength(0);
+    expect(seen.codex[0].prompt).toContain("This run is review-only");
+  });
+});
 async function expectEarlierEventsSurvive(ctx, linkRole) {
   const repo = await createCleanRepoDir();
   gitDouble.answer = cleanRepoGit;

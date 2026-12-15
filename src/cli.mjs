@@ -198,6 +198,31 @@ function formatSummary(summary) {
 }
 
 /**
+ * Reads the earlier transcript, resolves its recorded mode onto `options`, and runs the
+ * declared-PR guard and the review-only flag check in that order. The early settle in
+ * `main` and `loadContinuation` share it, so the messages and the order cannot drift.
+ * @returns {Promise<{ earlier: object, earlierPr: number | null }>}
+ */
+async function resolveContinuationMode(options) {
+  const [
+    { earlierMode, readContinuation, resolveMode },
+    { declaredPrFromTranscript, refuseDeclaredPrConflict },
+  ] = await Promise.all([import("./lib/continuation.mjs"), import("./lib/gate.mjs")]);
+  const earlier = await readContinuation(options.continueFrom);
+  // The recorded mode governs the continuation. Resolving it before the declared-PR guard
+  // lets that guard read the restored mode, and before any held-session read, probe turn,
+  // or transcript write, so a refusal runs no child.
+  options.mode = resolveMode(earlierMode(earlier, options.continueFrom), options.mode);
+  const earlierPr = declaredPrFromTranscript(earlier);
+  refuseDeclaredPrConflict(earlierPr, options);
+  // A restored review-only mode meets the same flag refusals as a review-only flag.
+  const reviewOnlyRefusal = reviewOnlyFlagRefusal(options);
+  if (reviewOnlyRefusal) {
+    throw new Error(reviewOnlyRefusal);
+  }
+  return { earlier, earlierPr };
+}
+/**
  * Restores the sessions of a `--continue-from` run onto `roles` and verifies them.
  * A refused continuation writes no transcript: --transcript may name the --continue-from file,
  * and a refusal must not overwrite the sessions it holds.
@@ -216,14 +241,11 @@ async function loadContinuation({
   const [
     {
       carryEarlierEvents,
-      earlierMode,
       earlierReportFormat,
       earlierSessionPromptBytes,
       earlierWorkerNoBrowser,
       latestChildReportFromTranscript,
       earlierWorkerNoShell,
-      readContinuation,
-      resolveMode,
       resolveReportFormat,
       resolveReviewerSandbox,
       resolveSessionPromptBytes,
@@ -232,7 +254,7 @@ async function loadContinuation({
       restoreSessions,
       verifyResolvedModels,
     },
-    { declaredPrFromTranscript, refuseDeclaredPrConflict, gateFromTranscript },
+    { gateFromTranscript },
     { refuseHeldSessions },
     { runProbeTurn },
   ] = await Promise.all([
@@ -242,18 +264,7 @@ async function loadContinuation({
     import("./child-turn.mjs"),
   ]);
   try {
-    const earlier = await readContinuation(options.continueFrom);
-    // The recorded mode governs the continuation. Resolving it before the declared-PR guard
-    // lets that guard read the restored mode, and before any held-session read, probe turn,
-    // or transcript write, so a refusal runs no child.
-    options.mode = resolveMode(earlierMode(earlier, options.continueFrom), options.mode);
-    const earlierPr = declaredPrFromTranscript(earlier);
-    refuseDeclaredPrConflict(earlierPr, options);
-    // A restored review-only mode meets the same flag refusals as a review-only flag.
-    const reviewOnlyRefusal = reviewOnlyFlagRefusal(options);
-    if (reviewOnlyRefusal) {
-      throw new Error(reviewOnlyRefusal);
-    }
+    const { earlier, earlierPr } = await resolveContinuationMode(options);
     // Read for every reviewer kind, so a damaged record is refused, never skipped. A changed
     // reviewer applies ADR 0183's sandbox rule on this path too.
     reviewerSandbox = resolveReviewerSandbox({
@@ -456,6 +467,12 @@ export async function main(
   let options;
   try {
     options = parseArgs(argv);
+    // A continuation whose explicit review-only mode already refuses a flag settles that
+    // refusal before the task read, so a stdin producer cannot mask it. Every other
+    // continuation reads the task first, then the transcript once in `loadContinuation`.
+    if (options.continueFrom && reviewOnlyFlagRefusal(options) !== null) {
+      await resolveContinuationMode(options);
+    }
     if (options.taskFile !== null) {
       options.task = await readTaskFile(options.taskFile, stdin);
       assertTask(options.task);
