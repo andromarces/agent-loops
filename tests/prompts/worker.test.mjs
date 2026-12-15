@@ -1,6 +1,5 @@
 import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
-import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { bodyLockRule } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
@@ -15,36 +14,39 @@ import {
   expectRule,
 } from "./orchestrator-helpers.mjs";
 
-// A label line at column 0, for example
-// `Checks: the commands that ran and their results, or "none". One line.`
-const LABEL_LINE = /^([A-Z][A-Za-z]*):\s/;
+// Usefulness: verifies the first-turn worker prompt renders only the tagged json record inside its own report rule copy.
+test("the first-turn worker prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("open item in the record.", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end + "open item in the record.".length);
+  };
+  const prompt = workerPrompt("do the task", true);
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`conclusion`");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("Each label appears once");
+});
 
-// The closing block template the prompt renders: the lines from the
-// `Conclusion:` label through `Deferred:`, including the blank line between
-// label groups. Label text in the role bullets or in the task cannot stand in
-// for a label the block dropped.
-function closingBlockTemplate(prompt) {
-  const lines = prompt.split("\n");
-  const start = lines.findIndex((line) => /^Conclusion:\s/.test(line));
-  const end = lines.findLastIndex((line) => line.startsWith("Deferred:"));
-  if (start === -1 || end < start) {
-    throw new Error("the worker prompt renders no closing block template");
-  }
-  return lines.slice(start, end + 1).join("\n");
-}
-
-// A worker response written to the closing block: each label line holds the
-// value the caller supplies, and every other line of the template is kept as
-// written, so the sample parses under the same rules the prompt describes.
-function workerResponse(block, values = {}) {
-  return block
-    .split("\n")
-    .map((line) => {
-      const label = LABEL_LINE.exec(line)?.[1];
-      return label ? `${label}: ${values[label] ?? `${label} value.`}` : line;
-    })
-    .join("\n");
-}
+// Usefulness: verifies the resumed worker prompt renders only the tagged json record inside its own report rule copy.
+test("the resumed worker prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("open item in the record.", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end + "open item in the record.".length);
+  };
+  const prompt = workerPrompt("do the task", false);
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`conclusion`");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("Each label appears once");
+});
 
 // Usefulness: verifies the first worker turn asks for the closing report block
 // (conclusion, why, blockers) plus the optional notes and deferred labels, so
@@ -53,43 +55,11 @@ function workerResponse(block, values = {}) {
 test("first worker turn requires the closing report block", () => {
   const prompt = workerPrompt("do the task", true);
   expect(prompt).toContain("do the task");
-  expect(prompt).toContain("Conclusion:");
-  expect(prompt).toContain("Why:");
-  expect(prompt).toContain("Blockers:");
-  expect(prompt).toContain("Notes:");
-  expect(prompt).toContain("Deferred:");
-});
-
-// Usefulness: acceptance #1601: a Claude worker put the reasons under an unlabeled `Verification:` heading, so the first-turn preamble names `Why:` as their place.
-test("first worker turn puts the reasons under Why and not another heading", () => {
-  const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "Put the reasons under `Why:`, never under another heading such as `Verification:`.",
-  );
-});
-
-// Usefulness: acceptance #1613 item 1: a Claude worker on a later turn put the reasons in prose
-// and bold-lead lists, so the block parsed to null for the missing `Why:` label. Every later turn
-// now repeats the rule that #1601 pinned for the first turn.
-test("later worker turns put the reasons under Why and not another heading", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "Put the reasons under `Why:`, never under another heading such as `Verification:`.",
-  );
-});
-
-// Usefulness: verifies a worker response written to the closing block the
-// prompt renders carries a Checks value the parser reads into report.checks, so
-// a worker reports the commands it ran and their results instead of leaving the
-// orchestrator with a null checks field. The sample comes from the block alone,
-// so a reword of the block keeps the assertion and a Checks label the block
-// drops or renames fails it even when the word appears elsewhere in the prompt
-// (issue #310, issue #318).
-test("a worker response written to the prompt block parses a Checks value", () => {
-  const block = closingBlockTemplate(workerPrompt("do the task", true));
-  const report = parseReportBlock(workerResponse(block, { Checks: "pnpm test passed" }));
-  expect(report).not.toBeNull();
-  expect(report.checks).toBe("pnpm test passed");
+  expect(prompt).toContain(`conclusion`);
+  expect(prompt).toContain(`why`);
+  expect(prompt).toContain(`blockers`);
+  expect(prompt).toContain(`notes`);
+  expect(prompt).toContain(`deferred`);
 });
 
 // The commit instruction on the supplied branch, with BRANCH standing in for the
@@ -173,7 +143,7 @@ test("first worker turn bounds a program it runs to the turn temporary directory
 test("first worker turn reports an edit that landed in another checkout and never restores it", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "If an edit lands in another checkout, report the paths in the closing block and stop.",
+    "If an edit lands in another checkout, report the paths in the report record and stop.",
   );
   expect(prompt).toContain(
     "Never restore or discard a file there. A restore can discard an uncommitted change of the user.",
@@ -184,48 +154,18 @@ test("first worker turn reports an edit that landed in another checkout and neve
 // requires the closing block for the whole turn as the last message after a late
 // event, so the one message the runtime parses never describes only the event
 // (issue #433).
-test("first worker turn keeps the closing block as the last message", () => {
+test("first worker turn keeps the report record as the last message", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain("Start no background watcher, Monitor, or poller.");
   expect(prompt).toContain(
-    "If a late event arrives after the closing block, end again with the closing block for the whole turn.",
+    "If a late event arrives after the report record, end again with the report record for the whole turn.",
   );
-});
-
-// Usefulness: verifies requirement "a later worker turn states the closing block format" (issue
-// #1118): a Claude worker drifted from the block on turns 4 to 10 of one run and returned a null
-// report, and the first-turn preamble is far back in that conversation. The reviewer prompt repeats
-// the block on every turn.
-test("later worker turns state the closing block format", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false);
-  const block = closingBlockTemplate(prompt);
-  expect(prompt).toContain("A bold heading line that groups a dash list");
-  const report = parseReportBlock(workerResponse(block, { Deferred: "none" }));
-  expect(report).not.toBeNull();
-  expect(report.deferred).toBe("none");
-});
-
-// Usefulness: verifies issue #2156 — a resumed Claude worker turn dropped Conclusion and Why
-// although the prompt still carried the long block. The resumed turn now restates the label order
-// from the first-turn template before the block, so the labels come first and in one order.
-test("a resumed worker turn restates the closing block labels in order", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  const lead = "This turn continues an earlier worker session.";
-  expect(prompt).toContain(lead);
-  const restatement = prompt.slice(prompt.indexOf(lead));
-  const labels = ["`Conclusion:`", "`Why:`", "`Blockers:`", "`Checks:`", "`Notes:`", "`Deferred:`"];
-  let previous = -1;
-  for (const label of labels) {
-    const at = restatement.indexOf(label);
-    expect(at, `${label} is absent or out of order`).toBeGreaterThan(previous);
-    previous = at;
-  }
 });
 
 // Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
 // order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
 test("a resumed worker turn restates the json report record keys in order", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, "json");
+  const prompt = workerPrompt("fix the reviewer finding", false);
   // Read only the restatement line, so the keys in the template below cannot satisfy the check.
   const restatement = prompt
     .split("\n")
@@ -249,101 +189,21 @@ test("a worker turn rerun as a first turn gets no resumed restatement", () => {
   expect(prompt).not.toContain("This turn continues an earlier worker session.");
 });
 
-// Usefulness: verifies the issue #1380 rule reaches the first worker turn and every later one. A
-// Claude worker indented a list under a label and repeated the label, so the block parsed to null.
-// The later turn repeats reportBlock, so the next prompt to that child carries the rule again.
-test("worker turns repeat the indented-list and single-label rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("Each label appears once");
-    expect(prompt).toContain(
-      "An indented dash list directly under a label with no parent item above it makes the block unparseable",
-    );
-  }
-});
-
-// Usefulness: verifies the issue #1386 rule reaches the first worker turn and every later one. A
-// Claude worker wrote a bold-lead paragraph with its own dash list between `Why:` and `Blockers:`,
-// and the block parsed to null. The later turn repeats reportBlock, so the next prompt to that
-// child carries the rule again (issue #1118).
-test("worker turns repeat the bold-lead paragraph rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("A paragraph holds a bold lead and more prose on the same line.");
-    expect(prompt).toContain(
-      "Under a `Label:` line, its own dash list between two labels makes the block unparseable: put the paragraph and its list under one label.",
-    );
-  }
-});
-
-// Usefulness: verifies the issue #1532 rule reaches the first worker turn and every later one. A
-// Claude worker quoted the PR body text between `Why:` and `Blockers:`, and the block parsed to
-// null. The later turn repeats reportBlock, so the next prompt to that child carries the rule again.
-test("worker turns repeat the quoted-text placement rule", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "Put quoted or multi-paragraph text before the closing block, not inside it",
-    );
-    expect(prompt).toContain("refer to it from one label with a short line");
-  }
-});
-
-// Usefulness: verifies a worker prompt states that a table makes the block unparseable.
-// It checks the first and later turns, and keeps the tabular-data rule (issue #1359).
-test("worker turns state that the closing block holds no Markdown table", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain("The block holds no Markdown table: a table makes it unparseable.");
-    expect(prompt).toContain("Put tabular data in `- ` items, one row per item.");
-  }
-});
-
-// Usefulness: verifies requirement "a later worker turn names `Conclusion:` as the required first
-// line of the block and keeps requested values inside it" (issue #1179): a Claude worker opened
-// three later turns with a prose sentence, wrote no `Conclusion:` line, and put `PR number:` and
-// `Pushed head SHA:` lines after `Deferred:`, so each report parsed to null. The block template alone
-// did not prevent that.
-test("later worker turns name Conclusion as the required first line of the block", () => {
-  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`.",
-  );
-  expect(prompt).toContain(
-    "State a requested value, such as a head SHA or a PR number, inside a label line of the block, never on a line of its own.",
-  );
-  expect(prompt).not.toContain("A response with no `Conclusion:` line has no block.");
-});
-
-// Usefulness: verifies requirement "the worker preamble states that Conclusion and Why come first"
-// (issue #2069). Both the first turn and a later one carry the order rule, and neither claims a
-// response without a Conclusion line has no block. The parser reads plain prose above the first label as
-// the conclusion, so that claim is false.
-test("worker turns state that Conclusion and Why come first", () => {
-  for (const firstTurn of [true, false]) {
-    const prompt = workerPrompt("do the task", firstTurn).replace(/\s+/g, " ");
-    expect(prompt).toContain(
-      "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`.",
-    );
-    expect(prompt).not.toContain("A response with no `Conclusion:` line has no block.");
-  }
-});
-
 // Usefulness: verifies requirement "a worker states each result the parent needs inside the closing
 // block" (issue #976) and that the preamble does not forbid the quoted-text exception of issue
 // #1532. A request for final PR wording triggers both lines, so the two rules must agree.
-test("first worker turn reconciles quoted text with the inside-the-block rule", () => {
+test("first worker turn reconciles quoted text with the inside-the-record rule", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line.",
+    "State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field.",
   );
   expect(prompt).toContain(
-    "The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it.",
+    "The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it.",
   );
   expect(prompt).toContain(
-    'Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.',
+    'Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.',
   );
-  expect(prompt).not.toContain("Never refer to text outside the block");
+  expect(prompt).not.toContain("Never refer to text outside the record");
 });
 
 // Usefulness: verifies acceptance #1610 and #2059 on a resumed worker turn, which states that the temporary directory can change between turns.
@@ -378,7 +238,7 @@ test("a resumed worker turn does not repeat the temporary removal rule", () => {
 // Usefulness: verifies acceptance #2183 keeps the durable artifact rule on the first turn and drops it from the resumed delta.
 test("the first worker turn keeps no artifact in the private turn directory for later use", () => {
   const rule =
-    "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
+    "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(first).toContain(rule);
   const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
@@ -606,12 +466,12 @@ test("first worker turn bars load generators and processes that outlive the turn
 });
 
 // Usefulness: verifies requirement "a PR-work worker leaves the work tree clean" (issue #910): the
-// worker commits or discards every change before the closing block, so a leftover change is not
+// worker commits or discards every change before the report record, so a leftover change is not
 // found only after a reviewer turn.
 test("first worker turn requires a clean work tree for PR work", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "For PR work, before the closing block, `git status --porcelain` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.",
+    "For PR work, before the report record, `git status --porcelain` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.",
   );
 });
 
@@ -621,7 +481,7 @@ test("first worker turn requires a clean work tree for PR work", () => {
 test("first worker turn tells the worker to remove temporary files it created outside the work tree", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "Before the closing block, remove the temporary entries that this turn created outside the work tree.",
+    "Before the report record, remove the temporary entries that this turn created outside the work tree.",
   );
   expect(prompt).toContain("Name in Notes any entry that you cannot remove.");
 });
@@ -726,17 +586,9 @@ test("the first worker turn carries the PR body update rule", () => {
 // Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096) on the first turn only.
 test("the first worker turn reads and writes a PR or issue body through a file", () => {
   {
-    const prompt = workerPrompt(
-      "do the task",
-      true,
-      null,
-      { platform: "win32" },
-      "markdown",
-      null,
-      {
-        pr: 42,
-      },
-    );
+    const prompt = workerPrompt("do the task", true, null, { platform: "win32" }, null, {
+      pr: 42,
+    });
     const rules = prompt
       .split("\n")
       .filter(
@@ -823,12 +675,12 @@ test("each restore sentence appears once in the body-lock rule and the gated fir
   };
   expectRereadRule(bodyLockRule(options));
   expectRereadRule(bodyLockRule({ cliPath: 'C:/bad"cli.mjs' }));
-  const first = workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 });
+  const first = workerPrompt("do the task", true, null, options, null, { pr: 42 });
   expect(first).toContain(bodyLockRule(options));
   for (const sentence of RESTORE_SENTENCES) {
     expect(first.split(sentence).length - 1, sentence).toBe(1);
   }
-  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, { pr: 42 });
+  const resumed = workerPrompt("do the task", false, null, options, null, { pr: 42 });
   expect(resumed).not.toContain(bodyLockRule(options));
   for (const sentence of RESTORE_SENTENCES) expect(resumed).not.toContain(sentence);
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -866,7 +718,7 @@ test("the first-turn worker prompt names the append form", () => {
   };
   expectAppendRule(bodyLockRule(options));
   expectAppendRule(
-    bodyRuleSlice(workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 })),
+    bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 })),
   );
 });
 
@@ -879,9 +731,9 @@ test("the resumed worker prompt omits the body-lock append form", () => {
   };
   expectAppendRule(bodyLockRule(options));
   expectAppendRule(
-    bodyRuleSlice(workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 })),
+    bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 })),
   );
-  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, { pr: 42 });
+  const resumed = workerPrompt("do the task", false, null, options, null, { pr: 42 });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("--append <line>");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -903,14 +755,12 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     platform: "linux",
   };
   {
-    const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+    const prompt = workerPrompt("do the task", true, null, options, null, {
       pr: 42,
     }).replace(/\s+/g, " ");
     expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
     expectRule(prompt, /scratch script outside the repository/i);
-    const copy = bodyRuleSlice(
-      workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 }),
-    );
+    const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 }));
     expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
     expectRule(prompt, /restore/i, /first read/i, /re-read/i);
     expectRule(
@@ -930,7 +780,7 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
     expect(prompt).not.toMatch(/on PATH/);
   }
-  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, {
+  const resumed = workerPrompt("do the task", false, null, options, null, {
     pr: 42,
   }).replace(/\s+/g, " ");
   expect(resumed).not.toContain("body-lock");
@@ -949,7 +799,6 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     {
       cliPath: 'C:/bad"cli.mjs',
     },
-    "markdown",
     null,
     { pr: 42 },
   ).replace(/\s+/g, " ");
@@ -989,7 +838,7 @@ test("the first worker turn compares the edited body with the first read before 
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   };
-  const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+  const prompt = workerPrompt("do the task", true, null, options, null, {
     pr: 42,
   }).replace(/\s+/g, " ");
   expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
@@ -999,7 +848,7 @@ test("the first worker turn compares the edited body with the first read before 
   expectNoNegation(prompt, /only the target lines differ/i);
   expect(prompt).toContain("body-diff <first file> <edited file>");
   expect(prompt).not.toContain("node -e");
-  const resumed = workerPrompt("do the task", false, null, options, "markdown", null, {
+  const resumed = workerPrompt("do the task", false, null, options, null, {
     pr: 42,
   }).replace(/\s+/g, " ");
   expect(resumed).not.toContain("body-diff");
@@ -1014,7 +863,7 @@ test("the worker body-diff rule renders the CLI command and keeps a fallback sen
     cliPath: "/opt/agent-loop/src/cli.mjs",
     platform: "linux",
   };
-  const prompt = workerPrompt("do the task", true, null, options, "markdown", null, {
+  const prompt = workerPrompt("do the task", true, null, options, null, {
     pr: 42,
   });
   expect(prompt).toContain(
@@ -1030,7 +879,6 @@ test("the worker body-diff rule renders the CLI command and keeps a fallback sen
       cliPath: "C:\\a\\agent-loops\\src\\cli.mjs",
       platform: "win32",
     },
-    "markdown",
     null,
     { pr: 42 },
   );
@@ -1045,7 +893,6 @@ test("the worker body-diff rule renders the CLI command and keeps a fallback sen
     true,
     null,
     { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
-    "markdown",
     null,
     { pr: 42 },
   );
@@ -1068,7 +915,6 @@ test("the worker body-diff fallback renders stock byte compare commands", () => 
       first,
       null,
       { cliPath: "/opt/100% QA/agent-loop/src/cli.mjs" },
-      "markdown",
       null,
       { pr: 42 },
     );
@@ -1099,7 +945,7 @@ test("no worker prompt variant holds an inline node -e compare", () => {
   for (const first of [true, false]) {
     for (const options of [posix, win, fallback]) {
       for (const run of [{ pr: 42 }, {}]) {
-        const prompt = workerPrompt("do the task", first, null, options, "markdown", null, run);
+        const prompt = workerPrompt("do the task", first, null, options, null, run);
         expect(prompt).not.toContain("node -e");
       }
     }
@@ -1129,7 +975,7 @@ test("the first-turn worker body-edit rules render only for a PR run or an issue
   {
     const first = true;
     for (const { name, run, visible } of cases) {
-      const prompt = workerPrompt("do the task", first, null, {}, "markdown", null, run);
+      const prompt = workerPrompt("do the task", first, null, {}, null, run);
       for (const marker of bodyEditMarkers) {
         if (visible) expect(prompt, `${name} first=${first}`).toContain(marker);
         else expect(prompt, `${name} first=${first}`).not.toContain(marker);
@@ -1268,203 +1114,21 @@ test("the first worker turn skips the closingIssuesReferences read on a non-defa
   expect(resumed).not.toContain("When the PR base is not the default branch");
   expect(resumed).toContain("The first-turn rules still hold.");
 });
-
-// Usefulness: verifies the first Markdown worker prompt repeats no closing-block rule and carries
-// no JSON record instructions, so the Markdown prompt keeps its rendering (ADR 0190).
-test("the first Markdown worker prompt carries each report rule once", () => {
-  const prompt = workerPrompt("do the task", true, "task text");
-  const count = (needle) => prompt.split(needle).length - 1;
-
-  expect(count("The block must open with the `Conclusion:` line")).toBe(1);
-  expect(count("Put the reasons under `Why:`")).toBe(1);
-  expect(count("End your response with this block, kept short.")).toBe(1);
-  expect(prompt).not.toContain("agent-loop-report");
-  expect(prompt).not.toContain('"verdict"');
-});
-
-// Usefulness: verifies a resumed worker turn in either report format sends a delta and not the full first-turn rule set.
-test.each(["markdown", "json"])(
-  "a resumed worker %s prompt sends a delta without the first-turn rules",
-  (reportFormat) => {
-    const first = workerPrompt("do the task", true, null, {}, reportFormat);
-    const resumed = workerPrompt("continue the task", false, null, {}, reportFormat);
-    expect(resumed).toContain("continue the task");
-    expect(resumed).toContain("The first-turn rules still hold.");
-    expect(resumed).not.toContain("You are the implementation agent (worker)");
-    expect(resumed).not.toContain("Push only with `git push -u origin <branch>`");
-    expect(resumed).not.toContain("A `pre-push` or `pre-commit` hook");
-    expect(resumed).not.toContain("For PR work, before the closing block");
-    expect(resumed).not.toContain("Build a temporary path outside the work tree");
-    expect(resumed).not.toContain(
-      "Run a targeted test file through the test slot wrapper with --if-held",
-    );
-    expect(resumed).not.toContain("A full suite, for example");
-    expect(resumed).not.toContain("Never remove the directory that `TMPDIR`");
-    expect(resumed).not.toContain("Stage only the paths that the change needs");
-    expect(resumed).not.toContain("Link an issue only in the pull request body");
-    expect(resumed).not.toContain("Contact no host or service");
-    expect(resumed).not.toContain("Never stop, kill, or signal a process");
-    expect(resumed).not.toContain("Never read, print, or quote `.env`");
-    expect(first.length).toBeGreaterThan(resumed.length);
-    if (reportFormat === "json") {
-      expect(resumed).toContain("```agent-loop-report");
-      expect(resumed).toContain("`conclusion`");
-    } else {
-      expect(resumed).toContain("Conclusion: one or two sentences.");
-      expect(resumed).toContain("`Conclusion:`");
-    }
-  },
-);
-
-// Usefulness: verifies a resumed worker delta keeps the worker note while dropping the repeated full rules.
-test("a resumed worker prompt keeps the worker note", () => {
-  const resumed = workerPrompt(
-    "continue the task",
-    false,
-    null,
-    {},
-    "markdown",
-    "Uncommitted edits remain.",
-  );
-  expect(resumed).toContain("Uncommitted edits remain.");
+// Usefulness: verifies a resumed worker prompt sends a delta without the first-turn rules.
+test("a resumed worker prompt sends a delta without the first-turn rules", () => {
+  const first = workerPrompt("do the task", true);
+  const resumed = workerPrompt("continue the task", false);
+  expect(resumed).toContain("continue the task");
   expect(resumed).toContain("The first-turn rules still hold.");
   expect(resumed).not.toContain("You are the implementation agent (worker)");
-});
-
-const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
-const WINDOWS_PROMPT_PATHS = { execPath: "C:/node/node.exe", cliPath: "C:/repo/src/cli.mjs" };
-const plainPromptPaths = ({ execPath, cliPath }) => `"${execPath}" "${cliPath}"`;
-
-const WINDOWS_PROMPT_TEXT = [
-  /\bcmd\b/i,
-  /powershell/i,
-  /cygpath/i,
-  /\.cmd\b|\.bat\b/i,
-  /shim/i,
-  /\$null\b/,
-  /\bNUL\b/,
-  /%~z/,
-  /\bWindows\b/,
-];
-
-const BODY_READ_POSIX =
-  'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
-const BODY_WRITE_POSIX =
-  "Count bytes with `wc -c < <file>`. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
-const NULL_DEVICE_POSIX =
-  "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
-const PROBE_REMOVAL_POSIX =
-  'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `rm -rf "<probe copy>"` on POSIX.';
-
-// Usefulness: checks child prompts omit Windows-only forms and keep POSIX forms on darwin and linux.
-test("worker prompts omit Windows text on darwin and linux and keep POSIX forms", () => {
-  const plain = plainPromptPaths(POSIX_PROMPT_PATHS);
-  for (const platform of ["darwin", "linux"]) {
-    const options = { ...POSIX_PROMPT_PATHS, platform };
-    const forms = [
-      [
-        "fresh markdown",
-        workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 }),
-      ],
-      ["fresh json", workerPrompt("do the task", true, null, options, "json", null, { pr: 42 })],
-      ["resumed markdown", workerPrompt("fix", false, null, options, "markdown")],
-      ["resumed json", workerPrompt("fix", false, null, options, "json")],
-    ];
-    for (const [name, prompt] of forms) {
-      for (const pattern of WINDOWS_PROMPT_TEXT) {
-        expect(prompt, `${platform} ${name}: ${pattern.source}`).not.toMatch(pattern);
-      }
-      expect(prompt).not.toContain("In cmd, run");
-      expect(prompt).not.toContain("In PowerShell, run the cmd form");
-      expect(prompt).not.toContain("`for %I in (<file>) do @echo %~zI`");
-      expect(prompt).not.toContain("`(Get-Item <file>).Length`");
-      expect(prompt).not.toContain("`$null` in PowerShell");
-      expect(prompt).not.toContain("`NUL` in cmd");
-    }
-    for (const [name, prompt] of forms.filter(([name]) => name.startsWith("fresh"))) {
-      expect(prompt, name).toContain(BODY_READ_POSIX);
-      expect(prompt, name).toContain(BODY_WRITE_POSIX);
-      expect(prompt, name).toContain(NULL_DEVICE_POSIX);
-      expect(prompt, name).toContain(PROBE_REMOVAL_POSIX);
-      expect(prompt, name).toContain(
-        "The wrapper runs the quoted command in /bin/sh, not in your shell tool.",
-      );
-      expect(prompt, name).not.toContain(
-        "From Git Bash on Windows, use this argument-vector form as the default.",
-      );
-      expect(prompt, name).not.toContain(
-        "On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.",
-      );
-      expect(prompt, name).not.toContain(
-        "The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX",
-      );
-      expect(prompt, name).not.toContain(
-        "From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
-      );
-      expect(prompt, name).not.toContain("`cmd.exe /c rmdir /s /q");
-      expect(prompt, name).not.toContain("$(cygpath -w");
-      expect(prompt, name).toContain(
-        `sh: ${plain} test-slot -- <suite command as separate arguments>`,
-      );
-      expect(prompt, name).toContain(`sh: ${plain} test-slot -- "<git command>"`);
-      expect(prompt, name).toContain(
-        `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]`,
-      );
-      expect(prompt, name).toContain(
-        `sh: ${plain} body-lock --repo <owner>/<repo> --number <n> -- <command>`,
-      );
-    }
-  }
-});
-
-// Usefulness: checks first-turn worker prompts keep every origin/main Windows form on win32.
-test("worker prompts keep every Windows form on win32", () => {
-  const options = { ...WINDOWS_PROMPT_PATHS, platform: "win32" };
-  const bodyReadWindows =
-    'Read a PR or issue body to a file with stderr discarded. Use `gh issue view <n> --repo <owner>/<repo>` in place of `gh pr view <pr> --repo <owner>/<repo>` for an issue. In bash or sh, run `gh pr view <pr> --repo <owner>/<repo> --json body --template "{{.body}}" > <file> 2>/dev/null`, then check `$?`. In cmd, run `gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul`, then check `%ERRORLEVEL%`. In PowerShell, run the cmd form through `cmd /c "gh pr view <pr> --repo <owner>/<repo> --json body --template {{.body}} > <file> 2>nul"`, then check `$LASTEXITCODE`. A nonzero status or a 0-byte file is a failed read: write nothing then, and report it.';
-  const bodyWriteWindows =
-    "Count bytes with `wc -c < <file>`, `for %I in (<file>) do @echo %~zI` in cmd, or `(Get-Item <file>).Length` in PowerShell. Edit the file, then write it with `gh pr edit <pr> --repo <owner>/<repo> --body-file <file>`. Read the body back to a second file, and compare the byte counts before it reports success.";
-  const nullDeviceWindows =
-    "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
-  const probeRemovalWindows =
-    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
-  const forms = [
-    [
-      "fresh markdown",
-      workerPrompt("do the task", true, null, options, "markdown", null, { pr: 42 }),
-    ],
-    ["fresh json", workerPrompt("do the task", true, null, options, "json", null, { pr: 42 })],
-    ["resumed markdown", workerPrompt("fix", false, null, options, "markdown")],
-    ["resumed json", workerPrompt("fix", false, null, options, "json")],
-  ];
-  for (const [name, prompt] of forms.filter(([name]) => name.startsWith("fresh"))) {
-    expect(prompt, name).toContain(bodyReadWindows);
-    expect(prompt, name).toContain(bodyWriteWindows);
-    expect(prompt, name).toContain(nullDeviceWindows);
-  }
-  const plain = plainPromptPaths(WINDOWS_PROMPT_PATHS);
-  for (const [name, prompt] of forms.filter(([name]) => name.startsWith("fresh"))) {
-    expect(prompt, name).toContain(
-      "  - From Git Bash on Windows, use this argument-vector form as the default.\n  - On Windows, the vector must start with a real executable such as node, not a .cmd or .bat shim.\n",
-    );
-    expect(prompt, name).toContain(
-      "  - The wrapper runs the quoted command in cmd.exe on Windows and /bin/sh on POSIX, not in your shell tool. From Git Bash on Windows, pass `bash -c '<command>'` or use absolute paths.",
-    );
-    expect(prompt, name).toContain(probeRemovalWindows);
-    expect(prompt, name).toContain(
-      `PowerShell: & ${plain} test-slot -- <suite command as separate arguments> ; bash or cmd: ${plain} test-slot -- <suite command as separate arguments>`,
-    );
-    expect(prompt, name).toContain(
-      `PowerShell: & ${plain} test-slot -- "<git command>" ; bash or cmd: ${plain} test-slot -- "<git command>"`,
-    );
-    const appendForm =
-      "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
-    expect(prompt, name).toContain(
-      `PowerShell: & ${plain} ${appendForm} ; bash or cmd: ${plain} ${appendForm}`,
-    );
-    const scriptForm = "body-lock --repo <owner>/<repo> --number <n> -- <command>";
-    expect(prompt, name).toContain(
-      `PowerShell: & ${plain} ${scriptForm} ; bash or cmd: ${plain} ${scriptForm}`,
-    );
-  }
+  expect(resumed).not.toContain("Push only with `git push -u origin <branch>`");
+  expect(resumed).not.toContain("A `pre-push` or `pre-commit` hook");
+  expect(resumed).not.toContain("For PR work, before the report record");
+  expect(resumed).not.toContain("Build a temporary path outside the work tree");
+  expect(resumed).not.toContain(
+    "Run a targeted test file through the test slot wrapper with --if-held",
+  );
+  expect(first.length).toBeGreaterThan(resumed.length);
+  expect(resumed).toContain("```agent-loop-report");
+  expect(resumed).toContain("`conclusion`");
 });

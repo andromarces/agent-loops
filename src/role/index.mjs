@@ -74,7 +74,7 @@ const ROLE_USAGE = [
   "",
   "Dispatch: agent-loop role dispatch --role worker|reviewer --prompt-file <path>",
   "Init task: --task <text> or --task-file <path|-> (- reads stdin; then pass --prompt-file).",
-  "Init option: --report-format markdown|json (default json).",
+  "Init option: --report-format json (default json).",
   "Overlap: agent-loop role overlap --cwd <work tree> --cwd <work tree> ... [--base <ref>]",
   "Overlap envelope: {status, groups: [{cwds, paths}], unknown}.",
   "Remove state: agent-loop role remove-state --cwd <work tree>",
@@ -128,8 +128,11 @@ function withOpenRun(args, requireOptions, fn, allowed = [], parentOperation = n
 async function finish(args, { stdin = readStdin, gh, signal } = {}) {
   rejectMisplacedFlags(args, "finish");
 
-  return withOpenRun(args, { needsBudget: true, releaseTerminalLock: true }, (state, paths) =>
-    finishRun(args, state, paths, { stdin, gh, signal }),
+  return withOpenRun(
+    args,
+    { needsBudget: true, releaseTerminalLock: true },
+    (state, paths) => finishRun(args, state, paths, { stdin, gh, signal }),
+    ["reportFormat"],
   );
 }
 

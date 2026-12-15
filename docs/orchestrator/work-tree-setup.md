@@ -26,8 +26,7 @@ In that repository, a worker commits in the work tree and never pushes. After `f
 merges the branch or hands it to the user.
 
 That run is not PR work. Finish it with a plain
-`role finish` and no PR gate, after a reviewer `verdict: accept` with a `Checks`
-line on the latest changed state. Add `--require-accept` where it applies. Compare
+`role finish` and no PR gate, after a reviewer record with verdict accept and a non-empty `checks` value on the latest changed state. Add `--require-accept` where it applies. Compare
 `reviewed.head` with the `workTree.head` of the last worker envelope. Never pass
 `--pr`, `--require-ci`, or `--compare-head`, never run `declare-pr`, and never set
 `unresolvedCompare`: each one concerns a PR head, and this run has none.

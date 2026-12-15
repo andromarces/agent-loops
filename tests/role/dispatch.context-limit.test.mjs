@@ -36,7 +36,15 @@ afterEach(async () => {
   await cleanup();
 });
 
-const PRIOR_REPORT = "Conclusion: prior done\nWhy: ok\nBlockers: none\nDeferred: later work";
+const PRIOR_REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "prior done",
+    why: "ok",
+    blockers: "none",
+    deferred: "later work",
+  }) +
+  "\n```";
 
 const limitError = () => {
   throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });

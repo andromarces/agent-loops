@@ -12,6 +12,7 @@ import {
   newRunRepo,
   recordingAdapter,
   REPORT,
+  ACCEPT,
   reviewerTurn,
   stdinPrompt,
   withRepo,
@@ -73,7 +74,7 @@ test("the first worker turn shows the init task under its own label and a later 
 // needs its own once-only rule.
 test("the first reviewer turn shows the init task under its own label and a later turn does not", async () => {
   const repo = await newCleanRepo();
-  const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
+  const reviewer = recordingAdapter([ACCEPT]);
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
 
   await workerTurn(repo, agents, INIT_OVERRIDES);
@@ -93,7 +94,7 @@ const RESUMED_RULE =
 // Usefulness: verifies #2139 — a resumed dispatch prompt carries the re-read paragraph and a first dispatch prompt does not.
 test("a resumed reviewer dispatch carries the re-read rule and the first does not", async () => {
   const repo = await newCleanRepo();
-  const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
+  const reviewer = recordingAdapter([ACCEPT]);
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
 
   await workerTurn(repo, agents, INIT_OVERRIDES);
@@ -251,13 +252,11 @@ test("successive cancels in a replacement conversation never resend the init tas
 test("a replaced reviewer conversation gets the init task in the same dispatch and once", async () => {
   const repo = await newCleanRepo();
   const reviewer = recordingAdapter([
-    `${REPORT}
-Verdict: accept`,
+    ACCEPT,
     (state) => {
       state.sessionId = "replacement";
       state.conversationReplaced = true;
-      return `${REPORT}
-Verdict: accept`;
+      return ACCEPT;
     },
   ]);
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
@@ -281,10 +280,6 @@ Verdict: accept`;
   await reviewerTurn(repo, agents);
   expect(reviewer.recorded[3].prompt).not.toContain("Fix the flaky test.");
 });
-
-const ACCEPT = `${REPORT}
-Checks: none
-Verdict: accept`;
 
 const finishGated = (repo) =>
   executeRoleCommand(withRepo(["finish", "--cwd", "<repo>", "--require-accept"], repo), {
@@ -492,10 +487,10 @@ test("two consecutive reviewer replacements deliver the init task once per conve
   const replaceWith = (id) => (state) => {
     state.sessionId = id;
     state.conversationReplaced = true;
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   const reviewer = recordingAdapter([
-    `${REPORT}\nVerdict: accept`,
+    ACCEPT,
     replaceWith("replacement-1"),
     replaceWith("replacement-2"),
   ]);

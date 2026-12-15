@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 8’s markdown sentence ("A `markdown` run reads `parseVerdict(result.response)`.") and its both-envelopes-share-one-helper sentence, and the Consequences bullet "A reviewer result carries its verdict in both report formats." A reviewer result now reads its stored verdict only. Every other decision stays in force.
 
 ## Supersedes
 
@@ -58,6 +60,7 @@ Andro Marces
 
 - [Issue #2332: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/issues/2332)
 - [PR #2348: Send one copy of each child report in the headless result prompt](https://github.com/andromarces/agent-loops/pull/2348)
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 - [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 10, headless result prompt part and interactive exception part
 - Code: `src/prompts/orchestrator.mjs`, `src/runtime.mjs`
 - Code: `src/child-turn.mjs`, `src/role/dispatch.mjs`

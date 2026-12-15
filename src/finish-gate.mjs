@@ -134,13 +134,13 @@ export async function evaluateFinish({
       reason: gate.workerAfterReview
         ? WORKER_AFTER_REVIEW_ACCEPT_REFUSAL
         : gate.workerRan
-          ? "no reviewer accept with a Checks line on the latest changed state after a worker turn"
+          ? "no reviewer accept with a non-empty checks value on the latest changed state after a worker turn"
           : "no reviewer report on the state",
       recovery: gate.workerAfterReview
-        ? "Dispatch the reviewer, obtain Verdict: accept with a Checks line on the current state, then finish."
+        ? "Dispatch the reviewer, obtain a record with verdict accept and a non-empty checks value on the current state, then finish."
         : `Dispatch the reviewer, obtain ${
             gate.workerRan
-              ? "Verdict: accept with a Checks line on that state"
+              ? "a record with verdict accept and a non-empty checks value on that state"
               : "a reviewer report"
           } on that state, then finish.`,
     });

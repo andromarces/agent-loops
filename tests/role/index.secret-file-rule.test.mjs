@@ -6,10 +6,10 @@ import {
   INIT_OVERRIDES,
   newCleanRunRepo,
   recordingAdapter,
-  REPORT,
   reviewerTurn,
   stdinPrompt,
   withRepo,
+  ACCEPT,
 } from "./helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -44,7 +44,7 @@ const squash = (text) => text.replace(/\s+/g, " ");
 async function dispatchedPrompts(workerKind, reviewerKind) {
   const repo = await newRunRepo();
   const worker = recordingAdapter([]);
-  const reviewer = recordingAdapter([`${REPORT}\nVerdict: accept`]);
+  const reviewer = recordingAdapter([ACCEPT]);
   const agents = { [workerKind]: worker, [reviewerKind]: reviewer };
   const overrides = INIT_OVERRIDES.map((value) =>
     value === "fake1" ? workerKind : value === "fake2" ? reviewerKind : value,

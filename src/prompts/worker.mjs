@@ -12,8 +12,6 @@ import {
   probeCopyRule,
   processRule,
   redRunRule,
-  reportBlock,
-  reportLabelOrder,
   secretFileRule,
   targetedRunRule,
   tempPathRule,
@@ -154,7 +152,7 @@ const programTargetRule =
 
 // A restore in another checkout can discard an uncommitted change of the user.
 const foreignCheckoutEditRule =
-  "If an edit lands in another checkout, report the paths in the closing block and stop. Never restore or discard a file there. A restore can discard an uncommitted change of the user.";
+  "If an edit lands in another checkout, report the paths in the report record and stop. Never restore or discard a file there. A restore can discard an uncommitted change of the user.";
 
 // Every turn runs with a private temporary directory that the runtime removes, unless its creation
 // fails and the turn uses the inherited directory (ADR 0047, ADR 0068).
@@ -179,19 +177,6 @@ const longSuiteRule =
 const ciWaitRule =
   "Never wait for CI with an unbounded command, such as `gh pr checks --watch`. The run waits for the required checks outside the worker turn with `role wait-checks`, where the run permits it. A worker that must read CI, for example for a flaky check, uses a bounded read.";
 
-// `Verification:` is not a report label, so reasons placed there leave the required `Why:` label
-// absent, and the report parses to null. A prose or bold-lead list repeats the omission, so every
-// turn carries the rule.
-const reasonsUnderWhyRule =
-  "Put the reasons under `Why:`, never under another heading such as `Verification:`.";
-
-// With no `Conclusion:` line, the runtime takes the nearest plain prose line above the first report
-// label as `Conclusion`; a bold-lead narration paragraph alone supplies none, and the report is null.
-// The order rule names both `Conclusion:` and `Why:`, because the block reads them first and a
-// worker wrote them after the other labels (issue #2069).
-const conclusionFirstRule =
-  "The block must open with the `Conclusion:` line, then the `Why:` line, before `Blockers:`, `Checks:`, `Notes:`, and `Deferred:`. State a requested value, such as a head SHA or a PR number, inside a label line of the block, never on a line of its own.";
-
 // A later turn resumes the same session and gets no preamble, so it never learns which temporary
 // directory is current. Creation can fail and leave the inherited directory, so the directory can
 // change between turns, and a reused temporary path can name one that is already gone.
@@ -202,31 +187,25 @@ const laterTurnTmpdirRule =
 // reports there as kept for later use is gone before the next turn reads it. The first turn
 // carries the rule (issue #2183).
 const turnArtifactRule =
-  "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the closing block.";
+  "Name a durable path outside the private turn directory for an artifact that must outlive the turn. Use a path that the task or the parent names. Never report an artifact under the directory that `TMPDIR`, `TEMP`, or `TMP` names as kept for later use. If no durable path was named, ask the parent for a durable path in the report record.";
 
-// A resumed turn restates the labels and their order in one sentence before the block, because a
-// child can drop `Conclusion` and `Why` even when the long block follows (issue #2156). The
+// A resumed turn restates the keys and their order in one sentence before the record, because a
+// child can drop `conclusion` and `why` even when the long block follows (issue #2156). The
 // order comes from the first-turn template, so the sentence adds no second copy of the rule.
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
-const resumedReportLead = (reportFormat) => {
-  const body =
-    reportFormat === "json"
-      ? `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
-          jsonReportKeys.map((key) => `\`${key}\``),
-        )}`
-      : `the closing block, with the labels in this order: ${listWithAnd(
-          reportLabelOrder.map((label) => `\`${label}:\``),
-        )}`;
+const resumedReportLead = () => {
+  const body = `one report record in the tagged fenced block, with the keys in this order: ${listWithAnd(
+    jsonReportKeys.map((key) => `\`${key}\``),
+  )}`;
   return `This turn continues an earlier worker session. End your response with ${body}.`;
 };
 
 /**
- * `firstTurn` adds the full preamble and rule set. A later turn gets a delta with the closing
- * block restatement and one line that the first-turn rules still hold. `task` adds the init task
+ * `firstTurn` adds the full preamble and rule set. A later turn gets a delta with the report
+ * record restatement and one line that the first-turn rules still hold. `task` adds the init task
  * block, and `slotOptions` overrides the Node and CLI paths as `testSlotRule` accepts.
- * `reportFormat` selects the Markdown block or the tagged JSON record (ADR 0190, decision 5).
  * `run` holds the run `pr` and the init `task`. The body-edit rules render for a PR run or for an
  * init task that names an issue as `#<digits>` or a GitHub issue URL.
  */
@@ -235,7 +214,6 @@ export function workerPrompt(
   firstTurn = false,
   task = null,
   slotOptions = {},
-  reportFormat = "markdown",
   workerNote = null,
   run = {},
   // A fresh-session checkpoint and the trigger that started the session (ADR 0255), or null.
@@ -244,32 +222,18 @@ export function workerPrompt(
 ) {
   const bodyEdit = bodyEditRulesNeeded({ pr: run?.pr ?? null, task: run?.task ?? task });
   const platform = slotOptions?.platform ?? process.platform;
-  const reportRules =
-    reportFormat === "json"
-      ? jsonReportBlock
-      : `${conclusionFirstRule}
-
-${reasonsUnderWhyRule}
-
-${reportBlock}`;
-  const markdownBullets =
-    reportFormat === "json"
-      ? ""
-      : `- ${reasonsUnderWhyRule}
-- ${conclusionFirstRule}
-`;
-  const firstReportRules = reportFormat === "json" ? jsonReportBlock : reportBlock;
+  const reportRules = jsonReportBlock;
   if (!firstTurn) {
-    // The resumed conversation holds the first-turn rules. The delta restates the closing block
+    // The resumed conversation holds the first-turn rules. The delta restates the report record
     // because a worker drifts from it as the conversation grows. The lead also names the
-    // `Conclusion:` line as the first line and restates the label order (issue #2156).
+    // record keys in order (issue #2156).
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
 ${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}
 
 The first-turn rules still hold.
 
-${resumedReportLead(reportFormat)}
+${resumedReportLead()}
 
 ${reportRules}`);
   }
@@ -295,7 +259,8 @@ Your role:
   matches that commit. A task is PR work when its change is delivered on a pull
   request.
 - ${prTurnRules(slotOptions, bodyEdit).join("\n- ")}
-- For PR work, before the closing block, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
+- For PR work, before the report record, \`git status --porcelain\` must be empty, ignored files aside. Commit or discard every change, and name in Notes any change that you keep on purpose.
+
 - The work tree this turn runs in belongs to the parent. Never remove, move, or
   switch it, and leave it in place after the push. Every later turn of
   this run targets the same \`--cwd\`.
@@ -303,17 +268,17 @@ Your role:
 - ${programTargetRule}
 - ${foreignCheckoutEditRule}
 - Report what changed, what was verified, and state any disagreements with evidence.
-- State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the closing block, in full on its label line. The one exception is quoted or multi-paragraph text, which goes before the block with one label that refers to it. The closing-block rule below states it. Never refer to any other text outside the block, for example "the decisions above". The parent reads only the block.
+- State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.
 - Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
 - ${tmpdirRule({ platform })}
 - ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}
 - ${turnArtifactRule}
 - ${processRule}
 - ${secretFileRule}
-- If a late event arrives after the closing block, end again with the closing block for the whole turn. The parent reads only your last message.
-${markdownBullets}- You do NOT decide when the loop ends.
+- If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.
+- You do NOT decide when the loop ends.
 
-${firstReportRules}
+${reportRules}
 
 ${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}${workerNote === null ? "" : `\n${workerNote}\n`}${targetedRunRule(slotOptions)}
 

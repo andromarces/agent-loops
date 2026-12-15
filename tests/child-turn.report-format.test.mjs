@@ -103,20 +103,20 @@ test("a json worker prompt states the tagged record", async () => {
   expect(agent.recorded[0].prompt).not.toContain("Conclusion: one or two sentences.");
 });
 
-// Usefulness: verifies a Markdown run keeps the legacy prompt when no format is stored, so the
-// behavior is unchanged.
-test("a run with no report format keeps the Markdown prompt", async () => {
+// Usefulness: verifies a turn with no stored format defaults to json, so a Markdown reply parses to a null record with no repair turn.
+test("a turn with no format defaults to the json record", async () => {
   const agent = scripted(["Conclusion: done\nWhy: ok\nBlockers: none"]);
-  await runChild({
+  const result = await runChild({
     agents: { fake: agent },
     role: { kind: "fake", sessionId: null },
     roleName: "worker",
     prompt: "go",
     cwd: repo,
   });
-
-  expect(agent.recorded[0].prompt).toContain("Conclusion: one or two sentences.");
-  expect(agent.recorded[0].prompt).not.toContain("agent-loop-report");
+  expect(agent.recorded[0].prompt).toContain("agent-loop-report");
+  expect(agent.recorded).toHaveLength(1);
+  expect(result.report).toBeNull();
+  expect(result.reportRepairOutcome).toBe("not-run");
 });
 
 // Usefulness: verifies a json child turn routes the record values through the outside-text check,

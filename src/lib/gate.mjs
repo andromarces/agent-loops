@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isFullSha } from "./git-sha.mjs";
 import { isSha256Hex } from "./hash.mjs";
 import { isJsonObject } from "./json.mjs";
-import { acceptanceFailureForFormat, parseReportRecord } from "./report-record.mjs";
+import { acceptanceFailure, parseReportRecord } from "./report-record.mjs";
 import { reviewedState, snapshot } from "./snapshot.mjs";
 
 const GATE_FLAGS = ["workerRan", "reviewerRan", "reviewerTurnDispatched", "acceptedSinceWorker"];
@@ -34,16 +34,15 @@ export function workerFollowedReview({ reviewerTurnDispatched, lastRole }) {
  * The gate transition for one child result. `runLoop` and the replay in
  * `gateFromTranscript` both apply it, so the two cannot drift apart. A worker
  * turn clears the accept. A reviewer turn sets `reviewerRan` when it ended `ok`,
- * and sets or clears the accept from its verdict and Checks line. Every turn
+ * and sets or clears the accept from its verdict and checks value. Every turn
  * replaces the reviewed state with the one it carries, or none. A worker turn
  * records whether a reviewer turn preceded it.
  * @param {object} state a gate state; not mutated
  * @param {"worker" | "reviewer"} role
  * @param {{ status: string, response?: string, report?: object | null, verdict?: string | null, reviewed?: object }} result
- * @param {{ reportFormat?: "markdown" | "json" }} [options] the run's report format
  * @returns {object} the next gate state
  */
-export function applyResult(state, role, result, { reportFormat = "markdown" } = {}) {
+export function applyResult(state, role, result) {
   const lastReviewed = result.reviewed ?? null;
   const workerAfterReview = workerFollowedReview({
     reviewerTurnDispatched: state.reviewerTurnDispatched,
@@ -63,10 +62,7 @@ export function applyResult(state, role, result, { reportFormat = "markdown" } =
     ...state,
     reviewerTurnDispatched: true,
     reviewerRan: state.reviewerRan || ok,
-    acceptedSinceWorker:
-      ok &&
-      acceptanceFailureForFormat(reportFormat, result.response, result.report, result.verdict) ===
-        null,
+    acceptedSinceWorker: ok && acceptanceFailure(result.report, result.verdict) === null,
     workerAfterReview,
     lastReviewed,
   };
@@ -115,7 +111,6 @@ function isValidResultEvent(event) {
  */
 export function gateFromTranscript(earlier) {
   try {
-    const reportFormat = earlier?.options?.reportFormat === "json" ? "json" : "markdown";
     const events = earlier?.events;
     const record = Array.isArray(events) ? events.at(-1) : null;
     if (record?.type !== "gate") return null;
@@ -133,12 +128,7 @@ export function gateFromTranscript(earlier) {
         childOpen ||= event.role !== "orchestrator";
       } else if (event.type === "result") {
         if (!isValidResultEvent(event)) return null;
-        state = applyResult(
-          state,
-          event.role,
-          reportFormat === "json" ? replayedJsonResult(event.result, event.role) : event.result,
-          { reportFormat },
-        );
+        state = applyResult(state, event.role, replayedJsonResult(event.result, event.role));
         childOpen = false;
       }
     }

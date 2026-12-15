@@ -89,7 +89,7 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  *   required-check sources are unreadable. A pass emits `head-compare` and reports
  *   `headCompare: "verified"`.
  * - `pr`: the run declares its delivery PR, so a finish must pass `requireCi` for the same PR.
- * - `requireAccept`: a finish needs a later reviewer accept with a Checks line after a worker
+ * - `requireAccept`: a finish needs a later reviewer accept with a non-empty checks value after a worker
  *   turn, or at least one reviewer report with no worker turn.
  * - `mode: "review-only"`: a finish needs a completed reviewer turn, whatever it returned.
  *
@@ -145,7 +145,6 @@ export async function runLoop(options) {
     testCmd: testCmdText = null,
     testCmdTimeout = null,
     reviewerSandbox = "none",
-    reportFormat = "markdown",
     // The worker shell policy of the run (ADR 0243, ADR 0247). Every worker turn then denies its
     // shell tool through the adapter, and no reviewer turn receives the option.
     workerNoShell = false,
@@ -329,7 +328,6 @@ export async function runLoop(options) {
       declaredPrRule: declaredPr !== null || continuedPr !== null,
       requireCi: promptRequireCi,
       compareHead,
-      reportFormat,
       reviewerSandbox: sandboxMode,
       mode,
       continued,
@@ -473,7 +471,6 @@ export async function runLoop(options) {
         // The command text comes from the `--test-cmd` run input only (ADR 0017).
         testCmd: testCmdInput(testCmdText, testCmdTimeout),
         reviewerSandbox: sandboxMode,
-        reportFormat,
         workerNoShell,
         workerNoBrowser,
         localFilesCopied: copiedLocalFiles,
@@ -509,7 +506,7 @@ export async function runLoop(options) {
     // Set whatever the turn returned: a reviewer turn that ended in a handled error
     // is still the report a `review-only` finish records. The replay of a
     // continued run applies the same transition.
-    gate = applyResult(gate, roleName, result, { reportFormat });
+    gate = applyResult(gate, roleName, result);
     finishRefused = false;
 
     let newlyDeclared = null;
@@ -540,7 +537,6 @@ export async function runLoop(options) {
       result,
       stepsUsed,
       maxSteps,
-      reportFormat,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
       mode,

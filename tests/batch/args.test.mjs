@@ -676,9 +676,11 @@ test("a file as the work-tree root is refused", async () => {
 test("--report-format is parsed and validated", () => {
   expect(parseBatchArgs(BASE).reportFormat).toBe("json");
   expect(parseBatchArgs([...BASE, "--report-format", "json"]).reportFormat).toBe("json");
-  expect(parseBatchArgs([...BASE, "--report-format", "markdown"]).reportFormat).toBe("markdown");
+  expect(() => parseBatchArgs([...BASE, "--report-format", "markdown"])).toThrow(
+    "--report-format must be one of json, got: markdown",
+  );
   expect(() => parseBatchArgs([...BASE, "--report-format", "yaml"])).toThrow(
-    "--report-format must be one of markdown, json, got: yaml",
+    "--report-format must be one of json, got: yaml",
   );
 });
 

@@ -32,7 +32,7 @@ import { testRunForModel } from "../test-cmd.mjs";
 //   interval of the turn, from the turn-scoped Git trace2 hook events. Advisory: each entry names
 //   the hook only, and a failed read gives none (ADR 0207).
 // - testRun: the test command result the runtime ran before a reviewer turn (ADR 0017), for the
-//   comparison with the Checks line. The state file keeps it beside the response in `lastResult`,
+//   comparison with the checks value. The state file keeps it beside the response in `lastResult`,
 //   and the turn history keeps its fixed shape.
 // - workTree: the `head` and `clean` state of a failed or canceled worker turn (ADR 0231). The
 //   success path carries the same field with the open PR beside it. No fatal-path event carries

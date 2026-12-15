@@ -12,7 +12,6 @@ import {
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
-import { resultVerdictForFormat } from "../lib/report.mjs";
 import { agentHas } from "../lib/agent-kinds.mjs";
 import { DEFAULT_TIMEOUT } from "../lib/args.mjs";
 import { CHILD_EXIT_CEILING_MS, DEFAULT_WAIT_SECONDS } from "../lib/checks/check-wait.mjs";
@@ -200,7 +199,7 @@ const HOOK_OUTSIDE_SLOT_RULE = [
 
 const TEST_RUN_RULE = [
   "- This run has a test command (--test-cmd). The runtime runs it before each reviewer turn, outside the reviewer sandbox, and reports the result as testRun beside the reviewer response.",
-  "  - testRun is advisory evidence: compare it with the reviewer Checks line. A status of timed-out is neither a pass nor a failure.",
+  "  - testRun is advisory evidence: compare it with the reviewer checks value. A status of timed-out is neither a pass nor a failure.",
   "  - A status of slot-timeout means that the command did not run. No machine-wide test slot was free within the slot wait bound. It is neither a pass nor a failure.",
   "  - The command runs inside a test slot, and worker and reviewer turns run a full suite only through the test slot wrapper.",
   "  - A true workTreeChanged means the command changed the work tree, which the reviewer reports.",
@@ -211,36 +210,28 @@ const REFUSAL_RULE = [
   "- A provider safety refusal ended this turn: do not resend the same prompt, and abort with the provider-safety class in the reason.",
 ].join("\n");
 
-// The report follow-up rules of one format.
-// A markdown run states the closing block, and a json run states the tagged record.
-// The prompt never carries the rules of the other format (ADR 0257).
+// The report follow-up rule of the json record.
+// A json run states the tagged record.
+// The prompt never carries the rules of another format (ADR 0257).
 const REPORT_FORMAT_BLOCKS = {
-  markdown:
-    "Each child turn ends with a closing report block. In the block, conclusion, why, and blockers are required. The checks, notes, and deferred labels are optional. The block stays valid when the child omits them.\n\nA worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role. That turn asks only for the previous closing block, with its labels in order and no new work. Never use the response text (the interactive envelope's `raw`) as the report or read a verdict from it. Key the rule on `report: null`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\nBoth the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.",
-  json: "Each child turn ends with one tagged JSON report record. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.\n\nA worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role. That turn asks only for the JSON record of the previous turn, with no new work. Never use the response text (the interactive envelope's `raw`) as the report or read a verdict from it. Key the rule on `report: null`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\nBoth the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.",
+  json: "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required; `checks`, `notes`, and `deferred` are optional, and the record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.\n\nA worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role that asks only for the report record of the previous turn, with the keys in order, and no new work. Never use the response text (the interactive envelope's `raw`) as the report or read a verdict from it. Key the rule on `report: null`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\nBoth the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.",
 };
-function reportFormatBlock(reportFormat) {
-  return REPORT_FORMAT_BLOCKS[reportFormat] ?? REPORT_FORMAT_BLOCKS.markdown;
-}
+const REPORT_FORMAT_BLOCK = REPORT_FORMAT_BLOCKS.json;
 
 // The follow-up rule of outside-block pointers and copied init task values, worded for the run
 // report format (ADR 0190, ADR 0257).
-function reportOutsideBlockLabelsRule(reportFormat) {
-  return reportFormat === "json"
-    ? "- A worker or reviewer report whose value points outside the JSON record adds `reportOutsideBlockLabels`. Dispatch one turn of the same role that asks for the named result inside the JSON record."
-    : "- A worker or reviewer report whose label points outside the closing block adds `reportOutsideBlockLabels`. Dispatch one turn of the same role that asks for the named result inside the closing block.";
+function reportOutsideBlockLabelsRule() {
+  return "- A worker or reviewer report whose value points outside the report record adds `reportOutsideBlockLabels`. Dispatch one turn of the same role that asks for the named result inside the report record.";
 }
 
-function reportCopiedTaskLabelsRule(reportFormat) {
-  return reportFormat === "json"
-    ? "- A worker or reviewer report whose value equals an init task value adds `reportCopiedTaskLabels`. Dispatch one turn of the same role that asks for the copied result, restated inside the JSON record."
-    : "- A worker or reviewer report whose value equals an init task label value adds `reportCopiedTaskLabels`. Dispatch one turn of the same role that asks for the copied result, restated inside the closing block.";
+function reportCopiedTaskLabelsRule() {
+  return "- A worker or reviewer report whose value equals an init task value adds `reportCopiedTaskLabels`. Dispatch one turn of the same role that asks for the copied result, restated inside the report record.";
 }
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
 // The field rules of one result prompt, grouped by the result fields they handle.
-function resultFieldRules(result, reportFormat) {
+function resultFieldRules(result) {
   const rules = [];
   if (carriesField(result.localSourceChangedInTurn)) rules.push(LOCAL_SOURCE_RULE);
   if (carriesField(result.sharedGitChanged)) rules.push(SHARED_GIT_RULE);
@@ -252,10 +243,8 @@ function resultFieldRules(result, reportFormat) {
   if (carriesField(result.packageStoreEntries)) rules.push(PACKAGE_STORE_RULE);
   if (carriesField(result.hookOutsideSlot)) rules.push(HOOK_OUTSIDE_SLOT_RULE);
   if (carriesField(result.testRun)) rules.push(TEST_RUN_RULE);
-  if (carriesField(result.reportOutsideBlockLabels))
-    rules.push(reportOutsideBlockLabelsRule(reportFormat));
-  if (carriesField(result.reportCopiedTaskLabels))
-    rules.push(reportCopiedTaskLabelsRule(reportFormat));
+  if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule());
+  if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule());
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
   return rules;
 }
@@ -483,7 +472,7 @@ const ADVISORY_QUALIFIER =
  * @returns {string}
  */
 function suppliedRead(pr) {
-  return ` This run names PR #${pr}, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. ${REQUIRE_CI_GATE_SENTENCE} The runtime reports the status it read beside the reviewer result, so compare it with the reviewer Checks line.`;
+  return ` This run names PR #${pr}, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. ${REQUIRE_CI_GATE_SENTENCE} The runtime reports the status it read beside the reviewer result, so compare it with the reviewer checks value.`;
 }
 
 /**
@@ -782,7 +771,6 @@ export function initialPrompt({
   declaredPrRule = false,
   requireCi = null,
   compareHead = null,
-  reportFormat = "markdown",
   reviewerSandbox = null,
   mode = null,
   continued = false,
@@ -825,10 +813,10 @@ ${mode === "review-only" ? "The run_reviewer action allows only action and promp
 
 When you dispatch the reviewer, name the guards and contracts that the change puts at risk, so the reviewer can trace each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.
 
-${reportFormat === "json" ? "" : "When a reviewer prompt names the closing block labels, keep the preamble order: `Conclusion:` first, then `Why:`, `Blockers:`, `Checks:`, `Notes:`, `Deferred:`, and `Verdict:` last. No label line sits above `Conclusion:`."}
+When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
 Completion:
-- Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns Verdict: accept on that state.
+- Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns a record with verdict accept on that state.
 - When no worker turn has run, the task is review-only: finish after the reviewer report, whatever the verdict, and record the verdict in verified.
 ${
   mode === "review-only"
@@ -844,10 +832,10 @@ ${
   - When the task requires a deferred or unverified item to be tracked elsewhere, dispatch one worker turn for that edit before the final reviewer turn. The rule also holds when the task names where a check that needs a live run or another OS is tracked. A worker's earlier judgment that no item is needed never overrides a later reviewer report of an unrun live or other-OS check. When the tracking edit is still undone at finish, record the missing edit under notDone and keep the unrun item itself under deferred.
 `
 }
-- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns Verdict: accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
-${reportFormatBlock(reportFormat)}
+- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
+${REPORT_FORMAT_BLOCK}
 
-Every child turn reports a Checks line that names the commands that ran and their results; checks is null when the child omits the line. Only the reviewer Checks line is a gate input, so a worker Checks line is reported evidence and never an accept.
+Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input, so a worker checks value is reported evidence and never an accept.
 
 A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request. For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning. The run supplies the PR number, and the head commit comes from that PR.
 
@@ -860,7 +848,7 @@ In a headless run, the task names the PR number. After each push, when the branc
 - A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.
 - When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under \`open\` in the finish summary.
 ${sharedBodyEditBlock(bodyLock)}
-- Treat an accept without a Checks line as not accepted.
+- Treat an accept without a non-empty checks value as not accepted.
 - When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved compare under notDone and open in the finish summary.
 - When you record an unresolved PR-head compare in a finish instead of aborting, add "unresolvedCompare": true to the finish action. The runtime records an unresolved-compare event and the headless run exits 4 instead of 0, so the recorded finish stays machine-distinct from a verified one. That marker is the only machine-readable record of the compare, and nothing else in the run distinguishes an omitted marker from a verified finish, so always set it.
 
@@ -881,7 +869,7 @@ Map the report fields into the finish summary:
 - ${DEFERRED_NOT_NOT_DONE_RULE}
 - Report each envelope field that its result prompt places under \`open\` in \`open\` of the finish summary.
 - Report each envelope field that its result prompt places under \`notes\` in \`notes\` of the finish summary.
-- A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its Checks line reports the criterion as unverified, and its Deferred line lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
+- A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its checks value reports the criterion as unverified, and its deferred field lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
 - Reviewer Notes that no later turn addressed go into notes. A refused cleanup of a tool cache in its default location is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into open. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output. A refused cleanup of that output still goes into open.
 - Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.
 ${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
@@ -930,7 +918,6 @@ export function resultPrompt({
   maxSteps,
   declaredPr = null,
   undeclaredPr = null,
-  reportFormat = "markdown",
   mode = null,
   orchestratorKind = null,
   timeout = null,
@@ -940,7 +927,7 @@ export function resultPrompt({
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
-  const fieldRules = resultFieldRules(result, reportFormat);
+  const fieldRules = resultFieldRules(result);
   const payload = {
     role: result.role,
     status: result.status,
@@ -954,7 +941,7 @@ export function resultPrompt({
       : {}),
     // A reviewer result carries the verdict from the validated record or the response line.
     ...(result.status === "ok" && result.role === "reviewer"
-      ? { verdict: resultVerdictForFormat(result, reportFormat) }
+      ? { verdict: result.verdict ?? null }
       : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.

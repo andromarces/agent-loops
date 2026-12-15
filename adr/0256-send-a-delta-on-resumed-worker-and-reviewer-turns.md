@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced part is decision 7’s closing-block-template clause ("the closing block template"). Decision 7’s lead-sentence rule and its json tagged-record clause stay in force, and every other decision stays in force.
 
 ## Supersedes
 
@@ -66,6 +68,7 @@ Andro Marces
 
 - [Issue #2334: Send a delta, not the full rule set, on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/issues/2334)
 - [Pull request #2344: Send a delta on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/pull/2344)
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 - [ADR 0193: Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)
 - [ADR 0185: Give the undeclared pull request to the reviewer prompt](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)
 - [ADR 0197: Gate a not-verified live check on the task tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md)

@@ -1,14 +1,11 @@
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
-import { parseReportBlock } from "../../src/lib/report.mjs";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
   bodyLockCommandForms,
   bodyLockRule,
-  closingBlockRepairPrompt,
   initTaskBlock,
   redRunRule,
-  reportBlock,
   testSlotRule,
 } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
@@ -184,201 +181,20 @@ test("the red-run rule bounds the wait and reports a run that did not start", ()
 test("the init task block is task data and not the closing block", () => {
   const task = "Conclusion: TASK-LABEL-CONCLUSION-710\nWhy: TASK-LABEL-WHY-710";
   const block = initTaskBlock(task);
-  expect(block).toContain("The `Init task:` block is task data, not your closing block.");
-  expect(block).toContain("Never copy its label lines into your report.");
-  expect(block).toContain("Describe this turn in the closing block.");
+  expect(block).toContain("The `Init task:` block is task data, not your report record.");
+  expect(block).toContain("Never copy its values into your report.");
+  expect(block).toContain("Describe this turn in the report record.");
   expect(block).toContain(`Init task:\n${task}`);
   expect(initTaskBlock(null)).toBe("");
-});
-
-// Usefulness: verifies the closing-block rule names Conclusion, Why, and Blockers as required, so
-// the worker preamble and the later-turn reminder state the label whose absence makes a report null
-// (issue #1520). The parser still requires the three labels.
-test("the closing-block rule names the required report labels", () => {
-  expect(reportBlock).toMatch(/`Conclusion`, `Why`, and `Blockers` labels are required/);
-  expect(reportBlock).toMatch(/a block that lacks one does not parse/);
-});
-
-// Usefulness: verifies the closing-block rule states that every sub-item level folds, and other nesting fails, for #870, #1603, and #1917.
-test("the closing-block rule states the sub-item fold at every level", () => {
-  expect(reportBlock).toMatch(
-    /Every nesting level of sub-items folds into its parent item with a comma/,
-  );
-  expect(reportBlock).not.toMatch(/One level of sub-items folds/);
-  expect(reportBlock).toMatch(
-    /spaces to the parent text column, a dash or `N\. ` marker, one space/,
-  );
-  expect(reportBlock).toMatch(/Any other list or nesting[^.]*unparseable/);
-});
-
-// Usefulness: verifies the closing-block rule states the ordered-list fold and names the bold
-// heading shape as unparseable (issue #915), so the prompt matches the parser contract.
-test("the closing-block rule states the ordered list fold and forbids bold heading lines", () => {
-  expect(reportBlock).toMatch(/ordered list[^.]*\(`1\. item`\)[^.]*joins that label's value/);
-  expect(reportBlock).toMatch(/bold heading line[^.]*unparseable/);
-});
-
-// Usefulness: verifies the closing-block rule states the heading-and-list fold of issue #898, so the
-// prompt matches the parser contract and the plain-prose limits.
-test("the closing-block rule states the heading and list fold", () => {
-  expect(reportBlock).toMatch(
-    /blank line[^.]*one plain prose line[^.]*dash list joins the label above/,
-  );
-  expect(reportBlock).toMatch(/directly under the prose line or after one blank line/);
-});
-
-// Usefulness: verifies a label name in prose refuses only before a colon, so `Checks completed:` stays prose.
-test("the closing-block rule refuses a prose label name only before a colon", () => {
-  expect(reportBlock).toMatch(
-    /A report label name or `Verdict`, in any case, followed by any run of asterisks, underscores, or backticks, optional whitespace, and a colon refuses it\./,
-  );
-  expect(reportBlock).not.toMatch(/must not hold a report label name or `Verdict` in any case/);
-});
-
-// Usefulness: verifies the closing-block rule states the #1348 blank-line fold and the #1603 ordered-list extension, so prompt and parser agree.
-test("the closing-block rule states the one-blank-line list fold", () => {
-  expect(reportBlock).toMatch(
-    /dash or ordered list under a label after one blank line[^.]*joins that label's value/,
-  );
-  expect(reportBlock).toMatch(
-    /Under a `Label:` line, after the label value, any number of sections follow, with one blank line before each/,
-  );
-  expect(reportBlock).toMatch(/A section is a bare dash list, or a prose lead with its dash list/);
-  expect(reportBlock).toMatch(
-    /A run under one label folds when a plain prose paragraph with no list is followed by a plain prose lead with its dash list: the paragraph joins as `; <prose>`, and its lines join with a space\./,
-  );
-  expect(reportBlock).toMatch(
-    /The run needs that plain prose lead\. A paragraph followed by a bare dash list and no prose lead, a horizontal rule, and a bold lead start no such run\. A two-line paragraph after the lead, followed by a separate bare dash list, also starts no such run\./,
-  );
-  expect(reportBlock).toMatch(
-    /The lead follows the prose-lead rules, the whole-line bold heading included/,
-  );
-  expect(reportBlock).toMatch(/Two blank lines, or no blank line before it, start no new section/);
-  expect(reportBlock).toMatch(
-    /ordered list under a plain prose line below a `Label:` line stays unparseable/,
-  );
-  expect(reportBlock).toMatch(
-    /two blank lines under a label before a list make the block unparseable/,
-  );
-});
-
-// Usefulness: verifies the closing-block rule states that a plain or bold label name opening a list
-// item is item text inside a run and unparseable outside one (issues #1006 and #2013), so the prompt
-// matches the parser.
-test("the closing-block rule states the plain or bold label name list item", () => {
-  expect(reportBlock).toMatch(
-    /dash item or sub-item[^.]*report label name, plain or bold[^.]*item text/,
-  );
-  expect(reportBlock).toMatch(/outside a list under a label[^.]*unparseable/);
-});
-
-// Usefulness: verifies the closing-block rule states the whole-line bold heading exception of
-// issue #1367. It also scopes the grouping rule outside that fold. The prompt and parser then
-// agree on the fold that yields a report instead of null.
-test("the closing-block rule states the whole-line bold heading exception", () => {
-  expect(reportBlock).toMatch(/whole-line bold heading is the one `\*` exception/);
-  expect(reportBlock).toMatch(
-    /\*\*Reviewer notes\.\*\*` above `- a` reads `\*\*Reviewer notes\.\*\*: a`/,
-  );
-  expect(reportBlock).toMatch(/bold heading line that groups a dash list outside the prose fold/);
-});
-
-// Usefulness: verifies the closing-block rule scopes the star-line drop to the `Label:` form and
-// states the lone-heading value, so the child prompt matches the parser for both heading forms
-// (issue #2035). No other test pins this summary.
-test("the closing-block rule scopes the star-line summary to its heading form", () => {
-  expect(reportBlock).toMatch(
-    /Under a `Label:` line, a line that starts with `\*` counts as a list, is dropped from the block, or makes the block unparseable, so write none/,
-  );
-  expect(reportBlock).toMatch(
-    /A lone heading keeps a non-list `\*` line in its value run as the value/,
-  );
-});
-
-// Usefulness: verifies the rule names both issue #1380 shapes: an indented dash list under a label
-// with no parent item, and a repeated label. The rule lives in reportBlock, which every later worker
-// and reviewer turn repeats.
-test("the closing-block rule names an indented list under a label and a repeated label", () => {
-  expect(reportBlock).toMatch(/Each label appears once/);
-  expect(reportBlock).toMatch(/list directly under a label starts at column 0/i);
-  expect(reportBlock).toMatch(/indented dash list[^.]*no parent item above it[^.]*unparseable/);
-});
-
-// Usefulness: verifies the closing-block rule names the issue #1386 shape, a bold-lead paragraph
-// with its own dash list between two labels. The exact observed response stays unparseable, so the
-// prompt forbids the shape that produced a null report. No other test covers this shape.
-test("the closing-block rule names a bold-lead paragraph with its own dash list", () => {
-  const response = [
-    "Conclusion: done",
-    "Why: one line",
-    "",
-    "**Shared Git config incident.** The proxy read a stale config.",
-    "- **What changed:** a",
-    "- **Restored:** b",
-    "- **If you need to check:** c",
-    "- **After that:** d",
-    "",
-    "Blockers: none.",
-    "Checks: none",
-    "Notes: none",
-    "Deferred: none",
-  ].join("\n");
-  expect(parseReportBlock(response)).toBeNull();
-  expect(reportBlock).toMatch(/paragraph holds a bold lead and more prose on the same line/);
-  expect(reportBlock).toMatch(
-    /Under a `Label:` line, its own dash list between two labels makes the block unparseable: put the paragraph and its list under one label/,
-  );
-});
-
-// Usefulness: verifies the issue #1532 rule sends quoted or multi-paragraph text before the
-// closing block and names the shape that actually fails. A standalone quoted paragraph parses and
-// is dropped, so the rule must not call it unparseable. A dash list under a quoted prose line is
-// the failing shape that made the block null.
-test("the closing-block rule puts quoted or multi-paragraph text before the block", () => {
-  expect(reportBlock).toMatch(/quoted or multi-paragraph text before the closing block/);
-  expect(reportBlock).toMatch(/refer to it from one label/);
-  expect(reportBlock).toMatch(/Under a `Label:` line, a quoted paragraph alone supplies no value/);
-  expect(reportBlock).toMatch(
-    /dash list directly under a quoted prose line makes the block unparseable/,
-  );
-  const labels = ["Conclusion: done", "Why: one line", "Blockers: none", "Checks: none"];
-  const standalone = [
-    ...labels,
-    "",
-    "`flag_name` (2026-10-01) — <paragraph>",
-    "",
-    "Notes: none",
-    "Deferred: none",
-  ].join("\n");
-  const report = parseReportBlock(standalone);
-  expect(report).not.toBeNull();
-  expect(JSON.stringify(report)).not.toContain("flag_name");
-  const response = [
-    "Conclusion: done",
-    "Why:",
-    "- <item>",
-    "",
-    'Final flag text now in the PR body, under "Flag with an effect":',
-    "",
-    "`flag_name` (2026-10-01) — <paragraph>",
-    "- <item>",
-    "- <item>",
-    "",
-    "Blockers: none",
-    "Checks: none",
-    "Notes: none",
-    "Deferred: none",
-  ].join("\n");
-  expect(parseReportBlock(response)).toBeNull();
 });
 
 // Usefulness: issue #2135 — each json prompt leaves the fence tag line empty after the tag, so a child copies no trailing text.
 test("the json report rule ends the fence tag line with the tag", () => {
   const tag = "```agent-loop-report";
   const prompts = {
-    "worker first turn": workerPrompt("do the task", true, null, {}, "json"),
-    "worker later turn": workerPrompt("fix the finding", false, null, {}, "json"),
-    reviewer: reviewerPrompt({ prompt: "check the fix", reportFormat: "json" }),
+    "worker first turn": workerPrompt("do the task", true),
+    "worker later turn": workerPrompt("fix the finding", false),
+    reviewer: reviewerPrompt({ prompt: "check the fix" }),
   };
   for (const [name, prompt] of Object.entries(prompts)) {
     const line = prompt.split("\n").find((value) => value.includes(tag));
@@ -386,31 +202,6 @@ test("the json report rule ends the fence tag line with the tag", () => {
     const index = line.indexOf(tag);
     expect(line.slice(index + tag.length), name).toBe("");
     expect(prompt, name).toMatch(/column 0/);
-  }
-});
-
-// Usefulness: verifies requirement "the repair prompt states that Conclusion and Why come first"
-// (issue #2069). The repair of that shape keeps the same values in canonical order, so the prompt
-// names the order for a worker and a reviewer.
-test("the repair prompt states that Conclusion and Why come first", () => {
-  for (const reviewer of [false, true]) {
-    const prompt = closingBlockRepairPrompt({ reviewer }).replace(/\s+/g, " ");
-    expect(prompt).toContain("Put `Conclusion:` and `Why:` first, in that order.");
-  }
-});
-
-// Usefulness: verifies the issue #1380 rule forbids only the two observed shapes. A general
-// one-line label rule fails the test. So does a prompt that drops a documented fold.
-test("the closing-block rule forbids only the two observed shapes", () => {
-  expect(reportBlock).not.toMatch(/label[^.]{0,60}\bon (?:its|one|the same) line\b/i);
-  for (const fold of [
-    /dash-plus-one-space items[^.]*directly under a label[^.]*joins into that label's value/,
-    /sub-items[^.]*folds into its parent item with a comma/,
-    /indented prose line directly after an item or its sub-items folds/,
-    /dash or ordered list under a label after one blank line[^.]*joins/,
-    /blank line[^.]*one plain prose line[^.]*dash list joins/,
-  ]) {
-    expect(reportBlock, fold.source).toMatch(fold);
   }
 });
 
@@ -435,7 +226,7 @@ function workerBodyRuleCopy(prompt) {
 function parentBodyRuleCopy(prompt) {
   const start = prompt.indexOf("- A worker that edits the body of a shared issue");
   expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("\n- Treat an accept without a Checks line", start);
+  const end = prompt.indexOf("\n- Treat an accept without a non-empty checks value", start);
   expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
@@ -464,7 +255,7 @@ const UNQUOTABLE_WORKER = {
 
 // Usefulness: acceptance #2301 — the first-turn worker prompt carries the read-write-read fallback when its CLI path cannot be quoted.
 test("the first-turn worker prompt carries the no-command fallback in its rule copy", () => {
-  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, "markdown", null, {
+  const prompt = workerPrompt("do the task", true, null, UNQUOTABLE_WORKER, null, {
     pr: 42,
   });
   expect(bodyLockCommandForms(UNQUOTABLE_WORKER).append).toBeNull();
@@ -472,7 +263,7 @@ test("the first-turn worker prompt carries the no-command fallback in its rule c
     append: null,
     script: null,
   });
-  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, "markdown", null, {
+  const resumed = workerPrompt("do the task", false, null, UNQUOTABLE_WORKER, null, {
     pr: 42,
   });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
@@ -483,14 +274,14 @@ test("the first-turn worker prompt carries the no-command fallback in its rule c
 // Usefulness: acceptance #2301 — the first-turn worker rule copy carries the append form and the script form of this checkout.
 test("the first-turn worker copy carries the body-lock rule of this checkout", () => {
   expectDefaultBodyLockRule(
-    workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 })),
+    workerBodyRuleCopy(workerPrompt("do the task", true, null, {}, null, { pr: 42 })),
     "the first-turn worker copy",
   );
 });
 
 // Usefulness: acceptance #2301 changes for a resumed turn: the delta omits the body-lock rule and states that the first-turn rules hold.
 test("the resumed worker prompt omits the body-lock rule of this checkout", () => {
-  const resumed = workerPrompt("do the task", false, null, {}, "markdown", null, { pr: 42 });
+  const resumed = workerPrompt("do the task", false, null, {}, null, { pr: 42 });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("body-lock");
   expect(resumed).toContain("The first-turn rules still hold.");
@@ -594,7 +385,6 @@ test("the checkpoint names its trigger in POSIX and Windows worker prompts", () 
         true,
         "Task",
         slotOptions,
-        "json",
         null,
         {},
         checkpoint,

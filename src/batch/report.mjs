@@ -5,7 +5,6 @@ import { readTranscript } from "./steps.mjs";
 import { boundedWarnings } from "../lib/run-warnings.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
-import { parseVerdict } from "../lib/report.mjs";
 
 const BASE_SUMMARY_KEYS = ["changed", "verified", "deferred", "notDone", "open"];
 // A finish records exit 0, or exit 4 for an unresolved PR-head compare.
@@ -218,24 +217,18 @@ function reviewerFields(reviewer) {
 }
 
 /**
- * The verdict, findings, blockers, notes, and deferred values of the last reviewer result. A json
- * transcript reads the stored verdict only, and never parses the response with the Markdown parser
- * (ADR 0190, decision 6).
+ * The verdict, findings, blockers, notes, and deferred values of the last reviewer result. The
+ * stored verdict only is read; no response is parsed again.
  */
-function reviewerOutcome(events, reportFormat) {
+function reviewerOutcome(events) {
   let found = null;
   for (const event of events) {
     if (event.type !== "result" || event.role !== "reviewer") continue;
     const result = event.result;
     if (!isJsonObject(result) || result.status !== "ok") continue;
     const report = isJsonObject(result.report) ? result.report : null;
-    const response = typeof result.response === "string" ? result.response : "";
     const stated = report?.verdict ?? result.verdict;
-    const verdict = ["accept", "reject", "unknown"].includes(stated)
-      ? stated
-      : reportFormat === "json"
-        ? "unknown"
-        : parseVerdict(response);
+    const verdict = ["accept", "reject", "unknown"].includes(stated) ? stated : "unknown";
     const rawFindings = [report?.findings, result.findings].filter(isReviewerValue);
     const findings =
       rawFindings.length === 0
@@ -290,8 +283,7 @@ export function buildLoopReport(data, { attempts = 0, reviewOnly = false } = {})
   }
   const error =
     typeof data.error === "string" && data.error.trim() !== "" ? redactAndClean(data.error) : null;
-  const reportFormat = data.options?.reportFormat === "json" ? "json" : "markdown";
-  const reviewer = reviewOnly ? reviewerOutcome(lastEvents, reportFormat) : null;
+  const reviewer = reviewOnly ? reviewerOutcome(lastEvents) : null;
 
   return {
     state: "read",

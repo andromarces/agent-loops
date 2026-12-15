@@ -4,11 +4,13 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3, for a `json` run. A `json` null report carries `not-run`, and decision 5 stays in force.
+Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3, for a `json` run. A `json` null report carries `not-run`. Decision 3's not-run outcome stays in force.
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). Decisions 1, 2, 4, and 5 and the failed, null, and mismatched outcomes of decision 3 are now superseded in full. Decision 3's not-run outcome stays in force, and its consequences that restate the superseded parts are superseded with them.
 
 ## Superseded by
 
-[ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`, and decision 5 stays in force.
+[ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1, 2, and 4, and the `failed`, `null`, and `mismatched` outcomes of decision 3. A `json` null report carries `not-run`. Decision 3's not-run outcome stays in force.
 
 ## Date
 
@@ -48,6 +50,8 @@ A per-label exact match cannot accept a canonical restatement that moves the fol
 Andro Marces
 
 ## Links
+
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 
 - [Issue #2015](https://github.com/andromarces/agent-loops/issues/2015)
 - [PR #2018: Recover a worker report that lacks only Blockers after repair](https://github.com/andromarces/agent-loops/pull/2018)

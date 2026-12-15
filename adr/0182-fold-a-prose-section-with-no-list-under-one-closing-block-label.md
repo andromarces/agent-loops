@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+superseded
+
+Superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md): decision 11 removes the Markdown parser and prompt rules. [ADR 0267](0267-remove-the-markdown-report-format.md) implements that removal. Every decision in this ADR is replaced.
 
 ## Supersedes
 
@@ -49,6 +51,8 @@ An earlier draft parsed the reordered block and read labels above the block for 
 Andro Marces
 
 ## Links
+
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 
 - [Issue #2069](https://github.com/andromarces/agent-loops/issues/2069)
 - [PR #2073: Fold a prose section with no list and bar a reordered closing block](https://github.com/andromarces/agent-loops/pull/2073)

@@ -112,6 +112,7 @@ function probeTranscript(repo, options) {
     cwd: repo,
     options: {
       maxSteps: 2,
+      reportFormat: "json",
       timeout: 3600,
       requireAccept: false,
       pr: null,

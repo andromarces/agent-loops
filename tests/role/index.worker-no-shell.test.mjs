@@ -47,7 +47,7 @@ const INIT_FLAGS = [
   "--reviewer",
   "fake2",
   "--report-format",
-  "markdown",
+  "json",
 ];
 
 const NO_SHELL_FLAG = "--worker-no-shell";

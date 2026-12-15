@@ -10,6 +10,7 @@ import {
   undeclaredPrFromTranscript,
 } from "../../src/lib/gate.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 
@@ -17,7 +18,16 @@ const CWD = resolve("work-tree");
 
 const HEAD = "a".repeat(40);
 const DIGEST = "b".repeat(64);
-const ACCEPT = "Conclusion: ok.\nWhy: ok.\nBlockers: none.\nChecks: t\nVerdict: accept";
+const ACCEPT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "ok.",
+    why: "ok.",
+    blockers: "none.",
+    checks: "t",
+    verdict: "accept",
+  }) +
+  "\n```";
 const REVIEWED = { head: HEAD, digest: DIGEST, clean: true, exact: true };
 
 function resultEvent(role, response, reviewed = REVIEWED, status = "ok") {
@@ -37,7 +47,18 @@ const turn = (role, response, reviewed, status = "ok") => [
 function recordFor(events, start = freshGate()) {
   let state = start;
   for (const event of events) {
-    if (event.type === "result") state = applyResult(state, event.role, event.result);
+    if (event.type === "result") {
+      const result = event.result;
+      const parsed =
+        event.role === "reviewer" && typeof result?.response === "string"
+          ? parseReportRecord(result.response, { reviewer: true })
+          : null;
+      state = applyResult(
+        state,
+        event.role,
+        parsed ? { ...result, report: parsed.report, verdict: parsed.verdict } : result,
+      );
+    }
   }
   return { type: "gate", ...state };
 }

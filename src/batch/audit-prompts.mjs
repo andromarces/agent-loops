@@ -27,6 +27,26 @@ export function parseFindings(response) {
   return null;
 }
 
+/**
+ * The audit selection over the separate assistant messages of one turn, for one audit phase: the
+ * last message whose text the phase parser accepts, or the final message when none parses. The
+ * reviewer phase parses with parseFindings, each match phase with parseMatches, and the merge
+ * phase with parseMergedFindings. No Markdown report parsing takes part; leading and trailing
+ * whitespace of the selected text does not matter.
+ * @param {string[]} messages
+ * @param {(text: string) => unknown} [parse]
+ * @returns {string}
+ */
+export function selectAuditMessage(messages, parse = parseFindings) {
+  const texts = (Array.isArray(messages) ? messages : []).filter(
+    (text) => typeof text === "string",
+  );
+  for (let index = texts.length - 1; index >= 0; index -= 1) {
+    if (parse(texts[index]) !== null) return texts[index];
+  }
+  return texts.at(-1) ?? "";
+}
+
 function normalizeFindings(raw) {
   if (raw.length > MAX_FINDINGS) return null;
   const findings = [];

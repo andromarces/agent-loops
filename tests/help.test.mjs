@@ -175,15 +175,15 @@ test("headless and role help show the report format default", async () => {
   const headless = render(printHelp);
   const roleHelp = await renderRoleHelp();
   for (const help of [headless, roleHelp]) {
-    expect(help).toContain("--report-format markdown|json");
+    expect(help).toContain("--report-format json");
     expect(help).toMatch(/default:? json/i);
     expect(help).not.toMatch(/default:? markdown/i);
   }
   const optionsHelp = headless.slice(headless.indexOf("\nOptions:"));
-  expect(optionsHelp).toContain("--report-format markdown|json");
+  expect(optionsHelp).toContain("--report-format json");
   expect(optionsHelp).toMatch(/default:? json/i);
   expect(optionsHelp).not.toMatch(/default:? markdown/i);
-  expect(roleHelp).toContain("Init option: --report-format markdown|json (default json).");
+  expect(roleHelp).toContain("Init option: --report-format json (default json).");
 });
 
 // Usefulness: acceptance #2280 — the top-level help names the body-lock append mode beside the

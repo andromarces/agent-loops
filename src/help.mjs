@@ -106,7 +106,7 @@ Subcommands:
                                 --work-tree-root, --task-template, --require-specification,
                                 --setup-cmd, --setup-timeout, --test-cmd,
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
-                                --reviewer-workspace-write, --report-format markdown|json,
+                                --reviewer-workspace-write, --report-format json,
                                 --worker-no-shell, --worker-no-browser, the
                                 --<role>-model and --<role>-effort flags, and
                                 --fallback-reviewer <cli> with an optional
@@ -320,7 +320,7 @@ Role flags:
   --transcript <file>           Append invocation and result events (JSON lines).
   --resume-interrupted          Explicitly continue after an uncertain previous turn.
   --require-accept              finish only: refuse unless the latest reviewer turn
-                                accepted the current exact state, with a Checks line
+                                accepted the current exact state, with a non-empty checks value
                                 (work-first and review-first).
   --pr <pr>                    init or declare-pr. Declares the run PR work on this pull
                                 request, so a finish must end through the
@@ -380,7 +380,7 @@ Role flags:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`init only. ${REVIEWER_SANDBOX_TEXT} A later call can repeat the stored value or omit the flag, and any other value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
+  --report-format json ${wrapHelp("init only. Default: json, which ends each child response with one tagged JSON record. The state file stores the value, --resume-interrupted keeps it, and a later call that names another value is refused.")}
   --session-prompt-bytes <n>    ${wrapHelp("init only. The bound is a positive integer that covers a role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The state file stores the value, and a later call cannot change it.")}
 
 Options:
@@ -517,7 +517,7 @@ Options:
   --test-cmd-timeout <seconds>  ${wrapHelp(TEST_CMD_TIMEOUT_TEXT)}
   --reviewer-sandbox <mode>     ${wrapHelp(`${REVIEWER_SANDBOX_TEXT} With --continue-from, an omitted flag keeps the earlier mode, and another value is refused.`)}
   --reviewer-workspace-write    Alias of --reviewer-sandbox workspace-write.
-  --report-format markdown|json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. An explicit markdown keeps the Markdown closing block. The transcript stores the value, and --continue-from keeps it. An explicit markdown is allowed for a legacy run.")}
+  --report-format json ${wrapHelp("Default: json, which ends each child response with one tagged JSON record. The transcript stores the value, and --continue-from keeps it.")}
   --session-prompt-bytes <n>    ${wrapHelp("The bound is a positive integer that covers a worker or reviewer role session's summed promptBytes. Before a turn raises the sum above n, the runtime starts a fresh session. The fresh session gets the init task and a checkpoint. A fresh session resets the sum. The transcript stores the value, and --continue-from keeps it.")}
 
   A value flag also accepts the inline form --flag=value, for example

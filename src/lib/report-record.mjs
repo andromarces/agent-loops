@@ -1,7 +1,5 @@
 import { isJsonObject } from "./json.mjs";
 import {
-  acceptanceFailure,
-  copiedTaskReportLabels,
   fencedLines,
   hasQuotedText,
   paragraphCount,
@@ -63,18 +61,12 @@ function taggedOpeners(response) {
 
 /**
  * The first failing acceptance check, "verdict" or "checks", or null when the review is accepted.
- * A json run reads the validated verdict and report, and never parses the response with the Markdown
- * parser; a markdown run keeps `acceptanceFailure` (ADR 0190, decision 6).
- * @param {"markdown" | "json"} reportFormat
- * @param {string} response
+ * The validated verdict and report decide, and no response text is parsed again.
  * @param {object | null} report
  * @param {"accept" | "reject" | null} [verdict]
  * @returns {"verdict" | "checks" | null}
  */
-export function acceptanceFailureForFormat(reportFormat, response, report, verdict = null) {
-  if (reportFormat !== "json") {
-    return acceptanceFailure(response, report);
-  }
+export function acceptanceFailure(report, verdict = null) {
   if (verdict !== "accept") {
     return "verdict";
   }
@@ -217,8 +209,7 @@ function taskRecordValues(task) {
 
 /**
  * The record label names whose value equals the value of the same record label in the init task.
- * A task that holds a tagged record supplies the values directly, and a task without one keeps the
- * Markdown fold until removal (ADR 0190, decision 9).
+ * Only a tagged record in the init task supplies comparison values; a task without one supplies none.
  * @param {object | null} report
  * @param {string | null | undefined} task
  * @returns {string[]}
@@ -229,7 +220,7 @@ export function copiedTaskReportRecordLabels(report, task) {
   }
   const taskRecord = taskRecordValues(task);
   if (taskRecord === null) {
-    return copiedTaskReportLabels(report, task);
+    return [];
   }
   return RECORD_LABELS.filter(([key]) => {
     const value = report[key];

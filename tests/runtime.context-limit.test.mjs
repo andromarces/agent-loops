@@ -47,7 +47,14 @@ afterAll(async () => {
 });
 
 const WORKER_REPORT =
-  "Conclusion: worker prev\nWhy: tests pass\nBlockers: block one\nDeferred: defer one";
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "worker prev",
+    why: "tests pass",
+    blockers: "block one",
+    deferred: "defer one",
+  }) +
+  "\n```";
 
 // Usefulness: verifies an orchestrator context-limit error starts a fresh conversation with a checkpoint.
 test("an orchestrator context-limit error restarts the conversation once with a checkpoint", async () => {
@@ -73,7 +80,7 @@ test("an orchestrator context-limit error restarts the conversation once with a 
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     roles: {
       orchestrator: { kind: "orch", sessionId: null },
       worker: { kind: "work", sessionId: null },
@@ -123,7 +130,7 @@ test("a second orchestrator context-limit error fails the run", async () => {
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     roles: {
       orchestrator: { kind: "orch", sessionId: null },
       worker: { kind: "work", sessionId: null },
@@ -160,7 +167,7 @@ test("the headless configured bound starts a fresh worker session with task and 
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     sessionPromptBytes: 1,
     roles: {
       orchestrator: { kind: "orch", sessionId: null },
@@ -198,7 +205,7 @@ test("a continued run seeds the orchestrator checkpoint with the earlier child r
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     continued: true,
     earlierChildReport: {
       conclusion: "prior report",
@@ -256,7 +263,7 @@ test("an orchestrator replacement sum counts both replacement-session prompts", 
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     roles: {
       orchestrator: orchestratorRole,
       worker: { kind: "work", sessionId: null },
@@ -290,7 +297,7 @@ test("an orchestrator first-call replacement starts the sum in the new session",
     cwd: repo,
     maxSteps: 5,
     copyLocalFiles: false,
-    reportFormat: "markdown",
+    reportFormat: "json",
     roles: {
       orchestrator: orchestratorRole,
       worker: { kind: "work", sessionId: null },
@@ -334,7 +341,7 @@ test("a canceled orchestrator replacement stores only the new session bytes", as
       cwd: repo,
       maxSteps: 5,
       copyLocalFiles: false,
-      reportFormat: "markdown",
+      reportFormat: "json",
       signal: controller.signal,
       roles: {
         orchestrator: orchestratorRole,
@@ -369,7 +376,7 @@ test("an orchestrator launch failure stores a zero prompt-byte sum", async () =>
       cwd: repo,
       maxSteps: 5,
       copyLocalFiles: false,
-      reportFormat: "markdown",
+      reportFormat: "json",
       roles: {
         orchestrator: orchestratorRole,
         worker: { kind: "work", sessionId: null },

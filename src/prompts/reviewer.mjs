@@ -12,8 +12,6 @@ import {
   liveDataRule,
   probeCopyRule,
   processRule,
-  reportBlock,
-  reportLabelOrder,
   REQUIRE_CI_GATE_SENTENCE,
   secretFileRule,
   tempPathRule,
@@ -22,25 +20,11 @@ import {
   unnamedHostRule,
 } from "./rules.mjs";
 
-// Same closing block as reportBlock, with the verdict line inside it so the
-// model treats it as part of the mandatory block, not an optional extra. The
-// block already carries the Checks line, so the reviewer does not repeat it, and
-// the reviewer Checks line stays the only one a gate reads. The parent reads only
-// this block, so each blocker must stand inside it. Deferred excludes the
-// reviewer's own blockers and read-only rule.
-const reviewerReportBlock = `${reportBlock}
-
-State each blocker concretely in the Blockers line. Never refer to text outside the block, for example "the defects above". The reader sees only the block.
-
-Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in Blockers.
-
-Verdict: accept or reject. One word, nothing else on the line.`;
-
 // The same record as `jsonReportBlock`, with the reviewer verdict field and the acceptance evidence
 // rule inside it (ADR 0190, decisions 2 and 4).
 const reviewerJsonReportBlock = `${jsonReportBlock}
 
-A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accept needs a non-empty \`checks\` value. State no other \`Verdict:\` line outside the record.`;
+A reviewer record also holds \`verdict\`: \`"accept"\` or \`"reject"\`. An accept needs a non-empty \`checks\` value. State no other \`Verdict:\` line outside the record. State each blocker concretely in \`blockers\`. Never refer to text outside the record, for example "the defects above". The reader sees only the record. Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in \`blockers\`.`;
 
 // A run whose required-check status is unreadable or absent must not accept on a targeted test
 // run alone. No CI result backs that run.
@@ -205,8 +189,8 @@ const scratchPlacement = (scratchDir) =>
 // refuse, and the runtime removes it anyway.
 const ignoredPathRemoval = (scratchDir) =>
   scratchDir === null
-    ? "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove."
-    : "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.";
+    ? "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove."
+    : "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.";
 
 // A tool writes its own cache to a default location whatever the scratch folder is, and the removal
 // rules above read that cache as turn output. A Codex reviewer then runs a delete that automatic
@@ -276,14 +260,10 @@ const sandboxNotes = {
 const listWithAnd = (items) =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
 
-// Restates the closing block order on a resumed reviewer turn, read from the first-turn templates.
-const reviewerReportLead = (reportFormat) => {
-  if (reportFormat === "json") {
-    const keys = [...jsonReportKeys, "verdict"].map((key) => `\`${key}\``);
-    return `End your response with one report record in the tagged fenced block. List the keys in this order: ${listWithAnd(keys)}.`;
-  }
-  const labels = [...reportLabelOrder, "Verdict"].map((label) => `\`${label}:\``);
-  return `End your response with the closing block. List the labels in this order: ${listWithAnd(labels)}.`;
+// Restates the report record key order on a resumed reviewer turn, read from the first-turn templates.
+const reviewerReportLead = () => {
+  const keys = [...jsonReportKeys, "verdict"].map((key) => `\`${key}\``);
+  return `End your response with one report record in the tagged fenced block. List the keys in this order: ${listWithAnd(keys)}.`;
 };
 
 const auditSandboxNotes = {
@@ -302,13 +282,12 @@ const REVIEWER_READ_ONLY_RULE =
 // The runtime does not detect a breach.
 /**
  * Builds a reviewer turn prompt from one options object with `pr`, `prChecks`, `testRun`,
- * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`, `requiredCheckSourceUnreadable`,
- * and `reportFormat` options.
+ * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`,
+ * and `requiredCheckSourceUnreadable` options.
  * `pr` names the run's PR and adds the PR body accuracy check when set.
  * `prChecks` adds the runtime-read status, `testRun` adds the operator test-command result, and
  * `requiredCheckSourceUnreadable` states that no source is readable.
- * `resumed` sends the short delta with the re-read rule, `full` sends the full rule set, and
- * `reportFormat` selects the report shape.
+ * `resumed` sends the short delta with the re-read rule, and `full` sends the full rule set.
  * A full turn is the default without `resumed`, a resumed turn defaults to the delta, and a null
  * optional value omits its part.
  * `sandboxMode` adds its mode note, `task` adds the init task block, and `scratchDir` names the
@@ -326,7 +305,6 @@ export function reviewerPrompt({
   task = null,
   scratchDir = null,
   requiredCheckSourceUnreadable = false,
-  reportFormat = "markdown",
   checkpoint = null,
   checkpointTrigger = null,
   platform = process.platform,
@@ -353,9 +331,9 @@ export function reviewerPrompt({
 
 The first-turn rules still hold.${gateBlock}${testsBlock}${scratchBlock}${sandbox}
 
-${reviewerReportLead(reportFormat)}
+${reviewerReportLead()}
 
-${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
+${reviewerJsonReportBlock}
 
 ${initTaskBlock(task)}Instructions:
 ${prompt}`.trim(),
@@ -375,7 +353,7 @@ ${testSlotRule({ platform, execPath, cliPath })}
 
 ${resumedRule}${reviewerRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}${tests}${sandbox}
 
-${reportFormat === "json" ? reviewerJsonReportBlock : reviewerReportBlock}
+${reviewerJsonReportBlock}
 
 ${initTaskBlock(task)}${checkpointBlock(checkpoint, checkpointTrigger)}Instructions:
 ${prompt}
@@ -385,7 +363,7 @@ ${prompt}
 
 /**
  * Builds an audit reviewer prompt with the read-only, scratch, sandbox, and safety rules only.
- * It carries no closing block and no PR review rule.
+ * It carries no report block and no PR review rule: the findings document is the reply (ADR 0261 decision 9).
  */
 export function auditReviewerPrompt({ prompt, sandboxMode = null, scratchDir = null }) {
   const sandbox =

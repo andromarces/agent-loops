@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
 import { PR_BODY_SCOPE, testSlotRule } from "../../src/prompts/rules.mjs";
-import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
+import { auditReviewerPrompt, reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 
 const POSIX_PROMPT_PATHS = { execPath: "/opt/node/bin/node", cliPath: "/repo/src/cli.mjs" };
@@ -37,6 +37,51 @@ test("reviewer prompt bounds a program it runs to an ignored path or a temporary
   );
 });
 
+// Usefulness: verifies the first-turn reviewer prompt renders only the tagged json record inside its own report rule copy.
+test("first-turn reviewer prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("Instructions:", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const prompt = reviewerPrompt({ prompt: "check the tests" });
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`verdict`");
+  expect(copy).toContain("A reviewer record also holds");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("End your response with this block, kept short.");
+});
+
+// Usefulness: verifies the resumed reviewer prompt renders only the tagged json record inside its own report rule copy.
+test("resumed reviewer prompt renders only the json record in its report rule copy", () => {
+  const copyOf = (prompt) => {
+    const start = prompt.indexOf("End your response with one report record");
+    expect(start).toBeGreaterThan(-1);
+    const end = prompt.indexOf("Instructions:", start);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const prompt = reviewerPrompt({ prompt: "check the tests", resumed: true });
+  const copy = copyOf(prompt);
+  expect(copy).toContain("```agent-loop-report");
+  expect(copy).toContain("`verdict`");
+  expect(copy).toContain("A reviewer record also holds");
+  expect(copy).not.toContain("Conclusion:");
+  expect(copy).not.toContain("End your response with this block, kept short.");
+});
+
+// Usefulness: verifies the audit reviewer prompt renders no report block at all, neither a tagged record nor a Markdown block (ADR 0261 decision 9).
+test("the audit reviewer prompt renders neither report block", () => {
+  const prompt = auditReviewerPrompt({ prompt: "audit the revision" });
+  expect(prompt).not.toContain("agent-loop-report");
+  expect(prompt).not.toContain("End your response with this block, kept short.");
+  expect(prompt).not.toContain("Conclusion:");
+  expect(prompt).toContain("audit the revision");
+});
+
 // Usefulness: verifies every reviewer turn keeps the read-only guard and asks
 // for the closing report block plus the optional checks, notes, and deferred
 // labels, so the orchestrator receives the reviewer's reasoning, reported
@@ -45,20 +90,12 @@ test("reviewer prompt keeps the read-only guard and requires the closing report 
   const prompt = reviewerPrompt({ prompt: "check the tests" });
   expect(prompt).toContain(FILE_CHANGE_RULE);
   expect(prompt).toContain("check the tests");
-  expect(prompt).toContain("Conclusion:");
-  expect(prompt).toContain("Why:");
-  expect(prompt).toContain("Blockers:");
-  expect(prompt).toContain("Checks:");
-  expect(prompt).toContain("Notes:");
-  expect(prompt).toContain("Deferred:");
-});
-
-// Usefulness: verifies the reviewer prompt states that a table makes the block unparseable.
-// It also keeps the rule that tabular data goes in `- ` items (issue #1359).
-test("reviewer prompt states that the closing block holds no Markdown table", () => {
-  const prompt = reviewerPrompt({ prompt: "check the tests" }).replace(/\s+/g, " ");
-  expect(prompt).toContain("The block holds no Markdown table: a table makes it unparseable.");
-  expect(prompt).toContain("Put tabular data in `- ` items, one row per item.");
+  expect(prompt).toContain(`conclusion`);
+  expect(prompt).toContain(`why`);
+  expect(prompt).toContain(`blockers`);
+  expect(prompt).toContain(`checks`);
+  expect(prompt).toContain(`notes`);
+  expect(prompt).toContain(`deferred`);
 });
 
 // Usefulness: verifies the reviewer block carries exactly one Checks line, so
@@ -66,7 +103,7 @@ test("reviewer prompt states that the closing block holds no Markdown table", ()
 // after the worker block gained one (issue #310).
 test("reviewer prompt carries one Checks line", () => {
   const prompt = reviewerPrompt({ prompt: "check the tests" });
-  expect(prompt.split("Checks:")).toHaveLength(2);
+  expect(prompt.split("A reviewer record also holds")).toHaveLength(2);
 });
 
 // Usefulness: verifies every reviewer prompt traces a changed input, flag, or code path through
@@ -264,7 +301,7 @@ const namesPullRequest = (text) => /\bprs?\b/i.test(text) || /pull[ -]requests?/
 // one would drop a scoping line placed after one.
 const reviewerScopeOf = (prompt) => {
   const start = prompt.indexOf("Review scope");
-  const end = prompt.indexOf("End your response with this block");
+  const end = prompt.indexOf("End your response with one report record");
   return prompt.slice(start, end < 0 ? undefined : end).trimEnd();
 };
 
@@ -681,10 +718,12 @@ test.each([
 test("reviewer prompt requires each blocker stated inside the Blockers line", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    'State each blocker concretely in the Blockers line. Never refer to text outside the block, for example "the defects above". The reader sees only the block.',
+    'State each blocker concretely in `blockers`. Never refer to text outside the record, for example "the defects above". The reader sees only the record.',
   );
-  expect(prompt.indexOf("State each blocker")).toBeGreaterThan(prompt.indexOf("Deferred:"));
-  expect(prompt.split("Blockers:")).toHaveLength(2);
+  expect(prompt.indexOf("State each blocker")).toBeGreaterThan(
+    prompt.indexOf("End your response with one report record"),
+  );
+  expect(prompt.split("State each blocker")).toHaveLength(2);
 });
 
 // Usefulness: verifies the reviewer prompt keeps its own blockers and the read-only rule out of
@@ -693,7 +732,7 @@ test("reviewer prompt requires each blocker stated inside the Blockers line", ()
 test("reviewer prompt keeps its blockers and the read-only rule out of Deferred", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in Blockers.",
+    "Deferred never holds your own blockers or the fact that you apply no fix. An unfixed blocker stays only in `blockers`.",
   );
 });
 
@@ -701,7 +740,9 @@ test("reviewer prompt keeps its blockers and the read-only rule out of Deferred"
 // does not leak into the worker closing block (issue #1102).
 test("worker closing block does not carry the reviewer Deferred exclusion", () => {
   const prompt = workerPrompt("do the task", true);
-  expect(prompt).toContain('Deferred: items found but left out of scope, or "none".');
+  expect(prompt).toContain(
+    "The object holds `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`.",
+  );
   expect(prompt).not.toContain("Deferred never holds your own blockers");
 });
 
@@ -737,7 +778,7 @@ test("reviewer prompt carries the sandbox note of its mode only", () => {
 test("reviewer prompt keeps scratch output on a short path", () => {
   for (const platform of ["darwin", "linux", "win32"]) {
     const paths = platform === "win32" ? WINDOWS_PROMPT_PATHS : POSIX_PROMPT_PATHS;
-    for (const reportFormat of ["markdown", "json"]) {
+    for (const reportFormat of ["json"]) {
       const prompt = reviewerPrompt({
         prompt: "check the fix",
         platform,
@@ -881,7 +922,7 @@ test("reviewer prompt orders an ignored path inside the repository before a temp
 test("reviewer prompt tells the reviewer to remove temporary files it created outside the repository", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
   );
 });
 
@@ -891,7 +932,7 @@ test("reviewer prompt tells the reviewer to remove temporary files it created ou
 test("reviewer prompt tells the reviewer to remove the output it created under an ignored path", () => {
   const prompt = reviewerPrompt({ prompt: "check the fix" });
   expect(prompt).toContain(
-    "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. Name in Notes any entry that you cannot remove.",
   );
   expect(prompt).toContain(
     "Keep output that a later step needs, for example a coverage report that the task asks for. Name that output in Notes.",
@@ -920,10 +961,10 @@ test("reviewer prompt tells the reviewer to leave the runtime scratch folder to 
     scratchDir: "/work/.agent-loop/rev/ab12cd34",
   });
   expect(prompt).toContain(
-    "Before the closing block, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.",
+    "Before the report record, also remove every file or directory that this turn created under an ignored path inside the repository. The scratch folder is the one exception. Name in Notes any entry that you cannot remove. Do not delete the scratch folder. The runtime removes it.",
   );
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository",
   );
 });
 
@@ -940,7 +981,7 @@ test("reviewer prompt tells the reviewer not to report the runtime scratch folde
     "Do not name the scratch folder in Notes or as an open or leftover item, because the runtime removes it.",
   );
   expect(prompt).toContain(
-    "Before the closing block, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
+    "Before the report record, remove every temporary file or directory that this turn created outside the repository. Name in Notes any entry that you cannot remove.",
   );
 });
 
@@ -1042,18 +1083,12 @@ test("reviewer prompt bars the deletion of an entry that the turn cannot show it
   );
 });
 
-// Usefulness: verifies #2330 — bars writes to pre-existing entries, unlike the deletion test, with cache and Git exemptions in both formats.
-test.each([
-  ["markdown", {}],
-  ["json", { reportFormat: "json" }],
-])(
-  "reviewer prompt bars a write to an entry that existed before the turn in %s format",
-  (_name, options) => {
-    expect(reviewerPrompt({ prompt: "check the fix", ...options })).toContain(
-      "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead. A tool's write to its own default cache is exempt. So is a write by Git or the test slot wrapper to its own metadata or lock files.",
-    );
-  },
-);
+// Usefulness: verifies #2330 — bars writes to pre-existing entries, with cache and Git exemptions.
+test("reviewer prompt bars a write to an entry that existed before the turn", () => {
+  expect(reviewerPrompt({ prompt: "check the fix" })).toContain(
+    "Never write to, truncate, or redirect into an entry that existed before this turn. Replay or edit a copy under turn output instead. A tool's write to its own default cache is exempt. So is a write by Git or the test slot wrapper to its own metadata or lock files.",
+  );
+});
 
 // Usefulness: verifies acceptance #1171 — the cache rule names no tool, as the issue requires, so
 // it fits any repository; the removal rule it limits stays in the prompt.
@@ -1147,54 +1182,44 @@ const NO_READABLE_CHECKS_RULE =
   "When no readable required-check status covers the reviewed head, an accept needs more than a targeted test run. Run a full test suite through the test slot wrapper, or read every check on the reviewed head. A targeted test run alone does not support an accept. Report CI that is pending in Checks.";
 
 // Usefulness: verifies a resumed reviewer turn in either report format sends a delta with every evidence field.
-test.each(["markdown", "json"])(
-  "a resumed reviewer %s prompt sends a delta with the resumed rule and evidence",
-  (reportFormat) => {
-    const first = reviewerPrompt({ prompt: "review the change", reportFormat });
-    const prompt = reviewerPrompt({
-      prompt: "review the change",
-      resumed: true,
-      reportFormat,
-      prChecks: { pr: 77, summary: "required checks pass" },
-      testRun: {
-        command: "node --test",
-        summary: "13 passed",
-        tail: "ok tail",
-        truncated: false,
-        outputBytes: 7,
-      },
-      sandboxMode: "read-only",
-      scratchDir: "/scratch-dir",
-      requiredCheckSourceUnreadable: true,
-    });
-    expect(prompt).toContain("review the change");
-    expect(prompt).toContain(RESUMED_RULE);
-    expect(prompt).toContain("The first-turn rules still hold.");
-    expect(prompt).toContain("required checks pass");
-    expect(prompt).toContain("node --test");
-    expect(prompt).toContain("13 passed");
-    expect(prompt).toContain("ok tail");
-    expect(prompt).toContain(JSON.stringify("/scratch-dir"));
-    expect(prompt).toContain("Sandbox note, supplied by the runtime:");
-    expect(prompt).toContain(NO_READABLE_CHECKS_RULE);
-    expect(prompt).not.toContain("Do not change a tracked file");
-    expect(prompt).not.toContain("Review scope, in addition to the task below:");
-    expect(prompt).not.toContain("A test, build, or probe follows these rules:");
-    expect(prompt).not.toContain("Never read, print, or quote `.env`");
-    expect(prompt).not.toContain("Do not write to GitHub or any remote.");
-    expect(prompt).not.toContain("Never stop, kill, or signal a process");
-    expect(prompt).not.toContain("Contact no host or service");
-    expect(first.length).toBeGreaterThan(prompt.length);
-    if (reportFormat === "json") {
-      expect(prompt).toContain("```agent-loop-report");
-      expect(prompt).toContain("`verdict`");
-    } else {
-      expect(prompt).toContain("Conclusion: one or two sentences.");
-      expect(prompt).toContain("Verdict: accept or reject.");
-      expect(prompt).toContain("`Verdict:`");
-    }
-  },
-);
+test("a resumed reviewer prompt sends a delta with the resumed rule and evidence", () => {
+  const first = reviewerPrompt({ prompt: "review the change" });
+  const prompt = reviewerPrompt({
+    prompt: "review the change",
+    resumed: true,
+    prChecks: { pr: 77, summary: "required checks pass" },
+    testRun: {
+      command: "node --test",
+      summary: "13 passed",
+      tail: "ok tail",
+      truncated: false,
+      outputBytes: 7,
+    },
+    sandboxMode: "read-only",
+    scratchDir: "/scratch-dir",
+    requiredCheckSourceUnreadable: true,
+  });
+  expect(prompt).toContain("review the change");
+  expect(prompt).toContain(RESUMED_RULE);
+  expect(prompt).toContain("The first-turn rules still hold.");
+  expect(prompt).toContain("required checks pass");
+  expect(prompt).toContain("node --test");
+  expect(prompt).toContain("13 passed");
+  expect(prompt).toContain("ok tail");
+  expect(prompt).toContain(JSON.stringify("/scratch-dir"));
+  expect(prompt).toContain("Sandbox note, supplied by the runtime:");
+  expect(prompt).toContain(NO_READABLE_CHECKS_RULE);
+  expect(prompt).not.toContain("Do not change a tracked file");
+  expect(prompt).not.toContain("Review scope, in addition to the task below:");
+  expect(prompt).not.toContain("A test, build, or probe follows these rules:");
+  expect(prompt).not.toContain("Never read, print, or quote `.env`");
+  expect(prompt).not.toContain("Do not write to GitHub or any remote.");
+  expect(prompt).not.toContain("Never stop, kill, or signal a process");
+  expect(prompt).not.toContain("Contact no host or service");
+  expect(first.length).toBeGreaterThan(prompt.length);
+  expect(prompt).toContain("```agent-loop-report");
+  expect(prompt).toContain("`verdict`");
+});
 
 // Usefulness: verifies a resumed reviewer delta names a named PR and keeps the first-turn rules separate from the delta.
 test("a resumed reviewer prompt keeps the named PR evidence", () => {
@@ -1209,53 +1234,43 @@ test("a resumed reviewer prompt keeps the named PR evidence", () => {
 });
 
 // Usefulness: verifies a resumed reviewer prompt keeps the required-check and PR body gate rules in either report format.
-test.each(["markdown", "json"])(
-  "a resumed reviewer %s prompt keeps the PR gate rules",
-  (reportFormat) => {
-    const prompt = reviewerPrompt({
-      prompt: "review the change",
-      resumed: true,
-      reportFormat,
-      pr: { number: 42, repo: "owner/repo" },
-    });
-    expect(prompt).toContain(
-      "When the task or this prompt names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
-    );
-    expect(prompt).toContain(
-      "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
-    );
-    expect(prompt).toContain(
-      "Check the pull request title against the reviewed head the same way.",
-    );
-    expect(prompt).toContain(PR_BODY_SCOPE);
-  },
-);
+test("a resumed reviewer prompt keeps the PR gate rules", () => {
+  const prompt = reviewerPrompt({
+    prompt: "review the change",
+    resumed: true,
+    pr: { number: 42, repo: "owner/repo" },
+  });
+  expect(prompt).toContain(
+    "When the task or this prompt names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
+  );
+  expect(prompt).toContain(
+    "When the task or this prompt names a pull request, check that each claim in the pull request body matches the reviewed head.",
+  );
+  expect(prompt).toContain("Check the pull request title against the reviewed head the same way.");
+  expect(prompt).toContain(PR_BODY_SCOPE);
+});
 
 // Usefulness: verifies a resumed reviewer prompt keeps the ADR 0197 tracking gate on every review in both formats.
-test.each(["markdown", "json"])(
-  "a resumed reviewer %s prompt keeps the tracking gate",
-  (reportFormat) => {
-    const prompt = reviewerPrompt({
-      prompt: "review the change",
-      resumed: true,
-      reportFormat,
-    });
-    expect(prompt).toContain(
-      "When the task names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
-    );
-    expect(prompt).not.toContain("pull request body");
-    expect(prompt).toContain(
-      "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`.",
-    );
-    expect(prompt).toContain(
-      "When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject.",
-    );
-    expect(prompt).toContain("A worker's judgment that no item is needed never overrides this.");
-    expect(prompt).toContain(
-      "When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.",
-    );
-  },
-);
+test("a resumed reviewer prompt keeps the tracking gate", () => {
+  const prompt = reviewerPrompt({
+    prompt: "review the change",
+    resumed: true,
+  });
+  expect(prompt).toContain(
+    "When the task names a pull request, read the required checks for the reviewed head with gh pr checks <pr> --required.",
+  );
+  expect(prompt).not.toContain("pull request body");
+  expect(prompt).toContain(
+    "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`.",
+  );
+  expect(prompt).toContain(
+    "When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject.",
+  );
+  expect(prompt).toContain("A worker's judgment that no item is needed never overrides this.");
+  expect(prompt).toContain(
+    "When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.",
+  );
+});
 
 const WINDOWS_PROMPT_TEXT = [
   /\bcmd\b/i,
@@ -1279,10 +1294,7 @@ test("reviewer prompt omits Windows text on darwin and linux and keeps POSIX for
   const plain = plainPromptPaths(POSIX_PROMPT_PATHS);
   for (const platform of ["darwin", "linux"]) {
     const baseOptions = { prompt: "check the fix", platform, ...POSIX_PROMPT_PATHS };
-    const forms = [
-      ["markdown", reviewerPrompt({ ...baseOptions, reportFormat: "markdown" })],
-      ["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })],
-    ];
+    const forms = [["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })]];
     for (const [name, prompt] of forms) {
       for (const pattern of WINDOWS_PROMPT_TEXT) {
         expect(prompt, `${platform} ${name}: ${pattern.source}`).not.toMatch(pattern);
@@ -1314,10 +1326,7 @@ test("reviewer prompt omits Windows text on darwin and linux and keeps POSIX for
 test("reviewer prompt keeps every Windows form on win32", () => {
   const plain = plainPromptPaths(WINDOWS_PROMPT_PATHS);
   const baseOptions = { prompt: "check the fix", platform: "win32", ...WINDOWS_PROMPT_PATHS };
-  const forms = [
-    ["markdown", reviewerPrompt({ ...baseOptions, reportFormat: "markdown" })],
-    ["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })],
-  ];
+  const forms = [["json", reviewerPrompt({ ...baseOptions, reportFormat: "json" })]];
   const nullDeviceWindows =
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
   const probeRemovalWindows =

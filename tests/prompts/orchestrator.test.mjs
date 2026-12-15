@@ -123,7 +123,7 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   // Every child turn closes with a report block, and the block requires
   // conclusion, why, and blockers while checks, notes, and deferred are optional.
-  expectRule(prompt, /report block/i, /child turn/i);
+  expectRule(prompt, /report record/i, /child turn/i);
   expectRule(prompt, /conclusion/i, /\bwhy\b/i, /\bblockers\b/i, /required/i);
   expectRule(prompt, /\bchecks\b/i, /\bnotes\b/i, /\bdeferred\b/i, /optional/i);
   // A deferred item is carried forward. It leaves the list when a later worker
@@ -199,12 +199,12 @@ test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
 // Usefulness: verifies every orchestrator kind renders the reviewer label order, Conclusion first and Verdict last (issue #1816).
 test("every orchestrator kind states the reviewer label order", () => {
   const rule =
-    "When a reviewer prompt names the closing block labels, keep the preamble order: `Conclusion:` first, then `Why:`, `Blockers:`, `Checks:`, `Notes:`, `Deferred:`, and `Verdict:` last. No label line sits above `Conclusion:`.";
+    "When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` last.";
   for (const orchestratorKind of ["claude", "codex", "agy", "opencode", "copilot", null]) {
     const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, orchestratorKind });
     expect(prompt, String(orchestratorKind)).toContain(rule);
-    expect(prompt.indexOf("Conclusion:"), String(orchestratorKind)).toBeLessThan(
-      prompt.indexOf("Verdict:"),
+    expect(prompt.indexOf(`conclusion`), String(orchestratorKind)).toBeLessThan(
+      prompt.indexOf(`verdict`),
     );
   }
 });
@@ -244,7 +244,7 @@ test("a Claude orchestrator prompt states the plan-mode guard", () => {
 // interactive instructions state that rule on `report.checks` instead, so this
 // pattern guards the headless prompt only. The subject stays open (`every`,
 // `each`) so a reword of the subject does not break the rule.
-const EVERY_CHILD_TURN_CHECKS = /child turn[^.]*checks line/i;
+const EVERY_CHILD_TURN_CHECKS = /child turn[^.]*checks value/i;
 
 // Usefulness: verifies the headless parent knows every child turn reports its
 // commands, and that only the reviewer Checks line gates, so a reported worker
@@ -459,16 +459,10 @@ test("resultPrompt sends raw for a worker outside-block exception", () => {
   expect(payloadOf(noPointer)).not.toHaveProperty("raw");
 });
 
-// Usefulness: verifies reviewer accept and reject results render different headless prompts with the right verdict in both formats.
-test("resultPrompt carries the reviewer verdict in both report formats", () => {
+// Usefulness: verifies the headless result prompt carries the reviewer verdict from the validated record.
+test("resultPrompt carries the reviewer verdict from the record", () => {
   const report = { conclusion: "done", why: "ok", blockers: "none" };
-  const markdown = (verdict) => ({
-    role: "reviewer",
-    status: "ok",
-    response: `Conclusion: done\nWhy: ok\nBlockers: none\nVerdict: ${verdict}`,
-    report,
-  });
-  const json = (verdict) => ({
+  const make = (verdict) => ({
     role: "reviewer",
     status: "ok",
     response: "raw response",
@@ -477,32 +471,40 @@ test("resultPrompt carries the reviewer verdict in both report formats", () => {
   });
   const payloadOf = (prompt) =>
     JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
-  for (const reportFormat of ["markdown", "json"]) {
-    const make = reportFormat === "markdown" ? markdown : json;
-    const accept = resultPrompt({
-      result: make("accept"),
-      stepsUsed: 1,
-      maxSteps: 3,
-      reportFormat,
-    });
-    const reject = resultPrompt({
-      result: make("reject"),
-      stepsUsed: 1,
-      maxSteps: 3,
-      reportFormat,
-    });
-    expect(payloadOf(accept).verdict, reportFormat).toBe("accept");
-    expect(payloadOf(reject).verdict, reportFormat).toBe("reject");
-    expect(accept, reportFormat).not.toBe(reject);
-  }
+  const accept = resultPrompt({ result: make("accept"), stepsUsed: 1, maxSteps: 3 });
+  const reject = resultPrompt({ result: make("reject"), stepsUsed: 1, maxSteps: 3 });
+  expect(payloadOf(accept).verdict).toBe("accept");
+  expect(payloadOf(reject).verdict).toBe("reject");
+  expect(accept).not.toBe(reject);
+});
+
+// Usefulness: verifies the json null-report re-ask sentence itself asks for the report record with keys in order, inside that sentence only.
+test("the headless prompt re-ask sentence asks for the report record", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const start = prompt.indexOf("A worker or reviewer result with `report: null` gets one");
+  expect(start).toBeGreaterThan(-1);
+  const end = prompt.indexOf("current state.", start) + "current state.".length;
+  const sentence = prompt.slice(start, end);
+  expect(sentence).toContain("report record");
+  expect(sentence).toContain("keys in order");
+  expect(sentence).not.toContain("closing block");
+  expect(sentence).not.toContain("labels in order");
 });
 
 // Usefulness: verifies issue #2156 — a headless result with a null report gets one run_worker or
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expectRule(prompt, /report: null/, /run_worker or run_reviewer/i, /same role/i);
-  expectRule(prompt, /previous closing block/i, /labels in order/i, /no new work/i);
+  expectRule(
+    prompt,
+    /report: null/,
+    /run_worker or run_reviewer/i,
+    /same role/i,
+    /report record/i,
+    /keys in order/i,
+    /no new work/i,
+  );
+
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
   // A reviewer follow-up credits the restated verdict only on an exact, unchanged snapshot.
@@ -525,38 +527,25 @@ test("the headless prompt asks for the closing block alone when report is null",
   expectRule(prompt, /full run_reviewer turn/i, /current state/i);
 });
 
-// Usefulness: verifies a json run's null-report follow-up asks for the JSON record, not Markdown labels.
-test("the headless prompt asks for the JSON record after a null report in a json run", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, reportFormat: "json" });
-  expect(prompt).toContain("asks only for the JSON record of the previous turn");
-  expect(prompt).not.toContain("closing block of the previous turn");
-  const markdown = initialPrompt({
-    task: "Implement feature X",
-    maxSteps: 10,
-    reportFormat: "markdown",
-  });
-  expect(markdown).not.toMatch(/JSON record|tagged JSON/);
-});
-
-// Usefulness: verifies the headless result prompt names the outside-block field for both roles and its
-// restatement turn (issue #1910).
+// Usefulness: verifies the headless result prompt names the outside-block field for a result that carries it and its restatement turn (issue #1910).
 test("the headless result prompt states the outside-block report label rule", () => {
   const prompt = resultPrompt({
     result: {
       role: "worker",
       status: "ok",
       response: "done",
+      report: { conclusion: "done", why: "ok", blockers: "none" },
       reportOutsideBlockLabels: ["Why"],
     },
     stepsUsed: 1,
     maxSteps: 3,
   });
-  expectRule(prompt, /reportOutsideBlockLabels/, /closing block/i);
+  expectRule(prompt, /reportOutsideBlockLabels/, /report record/i);
   expectRule(prompt, /worker or reviewer report/i);
   expectRule(
     prompt,
     /dispatch one turn of the same role/i,
-    /named result inside the closing block/i,
+    /named result inside the report record/i,
   );
 });
 
@@ -709,7 +698,12 @@ test("initialPrompt states the completion rule and its mode mapping", () => {
   expectRule(prompt, /do not finish[^.!?]{0,60}changed state[^.!?]{0,60}reviewer accept/i);
   // The accept that satisfies it is the one a later reviewer turn returns for that
   // state, and finish waits for it.
-  expectRule(prompt, /finish[^.!?]{0,40}\b(?:only|once|until)\b/i, /reviewer/i, /Verdict: accept/i);
+  expectRule(
+    prompt,
+    /finish[^.!?]{0,40}\b(?:only|once|until)\b/i,
+    /reviewer/i,
+    /record with verdict accept/i,
+  );
   // With no worker turn, the task is review-only: finish on the reviewer report
   // whatever the verdict, and record that verdict in verified.
   expectRule(prompt, /worker/i, /review-only/i, /\bfinish\b/i);
@@ -1074,7 +1068,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   const rule =
     "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
   const supplied =
-    " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer Checks line.";
+    " This run names PR #42, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result, so compare it with the reviewer checks value.";
   const advisory = " The advisory status read above reports to the reviewer and never enforces.";
 
   const noGate = initialPrompt({ task: "T", maxSteps: 10 });
@@ -1810,7 +1804,6 @@ test("the worker prompt carries the body-lock commands and body edit steps", () 
       cliPath: "/opt/agent-loop/src/cli.mjs",
       platform: "linux",
     },
-    "markdown",
     null,
     { pr: 42 },
   ).replace(/\s+/g, " ");
@@ -1850,10 +1843,7 @@ test("a declared PR states that the runtime supplies the required-check status",
 
 // Usefulness: verifies requirement "the worker prompt states the body diff check before the write, line endings included" (issue #2099): this route needs its own rule.
 test("the worker prompt puts the body diff check before the write", () => {
-  const prompt = workerPrompt("do the task", true, null, {}, "markdown", null, { pr: 42 }).replace(
-    /\s+/g,
-    " ",
-  );
+  const prompt = workerPrompt("do the task", true, null, {}, null, { pr: 42 }).replace(/\s+/g, " ");
   expectRule(prompt, /before the write/i, /first read/i, /edited file/i);
   expectRule(prompt, /line endings included/i, /before the write/i);
   expectRule(prompt, /only the target lines differ/i, /before the write/i);
@@ -2752,12 +2742,12 @@ test("conditional field rules render only in a result prompt that carries the fi
     [
       "reportOutsideBlockLabels",
       ["Why"],
-      /points outside the closing block adds `reportOutsideBlockLabels`/,
+      /points outside the report record adds `reportOutsideBlockLabels`/,
     ],
     [
       "reportCopiedTaskLabels",
       ["Conclusion"],
-      /value equals an init task label value adds `reportCopiedTaskLabels`/,
+      /value equals an init task value adds `reportCopiedTaskLabels`/,
     ],
     ["refusal", "provider-safety", /do not resend the same prompt/],
     [
@@ -2794,22 +2784,14 @@ test("conditional field rules render only in a result prompt that carries the fi
   expect(undeclared).toMatch(/A finish with "unresolvedCompare": true is refused/);
 });
 
-// Usefulness: verifies the first prompt renders the chosen format follow-up rules and omits the other format.
-test("initialPrompt renders only the chosen report format follow-up rules", () => {
-  const base = { task: "Implement feature X", maxSteps: 10 };
-  const markdown = initialPrompt({ ...base, reportFormat: "markdown" });
-  expect(markdown).toContain(
-    "That turn asks only for the previous closing block, with its labels in order and no new work.",
+// Usefulness: verifies the headless prompt renders only the json report follow-up rules.
+test("initialPrompt renders only the json report follow-up rules", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  expect(prompt).toContain(
+    "asks only for the report record of the previous turn, with the keys in order, and no new work",
   );
-  expect(markdown).not.toMatch(/JSON record|tagged JSON/);
-
-  const json = initialPrompt({ ...base, reportFormat: "json" });
-  expect(json).toContain(
-    "That turn asks only for the JSON record of the previous turn, with no new work.",
-  );
-  expect(json).not.toContain("closing report block");
-  expect(json).not.toContain("previous closing block");
-  expect(json).not.toContain("closing block labels");
+  expect(prompt).not.toContain("previous closing block");
+  expect(prompt).not.toContain("closing block labels");
 });
 
 // Usefulness: verifies the first prompt holds no worker shell command, git push included.

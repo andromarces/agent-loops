@@ -10,11 +10,13 @@ This ADR is partially superseded by [ADR 0137: Name a report value copied from t
 - The third consequence's rule that a plain task quotation still parses as a block with the prompt rule as the mitigation.
 - Alternative 3's rejection of an envelope field for the copied label.
 
-Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1 and 2 for a `json` run, the fenced-line rules of the Markdown block. Decisions 3, 4, and 6 stay in force, and decisions 1 and 2 stay in force for a `markdown` run.
+Partially superseded by [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md). The superseded parts are decisions 1 and 2 for a `json` run, the fenced-line rules of the Markdown block. Decision 3 stays in force, and decision 4's accept-gate part stays in force.
+
+Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decisions 1, 2, 5, and 6, the list-fold, repair, verdict-shape, and OpenCode-guard parts of decision 4, and the fenced-quotation, plain-quotation, OpenCode-guard, and report-shape consequences that restate them. Decision 3 stays in force, and decision 4s accept-gate part stays in force.
 
 ## Superseded by
 
-[ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1 and 2, the fenced-line rules of the Markdown block. Decisions 3, 4, and 6 stay in force, and decisions 1 and 2 stay in force for a `markdown` run.
+[ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) partially supersedes this ADR for a `json` run. The replaced parts are decisions 1 and 2, the fenced-line rules of the Markdown block. Decision 3 stays in force, and decision 4's accept-gate part stays in force.
 
 This ADR supersedes no earlier decision. It records the choices of issue #1909: a parser fix for a fenced quotation and a prompt rule at the init task block.
 
@@ -96,6 +98,8 @@ Run on 2026-11-13 on macOS 27.3 build 26C5035r with Node v27.0.0-alpha.0.1.0. Th
 Andro Marces
 
 ## Links
+
+- [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 
 - [Issue #1909](https://github.com/andromarces/agent-loops/issues/1909)
 - [PR #1912](https://github.com/andromarces/agent-loops/pull/1912)

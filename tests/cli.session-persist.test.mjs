@@ -840,6 +840,7 @@ test.each([{ snapshotFails: false }, { snapshotFails: true }])(
       earlier,
       JSON.stringify({
         cwd: repo,
+        options: { reportFormat: "json" },
         roles: {
           orchestrator: role("claude", "11111111-1111-4111-8111-111111111111", {
             sessionUnconfirmed: true,

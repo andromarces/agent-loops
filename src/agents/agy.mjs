@@ -98,5 +98,5 @@ export async function runAgy(state, prompt, options = {}) {
   state.sessionId = conversationId;
   setMainLoopUsage(state, result?.usage);
 
-  return reportText(result.response ?? "", options.reportFormat);
+  return reportText(result.response ?? "");
 }

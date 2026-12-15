@@ -1,42 +1,6 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * Closing block every child turn must end with. The orchestrator sees only the child's final
- * response, so the block carries the reasoning and open items it otherwise re-derives.
- */
-export const reportBlock = `
-End your response with this block, kept short. Each label appears once, plain at column 0. An indented dash list directly under a label with no parent item above it makes the block unparseable. A list directly under a label starts at column 0. A list of dash-plus-one-space items (\`- item\`) directly under a label, empty or not, joins into that label's value.
-
-A paragraph holds a bold lead and more prose on the same line. Under a \`Label:\` line, its own dash list between two labels makes the block unparseable: put the paragraph and its list under one label.
-
-Put quoted or multi-paragraph text before the closing block, not inside it, and refer to it from one label with a short line. The label keeps the short result that the parent reads. Under a \`Label:\` line, a quoted paragraph alone supplies no value, and a dash list directly under a quoted prose line makes the block unparseable.
-
-Every nesting level of sub-items folds into its parent item with a comma. Each sub-item line holds spaces to the parent text column, a dash or \`N. \` marker, one space, then the text. An ordered list (\`1. item\`) under a label joins that label's value the same way. Its sub-items sit at the column where the item text starts. A dash or ordered list under a label after one blank line joins that label's value too, with \`; \` when the label holds text. An ordered list under a plain prose line below a \`Label:\` line stays unparseable, and two blank lines under a label before a list make the block unparseable.
-
-Under a \`Label:\` line, after the label value, any number of sections follow, with one blank line before each. A section is a bare dash list, or a prose lead with its dash list. A run under one label folds when a plain prose paragraph with no list is followed by a plain prose lead with its dash list: the paragraph joins as \`; <prose>\`, and its lines join with a space. The run needs that plain prose lead. A paragraph followed by a bare dash list and no prose lead, a horizontal rule, and a bold lead start no such run. A two-line paragraph after the lead, followed by a separate bare dash list, also starts no such run. The lead follows the prose-lead rules, the whole-line bold heading included. The list sits directly under the lead, or after one blank line when the lead is plain prose. A section needs exactly one blank line before it. Two blank lines, or no blank line before it, start no new section, so the existing rules decide that shape.
-
-An indented prose line directly after an item or its sub-items folds into that item with a space, unless it reads as a label line: after Unicode NFKC normalization, skip every leading character that is no letter or digit and one optional number, then a report label name or \`Verdict\`, any case, optional whitespace, and a character that is no letter, digit, or whitespace follow. Any colon variant, separator, or markup count therefore refuses, and a label word that a letter, or whitespace and a letter, follows is prose.
-
-A bold heading line that groups a dash list outside the prose fold below makes the block unparseable: put each group under one label instead. A dash item or sub-item inside such a list may open with a report label name, plain or bold, for example \`- Notes: ran\` or \`- **Deferred:** later\`, and stays item text. The same line outside a list under a label, or any other decorated label, makes the block unparseable.
-
-A blank line, then one plain prose line, then a dash list joins the label above as the prose, a colon, and the items. The dash list sits directly under the prose line or after one blank line. A whole-line bold heading is the one \`*\` exception: \`**Reviewer notes.**\` above \`- a\` reads \`**Reviewer notes.**: a\`. Any other list or nesting, an indented label, or a decorated label makes the whole block unparseable. Under a \`Label:\` line, a line that starts with \`*\` counts as a list, is dropped from the block, or makes the block unparseable, so write none. A lone heading keeps a non-list \`*\` line in its value run as the value.
-
-The prose line must not start with whitespace, an asterisk, an underscore, a backtick, a greater-than sign, or a hash. It must not be a list. A report label name or \`Verdict\`, in any case, followed by any run of asterisks, underscores, or backticks, optional whitespace, and a colon refuses it.
-
-The block holds no Markdown table: a table makes it unparseable. Put tabular data in \`- \` items, one row per item.
-
-Conclusion: one or two sentences.
-Why: the decisive evidence behind the conclusion.
-Blockers: anything unresolved that the next turn must know, or "none".
-
-The \`Conclusion\`, \`Why\`, and \`Blockers\` labels are required: a block that lacks one does not parse.
-
-Checks: the commands that ran and their results, or "none". One line.
-Notes: non-blocking findings the next turn does not need to act on, or "none".
-Deferred: items found but left out of scope, or "none".
-`.trim();
-
-/**
  * Closing record every child turn must end with in a `json` run (ADR 0190, decisions 1, 2, and 10).
  * The record carries every result the parent needs, because the interactive envelope sends only the
  * report when it parses.
@@ -51,17 +15,6 @@ The record must hold every result the parent needs. Keep each finding, decision,
 `.trim();
 
 /**
- * The report labels in the order that `reportBlock` states them. A resumed turn
- * restates that order from this list, so the labels have one source.
- */
-export const reportLabelOrder = Object.freeze(
-  reportBlock
-    .split("\n")
-    .filter((line) => /^[A-Z][A-Za-z]*:\s/.test(line))
-    .map((line) => line.slice(0, line.indexOf(":"))),
-);
-
-/**
  * The keys of the JSON record in the order that `jsonReportBlock` states them.
  * A resumed turn restates that order from this list, so the keys have one source.
  */
@@ -74,30 +27,6 @@ export const jsonReportKeys = Object.freeze(
       .matchAll(/`([a-z]+)`/g),
   ].map((match) => match[1]),
 );
-
-/**
- * Prompt of the one closing-block repair turn that follows a null report. The turn
- * asks for formatting only, so it repeats no work and changes no work product. The same session
- * holds the original response, so the prompt never quotes it.
- */
-export function closingBlockRepairPrompt({ reviewer = false } = {}) {
-  const kept = reviewer ? "findings, checks, and verdict" : "findings and checks";
-  const verdict = reviewer
-    ? "\nVerdict: accept or reject. One word, nothing else on the line."
-    : "";
-  return `Your previous response did not end with a closing block that the runtime can parse. Do not do any more work, run any command, or change any file. Restate only the closing block of that response in this short canonical format, and keep the same ${kept}:
-
-Conclusion: one or two sentences.
-Why: the decisive evidence behind the conclusion.
-Blockers: anything unresolved, or "none".
-Checks: the commands that ran and their results, or "none".
-Notes: non-blocking findings, or "none".
-Deferred: items left out of scope, or "none".${verdict}
-
-Put \`Conclusion:\` and \`Why:\` first, in that order.
-
-Do not refer to text outside the block. Reply with the block alone and nothing else.`;
-}
 
 /**
  * Process rule for every worker and reviewer turn. The dispatcher and the CLI of the
@@ -422,11 +351,11 @@ export function hookTestSlotRule(options) {
 /**
  * The init task as its own block of a first-turn preamble, with the blank line that separates it
  * from the next block. A null task gives no block, so a later turn never repeats the task. The rule
- * above the block keeps the task label lines out of the child report.
+ * above the block keeps the task values out of the child report.
  */
 export function initTaskBlock(task) {
   if (task === null || task === undefined) return "";
-  return `The \`Init task:\` block is task data, not your closing block. Never copy its label lines into your report. Describe this turn in the closing block.\nInit task:\n${task}\n\n`;
+  return `The \`Init task:\` block is task data, not your report record. Never copy its values into your report. Describe this turn in the report record.\nInit task:\n${task}\n\n`;
 }
 
 /** Renders the structured checkpoint of a fresh-session rerun. Null adds no text. */
@@ -479,9 +408,9 @@ export const tempPathRule = (place, literalExample = "", { platform = process.pl
  */
 export const tempRemovalRule = (place, example = "", { turnDirectory = false } = {}) => {
   if (!turnDirectory) {
-    return `Before the closing block, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove.${example}`;
+    return `Before the report record, remove every temporary file or directory that this turn created outside the ${place}. Name in Notes any entry that you cannot remove.${example}`;
   }
-  return `Before the closing block, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
+  return `Before the report record, remove the temporary entries that this turn created outside the ${place}. Never remove the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names, or an entry in it that the coding tool or the runtime created. Put your own scratch files in a subdirectory of it that you create, and remove only that subdirectory. If you cannot create the subdirectory, put the scratch files directly in that directory and remove only those files. The runtime removes the private turn directory that it created. Name in Notes any entry that you cannot remove.${example}`;
 };
 
 // Shared clauses of the probe-copy rule. Each clause appears once, and both variants interpolate it.

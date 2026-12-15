@@ -24,7 +24,7 @@ import {
   throwIfCanceled,
   turnExecOptions,
 } from "./shared.mjs";
-import { joinTextParts } from "./opencode-text.mjs";
+import { joinTextParts, separateMessageTexts } from "./opencode-text.mjs";
 
 // Bounds for a failure message, so a long provider message cannot reach the dispatch envelope or
 // the state file. No part of stdout or stderr is allowed into the message: a stream
@@ -286,7 +286,7 @@ export async function runOpenCode(state, prompt, options = {}) {
       requestedSessionId,
       execOptions,
       startedAt,
-      reportFormat: options.reportFormat,
+      separateMessages: options.separateMessages === true,
     });
     if (!signal?.aborted) return text;
   } catch (err) {
@@ -473,7 +473,7 @@ function providerErrorCode(error) {
 async function settleTurn(
   state,
   events,
-  { requestedSessionId, execOptions, startedAt, reportFormat },
+  { requestedSessionId, execOptions, startedAt, separateMessages = false },
 ) {
   // Select the first truthy id, so an empty id is skipped, then require it to be a non-empty
   // string: a later valid id never rescues a truthy invalid or mismatched first one.
@@ -510,7 +510,8 @@ async function settleTurn(
   const textEvents = events.filter(
     (event) => event.type === "text" && typeof event.part?.text === "string",
   );
-  const text = joinTextParts(textEvents, reportFormat);
+  if (separateMessages) state.assistantMessages = separateMessageTexts(textEvents);
+  const text = separateMessages ? state.assistantMessages.join("\n") : joinTextParts(textEvents);
   if (hasMultipleUnidentifiedParts(textEvents)) {
     state.multiPartUnidentified = true;
   }
@@ -525,7 +526,7 @@ async function settleTurn(
   const models = kept ? await exportedModels(confirmedId, events, execOptions, startedAt) : [];
   recordResolvedModel(state, models, requestedSessionId, confirmedId);
 
-  return reportText(text, reportFormat);
+  return reportText(text);
 }
 
 /**

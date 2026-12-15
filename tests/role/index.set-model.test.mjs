@@ -15,6 +15,7 @@ import {
   reviewerTurn,
   stdinPrompt,
   withRepo,
+  ACCEPT,
 } from "./helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -88,7 +89,7 @@ async function startSafetyRefusedReviewerRun() {
     seen.push({ model: state.model, incomingSessionId: state.sessionId, prompt });
     if (state.sessionId === null) state.sessionId = `sess-${call}`;
     if (call === 2) throw providerSafetyRefusal();
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
   const { repo } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"], agents });
@@ -353,7 +354,7 @@ test("set-model starts a new reviewer session after a first provider-safety refu
       state.sessionId = "sess-refused";
       throw providerSafetyRefusal();
     }
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
   const { repo } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"], agents });
@@ -404,7 +405,7 @@ test("set-model refuses a reviewer whose provider-safety refusal a later ok turn
     call += 1;
     if (state.sessionId === null) state.sessionId = "sess-1";
     if (call === 2) throw providerSafetyRefusal();
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
   const { repo } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"], agents });
@@ -432,7 +433,7 @@ test("set-model refuses a reviewer whose provider-safety refusal a later model r
     if (call === 3) {
       throw Object.assign(new Error(REFUSED), { refusedModel: "gpt-6.1" });
     }
-    return `${REPORT}\nVerdict: accept`;
+    return ACCEPT;
   };
   const agents = { fake1: recordingAdapter([]), fake2: reviewer };
   const { repo } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"], agents });

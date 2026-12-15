@@ -779,7 +779,10 @@ exit 0
         await writeFile(join(bin, name), helper, { mode: 0o755 });
       }
       const claudeScript = join(bin, "fake-claude.cjs");
-      const reply = "Conclusion: done\nWhy: tests pass\nBlockers: none";
+      const reply =
+        "```agent-loop-report\n" +
+        JSON.stringify({ conclusion: "done", why: "tests pass", blockers: "none" }) +
+        "\n```";
       await writeFile(
         claudeScript,
         [
@@ -833,7 +836,7 @@ exit 0
           "--reviewer",
           "agy",
           "--report-format",
-          "markdown",
+          "json",
           "--prompt-file",
           promptFile,
         ],

@@ -99,7 +99,7 @@ on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first o
 review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
---reviewer-sandbox, --reviewer-workspace-write, --report-format markdown|json (default json),
+--reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
 --worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags, and
 --fallback-reviewer <cli> with
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
@@ -515,7 +515,7 @@ export function storedBatchSettings(manifest) {
     testCmdTimeout: settings.testCmdTimeout ?? null,
     timeout: settings.timeout,
     reviewerSandbox: settings.reviewerSandbox ?? null,
-    reportFormat: settings.reportFormat ?? "markdown",
+    reportFormat: settings.reportFormat ?? "json",
     workerNoShell: settings.workerNoShell === true,
     workerNoBrowser: settings.workerNoBrowser === true,
   };

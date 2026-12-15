@@ -680,6 +680,30 @@ test("a json transcript keeps the stored reviewer verdict", () => {
   expect(report.verdict).toBe("accept");
 });
 
+// Usefulness: verifies a markdown transcript reads stored fields only, so a Verdict line in the response is not parsed again.
+test("a markdown transcript reads stored fields only and a missing verdict is unknown", () => {
+  const report = buildLoopReport(
+    {
+      options: { reportFormat: "markdown" },
+      events: [
+        {
+          type: "result",
+          role: "reviewer",
+          result: {
+            status: "ok",
+            response: "Conclusion: ok\nWhy: ok\nBlockers: none\nChecks: t\nVerdict: accept",
+            report: { blockers: "none", checks: "t" },
+          },
+        },
+        { type: "gate" },
+      ],
+      exitCode: 0,
+    },
+    { attempts: 1, reviewOnly: true },
+  );
+  expect(report.verdict).toBe("unknown");
+});
+
 // Usefulness: a loop that failed at setup keeps the no-attempt state and reports the cause, so a
 // reader never sees the failure as a clean loop (issue 2164).
 test("a setup failure report keeps the no-attempt state and holds the redacted cause", () => {

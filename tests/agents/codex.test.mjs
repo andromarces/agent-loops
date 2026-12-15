@@ -1,7 +1,14 @@
 import { expect, test, vi } from "vite-plus/test";
 import { runCodex } from "../../src/agents/codex.mjs";
 import { ExecError, exec } from "../../src/lib/exec.mjs";
-import { parseReportBlock, parseVerdict } from "../../src/lib/report.mjs";
+import { parseReportRecord } from "../../src/lib/report-record.mjs";
+import {
+  parseFindings,
+  parseMatches,
+  parseMergedFindings,
+  selectAuditMessage,
+  validateMatches,
+} from "../../src/batch/audit-prompts.mjs";
 
 // `exec` is replaced by the cases. The turn directory removal is answered in this process, so no
 // `turn-tmpdir-remove.mjs` child starts per turn.
@@ -348,12 +355,113 @@ test.each([
   }
 });
 
-const BLOCK = [
-  "Conclusion: done.",
-  "Why: tests pass.",
-  "Blockers: none",
-  "Checks: pnpm test, passed.",
-].join("\n");
+const BLOCK =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done.",
+    why: "tests pass.",
+    blockers: "none",
+    checks: "pnpm test, passed.",
+    verdict: "accept",
+  }) +
+  "\n```";
+
+const findingsDocument = (count) =>
+  JSON.stringify({
+    findings: Array.from({ length: count }, (_, i) => ({
+      title: "t" + i,
+      body: "b",
+      evidence: "e",
+    })),
+  });
+const fencedFindings = (count) => "```json\n" + findingsDocument(count) + "\n```";
+const expectedFinding = [{ title: "t0", body: "b", evidence: "e", existingIssue: null }];
+
+async function runCodexAudit(messages, parse = parseFindings) {
+  const events = [
+    { type: "thread.started", thread_id: "th-1" },
+    ...messages.map((text) => ({
+      type: "item.completed",
+      item: { type: "agent_message", text },
+    })),
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  vi.mocked(exec).mockResolvedValueOnce({ stdout: events, stderr: "" });
+  const state = { kind: "codex", sessionId: null, model: null, effort: null };
+  await runCodex(state, "p", { cwd: "/dir", separateMessages: true });
+  return selectAuditMessage(state.assistantMessages, parse);
+}
+
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
+test("codex audit turn parses findings from the final unfenced document", async () => {
+  const response = await runCodexAudit(["Looking at the revision now.", findingsDocument(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so later valid findings win over an earlier empty findings document.
+test("codex audit turn parses later findings over an earlier empty document", async () => {
+  const response = await runCodexAudit([fencedFindings(0), fencedFindings(1)]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so fenced findings survive a late acknowledgment.
+test("codex audit turn parses findings before a late acknowledgment", async () => {
+  const response = await runCodexAudit([fencedFindings(1), "Noted the late event."]);
+  expect(parseFindings(response)).toEqual(expectedFinding);
+});
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so a Conclusion line inside a finding body does not act as a report label.
+test("codex audit turn parses findings whose body holds a Conclusion line before a late acknowledgment", async () => {
+  const doc = JSON.stringify({
+    findings: [
+      { title: "reload", body: "Conclusion: reload loses a stored setting.", evidence: "e" },
+    ],
+  });
+  const response = await runCodexAudit(["```json\n" + doc + "\n```", "Noted the late event."]);
+  expect(parseFindings(response)).toEqual([
+    {
+      title: "reload",
+      body: "Conclusion: reload loses a stored setting.",
+      evidence: "e",
+      existingIssue: null,
+    },
+  ]);
+});
+
+// Usefulness: verifies a codex audit turn with no findings document in any message selects the final message, so the audit parser rejects the reply as before.
+test("codex audit turn rejects a reply with no findings document in any message", async () => {
+  const response = await runCodexAudit(["Working on it.", "No findings document here."]);
+  expect(parseFindings(response)).toBeNull();
+});
+// Usefulness: verifies a codex match phase selects the last message that parses as a match document, so a match document survives a late acknowledgment.
+test("codex match phase parses a match document before a late acknowledgment", async () => {
+  const doc = JSON.stringify({ matches: [{ id: 0, existingIssue: 7 }] });
+  const response = await runCodexAudit(
+    ["```json\n" + doc + "\n```", "Noted the late event."],
+    parseMatches,
+  );
+  expect(parseMatches(response)).toEqual([{ id: 0, existingIssue: 7 }]);
+});
+
+// Usefulness: verifies a codex merge phase selects the last message that parses as a valid merge document with sources, so it survives a plain findings recap.
+test("codex merge phase parses a merge document before a findings recap", async () => {
+  const doc = JSON.stringify({
+    findings: [{ title: "t", body: "b", evidence: "e", sources: [0] }],
+  });
+  const response = await runCodexAudit(
+    ["```json\n" + doc + "\n```", fencedFindings(1)],
+    parseMergedFindings,
+  );
+  expect(parseMergedFindings(response)).toEqual([
+    { sources: [0], title: "t", body: "b", evidence: "e", existingIssue: null },
+  ]);
+});
+
+// Usefulness: verifies a codex match phase with no match document in any message falls back to the final message, so validation refuses the reply as before.
+test("codex match phase refuses a reply with no match document in any message", async () => {
+  const response = await runCodexAudit(["Working on it.", "No match document here."], parseMatches);
+  expect(validateMatches(parseMatches(response), [0], [7])).toBeNull();
+});
 
 // Usefulness: verifies a late agent message with no closing block does not replace the earlier block of the turn (issue #449).
 test("codex returns the earlier closing block when the last message holds none", async () => {
@@ -375,7 +483,7 @@ test("codex returns the earlier closing block when the last message holds none",
 // Usefulness: verifies a final malformed reject block wins over an earlier accept, so the parent sees it as raw and never an accept (issue #449).
 test("codex keeps a final unparseable reject block over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const reject = "Conclusion: no.\nWhy: bugs.\nBlockers: see below\n* one\n* two\nVerdict: reject";
+  const reject = '```agent-loop-report\n{"conclusion":"no","verdict":"reject"}';
   const events = [
     { type: "thread.started", thread_id: "th-1" },
     { type: "item.completed", item: { type: "agent_message", text: accept } },
@@ -389,14 +497,14 @@ test("codex keeps a final unparseable reject block over an earlier accept block"
   const response = await runCodex(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(reject);
-  expect(parseReportBlock(response)).toBeNull();
-  expect(parseVerdict(response)).not.toBe("accept");
+  expect(parseReportRecord(response, { reviewer: true }).report).toBeNull();
+  expect(parseReportRecord(response, { reviewer: true }).verdict).not.toBe("accept");
 });
 
 // Usefulness: verifies a final spaceless numbered report that the parser cannot read still wins over an earlier accept and surfaces as raw (issue #449).
 test("codex keeps a final spaceless numbered report over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const numbered = "1.Conclusion: no.\n2.Why: bugs.\n3.Blockers: one\n4.Verdict: reject";
+  const numbered = "```agent-loop-report\n{not json}\n```";
   const events = [
     { type: "thread.started", thread_id: "th-1" },
     { type: "item.completed", item: { type: "agent_message", text: accept } },
@@ -410,13 +518,14 @@ test("codex keeps a final spaceless numbered report over an earlier accept block
   const response = await runCodex(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(numbered);
-  expect(parseVerdict(response)).not.toBe("accept");
+  expect(parseReportRecord(response, { reviewer: true }).verdict).not.toBe("accept");
 });
 
 // Usefulness: verifies a final report whose labels follow letters in list items still wins over an earlier accept and surfaces as raw (issue #449).
 test("codex keeps a final letter-prefixed list report over an earlier accept block", async () => {
   const accept = `${BLOCK}\nVerdict: accept`;
-  const lettered = "a.Conclusion: ok.\nb.Why: w.\nc.Blockers: none\na) Verdict: accept";
+  const lettered =
+    '```agent-loop-report\n{"conclusion":"ok.","why":"w.","blockers":"none","verdict":"accept","extra":"x"}\n```';
   const events = [
     { type: "thread.started", thread_id: "th-1" },
     { type: "item.completed", item: { type: "agent_message", text: accept } },
@@ -430,7 +539,7 @@ test("codex keeps a final letter-prefixed list report over an earlier accept blo
   const response = await runCodex(state, "p", { cwd: "/dir" });
 
   expect(response).toBe(lettered);
-  expect(parseVerdict(response)).toBe("unknown");
+  expect(parseReportRecord(response, { reviewer: true }).verdict).toBeNull();
 });
 
 // Usefulness: verifies the reviewer-only sandbox input gives a Codex turn the workspace-write

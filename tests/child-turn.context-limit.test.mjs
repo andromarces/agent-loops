@@ -19,7 +19,10 @@ import { runChild } from "../src/child-turn.mjs";
 import { removePath } from "./fs-helpers.mjs";
 import { CLEAN_REPO_HEAD, cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
 
-const REPORT = "Conclusion: worker one\nWhy: ok\nBlockers: none\nDeferred: later";
+const REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "worker one", why: "ok", blockers: "none", deferred: "later" }) +
+  "\n```";
 
 /** Records each call before it sets a session id or replays the reply. */
 function recordingAgent(replies) {
@@ -253,7 +256,15 @@ test("a reviewer context-limit error reruns once in a fresh session with task an
     () => {
       throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
     },
-    "Conclusion: reviewer ok\nWhy: ok\nBlockers: none\nChecks: none\nVerdict: accept",
+    "```agent-loop-report\n" +
+      JSON.stringify({
+        conclusion: "reviewer ok",
+        why: "ok",
+        blockers: "none",
+        checks: "none",
+        verdict: "accept",
+      }) +
+      "\n```",
   ]);
   const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
   const result = await runChild({
@@ -302,7 +313,15 @@ test("a reviewer change before a context-limit rerun halts the turn with no reru
         await writeFile(file, "new\n");
         throw Object.assign(new Error("context limit"), { errorKind: "context-limit" });
       },
-      "Conclusion: reviewer ok\nWhy: ok\nBlockers: none\nChecks: none\nVerdict: accept",
+      "```agent-loop-report\n" +
+        JSON.stringify({
+          conclusion: "reviewer ok",
+          why: "ok",
+          blockers: "none",
+          checks: "none",
+          verdict: "accept",
+        }) +
+        "\n```",
     ]);
     const role = { kind: "fake", sessionId: "old", taskSentTo: "old" };
     const caught = await runChild({
