@@ -2044,10 +2044,10 @@ test("the result prompt omits a passing test tail and keeps every other test tai
     stepsUsed: 1,
     maxSteps: 5,
   });
-  expect(passing).toContain('"command": "pnpm test"');
-  expect(passing).toContain('"summary": "exit 0"');
-  expect(passing).toMatch(/"workTreeChanged": true/);
-  expect(passing).toMatch(/"changedPaths": \[\s*"a\.txt"/);
+  expect(passing).toMatch(/"command":\s*"pnpm test"/);
+  expect(passing).toMatch(/"summary":\s*"exit 0"/);
+  expect(passing).toMatch(/"workTreeChanged":\s*true/);
+  expect(passing).toMatch(/"changedPaths":\s*\[\s*"a\.txt"/);
   expect(passing).not.toContain("PASS tail marker 2333");
   expect(passing).not.toMatch(/"tail"/);
   for (const [status, exitCode] of [
