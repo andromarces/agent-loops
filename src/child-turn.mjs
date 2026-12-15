@@ -244,11 +244,11 @@ export async function runChild(options) {
   let fullRulesCarried = firstTurn;
   let savedPromptDelivered = false;
   let failedTurn = null;
-  // The init task goes to each conversation once, except after a Codex failure that saved the
-  // prompt without a signal. Recovery can resend the task after that exception. `taskSentTo` names
-  // the conversation of the last counted task. One comparison with the current session id covers a
-  // first turn, a rerun, a resume, and a replacement. A saved-prompt signal counts the task sent,
-  // and any cancel counts it delivered.
+  // The init task goes to each conversation once, except after a plain failure that saved the
+  // prompt without a signal, such as a Codex failure. Recovery can resend the task after that
+  // exception. `taskSentTo` names the conversation of the last counted task. One comparison with
+  // the current session id covers a first turn, a rerun, a resume, and a replacement. A saved-prompt
+  // signal counts the task sent, and any cancel counts it delivered.
   const taskNeeded = () =>
     task !== null && (role.sessionId === null || role.taskSentTo !== role.sessionId);
   // The worker task rides in the first-turn preamble. The reviewer prompt carries it on any turn.
@@ -258,13 +258,13 @@ export async function runChild(options) {
   const recordTaskSent = () => {
     if (role.sessionId !== null) role.taskSentTo = role.sessionId;
   };
-  // A failed or canceled turn settles in one order. A saved-prompt signal counts the task sent,
-  // clears pending full rules, and marks the prompt delivered. Otherwise any cancel counts the
-  // task delivered and keeps pending full rules. A plain failure keeps both pending.
+  // A saved-prompt signal counts a carried task sent, clears pending full rules, and marks the
+  // prompt delivered. Otherwise a cancel flag counts a carried task sent. A plain failure changes
+  // neither pending full rules nor task delivery. The failed turn stays recorded so a later cancel
+  // can count the task.
   const settleFailedTurn = (canceled) => {
     if (failedTurn === null) return;
     const { turnTask, savedPrompt } = failedTurn;
-    failedTurn = null;
     delete role.failedTurnSavedPrompt;
     if (savedPrompt) {
       role.pendingFullRules = false;

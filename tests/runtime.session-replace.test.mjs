@@ -1172,6 +1172,72 @@ test.each(["markdown", "json"])(
   },
 );
 
+// Usefulness: verifies a failed worker preamble with an aborted signal counts the task delivered and keeps full rules.
+test.each(["markdown", "json"])(
+  "a failed worker preamble with a late cancel counts the task delivered in %s",
+  async (reportFormat) => {
+    const repo = await createCleanRepoDir();
+    const controller = new AbortController();
+    gitDouble.answer = cleanRepoGit;
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push(prompt);
+          turn += 1;
+          if (turn === 1) {
+            state.sessionId = "replacement";
+            state.conversationReplaced = true;
+            return promptFor("worker", reportFormat);
+          }
+          if (turn === 2) {
+            controller.abort();
+            throw new Error("preamble failed");
+          }
+          return promptFor("worker", reportFormat);
+        },
+      };
+      const role = { kind: "fake", sessionId: "gone", taskSentTo: "gone" };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the work",
+        cwd: repo,
+        signal: controller.signal,
+        task: "Task A",
+        reportFormat,
+      }).catch((err) => ({ thrown: err }));
+      expect(first.thrown?.isCanceled).toBe(true);
+      expect(role).toMatchObject({
+        sessionId: "replacement",
+        pendingFullRules: true,
+        taskSentTo: "replacement",
+        conversationReplaced: true,
+      });
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName: "worker",
+        prompt: "do the next work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat,
+      });
+      expect(next.status).toBe("ok");
+      expect(calls.join("\n").match(/Task A/g)).toHaveLength(1);
+      expect(calls[2]).toContain(fullRuleMarker("worker"));
+      expect(calls[2]).not.toContain("The first-turn rules still hold.");
+      expect(calls[2]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
 // Usefulness: verifies a Markdown repair after a reviewer replacement keeps the next review on the full rule set.
 test("a Markdown repair after a reviewer replacement keeps the next review full", async () => {
   const reportFormat = "markdown";
