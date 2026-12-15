@@ -229,7 +229,7 @@ export async function runChild(options) {
   const isReviewer = roleName === "reviewer";
   const readOnly = !isWorker;
   // The runtime owns the pending full-rules state. Adapter writes to `conversationReplaced` only
-  // set it, and a repair or helper turn never clears it. A successful full turn clears it.
+  // set it. A successful full main turn or worker preamble turn clears it without a new replacement.
   const carriedReplaced = role.conversationReplaced === true;
   delete role.conversationReplaced;
   role.pendingFullRules = carriedReplaced || role.pendingFullRules === true;
@@ -239,7 +239,7 @@ export async function runChild(options) {
     replacementSeen += 1;
   };
   const firstTurn = role.sessionId === null || role.pendingFullRules;
-  const recoveryTurn = role.sessionId !== null && role.pendingFullRules;
+  let fullRulesCarried = firstTurn;
   // The init task goes to each conversation once. `taskSentTo` names the conversation that a turn
   // carrying the task ran in, so one comparison with the current session id answers every path:
   // a first turn, a rerun, a resume after a cancel, and a replacement all read it the same way. A
@@ -295,9 +295,10 @@ export async function runChild(options) {
   // this turn: the failed resume ran no model turn, and the single rerun bounds the extra cost
   // (ADR 0016).
   // A canceled turn counts as delivered, because the CLI may have received the prompt. A turn
-  // that fails otherwise counts too, unless `countFailure` is false, which a caller sets when the
-  // turn exists only to deliver the task.
+  // that fails otherwise counts too, unless `countFailure` is false. Callers set it false for a
+  // full rule dispatch, a recovery turn, and a missing-session rerun.
   const invokeWithTask = async (first, buildPrompt, { countFailure = true } = {}) => {
+    if (first) role.pendingFullRules = true;
     const turnTask = taskFor(first);
     let counted = countFailure;
     try {
@@ -315,7 +316,7 @@ export async function runChild(options) {
   const runTurn = async (buildPrompt) => {
     const resumedId = role.sessionId;
     try {
-      return await invokeWithTask(firstTurn, buildPrompt, { countFailure: !recoveryTurn });
+      return await invokeWithTask(firstTurn, buildPrompt, { countFailure: !firstTurn });
     } catch (err) {
       if (!resumedId || !readProp(err, "sessionMissing")) {
         throw err;
@@ -323,16 +324,14 @@ export async function runChild(options) {
       logWarn(`${roleName}: session ${resumedId} is missing; rerunning the turn as a first turn`);
       role.sessionId = null;
       delete role.sessionUnconfirmed;
+      fullRulesCarried = true;
       return invokeWithTask(true, buildPrompt, { countFailure: false });
     }
   };
 
-  // An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation, so
-  // that conversation never received the worker preamble. The turn already ran, so a rerun would
-  // repeat its edits. A preamble-only turn in the new conversation gives it the preamble instead.
-  // The turn that ran stays the result, so a failed preamble turn only warns and keeps the mark
-  // for a full turn (ADR 0016). A step that fails after the adapter succeeded clears the mark, so
-  // no stale mark remains.
+  // An adapter sets `conversationReplaced` when a resume ran the turn in a new conversation. The
+  // turn already ran, so a rerun repeats its edits. A worker preamble turn gives the new
+  // conversation the full rules. A failed preamble turn keeps the pending full-rules state.
   const runFn = async (buildPrompt) => {
     const response = await runTurn(buildPrompt);
     if (role.conversationReplaced && isWorker) {
@@ -716,7 +715,7 @@ export async function runChild(options) {
     }
     if (role.pendingFullRules !== true) {
       delete role.conversationReplaced;
-    } else if (firstTurn && replacementSeen === 0) {
+    } else if (fullRulesCarried && replacementSeen === 0) {
       role.pendingFullRules = false;
       delete role.conversationReplaced;
     } else {

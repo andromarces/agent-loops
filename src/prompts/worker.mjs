@@ -180,13 +180,13 @@ const resumedReportLead = (reportFormat) => {
 };
 
 /**
- * Builds a worker turn prompt. `firstTurn` adds the full preamble and rule set. A later turn gets
- * a delta with the closing block restatement and one line that the first-turn rules still hold.
- * `task` adds the init task block. `slotOptions` overrides the Node and CLI paths of the slot
- * rules, as `testSlotRule` accepts. `reportFormat` selects the report prompt: the Markdown
- * block for `markdown`, and the tagged JSON record for `json` (ADR 0190, decision 5). A resumed
- * turn restates the report label order from the same template, and a first turn or a rerun as a
- * first turn carries no restatement.
+ * Builds a worker turn prompt. `firstTurn` adds the full preamble and rule set, and `task` adds
+ * the init task block. A later turn gets a delta with the closing block restatement and one line
+ * that the first-turn rules still hold. `slotOptions` overrides the Node and CLI paths of the
+ * slot rules, as `testSlotRule` accepts. `reportFormat` selects the report prompt: the
+ * Markdown block for `markdown`, and the tagged JSON record for `json` (ADR 0190, decision 5).
+ * A resumed turn restates the report label order from the same template, and a first turn or
+ * rerun as a first turn carries no restatement.
  */
 export function workerPrompt(
   prompt,

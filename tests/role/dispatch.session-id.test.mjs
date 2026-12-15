@@ -72,8 +72,9 @@ test("a failed first turn keeps its session id and a missing session falls back 
   });
   expect(second.payload).toMatchObject({ status: "ok" });
   expect(prompts.map((p) => p.sessionId)).toEqual([null, "sess-failed", null]);
-  expect(prompts[1].prompt).not.toContain("You are the implementation agent");
-  expect(prompts[2].prompt).toContain("You are the implementation agent");
+  expect(prompts[1].prompt).toContain("You are the implementation agent (worker)");
+  expect(prompts[1].prompt).not.toContain("The first-turn rules still hold.");
+  expect(prompts[2].prompt).toContain("You are the implementation agent (worker)");
 
   const state = await readRepoState(repo);
   expect(state).toMatchObject({ stepsUsed: 2 });

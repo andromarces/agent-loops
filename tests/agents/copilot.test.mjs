@@ -340,7 +340,7 @@ test("copilot stores the reported id when it differs from the pre-assigned id on
   expect(state.sessionId).toBe("copilot-other-sess");
 });
 
-// Usefulness: verifies a first turn that reports an id and then fails response validation keeps that id, as issue #360 requires of every adapter error path, so the next worker turn resumes the reported session without a second preamble.
+// Usefulness: verifies a failed full first turn keeps its reported id and pending rules, so the next resume uses the full rule set.
 test("a first copilot worker turn that reports an id then fails keeps the id and the next turn resumes it", async () => {
   vi.mocked(exec).mockReset();
   vi.mocked(exec)
@@ -372,9 +372,10 @@ test("a first copilot worker turn that reports an id then fails keeps the id and
 
   expect(second.status).toBe("ok");
   expect(vi.mocked(exec).mock.calls[1][1][1]).toBe("copilot-reported-sess");
-  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
+  expect(vi.mocked(exec).mock.calls[1][2].input).toContain(
     "You are the implementation agent (worker)",
   );
+  expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain("The first-turn rules still hold.");
   expect(role.sessionId).toBe("copilot-reported-sess");
 });
 
@@ -887,7 +888,7 @@ const failAfterSession = (writeSession, events, error) =>
     throw error;
   });
 
-// Usefulness: a failed first turn that printed no id but left a session holding the turn keeps the pre-assigned id with the unconfirmed mark, so the next turn resumes it without the preamble (issue #642, ADR 0030).
+// Usefulness: verifies a failed first copilot worker turn keeps the pre-assigned id and pending rules, so the next turn uses the full rule set.
 test("a failed first copilot worker turn that saved a session keeps the pre-assigned id", async () => {
   await withCopilotHome(async (writeSession) => {
     vi.mocked(exec).mockReset();
@@ -916,8 +917,11 @@ test("a failed first copilot worker turn that saved a session keeps the pre-assi
 
     expect(second.status).toBe("ok");
     expect(vi.mocked(exec).mock.calls[1][1][1]).toBe(preassigned);
-    expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
+    expect(vi.mocked(exec).mock.calls[1][2].input).toContain(
       "You are the implementation agent (worker)",
+    );
+    expect(vi.mocked(exec).mock.calls[1][2].input).not.toContain(
+      "The first-turn rules still hold.",
     );
     expect(role.sessionId).toBe(preassigned);
     expect(role.sessionUnconfirmed).toBeUndefined();

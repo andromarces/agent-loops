@@ -1041,6 +1041,18 @@ test.each([
     if (roleName === "reviewer") {
       expect(calls[1]).not.toContain(RESUMED_REVIEW_RULE);
     }
+    const next = await runChild({
+      agents: { fake: agent },
+      role,
+      roleName,
+      prompt: "continue after rerun",
+      cwd: repo,
+      task: "Task A",
+      reportFormat,
+    });
+    expect(next.status).toBe("ok");
+    expect(calls[2]).toContain("The first-turn rules still hold.");
+    expect(calls[2]).not.toContain(fullRuleMarker(roleName));
   } finally {
     gitDouble.answer = null;
     await removePath(repo);
@@ -1349,6 +1361,93 @@ test.each([
       expect(calls[4]).toContain("The first-turn rules still hold.");
       expect(calls[4]).not.toContain(fullRuleMarker(roleName));
       expect(calls[4]).not.toContain("Task A");
+    } finally {
+      gitDouble.answer = null;
+      await removePath(repo);
+    }
+  },
+);
+
+// Usefulness: verifies a failed or canceled full dispatch keeps pending rules and the task for a missing rerun or first turn.
+test.each([
+  ["worker", "missing-session rerun", "fail"],
+  ["worker", "missing-session rerun", "cancel"],
+  ["reviewer", "missing-session rerun", "fail"],
+  ["reviewer", "missing-session rerun", "cancel"],
+  ["worker", "plain first turn", "fail"],
+  ["worker", "plain first turn", "cancel"],
+  ["reviewer", "plain first turn", "fail"],
+  ["reviewer", "plain first turn", "cancel"],
+])(
+  "a %s %s that saves a new ID then %s keeps full rules pending",
+  async (roleName, scenario, mode) => {
+    gitDouble.answer = cleanRepoGit;
+    const repo = await createCleanRepoDir();
+    try {
+      const calls = [];
+      let turn = 0;
+      const agent = {
+        async run(state, prompt) {
+          delete state.conversationReplaced;
+          calls.push({ prompt, sessionId: state.sessionId });
+          turn += 1;
+          const throwFailure = () => {
+            if (mode === "cancel") {
+              throw Object.assign(new Error("canceled."), { isCanceled: true });
+            }
+            throw new Error("provider failed");
+          };
+          if (scenario === "missing-session rerun") {
+            if (turn === 1) {
+              throw Object.assign(new Error("No conversation found"), { sessionMissing: true });
+            }
+            if (turn === 2) {
+              state.sessionId = "saved-new";
+              throwFailure();
+            }
+            return promptFor(roleName, "markdown");
+          }
+          if (turn === 1) {
+            state.sessionId = "saved-new";
+            throwFailure();
+          }
+          return promptFor(roleName, "markdown");
+        },
+      };
+      const role =
+        scenario === "missing-session rerun"
+          ? { kind: "fake", sessionId: "gone", taskSentTo: "gone" }
+          : { kind: "fake", sessionId: null };
+      const first = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "do the work",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      }).catch((err) => ({ thrown: err }));
+      if (mode === "cancel") {
+        expect(first.thrown?.isCanceled).toBe(true);
+      } else {
+        expect(first.status).toBe("error");
+      }
+      const next = await runChild({
+        agents: { fake: agent },
+        role,
+        roleName,
+        prompt: "continue after failure",
+        cwd: repo,
+        task: "Task A",
+        reportFormat: "markdown",
+      });
+      expect(next.status).toBe("ok");
+      const nextPrompt = calls.at(-1).prompt;
+      expect(nextPrompt).toContain(fullRuleMarker(roleName));
+      expect(nextPrompt).not.toContain("The first-turn rules still hold.");
+      if (roleName === "reviewer") expect(nextPrompt).toContain(RESUMED_REVIEW_RULE);
+      if (mode === "fail") expect(nextPrompt).toContain("Task A");
+      else expect(nextPrompt).not.toContain("Task A");
     } finally {
       gitDouble.answer = null;
       await removePath(repo);
