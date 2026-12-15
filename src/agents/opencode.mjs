@@ -58,20 +58,21 @@ const CONNECTION_RESET_TEXTS = ["ECONNRESET", "The socket connection was closed 
 // read-only commands such as `git diff`.
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
 
-// A worker turn of a `--worker-no-shell` run denies the shell action and the subagent action in a
-// runtime agent entry that OpenCode applies after the global, `OPENCODE_CONFIG`, and project layers
-// (a managed per-agent allow in the administrator-managed configuration is assembled after it, see
-// ADR 0245). `bash` is the config name of the shell action. The deny covers the code-mode `execute` tool, which offers no
-// process spawn while the shell action is denied. A subagent runs with its own permissions, so the
-// `subagent` deny is what keeps the shell out of reach of a delegated turn. The turn pins the
-// `build` agent, because an operator `default_agent` would otherwise select an agent that this
-// entry does not restrict. File read and edit tools and connector tools keep their access.
-// A read-only worker turn of a `--worker-no-shell` run, such as the worker model probe of a continued
-// run, keeps the plan agent and adds the shell deny to its entry (ADR 0247).
+// A worker turn of a `--worker-no-shell` run pins the `build` agent in a runtime agent entry.
+// The entry denies `bash`, `subagent`, `opencode_session_create`, `opencode_session_prompt`,
+// `automation_create`, `automation_update`, and `automation_resume` (ADR 0245, ADR 0259).
+// OpenCode applies that entry after operator layers, and only a managed per-agent allow is assembled
+// after it (ADR 0245).
+// `bash` is the config name of the shell action, and the deny removes the code-mode process entry.
+// Delegated turns and automations can run outside this entry, so those denies keep the shell out of
+// reach (ADR 0250, ADR 0259).
+// File read and edit tools and connector tools keep access, and a read-only worker turn keeps the
+// plan agent with its shell deny (ADR 0247).
 const READONLY_NO_SHELL_CONFIG =
   '{"agent":{"plan":{"permission":{"edit":"deny","bash":"deny","subagent":"deny"}}}}';
 
-const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
+const NO_SHELL_CONFIG =
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 
 // A worker turn of a `--worker-no-browser` run denies the browser set in the same runtime agent
 // entry as the shell deny (ADR 0244, ADR 0250). `webfetch` fetches a URL, `websearch` searches the

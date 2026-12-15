@@ -53,7 +53,8 @@ test("opencode sends an explicit model#effort", async () => {
 // The literals below are the policy, not a copy of the adapter constants: the runtime config is
 // the last permission layer that OpenCode applies, and it names the agent that the turn pins.
 const READONLY_CONFIG = '{"agent":{"plan":{"permission":{"edit":"deny","subagent":"deny"}}}}';
-const NO_SHELL_CONFIG = '{"agent":{"build":{"permission":{"bash":"deny","subagent":"deny"}}}}';
+const NO_SHELL_CONFIG =
+  '{"agent":{"build":{"permission":{"bash":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const NO_BROWSER_CONFIG =
   '{"agent":{"build":{"permission":{"webfetch":"deny","websearch":"deny","browser":"deny","opencode_session_create":"deny","opencode_session_prompt":"deny","automation_create":"deny","automation_update":"deny","automation_resume":"deny","subagent":"deny"}}}}';
 const READONLY_NO_BROWSER_CONFIG =
@@ -88,9 +89,10 @@ test("opencode sends the read-only agent entry on a read-only turn", async () =>
   );
 });
 
-// Usefulness: verifies a worker turn of a --worker-no-shell run pins the build agent and sends the
-// literal runtime agent entry that denies the shell and subagent, so no operator layer restores the
-// shell (ADR 0243, ADR 0245). Not redundant: the read-only case covers the reviewer turn.
+// Usefulness: verifies a --worker-no-shell worker turn pins the build agent and sends its literal
+// runtime config. That config denies shell, subagent, session, and automation actions under
+// operator layers (ADR 0243, ADR 0245, ADR 0259). Not redundant: the read-only case covers the
+// reviewer turn.
 test("opencode sends the no-shell agent entry on a worker turn and none without the flag", async () => {
   vi.mocked(exec).mockResolvedValueOnce({ stdout: textEvent("opencode reply"), stderr: "" });
 
