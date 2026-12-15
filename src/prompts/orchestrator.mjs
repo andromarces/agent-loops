@@ -854,10 +854,18 @@ export function resultPrompt({
   const payload = {
     role: result.role,
     status: result.status,
-    ...(result.status === "ok" ? { response: result.response } : { error: result.error }),
-    // The interactive envelope carries the parsed report. The headless parent keys the
-    // closing-block-only turn on `report: null` instead of the response text (issue #2156).
+    ...(result.status === "ok" ? {} : { error: result.error }),
+    // Both envelopes carry the parsed report. The headless parent keys the closing-block-only
+    // turn on `report: null` instead of the response text (issue #2156).
     ...(result.status === "ok" && "report" in result ? { report: result.report } : {}),
+    // A null report or worker outside-block exception sends the response once as `raw` (issue #2332).
+    ...(result.status === "ok" && (!result.report || result.reportOutsideBlockException)
+      ? { raw: result.response }
+      : {}),
+    // A reviewer result carries the verdict from the validated record or the response line.
+    ...(result.status === "ok" && result.role === "reviewer"
+      ? { verdict: result.verdict ?? null }
+      : {}),
     // The common turn-result fields follow, in prompt order. They are a transient failure the
     // provider is expected to clear, the reviewer state, and the work tree state.
     // They also carry the PR check status, the evidence fields (ADR 0017), and a refused
@@ -886,7 +894,7 @@ export function resultPrompt({
   return escapeLineSeparators(
     `
 Role execution result:
-${JSON.stringify(payload, null, 2)}
+${JSON.stringify(payload)}
 ${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPr === null ? "" : `\n${undeclaredPrNote(undeclaredPr, { orchestratorKind, timeout, waitCommand })}\n`}
 ${NEXT_ACTION_TAIL}
 `.trim(),

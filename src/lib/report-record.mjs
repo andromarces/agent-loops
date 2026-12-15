@@ -124,24 +124,38 @@ function textBeforeReportRecord(response) {
  * @param {{ exception?: boolean }} [options]
  * @returns {string[]}
  */
-export function outsideReportRecordLabels(response, report, { exception = true } = {}) {
+export function outsideReportRecordLabels(response, report, options = {}) {
+  return outsideReportRecordMatch(response, report, options).labels;
+}
+
+/**
+ * Returns the outside-block record label names and whether the documented worker exception matched.
+ * @param {string} response
+ * @param {object | null} report
+ * @param {{ exception?: boolean }} [options]
+ * @returns {{ labels: string[], exception: boolean }}
+ */
+export function outsideReportRecordMatch(response, report, { exception = true } = {}) {
   if (!report) {
-    return [];
+    return { labels: [], exception: false };
   }
   const labels = RECORD_LABELS.filter(([key]) => pointsOutsideBlock(report[key])).map(
     ([, label]) => label,
   );
   if (labels.length === 0) {
-    return [];
+    return { labels: [], exception: false };
   }
   const before = textBeforeReportRecord(response);
   if (before.trim() === "") {
-    return [];
+    return { labels: [], exception: false };
   }
   if (labels.length > 1 || !exception) {
-    return labels;
+    return { labels, exception: false };
   }
-  return hasQuotedText(before) || paragraphCount(before) >= 2 ? [] : labels;
+  if (hasQuotedText(before) || paragraphCount(before) >= 2) {
+    return { labels: [], exception: true };
+  }
+  return { labels, exception: false };
 }
 
 /**

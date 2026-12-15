@@ -16,7 +16,7 @@ import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scr
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
   copiedTaskReportRecordLabels,
-  outsideReportRecordLabels,
+  outsideReportRecordMatch,
   parseReportRecord,
 } from "./lib/report-record.mjs";
 import {
@@ -689,8 +689,11 @@ export async function runChild(options) {
     // A parsed report names each label that points outside the block. The parent can then ask for
     // that result. The worker keeps its exception, and the reviewer names
     // the pointer. A response with no text outside the block names no label.
-    const outsideBlockLabels =
-      report === null ? [] : outsideReportRecordLabels(response, report, { exception: isWorker });
+    const outsideBlock =
+      report === null
+        ? { labels: [], exception: false }
+        : outsideReportRecordMatch(response, report, { exception: isWorker });
+    const outsideBlockLabels = outsideBlock.labels;
     if (outsideBlockLabels.length > 0) {
       logWarn(
         `${roleName}: the closing block points outside itself at ${outsideBlockLabels.length === 1 ? "the label" : "the labels"} ${outsideBlockLabels.join(", ")}`,
@@ -716,6 +719,8 @@ export async function runChild(options) {
       ...(report === null ? { reportRepairOutcome: "not-run" } : {}),
       // The field holds label names only, never response text.
       ...(outsideBlockLabels.length > 0 ? { reportOutsideBlockLabels: outsideBlockLabels } : {}),
+      // The worker outside-block exception sends the full response as `raw`.
+      ...(outsideBlock.exception ? { reportOutsideBlockException: true } : {}),
       // The field holds label names only, never task or response text.
       ...(copiedTaskLabels.length > 0 ? { reportCopiedTaskLabels: copiedTaskLabels } : {}),
       ...(shellDenied ? { shellDenied } : {}),

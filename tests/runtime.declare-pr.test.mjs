@@ -155,7 +155,7 @@ test("a headless run declares the PR its worker opened and finishes through the 
   expect(events.filter((e) => e.type === "pr-declared")).toEqual([
     { type: "pr-declared", pr: 42, stepsUsed: 1 },
   ]);
-  expect(orch.recorded[1].prompt).toContain('"declaredPr": 42');
+  expect(orch.recorded[1].prompt).toContain('"declaredPr":42');
   expect(orch.recorded[1].prompt).toContain("--require-ci 42");
   expect(orch.recorded[1].prompt).not.toContain("refuses every finish");
   expect(orch.recorded[1].prompt).toContain(
@@ -459,7 +459,7 @@ test("a worker-opened PR whose required-check sources are unreadable is compared
     expect(result.exitCode).toBe(0);
     expect(result.headCompare).toBe("verified");
     expect(result.unresolvedCompare).toBe(false);
-    expect(orch.recorded[1].prompt).toContain('"undeclaredPr": 42');
+    expect(orch.recorded[1].prompt).toContain('"undeclaredPr":42');
     expect(orch.recorded[1].prompt).toContain("compares the PR head of PR #42 at finish");
     const text = warn.mock.calls.map((call) => call.join(" ")).join("\n");
     expect(text).toContain("warn: no PR declared after the worker turn");

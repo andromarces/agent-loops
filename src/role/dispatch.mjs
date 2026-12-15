@@ -16,6 +16,7 @@ import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
+
 import {
   TERMINAL_LIFECYCLES,
   readClaudeSessions,
@@ -965,6 +966,7 @@ function recordTurn(state, roleName, result, at) {
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
     verdict: ok && roleName === "reviewer" ? resultVerdict(result) : null,
+
     head: ok ? (result.reviewed?.head ?? null) : null,
     at,
   });
@@ -980,6 +982,7 @@ function resultVerdict(result) {
 }
 
 /**
+
  * True when a worker envelope with a work tree state gets the open PR of the run branch, which
  * needs `gh`. A failed worker turn carries the field too, because the turn can commit or push
  * before it fails (ADR 0231). A reviewer envelope carries no PR.
@@ -1049,9 +1052,10 @@ function dispatchPayload(roleName, result) {
   };
   if (roleName === "reviewer") {
     payload.verdict = result.verdict ?? null;
+
     Object.assign(payload, turnResultFields(result, ["reviewed", "prChecks"]));
   }
-  if (!report) {
+  if (!report || result.reportOutsideBlockException) {
     payload.raw = result.response;
   }
   return payload;
