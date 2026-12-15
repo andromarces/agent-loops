@@ -61,6 +61,7 @@ const TASK_ONLY_REVIEW =
  */
 export async function invoke({ agents, state, roleName, prompt, opts, onEvent, stepsUsed }) {
   delete state.usage;
+  delete state.assistantMessages;
   delete state.shellDenied;
   delete state.contextTokens;
   const promptBytes = byteLength(prompt);

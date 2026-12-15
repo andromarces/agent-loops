@@ -31,6 +31,7 @@ import {
   parseFindings,
   parseMatches,
   parseMergedFindings,
+  selectAuditMessage,
   validateMatches,
   validateMergedFindings,
 } from "./audit-prompts.mjs";
@@ -202,7 +203,7 @@ async function defaultRunTurn({
   sandboxMode = null,
 }) {
   const state = { kind, model, effort, sessionId: null };
-  return withMutationCheck(
+  const response = await withMutationCheck(
     cwd,
     roleName,
     () =>
@@ -214,8 +215,7 @@ async function defaultRunTurn({
         opts: {
           cwd,
           readOnly: true,
-          keepAllMessages: true,
-          finalMessageOnly: true,
+          separateMessages: true,
           ...(sandboxMode === null || sandboxMode === undefined ? {} : { sandbox: sandboxMode }),
           timeout,
           signal,
@@ -225,6 +225,7 @@ async function defaultRunTurn({
       }),
     { signal },
   );
+  return selectAuditMessage(state.assistantMessages ?? [response]);
 }
 
 async function readIssueList({ gh, repo, withBody = false }) {

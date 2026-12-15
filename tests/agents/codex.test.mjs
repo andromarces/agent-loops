@@ -2,7 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { runCodex } from "../../src/agents/codex.mjs";
 import { ExecError, exec } from "../../src/lib/exec.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
-import { parseFindings } from "../../src/batch/audit-prompts.mjs";
+import { parseFindings, selectAuditMessage } from "../../src/batch/audit-prompts.mjs";
 
 // `exec` is replaced by the cases. The turn directory removal is answered in this process, so no
 // `turn-tmpdir-remove.mjs` child starts per turn.
@@ -383,30 +383,49 @@ async function runCodexAudit(messages) {
     .join("\n");
   vi.mocked(exec).mockResolvedValueOnce({ stdout: events, stderr: "" });
   const state = { kind: "codex", sessionId: null, model: null, effort: null };
-  return runCodex(state, "p", { cwd: "/dir", finalMessageOnly: true });
+  await runCodex(state, "p", { cwd: "/dir", separateMessages: true });
+  return selectAuditMessage(state.assistantMessages);
 }
 
-// Usefulness: verifies a codex audit turn returns the final message, so commentary before an unfenced findings document does not hide it (base selection).
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
 test("codex audit turn parses findings from the final unfenced document", async () => {
   const response = await runCodexAudit(["Looking at the revision now.", findingsDocument(1)]);
   expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
-// Usefulness: verifies a codex audit turn returns the final message, so later valid findings win over an earlier empty findings document (base selection).
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so later valid findings win over an earlier empty findings document.
 test("codex audit turn parses later findings over an earlier empty document", async () => {
   const response = await runCodexAudit([fencedFindings(0), fencedFindings(1)]);
   expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
-// Usefulness: verifies a codex audit turn returns the final message, so a late acknowledgment after fenced findings leaves no findings document (base selection).
-test("codex audit turn finds no document after a late acknowledgment", async () => {
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so fenced findings survive a late acknowledgment.
+test("codex audit turn parses findings before a late acknowledgment", async () => {
   const response = await runCodexAudit([fencedFindings(1), "Noted the late event."]);
-  expect(parseFindings(response)).toBeNull();
-});
-// Usefulness: verifies a codex audit turn returns the final message alone, so an earlier tagged record attempt does not govern an audit turn (base selection).
-test("codex audit turn ignores an earlier tagged record attempt", async () => {
-  const response = await runCodexAudit([BLOCK, findingsDocument(1)]);
   expect(parseFindings(response)).toEqual(expectedFinding);
+});
+// Usefulness: verifies a codex audit turn selects the last message that parses as findings, so a Conclusion line inside a finding body does not act as a report label.
+test("codex audit turn parses findings whose body holds a Conclusion line before a late acknowledgment", async () => {
+  const doc = JSON.stringify({
+    findings: [
+      { title: "reload", body: "Conclusion: reload loses a stored setting.", evidence: "e" },
+    ],
+  });
+  const response = await runCodexAudit(["```json\n" + doc + "\n```", "Noted the late event."]);
+  expect(parseFindings(response)).toEqual([
+    {
+      title: "reload",
+      body: "Conclusion: reload loses a stored setting.",
+      evidence: "e",
+      existingIssue: null,
+    },
+  ]);
+});
+
+// Usefulness: verifies a codex audit turn with no findings document in any message selects the final message, so the audit parser rejects the reply as before.
+test("codex audit turn rejects a reply with no findings document in any message", async () => {
+  const response = await runCodexAudit(["Working on it.", "No findings document here."]);
+  expect(parseFindings(response)).toBeNull();
 });
 
 // Usefulness: verifies a late agent message with no closing block does not replace the earlier block of the turn (issue #449).

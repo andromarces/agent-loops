@@ -3,7 +3,7 @@ import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { exec } from "../../src/lib/exec.mjs";
 import {} from "../../src/lib/log.mjs";
 import { parseReportRecord } from "../../src/lib/report-record.mjs";
-import { parseFindings } from "../../src/batch/audit-prompts.mjs";
+import { parseFindings, selectAuditMessage } from "../../src/batch/audit-prompts.mjs";
 import { textEvent } from "./opencode-helpers.mjs";
 
 // `cleanRepoGit` doubles every Git guard and read of this case; `tests/git-helpers.mjs` lists them.
@@ -305,25 +305,49 @@ async function runOpenCodeAudit(messages) {
     stderr: "",
   });
   const state = { kind: "opencode", sessionId: null, model: null, effort: null };
-  return runOpenCode(state, "oc prompt", { cwd: "/dir", keepAllMessages: true });
+  await runOpenCode(state, "oc prompt", { cwd: "/dir", separateMessages: true });
+  return selectAuditMessage(state.assistantMessages);
 }
 
-// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so commentary before an unfenced findings document leaves no parseable document (base selection).
-test("opencode audit turn finds no document in commentary plus an unfenced document", async () => {
+// Usefulness: verifies an opencode audit turn selects the last message that parses as findings, so commentary before an unfenced findings document does not hide it.
+test("opencode audit turn parses findings from the final unfenced document", async () => {
   const response = await runOpenCodeAudit(["Looking at the revision now.", findingsDocument(1)]);
-  expect(parseFindings(response)).toBeNull();
+  expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
-// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so later valid findings win over an earlier empty findings document (base selection).
+// Usefulness: verifies an opencode audit turn selects the last message that parses as findings, so later valid findings win over an earlier empty findings document.
 test("opencode audit turn parses later findings over an earlier empty document", async () => {
   const response = await runOpenCodeAudit([fencedFindings(0), fencedFindings(1)]);
   expect(parseFindings(response)).toEqual(expectedFinding);
 });
 
-// Usefulness: verifies an opencode audit turn joins its messages as the base Markdown join kept them, so fenced findings survive a late acknowledgment (base selection).
+// Usefulness: verifies an opencode audit turn selects the last message that parses as findings, so fenced findings survive a late acknowledgment.
 test("opencode audit turn parses findings before a late acknowledgment", async () => {
   const response = await runOpenCodeAudit([fencedFindings(1), "Noted the late event."]);
   expect(parseFindings(response)).toEqual(expectedFinding);
+});
+// Usefulness: verifies a opencode audit turn selects the last message that parses as findings, so a Conclusion line inside a finding body does not act as a report label.
+test("opencode audit turn parses findings whose body holds a Conclusion line before a late acknowledgment", async () => {
+  const doc = JSON.stringify({
+    findings: [
+      { title: "reload", body: "Conclusion: reload loses a stored setting.", evidence: "e" },
+    ],
+  });
+  const response = await runOpenCodeAudit(["```json\n" + doc + "\n```", "Noted the late event."]);
+  expect(parseFindings(response)).toEqual([
+    {
+      title: "reload",
+      body: "Conclusion: reload loses a stored setting.",
+      evidence: "e",
+      existingIssue: null,
+    },
+  ]);
+});
+
+// Usefulness: verifies a opencode audit turn with no findings document in any message selects the final message, so the audit parser rejects the reply as before.
+test("opencode audit turn rejects a reply with no findings document in any message", async () => {
+  const response = await runOpenCodeAudit(["Working on it.", "No findings document here."]);
+  expect(parseFindings(response)).toBeNull();
 });
 
 // Usefulness: verifies a json record split across the parts of one identified message joins and

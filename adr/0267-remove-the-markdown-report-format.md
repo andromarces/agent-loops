@@ -44,12 +44,14 @@ Ten defaults to markdown remained in the prompt builders, runChild, runLoop, dis
 
 8. **Finish and abort a legacy run from its stored fields.** On an active run whose state records `markdown` or no format, `role finish` and `role abort` keep working. Every `role dispatch` (an ordinary dispatch and `--resume-interrupted`) and headless `--continue-from` refuse the legacy format with a message that names it. For a legacy state, a finish gate reads the stored `verdict` and `report` fields only, parses no response again, and reads a missing verdict as `unknown`, which is not accepted. Every other invalid stored format value is refused on finish, abort, and dispatch alike.
 
+9. **Select the audit message at message boundaries.** For an audit turn on every adapter that can return several assistant messages (Codex, Copilot, OpenCode), the audit reads each assistant message separately and uses the last message whose text parses as a findings document; when no message parses, it uses the final message, as before. No Markdown report parsing takes part. Claude Code and Antigravity keep their single-result path. Loop worker and reviewer turns keep tagged-record selection unchanged on every adapter. The selection runs once in the audit path over the separate messages the adapters hand it, with no per-adapter audit option. Leading and trailing whitespace of the selected text does not matter.
+
 ## Consequences
 
 - A markdown state, transcript, or flag value fails closed with the format named, instead of resuming under a removed parser.
 - Old batch transcripts still report their stored fields in a batch report, with a missing verdict as unknown.
 - The copied-task check no longer covers a Markdown init task.
-- Audit reviewers return only the findings document, with neither a tagged record nor a Markdown block.
+- Audit reviewers return only the findings document, with neither a tagged record nor a Markdown block. A late acknowledgment after the findings document no longer hides it on any multi-message adapter, and a findings body that holds a report-label line stays a finding.
 - A null record costs one more turn of the same role, with reportRepairOutcome not-run and no repair outcomes failed, null, or mismatched.
 
 ## Alternatives
@@ -68,4 +70,4 @@ Andro Marces
 
 - [Issue #2149](https://github.com/andromarces/agent-loops/issues/2149)
 - [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) decision 11
-- Code: src/lib/report-record.mjs, src/lib/args.mjs, src/lib/continuation.mjs, src/lib/gate.mjs, src/prompts/worker.mjs, src/prompts/reviewer.mjs, src/child-turn.mjs, src/role/dispatch.mjs, src/batch/report.mjs
+- Code: src/lib/report-record.mjs, src/lib/args.mjs, src/lib/continuation.mjs, src/lib/gate.mjs, src/prompts/worker.mjs, src/prompts/reviewer.mjs, src/child-turn.mjs, src/role/dispatch.mjs, src/batch/report.mjs, src/batch/audit.mjs, src/batch/audit-prompts.mjs, src/agents/opencode-text.mjs

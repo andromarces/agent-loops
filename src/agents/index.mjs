@@ -23,6 +23,8 @@ export { normalizeAgent };
  * - `shellDenied`: the turn reported a refused shell call.
  * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`).
  * - `resolvedModelSource`: the evidence that named a resolved model, `init` or `modelUsage`.
+ * - `assistantMessages`: the separate assistant messages of the turn, set only when the caller
+ *   passes `separateMessages: true` (the audit selection in `src/batch/audit.mjs` reads it).
  *
  * An adapter throws an error with `transient` set to a class name, `capacity` for a provider
  * capacity reply or `connection` for a dropped provider connection, when the provider is expected
