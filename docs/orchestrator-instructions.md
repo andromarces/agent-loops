@@ -257,14 +257,9 @@ Apply these parent rules:
   content, at most 20. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
   them once after the turn, with no re-read and no wait. The field creates no `open` item by
-  itself, and it never refuses a finish. An unattributed name with the `literal-tmp/` prefix goes
-  under `notes` in the finish summary, by name, and never under `open`. The one exception is a
-  `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty
-  daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and
-  no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every
-  other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or
-  `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no
-  `notes` item. `open` stays `none` when nothing else is open.
+  itself, and it never refuses a finish.
+  - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`.
+  - Every other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no `notes` item. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX. There are none on
     Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
     literal root that resolves to the inherited directory while it reads that directory too, and a
@@ -302,7 +297,7 @@ A `types` filter never skips. A trigger or filter form that the command cannot s
 
 The suite read is pinned to the head SHA, like the check-run and status reads. Only a `github-actions` suite holds the pass, so a suite of another app never holds it. `--expect` stays needed for a check of a third-party app.
 
-The hold ignores a workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check.
+The hold ignores a workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check. These rules cover every `--all` wait.
 
 A wait that reaches the bound is not a pass, whatever its check list holds. Stop at a pass, a failing check, a conflict, an error, another head, or the last allowed wait. The target head is the latest worker result head, or the reviewed head before any worker turn.
 
@@ -439,9 +434,10 @@ of this file.
 - [Loop policy](orchestrator/loop-policy.md): read it before you name a mode at init, and when a worker turn follows a review.
 - [Runtime advisory fields](orchestrator/runtime-advisory-fields.md): read it when an envelope
   carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
-  `mainWorkTreeFastForward`, `localSourceChangedInTurn`, or `lockfileChanged`. Read it when a
-  reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries
-  `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`.
+  `mainWorkTreeFastForward`, or `lockfileChanged`. Read it when a reviewer or worker envelope
+  carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
+  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
+  review.
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
   write a reviewer prompt, when a reviewer envelope carries `prChecks` or `testRun`, when the
   run sets `--test-cmd`, and when the reviewer could not run tests. Read it after any worker or
@@ -451,7 +447,7 @@ of this file.
 - [Codex reviewer sandbox mode](orchestrator/reviewer-sandbox.md): read it when the run uses a
   Codex reviewer, sets `--reviewer-sandbox`, or halts on a reviewer mutation.
 - [Waiting for required checks](orchestrator/waiting-for-checks.md): read it before a run that ends
-  with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check.
+  with `--require-ci` or `--compare-head` waits for checks. Read it when a reviewer reports a pending required check.
   Read it when a required check fails on a known flaky test. Read it when `wait-checks` returns an
   error, `noRequiredChecks`, or `noCheckSource`, or when the run runs `wait-checks --all`.
 - [Declaring a PR run](orchestrator/pr-declaration.md): read it before you pass `--pr`, when a
@@ -462,12 +458,12 @@ of this file.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, and before you
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
-  after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range. Read it
-  when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
+  after compaction or restart. Read it when a stored `maxSteps` or sandbox mode is out of range.
+  Read it when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
-  blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run
-  `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`, or
-  `refusal`.
+  blocked, interrupted, or halted. Read it when a step limit stops it, a CLI refuses a role model,
+  or you run `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`,
+  or `refusal`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work
   tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
@@ -505,7 +501,8 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 
 Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
-When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each; keep the restore and cover only same-machine writers. For any other edit, the worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
+- When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
+- For any other edit, the worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 

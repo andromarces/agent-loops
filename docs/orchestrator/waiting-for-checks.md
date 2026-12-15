@@ -1,6 +1,6 @@
 # Waiting for required checks
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when a required check fails on a known flaky test. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
 
 ## Waiting for required checks
 
@@ -288,15 +288,13 @@ When the required wait reads a required check, it stays the one to run. `--all` 
 refused on every other role operation, and so is `--head`. `--all` takes `--head`
 as the required wait does.
 
-The `--all` wait holds a pass while a `pull_request` workflow of the base branch can run for the PR. It holds while a `github-actions` check suite on the head is not completed. It also holds while the head has no `github-actions` suite. A dependent job of that workflow then needs no `--expect`.
+The `--all` wait holds a pass while a `pull_request` workflow of the base branch can run for the PR.
 
-The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no `pull_request` trigger, or a `paths` list matches no PR file. A `paths-ignore` list can match every PR file, or a `branches` list can omit the base branch. A `branches-ignore` list can name the base branch.
+The hold skips a workflow only when its text proves that no run starts for the PR.
 
-A `types` filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with `timedOut: true`, never a pass.
+The hold ends at the bound with `timedOut: true`, never a pass. A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait.
 
-A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a `github-actions` suite holds the pass, so a suite of another app never holds it. `--expect` stays needed for a check of a third-party app.
-
-The hold covers no workflow that runs only on `push`. That workflow never holds the pass, whatever its `branches` or `paths` filters say. `--expect` stays needed for its check.
+The hold covers no workflow that runs only on `push`.
 
 The command reads the files of the PR and the workflow files of the base branch. It reads them once per head, as for `noCheckSource` below, and you read none of them. A `pull_request` trigger with no filter holds, whether it is a bare key, an empty map, a string, or a list entry.
 
@@ -356,12 +354,9 @@ A required check still pending after a wait, whether it failed or the bound
 elapsed, is not a finish condition. The `--require-ci` gate refuses a finish
 while a required check is pending, so a finish summary cannot carry it.
 
-On `timedOut: true`, run the same command again. The result is never a pass,
-whatever its `checks` list holds. Stop at a pass, a failing check, a conflict, an
-error, another head, or the last allowed wait. Stop too at
+On `timedOut: true`, run the same command again. Stop too at
 `childExitUnconfirmed: true` when the earlier `gh` process stays unsettled. Stop
-when a result names a non-null `head` that differs from the target head. The target
-head is the latest worker result head, or the reviewed head before any worker turn.
+when a result names a non-null `head` that differs from the target head.
 
 A headless turn allows as many waits as fit in half its `--timeout`. Each wait
 costs its bound plus the five-second child-exit ceiling. At the default
@@ -372,8 +367,7 @@ bound cover the required wait and any `--all` wait.
 After the last allowed wait, dispatch the reviewer again, wait again on a later
 turn, or `abort` with the pending check named in the reason. A finish names
 each still pending check, optional checks included, and each name in `awaiting`,
-in `notDone`. When the timeout holds with no pending check entry, name the
-timed-out wait in `notDone`.
+in `notDone`.
 
 ## A required check that fails on a known flaky test
 

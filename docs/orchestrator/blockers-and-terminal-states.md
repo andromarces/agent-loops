@@ -1,6 +1,6 @@
 # Blockers and terminal states
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`, or `refusal`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run `declare-pr`.
 
 - Blocker or `interrupted` lifecycle: call
   `agent-loop role abort --cwd "<work tree>" --reason "<explanation>"` and
@@ -31,10 +31,10 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - `status: "error"` carries `error`. Treat it as not accepted.
 - An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
   the last failure event of the turn was a provider capacity reply or a dropped provider
-  connection, a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
+  connection. It is a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
   the last failure event is a provider connection reset and the OpenCode process exited with code 1.
-  A turn is not marked when its last failure event carries another cause. Consecutive transient
-  failures stay marked. The runtime ignores a malformed or truncated final line.
+  A turn is not marked when its last failure event carries another cause.
+  - Consecutive transient failures stay marked. The runtime ignores a malformed or truncated final line.
   - The turn charged its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
@@ -45,12 +45,5 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   failure event of the turn was a provider safety refusal. The turn charged its step
   and gave no review result. An envelope with this field carries no `transient` field.
   - Do not resend the same prompt.
-  - Ask the maintainer whether to resend a reworded prompt that limits the review method
-    (read code, run existing tests, build no new probe inputs), switch the reviewer model or CLI,
-    or abort.
-  - When the latest reviewer envelope carries `"refusal": "provider-safety"`, with or without an
-    earlier `ok` turn, switch the reviewer model or CLI with
-    `role set-model --reviewer-model <model> --parent-session <id>` or
-    `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`.
-    A successful change starts a new session with the init task, and the worker session, the step
-    count, and the turn history stay.
+  - Ask the maintainer whether to resend a reworded prompt that limits the review method. The method limits are read code, run existing tests, and build no new probe inputs. The other choices switch the reviewer model or CLI, or abort.
+  - When the latest reviewer envelope carries `"refusal": "provider-safety"`, switch the reviewer model or CLI. Do this with or without an earlier `ok` turn. Use `role set-model --reviewer-model <model> --parent-session <id>`. Or use `role set-model --reviewer <cli> --reviewer-model <model> [--reviewer-effort <level>] --parent-session <id>`. A successful change starts a new session with the init task. The worker session, the step count, and the turn history stay.

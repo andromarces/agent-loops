@@ -362,6 +362,7 @@ test("the docs state the inherited temporary directory field as a diagnostic wit
   const child = await readFile(join(referenceSectionsDir, "child-run-guard.md"), "utf8");
   const parent = await readFile(join(referenceSectionsDir, "parent-session-guard.md"), "utf8");
   const fields = await readFile(join(referenceSectionsDir, "runtime-advisory-fields.md"), "utf8");
+  const core = await readFile(instructionsPath, "utf8");
   const role = await readFile(join(repoRoot, "docs/reference/role.md"), "utf8");
   for (const text of [child, parent, fields, role]) {
     expect(text).not.toContain("recheck-tmpdir");
@@ -369,7 +370,7 @@ test("the docs state the inherited temporary directory field as a diagnostic wit
     expect(text).not.toContain("inheritedTmpdirSettled");
   }
   expect(fields).toMatch(/diagnostic/i);
-  expect(fields).toMatch(/creates no `open` item/i);
+  expect(core).toMatch(/creates no `open` item/i);
   expect(fields).toMatch(/no re-read and no wait/i);
   expect(fields).toContain("registered/");
   expect(fields).toContain("literal-tmp/");
@@ -444,11 +445,11 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
-// Usefulness: verifies issue #2234: the runtime advisory reference alone names the parent's own
-// dependency install in another work tree as the source of a `projects/` entry and sends that
-// entry to `notes`, while every other entry stays under `open`. The copy also pins the overlap
-// condition of that rule. The install ran while a reviewer turn ran, so an entry that the reviewer
-// turn wrote stays under `open` (issue #2244). A removed term fails here.
+// Usefulness: verifies issue #2234: the runtime advisory reference names a parent dependency
+// install as the source of a `projects/` entry and sends it to `notes`.
+// The copy also pins the overlap condition of that rule.
+// The install ran while a reviewer turn ran, so a reviewer-written entry stays under `open` (issue #2244).
+// A removed term fails here.
 test("the runtime advisory reference sends a parent-install projects/ entry to notes", async () => {
   const copies = [
     [
@@ -518,10 +519,6 @@ test("each parent copy states the worker and reviewer temporary read limits", as
   ];
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
-    [
-      "docs/orchestrator/runtime-advisory-fields.md",
-      await readSectionText("runtime-advisory-fields.md"),
-    ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
     ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
   ];
@@ -769,10 +766,7 @@ test("the parent surfaces state the conflict field and its action", async () => 
 // wait would not hold.
 const HOLD_RULE_PASSAGE = `The --all wait holds a pass while a pull_request workflow of the base branch can run for the PR. It holds while a github-actions check suite on the head is not completed. It also holds while the head has no github-actions suite. A dependent job of that workflow then needs no --expect. The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no pull_request trigger, or a paths list matches no PR file. A paths-ignore list can match every PR file, or a branches list can omit the base branch. A branches-ignore list can name the base branch. A types filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with timedOut true, never a pass. A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a github-actions suite holds the pass, so a suite of another app never holds it. --expect stays needed for a check of a third-party app. The hold covers no workflow that runs only on push. That workflow never holds the pass, whatever its branches or paths filters say. --expect stays needed for its check.`;
 
-// Usefulness: verifies every surface that states the --all hold carries the whole rule: the hold,
-// the exact skip conditions, the filters that never skip, the fail-closed cases, the bound, and the
-// --expect scope, and the limit for a push-only workflow (issues #1228, #1234). The passage is compared word for word, so no word added, removed, or
-// changed on one surface passes.
+// Usefulness: verifies every surface carries each --all hold sentence word for word.
 test("the --all surfaces state the same hold rule and limits", async () => {
   const prompt = initialPrompt({
     task: "Implement feature X",
@@ -784,9 +778,12 @@ test("the --all surfaces state the same hold rule and limits", async () => {
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
   const instructions = await readInstructions();
-  const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
-  for (const text of [prompt, instructions, waitDoc]) {
-    expect(wordsOf(text)).toContain(wordsOf(HOLD_RULE_PASSAGE));
+  const holdSentences = HOLD_RULE_PASSAGE.split(/(?<=\.) /);
+  for (const text of [prompt, instructions]) {
+    const words = wordsOf(text);
+    for (const sentence of holdSentences) {
+      expect(words).toContain(wordsOf(sentence));
+    }
   }
 });
 
@@ -1203,7 +1200,7 @@ const MOVED_WORK_TREE_FILES = {
   "work-tree-removal.md":
     '# Removing a work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you remove the work tree of a terminal run, after the core rule on the terminal state is met. Read it only when the core rule does not keep the work tree. For concurrent runs in one repository, the rule of [Several runs at once](shared-tracking-artifacts.md#several-runs-at-once) keeps the work tree and the run state of a terminal run until the last run is terminal and the overlap check has run. Remove the work tree and run `remove-state` only after that. A single run, and runs in different repositories, remove both at run end. The run holds a Git work tree lock while it is active. `role dispatch` locks a linked `--cwd` at init, with the reason `agent-loop run <id> active`. A terminal lifecycle unlocks it: `finished`, `aborted`, and `halted`. The documented removal command then succeeds. Init in the main work tree holds no lock. Do not pass `-f -f` to a locked work tree, and do not unlock it by hand. A lock can remain on a terminal run. Run `agent-loop role finish --cwd "<work tree>"` again to release it. The command also reports `Run is already finished` and exits non-zero. A later `abort` does the same. The release matches the lock reason exactly, so another run, another tool, or an empty reason stays locked. Then run the removal command. Remove the work tree with `git worktree remove --force "<work tree>"`, then check whether the folder still exists. On Windows, the remove can leave a folder of links and directories, such as `node_modules` with junctions into the shared pnpm store. When the folder remains, check that it holds only links and directories. On Windows, run `Get-ChildItem -LiteralPath "<work tree>" -Recurse -Force -Attributes "!Directory+!ReparsePoint"` in PowerShell. On POSIX, run `find "<work tree>" -not -type d -not -type l`. Each command includes hidden files and never descends into a link or a junction. Any path that it prints is a file: stop and leave the folder to a maintainer. When it prints nothing, delete the folder without following links: `cmd.exe /c rmdir /s /q "$($wt.Replace(\'/\', \'\\\'))"` in PowerShell, with the work tree path in `$wt`, `cmd.exe /c rmdir /s /q "<work tree>"` in cmd.exe, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<work tree>")"` in Git Bash, `rm -rf "<work tree>"` on POSIX, which does not follow symbolic links. The cmd.exe forms need a path with backslashes. A harness PowerShell tool can refuse the PowerShell form. When it refuses, run the Git Bash form instead. Run the Windows delete as `cmd.exe /c rmdir`. In Git Bash, keep `MSYS_NO_PATHCONV=1`. Never use a recursive delete that follows junctions. After the work tree is gone, remove the run state directory with `agent-loop role remove-state --cwd "<work tree>"`. The command removes the directory of a `finished`, `aborted`, or `halted` run. It keeps the directory of an `active`, `dispatched`, or `interrupted` run, one whose `state.json` is missing or unreadable, one that is a link or not a directory, one whose state lock another process holds, one that records a live child process, one whose Claude session a live process holds, and one whose session holder check cannot read the process table. A kept directory exits 1 and the envelope names the reason. A `--cwd` with no state directory exits 0 and removes nothing, and the command never creates that directory. Pass the same `--cwd` spelling that init used; the path need not exist. The command moves the directory aside before the delete; a failed delete exits 1, names the leftover, and a later call removes it. The delete follows no link or junction, and it removes archived `state.<timestamp>.json` files of earlier runs on the same `--cwd`.',
   "local-files-copy.md":
-    '# Local files copied into the work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`. When `--cwd` is a linked work tree, the init call copies the untracked local files of the main work tree into `--cwd`. It copies the files that `--cwd` ignores, before the first child turn. The copied set, the exclusion rules, and the refusal conditions are in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree). The init envelope reports the paths as `localFiles: {copied, skipped}`, by name only. A path in `skipped` is untracked in the main work tree but not copied: the child does not have it. Do not read, print, or quote any copied file. Remove the run work tree when the run ends, unless the [core removal rule](../orchestrator-instructions.md#work-tree-ownership) keeps it. That rule keeps a work tree the parent did not create for this run. It also keeps one that holds uncommitted or unpushed work the run did not create. The parent keeps that work tree until the work is committed or the user decides. It reports that work tree under `open` in the finish summary. The local files copied into a kept work tree stay until the work tree is removed. Pass `--no-copy-local-files` on the init call to turn the copy off. It is an init field, so a later call cannot change it. The task can need other ignored reference data of the main work tree. Pass `--copy-local-path <relative path>` on the init call, once for each path. A downloaded specification directory is one example. The path joins the copy and follows every rule in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree), and its files appear in `localFiles.copied`. A refused init writes no state and spawns no child. It is an init field too, so a later call cannot change it, and `localFilesDiffer` covers the files. The copy runs once. No dispatch replaces or refreshes a copied file; only an explicit `refresh-local` call writes a copy after init. The init stores the content hash of each copy in the run state only. Each later dispatch compares the source and the copy with that hash. The envelope reports `localFilesDiffer` as a list of `{path, changed}` entries. The key is absent when neither side changed. `changed` is `source`, `copy`, `both`, or `unknown`. A side counts as changed when it is missing, unreadable, or its hash differs from the stored hash. The stored hash is the init hash, or the hash of the last refresh. `unknown` means the runtime cannot prove a side, and it never means no change. A legacy state with no init hash reports every copied path as `unknown`. For `source`, the main work tree changed after init. Run `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored `--parent-session` id when no `localSourceChangedInTurn` entry names it. The command writes the source bytes over the copy and stores their hash. The copy keeps its prior mode, including the read-only attribute on Windows. The command refuses a path that init did not copy, a missing or unreadable side, and a link at the file or a parent component. It also refuses a copy that differs from its stored hash, a terminal run, and a child role. A refused refresh writes nothing. It reports the path only, never the content or a hash. For `copy`, a turn changed the copy: report a breach under `open`. For `both`, report a breach under `open`. Each worker and reviewer turn also hashes every copied source before and after its window. A source that changed inside the window is reported on that turn\'s envelope as `localSourceChangedInTurn: [path]`, by path only, at most 20 paths. The field is absent when no source changed or the read failed. The read proves no actor: the user or another process can change the source too. Report a `localSourceChangedInTurn` path under `open`, and ask the user before any refresh. Never read, print, or quote the file to decide.',
+    '# Local files copied into the work tree Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`. When `--cwd` is a linked work tree, the init call copies the untracked local files of the main work tree into `--cwd`. It copies the files that `--cwd` ignores, before the first child turn. The copied set, the exclusion rules, and the refusal conditions are in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree). The init envelope reports the paths as `localFiles: {copied, skipped}`, by name only. A path in `skipped` is untracked in the main work tree but not copied: the child does not have it. Do not read, print, or quote any copied file. Remove the run work tree when the run ends, unless the [core removal rule](../orchestrator-instructions.md#work-tree-ownership) keeps it. That rule keeps a work tree the parent did not create for this run. It also keeps one that holds uncommitted or unpushed work the run did not create. The parent keeps that work tree until the work is committed or the user decides. It reports that work tree under `open` in the finish summary. The local files copied into a kept work tree stay until the work tree is removed. Pass `--no-copy-local-files` on the init call to turn the copy off. It is an init field, so a later call cannot change it. The task can need other ignored reference data of the main work tree. Pass `--copy-local-path <relative path>` on the init call, once for each path. A downloaded specification directory is one example. The path joins the copy and follows every rule in [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree), and its files appear in `localFiles.copied`. A refused init writes no state and spawns no child. It is an init field too, so a later call cannot change it, and `localFilesDiffer` covers the files. The copy runs once. No dispatch replaces or refreshes a copied file; only an explicit `refresh-local` call writes a copy after init. The init stores the content hash of each copy in the run state only. Each later dispatch compares the source and the copy with that hash. The envelope reports `localFilesDiffer` as a list of `{path, changed}` entries. The key is absent when neither side changed. `changed` is `source`, `copy`, `both`, or `unknown`. A side counts as changed when it is missing, unreadable, or its hash differs from the stored hash. The stored hash is the init hash, or the hash of the last refresh. `unknown` means the runtime cannot prove a side, and it never means no change. A legacy state with no init hash reports every copied path as `unknown`. For `source`, the main work tree changed after init. Run `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored `--parent-session` id when no `localSourceChangedInTurn` entry names it. The command writes the source bytes over the copy and stores their hash. The copy keeps its prior mode, including the read-only attribute on Windows. The command refuses a path that init did not copy, a missing or unreadable side, and a link at the file or a parent component. It also refuses a copy that differs from its stored hash, a terminal run, and a child role. A refused refresh writes nothing. It reports the path only, never the content or a hash. For `copy`, a turn changed the copy: report a breach under `open`. For `both`, report a breach under `open`. A worker or reviewer envelope carries `localSourceChangedInTurn` when a copied source of a linked run changed inside that turn window. The turn hashes each copied source in the main work tree before and after its child call. The field names the paths, at most 20, and never content. The field is absent when no source changed or the read failed. Never read, print, or quote the file to decide.',
   "work-tree-setup.md":
     '# Work tree setup details Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you create the work tree when the repository has no remote or the run is on an existing pull request, and when `extensions.worktreeConfig` is on. With `extensions.worktreeConfig` on, `git config --worktree push.default matching` sets the value for one work tree only. That value overrides the repository value. The `git config push.default` read in [Work tree ownership](../orchestrator-instructions.md#work-tree-ownership) reads the effective value of the work tree, override included. With `extensions.worktreeConfig` on, a new linked work tree inherits the sparse-checkout setting of the main work tree. Before the first dispatch, run `git sparse-checkout disable` in the run work tree, or state the exclusion in the task text. The init envelope reports the setting as `sparseCheckout: {enabled, skipWorktree}`, by path only, at most 20 paths. A Git read that fails or passes its 10 second bound adds no field, and the absent field then proves nothing. A repository with no remote has no `origin/<default>`. Use the local default branch as the base: ```bash git worktree add --no-track -b <branch> <work tree> <default> ``` In that repository, a worker commits in the work tree and never pushes. After `finish`, the parent merges the branch or hands it to the user. That run is not PR work. Finish it with a plain `role finish` and no PR gate, after a reviewer `verdict: accept` with a `Checks` line on the latest changed state. Add `--require-accept` where it applies. Compare `reviewed.head` with the `workTree.head` of the last worker envelope. Never pass `--pr`, `--require-ci`, or `--compare-head`, never run `declare-pr`, and never set `unresolvedCompare`: each one concerns a PR head, and this run has none. A run on an existing pull request, such as a review or a correction of PR #N, must run on the PR head branch. Then the worker pushes to that branch. Create the work tree on that branch from the remote branch: ```bash git fetch origin <pr branch> git worktree add --no-track -B <pr branch> <work tree> origin/<pr branch> ``` `-B` creates the branch, or moves an existing local branch of that name to `origin/<pr branch>`. If the local branch exists, run `git rev-list --left-right --count <pr branch>...origin/<pr branch>` first. A left count above 0 means the local branch is ahead of or diverged from the PR head. Do not run the command: report to the user. A left count of 0 means the local branch equals or is behind the PR head, and the command is safe. The command fails when another work tree has the branch checked out. Then report to the user, and never remove that work tree. `-B` keeps the upstream of an existing local branch. The upstream must be `origin/<pr branch>` or none, and never the default branch. Before the first dispatch, read it with `git -C "<work tree>" for-each-ref --format=\'%(upstream:short)\' "refs/heads/<pr branch>"`. If it prints another branch, such as `origin/<default>`, run `git -C "<work tree>" branch --unset-upstream`, or set the PR branch with `git -C "<work tree>" branch -u origin/<pr branch>`. The upstream `origin/<pr branch>` is acceptable. The worker pushes with `git push -u origin <pr branch>`. The work tree head must equal the PR head before the first dispatch: compare `git -C "<work tree>" rev-parse HEAD` with `gh pr view <pr> --json headRefOid --jq .headRefOid`. If they differ, run `git fetch origin <pr branch>` and `git -C "<work tree>" merge --ff-only origin/<pr branch>`, then compare again. If the heads still differ, dispatch nothing and report to the user.',
 };
@@ -1904,8 +1901,8 @@ test("the instructions name the copied task value field", async () => {
   const detail = await readFile(join(referenceSectionsDir, "closing-block.md"), "utf8");
   for (const text of [core, detail]) {
     expectRule(text, /reportCopiedTaskLabels/, /init task/i);
-    expectRule(text, /copied result/i, /closing block/i);
   }
+  expectRule(core, /copied result/i, /closing block/i);
   expectRule(core, /holds no response text/i);
   expectRule(detail, /no comparison value/i, /none/i);
   expectRule(detail, /heuristic/i);
@@ -1950,9 +1947,8 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
   }
 });
 
-// Usefulness: verifies the reviewer rule, both parent copies, and the reviewer-evidence reference
-// state the same classification bar and keep the adversarial-scope exception, so a parent never
-// restates a bar that sends a defect of an adversarial task to Notes (issue #1194).
+// Usefulness: verifies the reviewer rule and both parent copies state the same classification bar.
+// They keep the adversarial-scope exception so a parent never restates it (issue #1194).
 test("every copy of the constructed-input bar states the same classification and exception", async () => {
   // The core file is read alone: readInstructions appends the reference files, so one copy could
   // supply the sentence for another.
@@ -1960,10 +1956,6 @@ test("every copy of the constructed-input bar states the same classification and
   const texts = {
     reviewer: reviewerPrompt({ prompt: "check the fix" }),
     "docs/orchestrator-instructions.md": await readFile(instructionsPath, "utf8"),
-    "docs/orchestrator/reviewer-evidence.md": await readFile(
-      join(referenceSectionsDir, "reviewer-evidence.md"),
-      "utf8",
-    ),
     prompt,
   };
   for (const [name, text] of Object.entries(texts)) {
@@ -2143,20 +2135,6 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
   expectRule(section, /compares the byte count/i, /second file/i, /first/i);
   expectNoNegatedByteCountCompare(section);
   expectRule(section, READ_BACK_CLAUSE);
-  expectRule(section, /restores? any item/i, /first read/i, /re-read/i);
-  expectRule(
-    section,
-    /re-read the same way as the first read/i,
-    /nonzero exit status/i,
-    /0-byte re-read file/i,
-  );
-  expectRule(section, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(
-    section,
-    /restore runs only after/i,
-    /re-read that passed the check/i,
-    /re-adds only the items/i,
-  );
   expectRule(section, /read-write-read rule/i, /cannot render/i);
   expectRule(
     section,
@@ -2165,6 +2143,20 @@ test("the shared-artifact rule covers concurrent edits of one issue body", async
     /another host/i,
   );
   const core = await readFile(instructionsPath, "utf8");
+  expectRule(core, /re-adds only the items/i, /first read/i, /valid re-read/i);
+  expectRule(
+    core,
+    /re-read the same way as the first read/i,
+    /nonzero exit status/i,
+    /0-byte re-read file/i,
+  );
+  expectRule(core, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
+  expectRule(
+    core,
+    /restore runs only after/i,
+    /re-read that passed the check/i,
+    /re-adds only the items/i,
+  );
   const listing = core.slice(
     core.indexOf("## Reference sections"),
     core.indexOf("## Several runs"),
@@ -2345,12 +2337,12 @@ test("the shared-artifact rule names the append form", async () => {
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /append-only edit/i, /--append <line>/i, /--kind issue\|pr/i);
-  expectRule(section, /appends? only the lines/i, /does not already hold/i);
-  expectRule(section, /restores? a missing line/i, /CLI/i);
+  expectRule(section, /covers only the lines/i, /does not already hold/i);
+  expectRule(section, /appends? only the missing lines/i, /restores? a missing line/i, /CLI/i);
   expectRule(section, /not append-only/i, /restore/i);
 });
 
-// Usefulness: acceptance #2280 — the shared tracking reference keeps the append form in the same-body rule.
+// Usefulness: acceptance #2280 — the shared tracking reference keeps the append form, and the core keeps the restore rules.
 test("the shared tracking reference names the append form for a body edit", async () => {
   const text = (
     await readFile(join(referenceSectionsDir, "shared-tracking-artifacts.md"), "utf8")
@@ -2360,9 +2352,13 @@ test("the shared tracking reference names the append form for a body edit", asyn
   const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expectRule(rule, /append-only edit/i, /append form/i);
   expectRule(rule, /appends? only the missing lines/i, /restores? a missing line/i, /CLI/i);
-  expectRule(rule, /any other edit/i, /re-read/i);
-  expectRule(rule, /failed re-read/i, /restore nothing/i, /report/i);
-  expectRule(rule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
+  const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const coreStart = core.indexOf("When two worker prompts of concurrent runs");
+  expect(coreStart, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);
+  const coreRule = core.slice(coreStart, core.indexOf("## Loop policy", coreStart));
+  expectRule(coreRule, /any other edit/i, /re-read/i);
+  expectRule(coreRule, /failed re-read/i, /restore nothing/i, /report/i);
+  expectRule(coreRule, /restore runs only after/i, /valid re-read/i, /re-adds only the items/i);
 });
 
 // Usefulness: verifies requirement "the shared-artifact rule compares the first read with the edited file, line endings included" (issue #2099): a byte count misses it.

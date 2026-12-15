@@ -68,7 +68,7 @@ The value must be a boolean, and the key is not one of the six summary keys:
 `summary` keeps only those keys. A refused finish keeps the lifecycle,
 `active` or `interrupted`. The stdin object allows only the six
 summary keys and `unresolvedCompare`. A finish with any other key is refused and the
-refusal names each unknown key. Resend the finish with only the allowed keys.
+refusal names each unknown key.
 
 The envelope then carries
 `"unresolvedCompare": true` and the state file records the same field beside

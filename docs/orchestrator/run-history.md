@@ -1,6 +1,6 @@
 # Turn history and the step budget
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you rebuild a run after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range. Read it when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when you rebuild a run after compaction or restart, or when a stored `maxSteps` or sandbox mode is out of range.
 
 ## Turn history
 
@@ -86,7 +86,8 @@ Claude session of the role. Do not end that process. The maintainer ends it or w
   the lock after the turn's charge or refund. When the runtime refunds a first-turn model refusal,
   the envelope reports the refunded `stepsUsed`. An `extend` envelope carries the raised
   `maxSteps` with the unchanged `stepsUsed`. Report budget figures from these fields, never from
-  your own count. A dispatch refused before it charges a step, such as `Step budget exhausted`, a
-  lock refusal, or an argument or state refusal, carries neither field. The forced-exit envelope of
-  a second SIGINT also omits both fields, because a state save can be in flight; after the restart,
-  read the state file as the recovery section states.
+  your own count.
+  - A dispatch refused before it charges a step, such as `Step budget exhausted`, a
+    lock refusal, or an argument or state refusal, carries neither field. The forced-exit envelope of
+    a second SIGINT also omits both fields, because a state save can be in flight. After the restart,
+    read the state file as the recovery section states.

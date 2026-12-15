@@ -6,8 +6,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   `verdict: accept`.
 - `review-first`: reviewer first, then worker corrections and another review
   if needed.
-- `review-only`: reviewer, then report. Findings alone never authorize edits;
-  the subcommand rejects worker dispatch in this mode.
+- `review-only`: reviewer, then report. Findings alone never authorize edits. The subcommand rejects worker dispatch in this mode.
 
 A worker turn after the review resets the reviewed state.
 
