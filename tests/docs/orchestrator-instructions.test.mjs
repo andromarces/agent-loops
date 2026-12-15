@@ -547,8 +547,7 @@ test("runtime advisory inheritedTmpdirEntries covers either temporary directory"
     /inheritedTmpdirEntries/,
     /only/i,
     /directly/i,
-    /inherited temporary directory/i,
-    /literal system temporary directory/i,
+    /inherited temporary directory or a literal system temporary directory/i,
   );
 });
 
