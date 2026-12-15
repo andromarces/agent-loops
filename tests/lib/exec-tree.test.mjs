@@ -438,7 +438,7 @@ test.skipIf(IS_WINDOWS)(
   async () => {
     const { dir, exit, treePid, sleepPid, childPid, orphanFile } = await startSigTermParent();
     try {
-      expect(exit.signal).toBe("SIGTERM");
+      expect(exit.signal, `parent exit code ${exit.code}, signal ${exit.signal}`).toBe("SIGTERM");
       await vi.waitFor(() => expect(processExists(treePid)).toBe(false), {
         timeout: 4_000,
         interval: 100,
