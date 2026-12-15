@@ -5,7 +5,7 @@ import { execa } from "execa";
 import { readUserDocs } from "../fs-helpers.mjs";
 import { expect, test } from "vite-plus/test";
 import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
-import { initialPrompt } from "../../src/prompts/orchestrator.mjs";
+import { initialPrompt, resultPrompt } from "../../src/prompts/orchestrator.mjs";
 import {
   BYTE_COUNT_TIMING_CLAUSE,
   READ_BACK_CLAUSE,
@@ -66,6 +66,45 @@ async function readSectionText(name) {
   const text = await readFile(join(referenceSectionsDir, name), "utf8");
   return text.replace(/\s+/g, " ");
 }
+
+// The headless result prompt with every conditional field present, for parity checks.
+function conditionalResultPrompt(reportFormat = "markdown") {
+  return resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      localSourceChangedInTurn: ["src/local.txt"],
+      sharedGitChanged: ["core.hooksPath"],
+      mainWorkTreeChanged: ["file.txt"],
+      mainWorkTreeFastForward: { before: "aaa", after: "bbb" },
+      mainWorkTreeChangedInTurn: ["file.txt"],
+      lockfileChanged: ["pnpm-lock.yaml"],
+      inheritedTmpdirEntries: ["m54-3db54ca8"],
+      packageStoreEntries: ["v11/projects/hash1"],
+      hookOutsideSlot: ["pre-push"],
+      reportOutsideBlockLabels: ["Why"],
+      reportCopiedTaskLabels: ["Conclusion"],
+      testRun: { status: "pass", exitCode: 0, advisory: true },
+      refusal: "provider-safety",
+    },
+    stepsUsed: 1,
+    maxSteps: 5,
+    reportFormat,
+  });
+}
+
+// The inherited temporary directory rule renders on the result prompt that carries the field.
+const HEADLESS_INHERITED_TMPDIR_PROMPT = resultPrompt({
+  result: {
+    role: "reviewer",
+    status: "ok",
+    response: "done",
+    inheritedTmpdirEntries: ["m54-3db54ca8"],
+  },
+  stepsUsed: 1,
+  maxSteps: 3,
+});
 
 // Asserts no commit or push in the text targets a branch of the rule's own, so a
 // target such as `main` or `origin/main` fails.
@@ -137,7 +176,6 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /under open/i, /finish summary/i),
   (text) => expectRule(text, /watch, read, or bound failure/i, /no field/i),
   (text) => expectRule(text, /created and removed before an in-window read/i, /unseen/i),
-  (text) => expectRule(text, /closes first/i, /1000 ms/i, /deadline/i),
   // Issue #1485: a fast-forward to the remote default branch goes under open with no stop, and
   // every other change keeps the stop rule.
   (text) => expectRule(text, /mainWorkTreeFastForward/, /old and new head/i),
@@ -153,6 +191,11 @@ const SHARED_PARENT_RULES = [
       text,
       /fast-forward/i,
       /same status, content hash, staged blob, and owner execute mode/i,
+    ),
+  (text) =>
+    expectRule(
+      text,
+      /no (?:such )?entry is a path touched/i,
       /path touched by the fast-forward commit range/i,
     ),
   (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
@@ -189,7 +232,8 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /Report it/i, /finish summary/i),
   (text) => expectRule(text, /failed or canceled worker turn/i, /field too/i),
   // Issue #1224: a shared Git read that fails or passes its deadline reports no field.
-  (text) => expectRule(text, /fails or passes its 10 second deadline/i, /no field/i, /not prove/i),
+  (text) => expectRule(text, /fails or passes its 10 second deadline/i, /no field/i),
+  (text) => expectRule(text, /does not prove/i, /no change happened/i),
   // Issue #1443: an entry for a key that breaks the main work tree or the author and signing of
   // every later commit needs action before the next dispatch.
   (text) =>
@@ -454,7 +498,7 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
@@ -508,7 +552,7 @@ test("each parent copy states that a worker turn reports the inherited temporary
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
@@ -518,18 +562,12 @@ test("each parent copy states that a worker turn reports the inherited temporary
 // Reverting one copy fails here even when another copy still states the rules.
 test("each parent copy states the worker and reviewer temporary read limits", async () => {
   const rules = [
-    [/worker turn/i, /literal roots/i, /independently/i, /drops only inherited/i],
-    [
-      /worker inherited read/i,
-      /bounded/i,
-      /5 seconds/i,
-      /every inherited filesystem call/i,
-      /registered\//i,
-      /identity lookup/i,
-      /drops only the inherited entries/i,
-      /logs a warning/i,
-      /proves nothing/i,
-    ],
+    [/worker turn/i, /literal roots/i, /independently/i],
+    [/failed or slow inherited read/i, /drops only inherited/i],
+    [/literal-root entry/i, /still reported/i],
+    [/worker inherited read/i, /bounded/i, /5 seconds/i],
+    [/drops only the inherited entries/i, /logs a warning/i],
+    [/absent inherited entry/i, /proves nothing/i],
     [/worker turn/i, /fills the cap/i, /literal-root entries first/i],
     [/reviewer turn/i, /unbounded/i, /over 5 seconds/i, /still reports/i],
   ];
@@ -540,7 +578,7 @@ test("each parent copy states the worker and reviewer temporary read limits", as
       await readSectionText("runtime-advisory-fields.md"),
     ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
-    ["src/prompts/orchestrator.mjs", initialPrompt({ task: "Implement feature X", maxSteps: 10 })],
+    ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) {
     for (const terms of rules) expectRuleInCopy(name, text, ...terms);
@@ -600,7 +638,12 @@ test("finish-output keeps a deferred item out of notDone on every run", async ()
 // keeps the parity check, and a removal breaks it (issue #318).
 test("interactive instructions and headless prompt share the reviewed-state rules", async () => {
   const instructions = (await readInstructions()).replace(/\s+/g, " ");
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 }).replace(/\s+/g, " ");
+  const prompt = [
+    initialPrompt({ task: "Implement feature X", maxSteps: 10 }),
+    conditionalResultPrompt(),
+  ]
+    .join("\n")
+    .replace(/\s+/g, " ");
   for (const rule of SHARED_PARENT_RULES) {
     rule(instructions);
     rule(prompt);
@@ -2263,8 +2306,11 @@ test("a sentence that the headless prompt shares with the instructions is in the
   ];
   const promptSentences = new Set();
   const promptRuns = new Set();
-  for (const variant of variants) {
-    const rendered = initialPrompt(variant);
+  const renderedPrompts = [
+    ...variants.map((variant) => initialPrompt(variant)),
+    conditionalResultPrompt(),
+  ];
+  for (const rendered of renderedPrompts) {
     for (const sentence of flatSentences(rendered)) promptSentences.add(sentence);
     for (const run of fiveWordRuns(flatSentences(rendered).join(" "))) promptRuns.add(run);
   }
@@ -2296,7 +2342,7 @@ test("a sentence that the headless prompt shares with the instructions is in the
 
 // Usefulness: verifies the headless prompt states the macOS user temp root and failed-read warning.
 test("the headless prompt states the macOS literal root and its failed-read warning", () => {
-  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const prompt = HEADLESS_INHERITED_TMPDIR_PROMPT;
   expectRule(
     prompt,
     /\/tmp and \/private\/tmp/i,

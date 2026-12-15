@@ -329,7 +329,7 @@ export async function runLoop(options) {
       declaredPrRule: declaredPr !== null || continuedPr !== null,
       requireCi: promptRequireCi,
       compareHead,
-      testCmd: testCmdText !== null,
+      reportFormat,
       reviewerSandbox: sandboxMode,
       mode,
       continued,
@@ -369,7 +369,7 @@ export async function runLoop(options) {
         agent: orchAdapter,
         state: orchestrator,
         prompt,
-        options: { cwd, timeout, signal },
+        options: { cwd, timeout, signal, mode },
       });
     } catch (err) {
       if (readProp(err, "name") !== "MutationError") {
@@ -420,7 +420,7 @@ export async function runLoop(options) {
         logWarn(
           `retrying the first orchestrator turn after a plan-mode abort: ${errorLine(action.reason)}`,
         );
-        prompt = planModeRetryPrompt(action.reason);
+        prompt = planModeRetryPrompt(action.reason, mode);
         continue;
       }
       return stopLoop(1, { reason: action.reason });
@@ -543,6 +543,7 @@ export async function runLoop(options) {
       reportFormat,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
+      mode,
       orchestratorKind: orchestrator?.kind ?? null,
       timeout,
       cwd,

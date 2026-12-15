@@ -430,12 +430,12 @@ function workerBodyRuleCopy(prompt) {
   return prompt.slice(fallback, end === -1 ? undefined : end).replace(/\s+/g, " ");
 }
 
-// The shared-body rule copy of the headless parent prompt: the rule bullets run to the next
-// top-level bullet, so the copy holds no rule outside the shared-body group.
+// The shared-body rule copy of the headless parent prompt runs to the next top-level bullet.
+// The copy holds no rule outside the shared-body group.
 function parentBodyRuleCopy(prompt) {
   const start = prompt.indexOf("- A worker that edits the body of a shared issue");
   expect(start, "the headless parent renders no shared-body rule copy").toBeGreaterThanOrEqual(0);
-  const end = prompt.indexOf("\n- A worker envelope carries sharedGitChanged", start);
+  const end = prompt.indexOf("\n- Treat an accept without a Checks line", start);
   expect(end, "the shared-body rule copy has no end").toBeGreaterThan(start);
   return prompt.slice(start, end).replace(/\s+/g, " ");
 }
@@ -496,13 +496,53 @@ test("the resumed worker prompt omits the body-lock rule of this checkout", () =
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: acceptance #2301 — the headless parent rule copy carries the body-lock rule of this
-// checkout, which the parent puts in the worker prompt, append form included.
-test("the headless parent copy carries the body-lock rule of this checkout", () => {
-  expectDefaultBodyLockRule(
-    parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 })),
-    "the headless parent copy",
+// Usefulness: acceptance #2301 — the headless parent copy matches locked and no-lock worker rules with no command.
+test("the headless parent copy matches the locked and no-lock body rules", () => {
+  const quotable = bodyLockCommandForms({
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  });
+  expect(quotable.append).not.toBeNull();
+  const locked = parentBodyRuleCopy(
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: quotable }),
   );
+  expect(locked).toMatch(/worker prompt/i);
+  expect(locked).toMatch(/body-lock commands/i);
+  expect(locked).toMatch(/append form/i);
+  expect(locked).toMatch(/one body-lock call/i);
+  expect(locked).not.toMatch(/read-write-read/i);
+  expect(locked).not.toMatch(/no lock is taken/i);
+  expect(locked).not.toMatch(/cannot render/i);
+
+  const unquotable = bodyLockCommandForms({
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/100%/src/cli.mjs",
+    platform: "linux",
+  });
+  expect(unquotable.append).toBeNull();
+  const fallback = parentBodyRuleCopy(
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: unquotable }),
+  );
+  expect(fallback).toMatch(/read-write-read/i);
+  expect(fallback).toMatch(/cannot render/i);
+  expect(fallback).toMatch(/no lock is taken/i);
+  expect(fallback).toMatch(/append-only edit/i);
+  expect(fallback).toMatch(/concurrent writer/i);
+  expect(fallback).toMatch(/still drop a line/i);
+  expect(fallback).toMatch(/worker prompt/i);
+  expect(fallback).toMatch(/restore/i);
+  expect(fallback).not.toMatch(/one body-lock call/i);
+  expect(fallback).not.toMatch(/body-lock commands/i);
+  expect(fallback).not.toMatch(/append form/i);
+
+  for (const copy of [locked, fallback]) {
+    expect(copy).not.toContain("body-lock --repo");
+    expect(copy).not.toContain("--append <line>");
+    expect(copy).not.toContain("gh pr edit");
+    expect(copy).not.toContain("wc -c");
+    expect(copy).not.toContain("git push");
+  }
 });
 
 // Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp

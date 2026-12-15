@@ -307,8 +307,6 @@ Apply these parent rules:
   - An absent path does not prove that no in-window edit happened.
   - A file created and removed before an in-window read sees it stays unseen. A watch, read, or
     bound failure reports no field, so the absent field proves nothing.
-  - At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms
-    deadline. A missed deadline reports no field and logs a warning.
   - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
     the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
     SHAs, and never content.
@@ -353,10 +351,14 @@ Apply these parent rules:
     Ignored paths are never read.
   - The field redacts each path like the other path fields, names at most 20 paths, and keeps a
     fixed root lockfile name byte-identical.
-- A reviewer or worker envelope carries `inheritedTmpdirEntries` only when entries appeared
-  directly in the inherited temporary directory or a literal system temporary directory during
-  the turn: a worker turn can write in the inherited directory, and such an entry is reported
-  too. A worker turn reads the literal roots independently of the inherited directory: a failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds, and the bound covers every inherited filesystem call, including the readdir, the TMPDIR realpath, and the `registered/` identity lookup, and a read that passes the bound drops only the inherited entries and logs a warning, so an absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
+- A worker envelope carries `inheritedTmpdirEntries` when an entry appears directly in the inherited temporary directory, and it is reported too.
+- A reviewer envelope carries `inheritedTmpdirEntries` for entries added directly in the inherited temporary directory.
+- A worker turn can write in the inherited directory, and such an entry is reported too.
+- A worker turn reads the literal roots independently of the inherited directory.
+- A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
+- The worker inherited read is bounded at 5 seconds.
+- A read that passes the bound drops only the inherited entries and logs a warning.
+- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. It is a diagnostic. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads

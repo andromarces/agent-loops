@@ -93,6 +93,30 @@ test("decide repairs a finish that carries an unknown key", async () => {
   expect(action.unresolvedCompare).toBe(true);
 });
 
+// Usefulness: verifies decide passes the run mode to a review-only repair prompt.
+test("decide omits run_worker from a review-only repair turn", async () => {
+  const prompts = [];
+  const agent = fakeAgent([
+    (_state, prompt) => {
+      prompts.push(prompt);
+      return "invalid json";
+    },
+    (_state, prompt) => {
+      prompts.push(prompt);
+      return '{"action": "run_reviewer", "prompt": "check it"}';
+    },
+  ]);
+  const action = await decide({
+    agent,
+    state: { kind: "fake", sessionId: "sess-1" },
+    prompt: "initial",
+    options: { cwd: process.cwd(), mode: "review-only" },
+  });
+  expect(action).toEqual({ action: "run_reviewer", prompt: "check it" });
+  expect(prompts[1]).not.toContain('"action": "run_worker"');
+  expect(prompts[1]).toContain('"action": "run_reviewer"');
+});
+
 // Usefulness: verifies malformed JSON recovers via one repair turn.
 test("decide recovers from malformed response via repair turn", async () => {
   const agent = fakeAgent([
