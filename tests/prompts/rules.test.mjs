@@ -497,7 +497,15 @@ test("the resumed worker copy carries the body-lock rule of this checkout", () =
 
 // Usefulness: acceptance #2301 — the headless parent copy matches locked and no-lock worker rules with no command.
 test("the headless parent copy matches the locked and no-lock body rules", () => {
-  const locked = parentBodyRuleCopy(initialPrompt({ task: "Implement feature X", maxSteps: 10 }));
+  const quotable = bodyLockCommandForms({
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  });
+  expect(quotable.append).not.toBeNull();
+  const locked = parentBodyRuleCopy(
+    initialPrompt({ task: "Implement feature X", maxSteps: 10, bodyLock: quotable }),
+  );
   expect(locked).toMatch(/worker prompt/i);
   expect(locked).toMatch(/body-lock commands/i);
   expect(locked).toMatch(/append form/i);
@@ -507,7 +515,9 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   expect(locked).not.toMatch(/cannot render/i);
 
   const unquotable = bodyLockCommandForms({
-    cliPath: "C:/Users/x/100% done/agent-loops/src/cli.mjs",
+    execPath: "/opt/node",
+    cliPath: "/opt/agent-loop/100%/src/cli.mjs",
+    platform: "linux",
   });
   expect(unquotable.append).toBeNull();
   const fallback = parentBodyRuleCopy(

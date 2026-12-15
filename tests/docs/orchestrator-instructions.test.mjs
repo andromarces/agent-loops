@@ -191,6 +191,11 @@ const SHARED_PARENT_RULES = [
       text,
       /fast-forward/i,
       /same status, content hash, staged blob, and owner execute mode/i,
+    ),
+  (text) =>
+    expectRule(
+      text,
+      /no (?:such )?entry is a path touched/i,
       /path touched by the fast-forward commit range/i,
     ),
   (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
@@ -464,9 +469,12 @@ test("the runtime advisory docs name the hook field limits", async () => {
 // existing `notes` rule for other names stays covered by the shared parent rules above.
 test("each parent copy treats the OpenCode pty folder as an expected literal-tmp entry", async () => {
   const rules = [
-    [/literal-tmp\/opencode-pty-<uid>/i, /numeric user id/i],
-    [/expected tool entry/i, /any turn/i],
-    [/no `notes` item/i, /no `open` item/i],
+    /literal-tmp\/opencode-pty-<uid>/i,
+    /numeric user id/i,
+    /expected tool entry/i,
+    /any turn/i,
+    /no `notes` item/i,
+    /no `open` item/i,
   ];
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
@@ -477,9 +485,7 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
     ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
-  for (const [name, text] of copies) {
-    for (const rule of rules) expectRuleInCopy(name, text, ...rule);
-  }
+  for (const [name, text] of copies) expectRuleInCopy(name, text, ...rules);
 });
 
 // Usefulness: verifies issue #2234: each interactive parent copy alone names the parent's own

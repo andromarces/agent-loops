@@ -160,9 +160,9 @@ const MAIN_WORK_TREE_CHANGED_RULE = [
 ].join("\n");
 
 const MAIN_WORK_TREE_FAST_FORWARD_RULE = [
-  "- For a fast-forward to the remote default branch, report mainWorkTreeFastForward under open in the finish summary with no stop. The mainWorkTreeFastForward field names the old and new head SHAs, and never content. The field holds when every dirty, untracked, or unignored entry before the turn is still present after the turn. No entry is on a path touched by the fast-forward commit range and keeps the same status, content hash, staged blob, and owner execute mode. The range covers every commit and each merge against its first parent. An unavailable hash is comparable only for an accounted-for deletion.",
-  "- A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path. The field also requires the same checked-out branch and an ancestor old head. The new head must equal the remote-tracking ref of the default branch read after the turn. A failed or timed-out range read keeps the endpoint path report and reports no fast-forward. The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head. A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report.",
-  "- An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged. A dirty or untracked entry on a fast-forward path keeps mainWorkTreeChanged. The range includes a change a later commit reverts, both rename sides, and each merge against its first parent. A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
+  "- For a fast-forward to the remote default branch, report mainWorkTreeFastForward under open in the finish summary with no stop. The mainWorkTreeFastForward field names the old and new head SHAs, and never content. The field holds when every dirty, untracked, or unignored entry before the turn is still present after the turn. The fast-forward requires the same status, content hash, staged blob, and owner execute mode for each entry. No entry is a path touched by the fast-forward commit range.",
+  "- The range covers every commit and each merge against its first parent. An unavailable hash is comparable only for an accounted-for deletion. A dirty submodule and any other entry with no content hash keep mainWorkTreeChanged and name that path. The field also requires the same checked-out branch and an ancestor old head. The new head must equal the remote-tracking ref of the default branch read after the turn. A failed or timed-out range read keeps the endpoint path report and reports no fast-forward.",
+  "- The user, a git pull, or another process can cause the fast-forward, and the report does not prove who moved the head. A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report. An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged. A dirty or untracked entry on a fast-forward path keeps mainWorkTreeChanged. The range includes a change a later commit reverts, both rename sides, and each merge against its first parent. A detached head, a branch switch, a reset to an older commit, and a non-fast-forward move keep the field.",
 ].join("\n");
 
 const MAIN_WORK_TREE_IN_TURN_RULE = [
@@ -179,7 +179,7 @@ const LOCKFILE_RULE = [
 const INHERITED_TMPDIR_RULE = [
   "- A reviewer or worker envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too. The field also covers a literal system temporary directory during the turn. A worker turn reads the literal roots independently of the inherited directory. A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the inherited entries and logs a warning.",
   "- An absent inherited entry then proves nothing. The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`.",
-  "- A literal-tmp/opencode-pty-<uid> name is the one exception, where <uid> is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
+  "- A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
   "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
   "- The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable. A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.",
   "- An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it. Every reviewer or worker turn that read the directories before it started carries the field, a failed, halted, or canceled turn too. The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user.",
@@ -210,8 +210,9 @@ const REFUSAL_RULE = [
   "- A provider safety refusal ended this turn: do not resend the same prompt, and abort with the provider-safety class in the reason.",
 ].join("\n");
 
-// The report follow-up rules of one format. A markdown run states the closing block, and a json
-// run states the tagged record, so the prompt never carries the rules of the other format (ADR 0257).
+// The report follow-up rules of one format.
+// A markdown run states the closing block, and a json run states the tagged record.
+// The prompt never carries the rules of the other format (ADR 0257).
 const REPORT_FORMAT_BLOCKS = {
   markdown:
     "Each child turn ends with a closing report block. In the block, conclusion, why, and blockers are required. The checks, notes, and deferred labels are optional. The block stays valid when the child omits them.\n\nA worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role. That turn asks only for the previous closing block, with its labels in order and no new work. Never use the response text (the interactive envelope's `raw`) as the report or read a verdict from it. Key the rule on `report: null`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\nBoth the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.",
@@ -701,7 +702,7 @@ function planModeBlock(orchestratorKind) {
  * @param {string} reason the abort reason of the first turn
  * @returns {string}
  */
-export function planModeRetryPrompt(reason) {
+export function planModeRetryPrompt(reason, mode = null) {
   return escapeLineSeparators(
     `
 The previous orchestrator turn ended with an abort:
@@ -709,18 +710,23 @@ ${JSON.stringify(reason)}
 
 The loop retried that first turn once, and this is the retry.${planModeBlock("claude")}
 
-${NEXT_ACTION_TAIL}
+${nextActionTail(mode)}
 `.trim(),
   );
 }
 
 // Closes the result and refusal prompts: the remote-write rule, then the next-action request.
-const NEXT_ACTION_TAIL = `${REMOTE_WRITE_RULE}
+function nextActionTail(mode = null) {
+  const actions =
+    mode === "review-only"
+      ? "run_reviewer, finish, abort"
+      : "run_worker, run_reviewer, finish, abort";
+  return `${REMOTE_WRITE_RULE}
 
 Choose the next action.
 Respond with one JSON object and nothing else. A \`\`\`json fence is accepted.
-Supported actions: run_worker, run_reviewer, finish, abort.`;
-
+Supported actions: ${actions}.`;
+}
 const INITIAL_FORMATS = actionFormats({
   worker: "<instructions for worker>",
   reviewer: "<instructions for reviewer>",
@@ -823,8 +829,20 @@ ${reportFormat === "json" ? "" : "When a reviewer prompt names the closing block
 Completion:
 - Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns Verdict: accept on that state.
 - When no worker turn has run, the task is review-only: finish after the reviewer report, whatever the verdict, and record the verdict in verified.
+${
+  mode === "review-only"
+    ? `
+- When the task requires a deferred or unverified item to be tracked elsewhere, record any missing tracking edit under notDone.
+- Keep the unrun item itself under deferred.
+- The rule also holds when the task names where a check that needs a live run or another OS is tracked.
+- A later reviewer report of an unrun live or other-OS check overrides an earlier judgment that no item is needed.
+- When the tracking edit is still undone at finish, record the missing edit under notDone.
+`
+    : `
 - Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. A worker turn after the review resets the reviewed state, so that order avoids an extra reviewer step.
   - When the task requires a deferred or unverified item to be tracked elsewhere, dispatch one worker turn for that edit before the final reviewer turn. The rule also holds when the task names where a check that needs a live run or another OS is tracked. A worker's earlier judgment that no item is needed never overrides a later reviewer report of an unrun live or other-OS check. When the tracking edit is still undone at finish, record the missing edit under notDone and keep the unrun item itself under deferred.
+`
+}
 - This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns Verdict: accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
 ${reportFormatBlock(reportFormat)}
 
@@ -865,7 +883,7 @@ Map the report fields into the finish summary:
 - A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its Checks line reports the criterion as unverified, and its Deferred line lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
 - Reviewer Notes that no later turn addressed go into notes. A refused cleanup of a tool cache in its default location is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into open. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output. A refused cleanup of that output still goes into open.
 - Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.
-${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred. deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings." : ""}
+${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
 
 User Task:
 ${task}
@@ -912,6 +930,7 @@ export function resultPrompt({
   declaredPr = null,
   undeclaredPr = null,
   reportFormat = "markdown",
+  mode = null,
   orchestratorKind = null,
   timeout = null,
   cwd = process.cwd(),
@@ -958,7 +977,7 @@ export function resultPrompt({
 Role execution result:
 ${JSON.stringify(payload, null, 2)}
 ${declaredPr === null ? "" : `\n${declaredPrNote(declaredPr)}\n`}${undeclaredPrNumber === null ? "" : `\n${undeclaredPrNote(undeclaredPrNumber, { orchestratorKind, timeout, waitCommand })}\n`}${fieldRules.length === 0 ? "" : `\n${fieldRules.join("\n")}\n`}
-${NEXT_ACTION_TAIL}
+${nextActionTail(mode)}
 `.trim(),
   );
 }
@@ -968,17 +987,38 @@ ${NEXT_ACTION_TAIL}
  * `finish`. The refusal is not a JSON error, so it carries the failed rule and
  * the action list. That list lets the orchestrator recover with a reviewer turn.
  */
-export function refusalPrompt(reason) {
+export function refusalPrompt(reason, mode = null) {
   return escapeLineSeparators(
     `
 ${reason}
 
-${NEXT_ACTION_TAIL}
+${nextActionTail(mode)}
 `.trim(),
   );
 }
 
-export function repairPrompt(error) {
+// The repair action formats of one mode. A review-only run cannot dispatch a worker.
+function repairActionFormats(mode) {
+  if (mode === "review-only") {
+    return [
+      `1. ${REPAIR_FORMATS.runReviewer}`,
+      `2. ${REPAIR_FORMATS.finish}`,
+      "For an unresolved PR-head compare, add the marker inside the same object:",
+      `${REPAIR_FORMATS.finishUnresolved}`,
+      `3. ${REPAIR_FORMATS.abort}`,
+    ].join("\n");
+  }
+  return [
+    `1. ${REPAIR_FORMATS.runWorker}`,
+    `2. ${REPAIR_FORMATS.runReviewer}`,
+    `3. ${REPAIR_FORMATS.finish}`,
+    "For an unresolved PR-head compare, add the marker inside the same object:",
+    `${REPAIR_FORMATS.finishUnresolved}`,
+    `4. ${REPAIR_FORMATS.abort}`,
+  ].join("\n");
+}
+
+export function repairPrompt(error, mode = null) {
   return escapeLineSeparators(
     `
 Your previous response could not be accepted due to the following validation error:
@@ -989,12 +1029,7 @@ ${REMOTE_WRITE_RULE}
 Respond with one valid JSON object and nothing else. A \`\`\`json fence is accepted.
 Supported action formats:
 
-1. ${REPAIR_FORMATS.runWorker}
-2. ${REPAIR_FORMATS.runReviewer}
-3. ${REPAIR_FORMATS.finish}
-For an unresolved PR-head compare, add the marker inside the same object:
-${REPAIR_FORMATS.finishUnresolved}
-4. ${REPAIR_FORMATS.abort}
+${repairActionFormats(mode)}
 `.trim(),
   );
 }

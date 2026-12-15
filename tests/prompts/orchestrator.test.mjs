@@ -21,6 +21,7 @@ import { reviewerPrompt } from "../../src/prompts/reviewer.mjs";
 import {
   headlessWaitCount,
   initialPrompt,
+  planModeRetryPrompt,
   refusalPrompt,
   repairPrompt,
   requiredCheckWait,
@@ -163,6 +164,12 @@ test("initialPrompt states the notes and deferred finish mapping", () => {
   expectRule(reviewOnly, /reviewer[^.!?]{0,40}\bdeferred[^.!?]{0,40}\bgo into deferred/i);
   expectRule(reviewOnly, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
   expectRule(reviewOnly, /\bopen\b/i, /unresolved/i, /in-scope/i);
+  for (const mode of ["work-first", "review-first", null]) {
+    const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode });
+    expectRule(prompt, /\bdeferred\b/i, /out-of-scope/i, /every mode/i);
+    expectRule(prompt, /\bopen\b/i, /unresolved/i, /in-scope/i);
+    expect(prompt, String(mode)).not.toContain("In review-only mode");
+  }
 });
 
 // Usefulness: verifies the headless prompt tells the parent to carry a criterion that the
@@ -609,6 +616,16 @@ test("the headless prompt dispatches a task-required tracking edit or records no
   expect(prompt).not.toMatch(/no turn remains|remaining step/i);
 });
 
+// Usefulness: verifies review-only records a missing tracking edit without a worker edit order.
+test("a review-only prompt records a missing tracking edit without a worker order", () => {
+  const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, mode: "review-only" });
+  expectRule(prompt, /missing tracking edit/i, /notDone/i);
+  expectRule(prompt, /unrun item itself under deferred/i);
+  expectRule(prompt, /later reviewer report/i, /earlier judgment/i, /no item is needed/i);
+  expect(prompt).not.toContain("dispatch one worker turn");
+  expect(prompt).not.toContain("Dispatch a remote-only worker edit");
+});
+
 // Usefulness: verifies the tracking rule applies when the task names the tracker and a later review overrules an earlier no-item judgment (issue #2103).
 test("the tracking rule applies when the task names the tracker and a review names an unrun check", () => {
   const task =
@@ -857,6 +874,36 @@ test("each mode renders only its own dispatch and summary rules", () => {
     );
     expect(prompt, String(mode)).not.toContain("In review-only mode");
     expect(prompt, String(mode)).not.toMatch(/Blockers go into open/);
+  }
+});
+
+// Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
+test("follow-up prompt builders list only actions the run mode accepts", () => {
+  const base = { task: "T", maxSteps: 5 };
+  const builders = [
+    ["initialPrompt", (mode) => initialPrompt({ ...base, mode })],
+    [
+      "resultPrompt",
+      (mode) =>
+        resultPrompt({
+          result: { role: "reviewer", status: "ok", response: "done" },
+          stepsUsed: 1,
+          maxSteps: 5,
+          mode,
+        }),
+    ],
+    ["refusalPrompt", (mode) => refusalPrompt("Finish refused: no reviewer turn.", mode)],
+    ["planModeRetryPrompt", (mode) => planModeRetryPrompt("plan mode", mode)],
+    ["repairPrompt", (mode) => repairPrompt("Unsupported action: foo", mode)],
+  ];
+  const offersWorker = (text) =>
+    text.includes('"action": "run_worker"') || /Supported actions:[^\n]*run_worker/.test(text);
+  for (const [name, build] of builders) {
+    const reviewOnly = build("review-only");
+    expect(offersWorker(reviewOnly), name).toBe(false);
+    for (const mode of ["work-first", "review-first", null]) {
+      expect(offersWorker(build(mode)), name + " " + String(mode)).toBe(true);
+    }
   }
 });
 
@@ -1565,7 +1612,15 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
     const next = prompt.indexOf("\n- ", start + startMarker.length);
     return prompt.slice(start, next === -1 ? undefined : next).replace(/\s+/g, " ");
   };
-  const lockedPrompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
+  const lockedPrompt = initialPrompt({
+    task: "Implement feature X",
+    maxSteps: 10,
+    bodyLock: bodyLockCommandForms({
+      execPath: "/opt/node",
+      cliPath: "/opt/agent-loop/src/cli.mjs",
+      platform: "linux",
+    }),
+  });
   const locked = bodyRule(lockedPrompt);
   expectRule(
     locked,
@@ -1583,7 +1638,11 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
   const fallbackPrompt = initialPrompt({
     task: "Implement feature X",
     maxSteps: 10,
-    bodyLock: bodyLockCommandForms({ cliPath: "C:/Users/x/100% done/agent-loops/src/cli.mjs" }),
+    bodyLock: bodyLockCommandForms({
+      execPath: "/opt/node",
+      cliPath: "/opt/agent-loop/100%/src/cli.mjs",
+      platform: "linux",
+    }),
   });
   const fallback = bodyRule(fallbackPrompt);
   expectRule(fallback, /read-write-read/i);
