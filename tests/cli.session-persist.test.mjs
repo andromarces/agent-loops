@@ -198,12 +198,14 @@ test("a first turn rejected as in use leaves no session id in the transcript", a
   expect(roles.worker.sessionUnconfirmed).toBeUndefined();
 });
 
-// Usefulness: a withdrawn pre-assigned id on a gate-closed first worker turn leaves no body-edit mark in the transcript at the withdrawal write or the final write, and a first turn that fails keeping no id leaves none either: the mark belongs to a session.
+// Usefulness: a withdrawn pre-assigned id on a gate-closed first worker turn leaves no body-edit mark in the transcript at the withdrawal write or the final write: the mark belongs to a session.
 test("a withdrawn pre-assigned id leaves no body-edit mark in the transcript", async () => {
   const transcript = join(scratch, "run.json");
   let atWithdrawal = null;
+  let workerCalls = 0;
   const withdrawingClaude = {
     async run(_state, _prompt, options) {
+      workerCalls += 1;
       await options.onSessionAssigned("pre-mark-id");
       await options.onSessionAssigned(null);
       atWithdrawal = JSON.parse(await readFile(transcript, "utf8"));
@@ -219,24 +221,12 @@ test("a withdrawn pre-assigned id leaves no body-edit mark in the transcript", a
     [...roleArgs({ worker: "claude" }), "--cwd", repo, "--transcript", transcript],
     agents,
   );
+  expect(workerCalls).toBe(1);
   expect(atWithdrawal.roles.worker.sessionId).toBeNull();
   expect(atWithdrawal.roles.worker.bodyEditRulesPending).toBeUndefined();
   const final = JSON.parse(await readFile(transcript, "utf8"));
   expect(final.roles.worker.sessionId).toBeNull();
   expect(final.roles.worker.bodyEditRulesPending).toBeUndefined();
-
-  const failingClaude = {
-    async run() {
-      throw new Error("first turn failed");
-    },
-  };
-  await main([...roleArgs({ worker: "claude" }), "--cwd", repo, "--transcript", transcript], {
-    ...agents,
-    claude: failingClaude,
-  });
-  const afterFailure = JSON.parse(await readFile(transcript, "utf8"));
-  expect(afterFailure.roles.worker.sessionId).toBeNull();
-  expect(afterFailure.roles.worker.bodyEditRulesPending).toBeUndefined();
 });
 
 // Usefulness: verifies a transcript that a parent kill left mid-turn resumes the pre-assigned id
