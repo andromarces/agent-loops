@@ -99,6 +99,21 @@ test.concurrent(
   BOUND_KILL_TEST_TIMEOUT_MS,
 );
 
+// The shim creates `started.txt` before it writes the record, so wait for a whole record
+// (`<pid> <start>`, the form the helper accepts), not for the file to exist.
+// Returns the parsed record from the text the successful poll read.
+async function shimRecord(shimDir) {
+  return pollUntil(
+    async () => {
+      const text = await readFile(join(shimDir, "started.txt"), "utf8").catch(() => "");
+      const match = /^(\d+) (\d+)$/.exec(text);
+      return match ? { pid: Number(match[1]), startMs: Number(match[2]) } : undefined;
+    },
+    10_000,
+    "shim startup",
+  );
+}
+
 // Starts a shim whose `keep` file is replaced by a directory, so the shim stays alive.
 // Cleanup cannot remove the keep file, and the shim cannot acknowledge an exit.
 // `after` runs in the call under test.
@@ -110,16 +125,7 @@ async function blockedShimFailure(after) {
       shimDir = shim.shimDir;
       const held = execa("blocked-shim", { reject: false, env: shim.env });
       held.catch(() => {});
-      // The shim creates `started.txt` before it writes the record, so wait for a whole record
-      // (`<pid> <start>`, the form the helper accepts), not for the file to exist.
-      await pollUntil(
-        async () => {
-          const text = await readFile(join(shimDir, "started.txt"), "utf8").catch(() => "");
-          return /^(\d+) (\d+)$/.test(text) ? true : undefined;
-        },
-        10_000,
-        "shim startup",
-      );
+      await shimRecord(shimDir);
       // The hold file stays until the directory goes, so the shim sees `keep` or `hold` throughout.
       await writeFile(join(shimDir, "hold"), "");
       await rm(join(shimDir, "keep"));
@@ -203,13 +209,7 @@ test.concurrent(
       async (boundMs, { env, shimDir }) => {
         const held = execa("ceiling-shim", { reject: false, env });
         held.catch(() => {});
-        const started = join(shimDir, "started.txt");
-        await pollUntil(
-          async () => (existsSync(started) ? true : undefined),
-          10_000,
-          "shim startup",
-        );
-        const pid = Number((await readFile(started, "utf8")).split(" ")[0]);
+        const { pid } = await shimRecord(shimDir);
         await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
       },
       undefined,
@@ -273,13 +273,7 @@ test.concurrent(
         await mkdir(join(shimDir, "ceiling"));
         const held = execa("endless-shim", { reject: false, env });
         held.catch(() => {});
-        const started = join(shimDir, "started.txt");
-        await pollUntil(
-          async () => (existsSync(started) ? true : undefined),
-          10_000,
-          "shim startup",
-        );
-        const [pid, startMs] = (await readFile(started, "utf8")).split(" ").map(Number);
+        const { pid, startMs } = await shimRecord(shimDir);
         await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
         lived = Date.now() - startMs;
       },
@@ -304,13 +298,7 @@ test.concurrent(
         await mkdir(join(shimDir, "ceiling"));
         const held = execa("late-shim", { reject: false, env });
         held.catch(() => {});
-        const started = join(shimDir, "started.txt");
-        await pollUntil(
-          async () => (existsSync(started) ? true : undefined),
-          10_000,
-          "shim startup",
-        );
-        const pid = Number((await readFile(started, "utf8")).split(" ")[0]);
+        const { pid } = await shimRecord(shimDir);
         await pollUntil(() => (pidAlive(pid) ? undefined : true), 10_000, "shim liveness");
       },
       undefined,
