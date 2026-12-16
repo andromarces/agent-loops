@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, normalize, relative, sep } from "node:path";
+import { posix } from "node:path/posix";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
@@ -464,12 +465,74 @@ function findUnshippedLinks(documents, shipped) {
   return problems;
 }
 
+/** Blanks the contents of inline code spans in one block to same-length spaces. */
+function maskInlineCodeSpanContents(block) {
+  const runs = [...block.matchAll(/`+/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    length: match[0].length,
+  }));
+  let masked = "";
+  let position = 0;
+  let runIndex = 0;
+  while (runIndex < runs.length) {
+    const opening = runs[runIndex];
+    const closingIndex = runs.findIndex(
+      (run, index) => index > runIndex && run.length === opening.length,
+    );
+    if (closingIndex === -1) {
+      runIndex += 1;
+      continue;
+    }
+    const closing = runs[closingIndex];
+    masked += block.slice(position, opening.end);
+    masked += block.slice(opening.end, closing.start).replace(/[^\r\n]/g, " ");
+    position = closing.start;
+    runIndex = closingIndex + 1;
+  }
+  return masked + block.slice(position);
+}
+
+/**
+ * Returns `text` for the tracked-link check with code examples masked:
+ * fenced blocks are dropped (with a blank-line separator) and the contents
+ * of inline code spans are blanked to spaces of the same length. A span
+ * closes at the next run of exactly the same number of backticks in the
+ * same blank-line-separated block; a run with no such closing run is
+ * literal text. Link labels keep their brackets, so a label code span
+ * stays a link.
+ */
+function maskCodeExamples(text) {
+  const outside = [];
+  let lastIndex = -2;
+  eachOutsideFence(text.split(/\r?\n/), (line, index) => {
+    if (index > lastIndex + 1) outside.push("");
+    outside.push(line);
+    lastIndex = index;
+    return undefined;
+  });
+  const blocks = [];
+  let block = [];
+  for (const line of outside) {
+    if (line.trim() === "") {
+      if (block.length > 0) blocks.push(block.join("\n"));
+      block = [];
+    } else {
+      block.push(line);
+    }
+  }
+  if (block.length > 0) blocks.push(block.join("\n"));
+  return blocks.map(maskInlineCodeSpanContents).join("\n\n");
+}
+
 /**
  * Returns one message per relative link in `documents` whose target is not
  * a tracked file in `tracked` and not a directory that holds a tracked file.
  * A target with a trailing slash matches only such a directory. Absolute
  * URLs, protocol-relative targets, and same-file anchors pass. Matching is
- * exact-case; a URL-encoded path is decoded first.
+ * exact-case; a URL-encoded path is decoded first and resolved with POSIX
+ * path rules on every platform, so an encoded backslash is an ordinary
+ * character. A malformed percent sequence fails.
  */
 function findMissingLinkTargets(documents, tracked) {
   const existing = new Set([...tracked].map((path) => toPosix(normalize(path))));
@@ -483,7 +546,7 @@ function findMissingLinkTargets(documents, tracked) {
   }
   const problems = [];
   for (const { path, text } of documents) {
-    for (const target of linkTargets(text)) {
+    for (const target of linkTargets(maskCodeExamples(text))) {
       if (
         /^[a-z][a-z0-9+.-]*:/i.test(target) ||
         target.startsWith("//") ||
@@ -494,15 +557,21 @@ function findMissingLinkTargets(documents, tracked) {
       const pathOnly = target.split("#")[0].split("?")[0];
       if (!pathOnly) continue;
       let decoded = pathOnly;
+      let malformed = false;
       try {
         decoded = decodeURIComponent(pathOnly);
       } catch {
-        decoded = pathOnly;
+        malformed = true;
       }
-      const resolved = resolveLinkPath(path, decoded).replace(/\/+$/, "") || ".";
-      const exists = decoded.endsWith("/")
-        ? directories.has(resolved)
-        : existing.has(resolved) || directories.has(resolved);
+      const resolved =
+        posix
+          .normalize(posix.join(posix.dirname(toPosix(normalize(path))), decoded))
+          .replace(/\/+$/, "") || ".";
+      const exists =
+        !malformed &&
+        (decoded.endsWith("/")
+          ? directories.has(resolved)
+          : existing.has(resolved) || directories.has(resolved));
       if (!exists) {
         problems.push(`${path}: ${target} does not exist (${resolved})`);
       }
@@ -1040,11 +1109,13 @@ test("every relative link in a tracked Markdown file names an existing target", 
 });
 
 // Requirement: a relative link to a missing target fails the tracked-link check.
-// Usefulness: covers a missing target, an exact-case mismatch, and a trailing slash on a file,
-// which the repository-wide test cannot show because the tracked files hold no such link after
-// the fixes, so a broken matcher cannot make the repository-wide test pass. Existing files and
-// directories, with or without a trailing slash, a URL-encoded path, a query and anchor suffix,
-// a URL scheme, a protocol-relative target, and an anchor-only target must pass.
+// Usefulness: covers a missing target, an exact-case mismatch, a trailing slash on a file, a
+// code-span label with a missing target, and an encoded backslash, which the repository-wide
+// test cannot show because the tracked files hold no such link after the fixes, so a broken
+// matcher cannot make the repository-wide test pass. Existing files and directories, with or
+// without a trailing slash, a URL-encoded path, a query and anchor suffix, a URL scheme, a
+// protocol-relative target, an anchor-only target, an inline-code example, and a fenced
+// example must pass.
 test("the tracked-link check flags a relative target that does not exist", () => {
   const tracked = new Set([
     "docs/a.md",
@@ -1069,6 +1140,12 @@ test("the tracked-link check flags a relative target that does not exist", () =>
         "[missing](c.md)",
         "[case](B.md)",
         "[fileSlash](b.md/)",
+        "[backslash](docs%5Creference%5Crole.md)",
+        "[`code`](missing-label.md)",
+        "`[inline](missing-inline.md)`",
+        "```md",
+        "[fenced](missing-fenced.md)",
+        "```",
       ].join("\n"),
     },
     { path: "README.md", text: "[adr](adr/0001-x.md#top)" },
@@ -1077,5 +1154,7 @@ test("the tracked-link check flags a relative target that does not exist", () =>
     "docs/a.md: c.md does not exist (docs/c.md)",
     "docs/a.md: B.md does not exist (docs/B.md)",
     "docs/a.md: b.md/ does not exist (docs/b.md)",
+    "docs/a.md: docs%5Creference%5Crole.md does not exist (docs/docs\\reference\\role.md)",
+    "docs/a.md: missing-label.md does not exist (docs/missing-label.md)",
   ]);
 });
