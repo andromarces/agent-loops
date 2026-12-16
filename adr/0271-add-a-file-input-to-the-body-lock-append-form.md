@@ -45,6 +45,7 @@ Andro Marces
 ## Links
 
 - [Issue #2367: body-lock --append lets the shell expand backticks in the appended line](https://github.com/andromarces/agent-loops/issues/2367)
+- [Pull request #2372](https://github.com/andromarces/agent-loops/pull/2372)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - Implementation:
