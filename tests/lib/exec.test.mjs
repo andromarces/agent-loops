@@ -219,7 +219,7 @@ test.each(["linux", "win32"])(
       childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
       // Flush the microtasks in which exec disarms the trigger, before the deadline passes.
       await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(101);
       expect(settled).toBe(false);
       hookGate.resolve();
       const result = await promise;

@@ -883,8 +883,8 @@ test("the --all surfaces state the same hold rule and limits", async () => {
 });
 
 // Usefulness: verifies each surface that states the action tells the parent to act only on the `noCheckSource` field of
-// the `--all` envelope in one contiguous passage: the field, no pass, dispatch the reviewer, record the CI status as not verified, and never record it as passed
-// (issue #1054). A surface that detaches the reviewer action from the field tells the parent to act on another condition, and one that
+// the `--all` envelope in one exact, case-sensitive passage inside one paragraph: the field, no pass, dispatch the reviewer, record the CI status as not verified, and never record it as passed
+// (issue #1054). A surface that respells the field or detaches the reviewer action from it tells the parent to act on another condition, and one that
 // records a pass from the field reports CI that no check backed.
 test("the parent surfaces state the action for a noCheckSource wait", async () => {
   const prompt = initialPrompt({
@@ -898,21 +898,22 @@ test("the parent surfaces state the action for a noCheckSource wait", async () =
   });
   const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
   expect(
-    wordsOf(prompt),
-    "the headless prompt states the noCheckSource action in one passage",
+    prompt,
+    "the headless prompt states the noCheckSource action in one exact passage",
   ).toContain(
-    wordsOf(
-      '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed.',
-    ),
+    '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed.',
   );
+  const paragraphs = waitDoc
+    .split(/\r?\n[ \t]*\r?\n/)
+    .map((paragraph) => paragraph.replace(/\s+/g, " "));
   expect(
-    wordsOf(waitDoc),
-    "waiting-for-checks.md states the noCheckSource action in one passage",
-  ).toContain(
-    wordsOf(
-      "`noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in `verified` that the CI status is not verified, and never record the CI status as passed.",
+    paragraphs.some((paragraph) =>
+      paragraph.includes(
+        "`noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in `verified` that the CI status is not verified, and never record the CI status as passed.",
+      ),
     ),
-  );
+    "waiting-for-checks.md states the noCheckSource action in one exact paragraph",
+  ).toBe(true);
   // The never-record rule for other envelopes is not part of either passage above.
   for (const text of [prompt, waitDoc]) {
     expectRule(text, /never record the CI status as passed/i);
