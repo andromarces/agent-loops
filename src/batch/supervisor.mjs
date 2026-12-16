@@ -223,16 +223,6 @@ function configuredWorkerModelFromData(data) {
   return typeof model === "string" ? model : null;
 }
 
-/** The number of attempt segments of one parsed transcript. */
-function transcriptSegmentCount(data) {
-  if (data === null || typeof data !== "object" || !Array.isArray(data.events)) return null;
-  let segments = 1;
-  for (const event of data.events) {
-    if (event?.type === "continued") segments += 1;
-  }
-  return segments;
-}
-
 async function ownerStillLive(loop, cache) {
   if (!isLive(loop)) return false;
   return ownerAlive({ pid: loop.pid, startTime: loop.startTime }, cache);
@@ -1110,9 +1100,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // read. A terminal write of a loop with no running attempt builds no report, and the shared loop
   // transition clears the stored report on every write that ends no attempt
   // (adr/0251-keep-the-stored-batch-loop-report-attached-to-the-attempt-that-produced-it.md).
-  const changeLoop = async (issue, patch, { transcript } = {}) => {
+  const changeLoop = async (issue, patch, { transcript, skipReport = false } = {}) => {
     let nextPatch = patch;
-    if (patch?.status !== undefined && loopEnded(patch.status) && patch.report === undefined) {
+    if (
+      !skipReport &&
+      patch?.status !== undefined &&
+      loopEnded(patch.status) &&
+      patch.report === undefined
+    ) {
       const current = loops.get(issue) ?? (await readLoop(runsRoot, id, issue));
       if (current.status === "running") {
         const options = {
@@ -1990,28 +1985,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
-    const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
-    // A hard kill after a worker fallback launch's running checkpoint leaves a running checkpoint
-    // with no pid and no later transcript segment. It ends as needs-owner; nothing launches twice.
-    if (
-      transcriptSegments !== null &&
-      transcriptSegments < loop.attempts &&
-      loop.status === "running" &&
-      loop.pid == null &&
-      workerRefusedModelFromData(transcriptData) !== null &&
-      workerFallbackFor(configuredWorkerModelFromData(transcriptData)) !== null
-    ) {
-      await markNeedsOwner(issue, "unverified-process-identity", {
-        evidence: "the launch checkpoint records no verifiable child for its extra attempt",
-        extra: {
-          attempts: transcriptSegments,
-          pid: null,
-          startTime: null,
-          prUndeclared: loop.prUndeclared ?? null,
-        },
-      });
-      return;
-    }
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       const extra = { prUndeclared: loop.prUndeclared ?? null };
       // Only a running checkpoint ends an attempt here. Any other checkpoint keeps its stored

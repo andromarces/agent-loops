@@ -592,7 +592,8 @@ export function createLoopLauncher({
       fallbackWorkerUsed: loop.fallbackWorkerUsed,
       fallbackWorkerModel: loop.fallbackWorkerModel,
     };
-    const writeFormer = (patch = {}) => changeLoop(issue, { ...former, ...patch });
+    const writeFormer = (patch = {}) =>
+      changeLoop(issue, { ...former, ...patch }, { skipReport: true });
     await changeLoop(issue, { attempts: attempt });
     // A stop here restores the whole former checkpoint before any child starts.
     if (isStopped()) {
@@ -619,9 +620,6 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       attemptReviewer: selectedReviewer,
-      ...(resume.reviewer !== undefined || loop.fallbackUsed === true
-        ? { fallbackUsed: true, fallbackReviewer: selectedReviewer }
-        : {}),
     });
     if (isStopped()) {
       await writeFormer();
@@ -685,6 +683,7 @@ export function createLoopLauncher({
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
       return false;
     }
+    const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
     const args = childArguments({
       prepared,
@@ -723,6 +722,7 @@ export function createLoopLauncher({
     await changeLoop(issue, {
       pid: child.pid ?? null,
       startTime: child.startTime ?? null,
+      ...(fallbackReviewerUsed ? { fallbackUsed: true, fallbackReviewer: selectedReviewer } : {}),
       ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
     });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);

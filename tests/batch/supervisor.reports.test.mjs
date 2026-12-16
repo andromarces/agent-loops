@@ -516,6 +516,52 @@ test("a failed spawn on a resumed loop keeps the former report", async () => {
   }
 });
 
+// Usefulness: a failed spawn on an older record without a report field keeps the report absent
+// and never builds a report for the attempt that did not start.
+test("a failed spawn keeps an absent report absent on an older record", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => {
+      const next = { ...loop };
+      delete next.report;
+      return next;
+    });
+    const spawn = async () => {
+      throw new Error("the spawn failed");
+    };
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    const stored = await readLoop(runsRoot, prepared.id, 1);
+    expect(summary.loops[0].status).toBe("failed");
+    expect("report" in stored).toBe(false);
+    expect(summary.loops[0].report.state).toBe("missing");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: a skipped loop with no attempt stores no report, and the summary reads it as missing.
 test("a skipped loop with no attempt stores no report", async () => {
   const prepared = await preparedReportLoop();
