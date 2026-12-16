@@ -7,8 +7,6 @@ import {
   readAsleepMs,
   sleepAssertionCommand,
 } from "../../src/lib/sleep-assertion.mjs";
-import { execBounded } from "../../src/lib/exec.mjs";
-import { pollUntil } from "../wait-helpers.mjs";
 
 // Real lines from `pmset -g log` on macOS, 1 Dec 2026, with the same columns as the source.
 // The 09:00 Wake line is synthetic, so a window before the first real Sleep has a known state.
@@ -112,64 +110,76 @@ test.skipIf(process.platform !== "win32")(
         parent.once("spawn", resolve);
         parent.once("error", reject);
       });
-      helper = holdSleepAssertion({
-        platform: "win32",
-        pid: parent.pid,
-        state: { attempted: false },
-      });
-      expect(helper).not.toBeNull();
-      observe(helper);
       // The real helper gives no ready signal, and its start (powershell.exe start and the
       // Add-Type compile) takes unbounded wall time under load. Killing the parent during
       // that start puts the remaining start time inside the post-kill bound below: a local
       // probe at kill delays 0 to 3000 ms always closed about 430 ms after the helper spawn,
-      // with the post-kill wait shrinking as the delay grew. The helper script has no wait
-      // before WaitForExit, so its CPU time stops rising only once it blocks there. Poll
-      // that CPU time until three consecutive readings match; a matching reading also
-      // proves the helper is alive while the parent runs. This is an inference from the
-      // script shape: a helper starved of CPU during start could also read flat, and then
-      // the post-kill bound still has to cover the rest of its start.
-      const readyDeadline = performance.now() + 5000;
-      let lastCpu = null;
-      let flatReadings = 0;
-      const ready = await pollUntil(
-        async () => {
-          if (helper.exitCode !== null || helper.signalCode !== null) return { exited: true };
-          let result = null;
-          try {
-            result = await execBounded(
-              "powershell.exe",
-              [
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                `$p = Get-Process -Id ${helper.pid} -ErrorAction SilentlyContinue; if ($null -ne $p) { $p.TotalProcessorTime.TotalMilliseconds }`,
-              ],
-              {
-                timeoutMs: Math.max(1, Math.ceil(readyDeadline - performance.now())),
-                windowsHide: true,
-              },
-            );
-          } catch {
-            return undefined;
+      // with the post-kill wait shrinking as the delay grew. So the test spawn starts the
+      // real command with the real script changed in two ways only: stdout is a pipe, and
+      // one line directly before the WaitForExit line reads $parent.Handle (so the helper
+      // holds the process handle it then waits on) and writes a ready marker to stdout.
+      // The parent ends only after that marker arrives.
+      const readyMarker = "agent-loop-helper-ready";
+      let insertError = null;
+      const spawnWithReadyMarker = (command, args, options) => {
+        const scriptIndex = args.length - 1;
+        const scriptLines = String(args[scriptIndex]).split("\n");
+        const waitIndex = scriptLines.findIndex((line) => line.includes("$parent.WaitForExit()"));
+        if (waitIndex === -1) {
+          insertError = new Error(
+            "the Windows helper script no longer holds its WaitForExit line, so the ready marker cannot be inserted before it",
+          );
+          throw insertError;
+        }
+        scriptLines.splice(
+          waitIndex,
+          0,
+          `  $null = $parent.Handle; [Console]::WriteLine('${readyMarker}'); [Console]::Out.Flush()`,
+        );
+        const markedArgs = [...args];
+        markedArgs[scriptIndex] = scriptLines.join("\n");
+        return spawn(command, markedArgs, {
+          ...options,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+      };
+      const waitForMarker = (child) =>
+        new Promise((resolve) => {
+          let buffered = "";
+          function finish(result) {
+            clearTimeout(timer);
+            child.stdout?.off("data", onData);
+            resolve(result);
           }
-          if (result.exitCode !== 0 || result.timedOut) return undefined;
-          const cpu = Number(result.stdout);
-          if (!Number.isFinite(cpu)) return undefined;
-          if (cpu === lastCpu) {
-            flatReadings += 1;
-            return flatReadings >= 2 ? { cpu } : undefined;
+          function onData(chunk) {
+            buffered += chunk;
+            if (buffered.includes(readyMarker)) finish({ outcome: "ready" });
           }
-          lastCpu = cpu;
-          flatReadings = 0;
-          return undefined;
-        },
-        5000,
-        "the Windows helper CPU time to stop rising",
-      );
-      expect(ready.exited).toBeUndefined();
+          const timer = setTimeout(() => finish({ outcome: "timeout" }), 5000);
+          child.stdout?.on("data", onData);
+          observe(child).then(finish);
+        });
+      helper = holdSleepAssertion({
+        platform: "win32",
+        pid: parent.pid,
+        spawn: spawnWithReadyMarker,
+        state: { attempted: false },
+      });
+      expect(
+        insertError?.message ?? null,
+        "the real helper script must hold its WaitForExit line so the ready marker can be inserted before it",
+      ).toBeNull();
+      expect(helper).not.toBeNull();
+      observe(helper);
+      const ready = await waitForMarker(helper);
+      expect(
+        ready,
+        "the Windows helper did not write its ready marker within 5000 ms, or it closed before the marker (a close result carries its code)",
+      ).toEqual({ outcome: "ready" });
       expect(helper.exitCode).toBeNull();
       expect(helper.signalCode).toBeNull();
+      expect(parent.exitCode).toBeNull();
+      expect(parent.signalCode).toBeNull();
       parent.kill();
       expect(await settle(helper, 5000)).toEqual({ outcome: "close", code: 0, signal: null });
     } finally {
