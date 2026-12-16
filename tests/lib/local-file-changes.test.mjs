@@ -11,6 +11,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -108,7 +109,14 @@ test("a legacy or malformed stored hash is unknown only for a differing copy", a
   await writeFile(join(main, "changed.env"), "SOURCE\n");
   await writeFile(join(linked, "changed.env"), "COPY\n");
   const names = ["changed.env", "equal.env"];
-  for (const hashes of [{}, { "changed.env": "not-a-hash" }, { "equal.env": "not-a-hash" }]) {
+  const copyHash = createHash("sha256").update("COPY\n").digest("hex");
+  for (const hashes of [
+    {},
+    { "changed.env": "not-a-hash" },
+    { "equal.env": "not-a-hash" },
+    undefined,
+    Object.create({ "changed.env": copyHash }),
+  ]) {
     const result = await adoptExistingLocalFiles(linked, names, hashes, {
       located: { mainReal: await realpath(main), rootReal: await realpath(linked) },
     });
