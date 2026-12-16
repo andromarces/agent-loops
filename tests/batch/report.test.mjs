@@ -726,3 +726,23 @@ test("a setup failure report keeps the no-attempt state and holds the redacted c
     delete process.env[name];
   }
 });
+
+// Usefulness: verifies a synthetic token URL in a finish summary is redacted in the batch report
+// and the stored report still parses as JSON (issue #2403, ADR 0275).
+test("a loop report redacts a token URL in a raw.githubusercontent.com URL", () => {
+  const syntheticUrl =
+    "https://raw.githubusercontent.com/owner/repo/ref/src/file.js?token=SYNTHETICTOKEN123&x=1";
+  const report = buildLoopReport(
+    {
+      events: [finishEvent({ ...SUMMARY, changed: `read ${syntheticUrl}` }), { type: "gate" }],
+      exitCode: 0,
+      error: null,
+    },
+    { attempts: 1 },
+  );
+  expect(report.summary.changed).toBe(
+    "read https://raw.githubusercontent.com/owner/repo/ref/src/file.js?token=[redacted:token]&x=1",
+  );
+  expect(JSON.stringify(report)).not.toContain("SYNTHETICTOKEN123");
+  expect(JSON.parse(JSON.stringify(report)).summary.changed).toBe(report.summary.changed);
+});

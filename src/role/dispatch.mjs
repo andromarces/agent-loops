@@ -15,7 +15,7 @@ import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
-import { redactAndClean } from "../lib/redact.mjs";
+import { redactAndClean, redactTokenUrlsInValue } from "../lib/redact.mjs";
 
 import {
   TERMINAL_LIFECYCLES,
@@ -159,7 +159,9 @@ function createEventSink(transcriptFile) {
     if (!transcriptFile || events.length === 0) {
       return;
     }
-    const text = events.map((event) => `${JSON.stringify(event)}\n`).join("");
+    const text = events
+      .map((event) => `${JSON.stringify(redactTokenUrlsInValue(event))}\n`)
+      .join("");
     try {
       await appendFile(transcriptFile, text, "utf8");
     } catch (err) {
@@ -1030,7 +1032,7 @@ async function addWorkTreePr(result, { cwd, gh, signal }) {
 // long block, and with it the text the report was meant to preserve.
 function dispatchPayload(roleName, result) {
   if (result.status !== "ok") {
-    return {
+    return redactTokenUrlsInValue({
       role: roleName,
       status: "error",
       error: result.error,
@@ -1041,7 +1043,7 @@ function dispatchPayload(roleName, result) {
         "errorKind",
         ...TURN_EVIDENCE_FIELDS,
       ]),
-    };
+    });
   }
   const report = result.report;
   // The fields the dispatch envelope shares with the result prompt. `workTree` is the worker state
@@ -1082,5 +1084,5 @@ function dispatchPayload(roleName, result) {
   if (!report || result.reportOutsideBlockException) {
     payload.raw = result.response;
   }
-  return payload;
+  return redactTokenUrlsInValue(payload);
 }

@@ -9,6 +9,7 @@ import {
   jsonReportBlock,
   jsonReportKeys,
   PR_BODY_SCOPE,
+  privateRepoFileRule,
   probeCopyRule,
   processRule,
   redRunRule,
@@ -281,6 +282,7 @@ Your role:
 - ${turnArtifactRule}
 - ${processRule}
 - ${secretFileRule}
+- ${privateRepoFileRule}
 - If a late event arrives after the report record, end again with the report record for the whole turn. The parent reads only your last message.
 - You do NOT decide when the loop ends.
 

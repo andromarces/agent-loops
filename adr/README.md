@@ -217,3 +217,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0270 — [Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) — accepted
 - 0271 — [Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) — accepted
 - 0272 — [Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) — accepted
+- 0275 — [Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md) — accepted

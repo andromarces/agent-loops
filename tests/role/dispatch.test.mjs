@@ -1066,3 +1066,43 @@ test("a declared PR supplies the runtime-read required-check status to the revie
   const state = await readRepoState(repo);
   expect(state.lastResult.prChecks).toMatchObject({ pr: 42, status: "failing" });
 });
+
+// Usefulness: verifies a synthetic token URL in a child response is redacted in the role
+// envelope, state file, and --transcript lines, while the envelope JSON stays valid
+// (issue #2403, ADR 0275).
+test("a synthetic token URL in a child response is redacted in the role envelope, state, and transcript", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const paths = statePaths({ cwd: repo });
+  const transcriptPath = join(paths.stateDir, "transcript-token.jsonl");
+  const syntheticUrl =
+    "https://raw.githubusercontent.com/owner/repo/ref/src/file.js?token=SYNTHETICTOKEN123&x=1";
+  const redactedUrl =
+    "https://raw.githubusercontent.com/owner/repo/ref/src/file.js?token=[redacted:token]&x=1";
+  const response =
+    "```agent-loop-report\n" +
+    JSON.stringify({ conclusion: "done", why: `read ${syntheticUrl}`, blockers: "none" }) +
+    "\n```";
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--transcript", transcriptPath]), repo),
+    {
+      agents: { fake1: recordingAdapter([response]), fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    },
+  );
+  expect(result.exitCode).toBe(0);
+  const envelope = JSON.stringify(result.payload);
+  expect(JSON.parse(envelope)).toMatchObject({ status: "ok", role: "worker" });
+  expect(envelope).toContain(redactedUrl);
+  expect(envelope).not.toContain("SYNTHETICTOKEN123");
+  const stateText = await readFile(paths.stateFile, "utf8");
+  expect(JSON.parse(stateText).lastResult.report.why).toBe(`read ${redactedUrl}`);
+  expect(stateText).not.toContain("SYNTHETICTOKEN123");
+  const transcript = await readFile(transcriptPath, "utf8");
+  const resultEvent = transcript
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line))
+    .find((event) => event.type === "result");
+  expect(resultEvent.result.response).toContain(redactedUrl);
+  expect(transcript).not.toContain("SYNTHETICTOKEN123");
+});

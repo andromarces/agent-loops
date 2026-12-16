@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { redactEnvSecrets } from "../../src/lib/redact.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../../src/lib/redact.mjs";
 
 // Usefulness: verifies a short value is never redacted. Redacting a short value that matches
 // ordinary words destroys the tail (issue #420).
@@ -401,4 +401,92 @@ test("a value that occurs in the marker of another variable gives [*] where the 
     expect(perValue).not.toContain(form);
     expect(out).not.toContain(form);
   }
+});
+
+// Usefulness: verifies the shape rule redacts the token value of a raw.githubusercontent.com URL
+// and leaves the rest of the URL unchanged (issue #2403, ADR 0275).
+test("redactTokenUrls redacts a token query value in a raw.githubusercontent.com URL", () => {
+  const url =
+    "https://raw.githubusercontent.com/owner/repo/ref/path/file.txt?token=SYNTHETICTOKEN123";
+  expect(redactTokenUrls(url)).toBe(
+    "https://raw.githubusercontent.com/owner/repo/ref/path/file.txt?token=[redacted:token]",
+  );
+});
+
+// Usefulness: verifies the host match ignores letter case and token can be the first or a later
+// query parameter (issue #2403, ADR 0275).
+test("redactTokenUrls matches the host in any case and a later token parameter", () => {
+  expect(
+    redactTokenUrls(
+      "see HTTPS://RAW.GITHUBUSERCONTENT.COM/owner/repo/ref/file?ref=main&token=SYNTHETICTOKEN123&x=1",
+    ),
+  ).toBe(
+    "see HTTPS://RAW.GITHUBUSERCONTENT.COM/owner/repo/ref/file?ref=main&token=[redacted:token]&x=1",
+  );
+});
+
+// Usefulness: verifies every URL in one text is redacted, raw and JSON-escaped, and the rule is
+// idempotent (issue #2403, ADR 0275).
+test("redactTokenUrls redacts multiple raw and JSON-escaped URLs and is idempotent", () => {
+  const raw = "https://raw.githubusercontent.com/a/b?token=FIRST123&x=1";
+  const escaped = "https:\\/\\/raw.githubusercontent.com\\/c\\/d?token=SECOND456&y=2";
+  const once = redactTokenUrls(`a ${raw} b ${escaped} c`);
+  expect(once).toBe(
+    "a https://raw.githubusercontent.com/a/b?token=[redacted:token]&x=1 b https:\\/\\/raw.githubusercontent.com\\/c\\/d?token=[redacted:token]&y=2 c",
+  );
+  expect(redactTokenUrls(once)).toBe(once);
+});
+
+// Usefulness: verifies the value ends at each stated delimiter and the delimiter stays
+// (issue #2403, ADR 0275).
+test("redactTokenUrls ends the value at a URL delimiter", () => {
+  for (const [text, expected] of [
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123&x=1",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]&x=1",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123#frag",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]#frag",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123 tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token] tail",
+    ],
+    [
+      'https://raw.githubusercontent.com/a?token=SECRET123"tail',
+      'https://raw.githubusercontent.com/a?token=[redacted:token]"tail',
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123\\tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]\\tail",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123>tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]>tail",
+    ],
+  ]) {
+    expect(redactTokenUrls(text)).toBe(expected);
+  }
+});
+
+// Usefulness: verifies unrelated text stays unchanged (issue #2403, ADR 0275).
+test("redactTokenUrls leaves other URLs and token text outside a URL unchanged", () => {
+  for (const text of [
+    "https://raw.githubusercontent.com/owner/repo/ref/file?ref=main",
+    "https://example.com/owner/repo/ref/file?token=SYNTHETICTOKEN123",
+    "token=SYNTHETICTOKEN123 outside a URL",
+  ]) {
+    expect(redactTokenUrls(text)).toBe(text);
+  }
+});
+
+// Usefulness: verifies the scan stays bounded on a long text with many host mentions and URLs
+// (issue #2403, ADR 0275).
+test("redactTokenUrls runs in linear time on a long text", () => {
+  const text = `${"raw.githubusercontent.com ".repeat(20_000)}${"https://raw.githubusercontent.com/a?token=SECRET123 ".repeat(2_000)}`;
+  const start = performance.now();
+  const out = redactTokenUrls(text);
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(out).not.toContain("SECRET123");
 });

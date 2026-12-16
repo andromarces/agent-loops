@@ -141,6 +141,151 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   return findRuns(out, patterns).length === 0 ? out : SHRINK_MARKER;
 }
 
+// The fixed marker for the shape-based rule (ADR 0275).
+const TOKEN_URL_MARKER = "[redacted:token]";
+const TOKEN_HOST = /raw\.githubusercontent\.com/gi;
+const VALUE_DELIMITERS = new Set([
+  " ",
+  "\t",
+  "\n",
+  "\r",
+  "\f",
+  "\v",
+  "&",
+  "#",
+  '"',
+  "'",
+  "\\",
+  "<",
+  ">",
+  "`",
+  "{",
+  "}",
+  "|",
+  "^",
+  "[",
+  "]",
+  "(",
+  ")",
+  ",",
+  ";",
+]);
+
+function isUrlTailStop(ch) {
+  const code = ch.charCodeAt(0);
+  return (
+    code <= 0x20 ||
+    code === 0x7f ||
+    ch === '"' ||
+    ch === "'" ||
+    ch === "<" ||
+    ch === ">" ||
+    ch === "`" ||
+    ch === "{" ||
+    ch === "}" ||
+    ch === "|" ||
+    ch === "^" ||
+    ch === "\\"
+  );
+}
+
+function isValueDelimiter(ch) {
+  const code = ch.charCodeAt(0);
+  return code <= 0x20 || code === 0x7f || VALUE_DELIMITERS.has(ch);
+}
+
+function hasUrlSchemePrefix(text, hostStart) {
+  const before = text.slice(Math.max(0, hostStart - 10), hostStart).toLowerCase();
+  return (
+    before.endsWith("https://") ||
+    before.endsWith("http://") ||
+    before.endsWith("https:\\/\\/") ||
+    before.endsWith("http:\\/\\/")
+  );
+}
+
+/** Yields the [start, end) value spans of token query parameters in text[start, end). */
+function tokenValueSpans(text, start, end, spans) {
+  let index = start;
+  while (index < end) {
+    let separator = text.indexOf("&", index);
+    if (separator === -1 || separator > end) separator = end;
+    const equals = text.indexOf("=", index);
+    if (equals !== -1 && equals < separator && text.slice(index, equals) === "token") {
+      const valueStart = equals + 1;
+      let valueEnd = valueStart;
+      while (valueEnd < separator && !isValueDelimiter(text[valueEnd])) valueEnd++;
+      if (valueEnd > valueStart) spans.push({ start: valueStart, end: valueEnd });
+    }
+    index = separator + 1;
+  }
+}
+
+/**
+ * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with
+ * `[redacted:token]`, raw or JSON-escaped. The rest of the text stays. The scan is linear in
+ * the text length and idempotent, and it needs no environment value (ADR 0275).
+ * @param {string} text
+ */
+export function redactTokenUrls(text) {
+  const spans = [];
+  TOKEN_HOST.lastIndex = 0;
+  let match;
+  while ((match = TOKEN_HOST.exec(text)) !== null) {
+    const hostStart = match.index;
+    const hostEnd = hostStart + match[0].length;
+    if (!hasUrlSchemePrefix(text, hostStart)) continue;
+    const next = text[hostEnd];
+    if (next !== undefined && /[A-Za-z0-9.-]/.test(next)) continue;
+    let tailEnd = hostEnd;
+    let queryStart = -1;
+    while (tailEnd < text.length) {
+      const ch = text[tailEnd];
+      if (ch === "\\") {
+        if (text[tailEnd + 1] === "/") {
+          tailEnd += 2;
+          continue;
+        }
+        break;
+      }
+      if (ch === "#" || isUrlTailStop(ch)) break;
+      if (ch === "?" && queryStart === -1) queryStart = tailEnd;
+      tailEnd++;
+    }
+    if (queryStart !== -1) {
+      tokenValueSpans(text, queryStart + 1, tailEnd, spans);
+    }
+    if (tailEnd > TOKEN_HOST.lastIndex) TOKEN_HOST.lastIndex = tailEnd;
+  }
+  if (spans.length === 0) return text;
+  let out = "";
+  let cursor = 0;
+  for (const span of spans) {
+    out += text.slice(cursor, span.start) + TOKEN_URL_MARKER;
+    cursor = span.end;
+  }
+  return out + text.slice(cursor);
+}
+
+/**
+ * Applies `redactTokenUrls` to every string in a JSON-shaped value, without mutating it.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+export function redactTokenUrlsInValue(value) {
+  if (typeof value === "string") return redactTokenUrls(value);
+  if (Array.isArray(value)) return value.map(redactTokenUrlsInValue);
+  if (value !== null && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto === Object.prototype || proto === null) {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) out[key] = redactTokenUrlsInValue(item);
+      return out;
+    }
+  }
+  return value;
+}
+
 // Control characters other than newline and tab never help a reviewer and can
 // hide text in a terminal, so they are dropped.
 function stripControl(text) {
