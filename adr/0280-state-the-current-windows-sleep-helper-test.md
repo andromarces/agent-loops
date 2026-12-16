@@ -44,7 +44,7 @@ Issue #1544 section 29 records two CI recurrences in which the helper had not ex
 
 - On the normal path, the helper start time no longer sits inside the post-kill exit wait, because the parent ends only after the marker arrives.
 - The ready deadline is not a larger allowance: 6500 ms equals the earlier 1500 ms dwell plus the 5000 ms exit wait. The case's last deadline is 14500 ms for teardown.
-- A failed marker wait or a failed exit wait reports the case data: the marker time, the parent end time, the state, exit code, and signal of the child, and the PowerShell pid.
+- A failed marker wait or a failed exit wait reports the case data: the marker time or that it did not arrive, the parent end time or that the parent had not ended, the helper command, the pid, state, exit code, and signal of the child, and the PowerShell pid.
 - The case starts one stand-in parent and one helper, and reads the process table at most once, in teardown.
 
 ## Alternatives

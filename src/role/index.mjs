@@ -352,10 +352,10 @@ async function refreshLocal(args, { signal } = {}) {
  * without an earlier `ok` turn, a changed model or CLI clears its session id, so the next reviewer
  * turn starts a new session with the init task again. A CLI change also requires
  * `--reviewer <cli>`, a CLI that an adapter supports, and a model and effort that the new CLI
- * accepts. The worker is another exception: when its latest turn failed with `refusedModel` or
- * `transient: "no-route"` after an earlier `ok` turn, a changed model clears its session id, so the
- * next worker turn starts a new session with the init task. The reviewer session, the step count,
- * and the turn history stay.
+ * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after an
+ * earlier `ok` turn, or with `transient: "no-route"` with or without one, a changed model clears its
+ * session id, so the next worker turn starts a new session with the init task. The reviewer session,
+ * the step count, and the turn history stay.
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
