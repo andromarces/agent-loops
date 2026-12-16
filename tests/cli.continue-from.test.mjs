@@ -1218,6 +1218,433 @@ for (const [name, options] of [
   });
 }
 
+// Seeds an earlier transcript with the given options, as a finished run wrote it.
+async function seedModeTranscript(repo, transcriptPath, options) {
+  const role = (kind) => ({ kind, model: null, effort: null, sessionId: "s" });
+  await writeFile(
+    transcriptPath,
+    JSON.stringify({
+      task: "long task",
+      cwd: repo,
+      options,
+      roles: { orchestrator: role("codex"), worker: role("claude"), reviewer: role("agy") },
+      events: [],
+      exitCode: 2,
+    }),
+    "utf8",
+  );
+}
+
+// Usefulness: verifies a continuation with no mode flag restores the recorded review-only
+// mode, so a run_worker action is refused and the mode reaches the new transcript and a
+// second continuation. No other test continues a mode-carrying transcript through the CLI.
+test("a continuation with no mode flag restores the recorded review-only mode", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const review = JSON.stringify({ action: "run_reviewer", prompt: "r" });
+    const first = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([work], first),
+    );
+    expect(process.exitCode).toBe(1);
+    expect(first.claude).toHaveLength(0);
+    expect(first.codex[0].prompt).toContain("This run is review-only");
+    expect(JSON.parse(await readFile(transcriptPath, "utf8")).options.mode).toBe("review-only");
+
+    const secondPath = `${transcriptPath}.second.json`;
+    const second = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        secondPath,
+      ],
+      sessionAgents([review, FINISH], second),
+    );
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(await readFile(secondPath, "utf8")).options.mode).toBe("review-only");
+  });
+});
+
+// Usefulness: verifies a continuation that names the recorded mode continues and records it,
+// so an explicit equal flag is not a change.
+test("a continuation that names the recorded mode continues", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "work-first" });
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--mode",
+        "work-first",
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], { codex: [], claude: [], agy: [] }),
+    );
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(await readFile(transcriptPath, "utf8")).options.mode).toBe("work-first");
+  });
+});
+
+// Usefulness: verifies a mode flag that differs from the recorded mode, and any mode flag on
+// a transcript that recorded none, is refused before any turn with both modes named and no
+// transcript write.
+test("a continuation refuses a mode flag that differs from the recorded mode", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const cases = [
+      [{ reportFormat: "json", mode: "review-only" }, "work-first", "review-only"],
+      [{ reportFormat: "json" }, "work-first", "none"],
+      [{ reportFormat: "json", mode: null }, "review-only", "none"],
+    ];
+    for (const [options, flag, held] of cases) {
+      await seedModeTranscript(repo, transcriptPath, options);
+      const before = await readFile(transcriptPath, "utf8");
+      errorSpy.mockClear();
+      const seen = { codex: [], claude: [], agy: [] };
+      await main(
+        [
+          ...CONTINUE_BASE,
+          "--cwd",
+          repo,
+          "--mode",
+          flag,
+          "--continue-from",
+          transcriptPath,
+          "--transcript",
+          transcriptPath,
+        ],
+        sessionAgents([FINISH], seen),
+      );
+      expect(process.exitCode).toBe(1);
+      expect(seen.codex).toHaveLength(0);
+      const error = errorSpy.mock.calls.flat().join("\n");
+      expect(error).toContain("--mode " + flag + " cannot be changed by --continue-from");
+      expect(error).toContain("(the earlier run held: " + held + ")");
+      expect(await readFile(transcriptPath, "utf8")).toBe(before);
+    }
+  });
+});
+
+// Usefulness: verifies an invalid recorded mode is refused before any turn with no
+// transcript write, so a damaged transcript starts no run.
+test("a continuation refuses an invalid recorded mode", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "bogus" });
+    const before = await readFile(transcriptPath, "utf8");
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], seen),
+    );
+    expect(process.exitCode).toBe(1);
+    expect(seen.codex).toHaveLength(0);
+    expect(errorSpy.mock.calls.flat().join("\n")).toContain("has an invalid mode option");
+    expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// Usefulness: verifies a restored review-only mode meets the same refusals as a review-only
+// flag for each PR flag, with its existing wording, before any turn and with no transcript write.
+test("a restored review-only mode refuses the PR flags", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const cases = [
+      [
+        ["--pr", "42"],
+        "--pr declares PR work, which needs the --require-ci gate; review-only rejects that gate.",
+      ],
+      [
+        ["--require-accept"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--require-ci", "42"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--compare-head", "42"],
+        "--compare-head compares a PR head, and review-only has no PR work; review-only accepts a flagless finish.",
+      ],
+      [["--worker-note", "note"], "--worker-note is not accepted in review-only mode."],
+    ];
+    for (const [flags, message] of cases) {
+      await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+      const before = await readFile(transcriptPath, "utf8");
+      errorSpy.mockClear();
+      const seen = { codex: [], claude: [], agy: [] };
+      await main(
+        [
+          ...CONTINUE_BASE,
+          "--cwd",
+          repo,
+          "--continue-from",
+          transcriptPath,
+          "--transcript",
+          transcriptPath,
+          ...flags,
+        ],
+        sessionAgents([FINISH], seen),
+      );
+      expect(process.exitCode).toBe(1);
+      expect(seen.codex).toHaveLength(0);
+      expect(errorSpy.mock.calls.flat().join("\n")).toContain(message);
+      expect(await readFile(transcriptPath, "utf8")).toBe(before);
+    }
+  });
+});
+// Usefulness: verifies a differing --mode flag is refused naming both modes even when a
+// review-only PR flag would also refuse, so mode resolution runs before every such refusal
+// on a continuation, for a recorded mode and for none.
+test("a continuation refuses a differing mode flag before the review-only flag refusals", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const flagCases = [
+      ["--pr", "42"],
+      ["--require-accept"],
+      ["--require-ci", "42"],
+      ["--compare-head", "42"],
+      ["--worker-note", "note"],
+    ];
+    const seeds = [
+      [{ reportFormat: "json", mode: "work-first" }, "work-first"],
+      [{ reportFormat: "json" }, "none"],
+    ];
+    for (const [options, held] of seeds) {
+      for (const flags of flagCases) {
+        await seedModeTranscript(repo, transcriptPath, options);
+        const before = await readFile(transcriptPath, "utf8");
+        errorSpy.mockClear();
+        const seen = { codex: [], claude: [], agy: [] };
+        await main(
+          [
+            ...CONTINUE_BASE,
+            "--cwd",
+            repo,
+            "--mode",
+            "review-only",
+            "--continue-from",
+            transcriptPath,
+            "--transcript",
+            transcriptPath,
+            ...flags,
+          ],
+          sessionAgents([FINISH], seen),
+        );
+        expect(process.exitCode).toBe(1);
+        expect(seen.codex).toHaveLength(0);
+        const error = errorSpy.mock.calls.flat().join("\n");
+        expect(error).toContain("--mode review-only cannot be changed by --continue-from");
+        expect(error).toContain("(the earlier run held: " + held + ")");
+        expect(await readFile(transcriptPath, "utf8")).toBe(before);
+      }
+    }
+  });
+});
+
+// Usefulness: verifies an explicit equal --mode and a restored mode give the same refusal
+// for the same flags, so the wording never depends on how the mode arrived.
+test("an explicit equal mode and a restored mode refuse the same flags the same way", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    const cases = [
+      [
+        ["--pr", "42"],
+        "--pr declares PR work, which needs the --require-ci gate; review-only rejects that gate.",
+      ],
+      [
+        ["--require-accept"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--require-ci", "42"],
+        "--require-accept and --require-ci apply only to work-first and review-first; review-only accepts any verdict.",
+      ],
+      [
+        ["--compare-head", "42"],
+        "--compare-head compares a PR head, and review-only has no PR work; review-only accepts a flagless finish.",
+      ],
+      [["--worker-note", "note"], "--worker-note is not accepted in review-only mode."],
+      [
+        ["--require-ci", "42", "--compare-head", "42"],
+        "--compare-head cannot be combined with --pr or --require-ci",
+      ],
+    ];
+    for (const [flags, message] of cases) {
+      for (const modeArgs of [[], ["--mode", "review-only"]]) {
+        await seedModeTranscript(repo, transcriptPath, {
+          reportFormat: "json",
+          mode: "review-only",
+        });
+        const before = await readFile(transcriptPath, "utf8");
+        errorSpy.mockClear();
+        const seen = { codex: [], claude: [], agy: [] };
+        await main(
+          [
+            ...CONTINUE_BASE,
+            "--cwd",
+            repo,
+            ...modeArgs,
+            "--continue-from",
+            transcriptPath,
+            "--transcript",
+            transcriptPath,
+            ...flags,
+          ],
+          sessionAgents([FINISH], seen),
+        );
+        expect(process.exitCode).toBe(1);
+        expect(seen.codex).toHaveLength(0);
+        expect(errorSpy.mock.calls.flat().join("\n")).toContain(message);
+        expect(await readFile(transcriptPath, "utf8")).toBe(before);
+      }
+    }
+  });
+});
+// Usefulness: verifies a differing mode flag on a --task-file - continuation is refused
+// naming both modes before stdin is read, so a stdin producer cannot mask the refusal.
+test("a differing mode refusal settles before stdin is read on a continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "work-first" });
+    const before = await readFile(transcriptPath, "utf8");
+    let stdinCalls = 0;
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--mode",
+        "review-only",
+        "--require-accept",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], seen),
+      {
+        stdin: async () => {
+          stdinCalls += 1;
+          return "from stdin";
+        },
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(stdinCalls).toBe(0);
+    expect(seen.codex).toHaveLength(0);
+    const error = errorSpy.mock.calls.flat().join("\n");
+    expect(error).toContain("--mode review-only cannot be changed by --continue-from");
+    expect(error).toContain("(the earlier run held: work-first)");
+    expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// Usefulness: verifies an equal explicit mode with a refused flag settles before stdin is
+// read with the flag message, so the refusal never waits on the stdin producer.
+test("an equal mode flag refusal settles before stdin is read on a continuation", async () => {
+  await withContinueRepo(async (repo, transcriptPath, errorSpy) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+    const before = await readFile(transcriptPath, "utf8");
+    let stdinCalls = 0;
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--mode",
+        "review-only",
+        "--require-accept",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([FINISH], seen),
+      {
+        stdin: async () => {
+          stdinCalls += 1;
+          return "from stdin";
+        },
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(stdinCalls).toBe(0);
+    expect(seen.codex).toHaveLength(0);
+    expect(errorSpy.mock.calls.flat().join("\n")).toContain(
+      "--require-accept and --require-ci apply only to work-first and review-first",
+    );
+    expect(await readFile(transcriptPath, "utf8")).toBe(before);
+  });
+});
+
+// Usefulness: verifies a continuation with no mode conflict still reads stdin before the
+// transcript, so a transcript written by the stdin producer is the one that is read.
+test("a continuation with no mode conflict reads stdin before the transcript", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "work-first" });
+    let stdinCalls = 0;
+    const stdin = async () => {
+      stdinCalls += 1;
+      await seedModeTranscript(repo, transcriptPath, { reportFormat: "json", mode: "review-only" });
+      return "from stdin";
+    };
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [
+        ...CONTINUE_ROLES,
+        "--report-format",
+        "json",
+        "--task-file",
+        "-",
+        "--cwd",
+        repo,
+        "--continue-from",
+        transcriptPath,
+        "--transcript",
+        transcriptPath,
+      ],
+      sessionAgents([work], seen),
+      { stdin },
+    );
+    expect(stdinCalls).toBe(1);
+    expect(process.exitCode).toBe(1);
+    expect(seen.claude).toHaveLength(0);
+    expect(seen.codex[0].prompt).toContain("This run is review-only");
+  });
+});
 async function expectEarlierEventsSurvive(ctx, linkRole) {
   const repo = await createCleanRepoDir();
   gitDouble.answer = cleanRepoGit;

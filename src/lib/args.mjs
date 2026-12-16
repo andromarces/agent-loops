@@ -306,8 +306,10 @@ export function initRefusal(
       return sandboxRefusal;
     }
     // review-only dispatches no worker and rejects --require-ci at finish, so a
-    // declared PR there could never be gated.
-    if (args.pr !== null && (args.mode ?? "work-first") === "review-only") {
+    // declared PR there could never be gated. A headless continuation defers this
+    // refusal until its recorded mode is resolved, so a differing --mode is refused
+    // naming both modes first. Callers without a continuation keep it here.
+    if (args.pr !== null && !args.continueFrom && (args.mode ?? "work-first") === "review-only") {
       return REVIEW_ONLY_PR_REFUSAL;
     }
     return null;

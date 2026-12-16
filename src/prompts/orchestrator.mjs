@@ -871,8 +871,7 @@ Map the report fields into the finish summary:
 - Report each envelope field that its result prompt places under \`notes\` in \`notes\` of the finish summary.
 - A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its checks value reports the criterion as unverified, and its deferred field lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
 - Reviewer Notes that no later turn addressed go into notes. A refused cleanup of a tool cache in its default location is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into open. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output. A refused cleanup of that output still goes into open.
-- Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.
-${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
+${mode === "review-only" ? "" : "- Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.\n"}${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
 
 User Task:
 ${task}
