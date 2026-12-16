@@ -79,6 +79,20 @@ test("the helper is spawned once in its own process group", () => {
 test.skipIf(process.platform !== "win32")(
   "the real Windows helper stays alive until the parent ends",
   async () => {
+    const startedAt = performance.now();
+    // Every deadline is absolute from the case start. The ready deadline (parent spawn and
+    // marker) equals the earlier case's 1500 ms dwell plus its 5000 ms exit wait, the whole
+    // time a helper start had before; it is not a larger allowance. The exit deadline caps
+    // the 5000 ms post-kill wait at 11500 ms, and teardown ends by 14500 ms.
+    const readyDeadline = startedAt + 6500;
+    const exitDeadline = startedAt + 11500;
+    const teardownDeadline = startedAt + 14500;
+    // Whole milliseconds left until an absolute deadline, capped when the caller has its own
+    // bound. Null means no wait may start: less than 1 ms remains.
+    const boundedMs = (deadline, capMs = Infinity) => {
+      const left = Math.min(capMs, Math.floor(deadline - performance.now()));
+      return left >= 1 ? left : null;
+    };
     const parent = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
       stdio: "ignore",
     });
@@ -105,35 +119,166 @@ test.skipIf(process.platform !== "win32")(
       });
     observe(parent);
     let helper = null;
-    try {
-      await new Promise((resolve, reject) => {
-        parent.once("spawn", resolve);
-        parent.once("error", reject);
+    let markerAt = null;
+    let parentEndedAt = null;
+    observe(parent).then(() => {
+      parentEndedAt = performance.now();
+    });
+    // The recurrence data of this section, from values this case already observes. No extra
+    // process starts for it.
+    const failureData = () =>
+      JSON.stringify({
+        marker:
+          markerAt === null
+            ? "did not arrive"
+            : Math.round(markerAt - startedAt) + " ms after case start",
+        parentEnded:
+          parentEndedAt === null
+            ? "had not ended"
+            : Math.round(parentEndedAt - startedAt) + " ms after case start",
+        helperPid: helper?.pid ?? null,
+        helperState:
+          helper === null
+            ? "not started"
+            : helper.exitCode === null && helper.signalCode === null
+              ? "alive"
+              : "closed",
+        helperExitCode: helper?.exitCode ?? null,
+        helperSignal: helper?.signalCode ?? null,
       });
+    try {
+      const parentSpawnWaitMs = boundedMs(readyDeadline);
+      const parentSpawned =
+        parentSpawnWaitMs === null
+          ? { outcome: "timeout" }
+          : await new Promise((resolve) => {
+              const timer = setTimeout(() => resolve({ outcome: "timeout" }), parentSpawnWaitMs);
+              parent.once("spawn", () => {
+                clearTimeout(timer);
+                resolve({ outcome: "spawn" });
+              });
+              parent.once("error", (error) => {
+                clearTimeout(timer);
+                resolve({ outcome: "error", error });
+              });
+            });
+      expect(
+        parentSpawned.outcome,
+        "the stand-in parent did not spawn by the 6500 ms ready deadline from case start (spawn wait: " +
+          parentSpawned.outcome +
+          (parentSpawned.error ? ", " + parentSpawned.error.message : "") +
+          ")",
+      ).toBe("spawn");
+      // The real helper gives no ready signal, and its start (powershell.exe start and the
+      // Add-Type compile) takes unbounded wall time under load. The test spawn starts the
+      // real command with the real script changed in two ways only: stdout is a pipe, and
+      // one line directly before the WaitForExit line reads $parent.Handle (so the helper
+      // holds the process handle it then waits on) and writes a ready marker to stdout.
+      // The parent ends only after that marker arrives, by the ready deadline above, so the
+      // helper start time no longer sits inside the post-kill exit wait.
+      const readyMarker = "agent-loop-helper-ready";
+      let insertError = null;
+      const spawnWithReadyMarker = (command, args, options) => {
+        const scriptIndex = args.length - 1;
+        const scriptLines = String(args[scriptIndex]).split("\n");
+        const waitIndex = scriptLines.findIndex((line) => line.includes("$parent.WaitForExit()"));
+        if (waitIndex === -1) {
+          insertError = new Error(
+            "the Windows helper script no longer holds its WaitForExit line, so the ready marker cannot be inserted before it",
+          );
+          throw insertError;
+        }
+        scriptLines.splice(
+          waitIndex,
+          0,
+          `  $null = $parent.Handle; [Console]::WriteLine('${readyMarker}'); [Console]::Out.Flush()`,
+        );
+        const markedArgs = [...args];
+        markedArgs[scriptIndex] = scriptLines.join("\n");
+        return spawn(command, markedArgs, {
+          ...options,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+      };
+      const waitForMarker = (child, waitMs) =>
+        new Promise((resolve) => {
+          let buffered = "";
+          function finish(result) {
+            clearTimeout(timer);
+            child.stdout?.off("data", onData);
+            resolve(result);
+          }
+          function onData(chunk) {
+            buffered += chunk;
+            if (buffered.includes(readyMarker)) {
+              markerAt = performance.now();
+              finish({ outcome: "ready" });
+            }
+          }
+          const timer = setTimeout(() => finish({ outcome: "timeout" }), waitMs);
+          child.stdout?.on("data", onData);
+          observe(child).then(finish);
+        });
       helper = holdSleepAssertion({
         platform: "win32",
         pid: parent.pid,
+        spawn: spawnWithReadyMarker,
         state: { attempted: false },
       });
+      expect(
+        insertError?.message ?? null,
+        "the real helper script must hold its WaitForExit line so the ready marker can be inserted before it",
+      ).toBeNull();
       expect(helper).not.toBeNull();
       observe(helper);
-      expect((await settle(helper, 1500)).outcome).toBe("alive");
+      const markerWaitMs = boundedMs(readyDeadline);
+      const ready =
+        markerWaitMs === null ? { outcome: "timeout" } : await waitForMarker(helper, markerWaitMs);
+      expect(
+        ready,
+        "the Windows helper ready marker did not arrive by the 6500 ms ready deadline from case start, or the helper closed first; " +
+          failureData(),
+      ).toEqual({ outcome: "ready" });
+      expect(helper.exitCode).toBeNull();
+      expect(helper.signalCode).toBeNull();
+      expect(parent.exitCode).toBeNull();
+      expect(parent.signalCode).toBeNull();
       parent.kill();
-      expect(await settle(helper, 5000)).toEqual({ outcome: "close", code: 0, signal: null });
+      const exitWaitMs = boundedMs(exitDeadline, 5000);
+      const exited =
+        exitWaitMs === null ? { outcome: "timeout" } : await settle(helper, exitWaitMs);
+      expect(
+        exited,
+        "the helper did not close within 5000 ms of the parent end and by the 11500 ms exit deadline from case start; " +
+          failureData(),
+      ).toEqual({ outcome: "close", code: 0, signal: null });
     } finally {
       if (helper?.pid && helper.exitCode === null && helper.signalCode === null) helper.kill();
       if (parent.exitCode === null && parent.signalCode === null) parent.kill();
+      const teardownWaitMs = boundedMs(teardownDeadline, 3000);
       let timer;
       const timeout = new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ timedOut: true }), 3000);
+        timer =
+          teardownWaitMs === null
+            ? null
+            : setTimeout(() => resolve({ timedOut: true }), teardownWaitMs);
       });
       const children = helper === null ? [parent] : [helper, parent];
-      const teardown = await Promise.race([
-        Promise.all(children.map((child) => observe(child))).then(() => ({ timedOut: false })),
-        timeout,
-      ]);
-      clearTimeout(timer);
-      expect(teardown.timedOut).toBe(false);
+      const teardown =
+        teardownWaitMs === null
+          ? { timedOut: true }
+          : await Promise.race([
+              Promise.all(children.map((child) => observe(child))).then(() => ({
+                timedOut: false,
+              })),
+              timeout,
+            ]);
+      if (timer !== null) clearTimeout(timer);
+      expect(
+        teardown.timedOut,
+        "teardown did not end within 3000 ms and by the 14500 ms teardown deadline from case start; " +
+          failureData(),
+      ).toBe(false);
     }
   },
 );
