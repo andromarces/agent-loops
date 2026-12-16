@@ -9,12 +9,18 @@ import { removePath } from "../../fs-helpers.mjs";
 const calls = vi.hoisted(() => ({
   count: 0,
   slowPath: null,
+  slowStarted: false,
+  slowFinished: false,
   sizes: new Map(),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal();
   const slow = async (path) => {
-    if (path === calls.slowPath) await new Promise((resolve) => setTimeout(resolve, 250));
+    if (path === calls.slowPath) {
+      calls.slowStarted = true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      calls.slowFinished = true;
+    }
   };
   const counted =
     (fn) =>
@@ -44,6 +50,8 @@ let slotLog;
 beforeEach(async () => {
   calls.count = 0;
   calls.slowPath = null;
+  calls.slowStarted = false;
+  calls.slowFinished = false;
   calls.sizes.clear();
   root = await mkdtemp(join(tmpdir(), "hook-evidence-deadline-"));
   trace2Dir = join(root, "trace2");
@@ -54,41 +62,88 @@ afterEach(async () => {
   await removePath(root);
 });
 
+// Yields real event-loop turns until the slowed step starts. `setImmediate` stays real under the
+// fake timers the slow-step cases install, so real file system work can finish while the fake
+// clock is frozen. The turn count bounds the wait, so a read that never reaches the step fails
+// by the assertion on `slowStarted`, not at the test timeout.
+async function waitSlowStarted() {
+  for (let turn = 0; turn < 1000 && !calls.slowStarted; turn++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+// Yields real event-loop turns, so a read that settled on the deadline or the abort is observed
+// before its settled state is asserted. Each turn is one event-loop pass, not a wall-clock wait.
+async function flushTurns() {
+  for (let turn = 0; turn < 10; turn++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
 // Usefulness: ADR 0207 — a file system step that outlasts the deadline ends the read at the
 // deadline, and no evidence is returned after it. A slow readdir never makes the turn wait.
 test("a slow fs step past the deadline omits the evidence", async () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  calls.slowPath = trace2Dir;
-  const started = Date.now();
-  const read = await readHookEvidence({
-    trace2Dir,
-    slotLogPath: slotLog,
-    deadlineMs: Date.now() + 20,
-  });
-  expect(read).toBeNull();
-  expect(Date.now() - started).toBeLessThan(150);
-  expect(warn).toHaveBeenCalledTimes(1);
-  warn.mockRestore();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    calls.slowPath = trace2Dir;
+    let readSettled = false;
+    let value;
+    const pending = readHookEvidence({
+      trace2Dir,
+      slotLogPath: slotLog,
+      deadlineMs: Date.now() + 20,
+    });
+    pending.then((result) => {
+      value = result;
+      readSettled = true;
+    });
+    await waitSlowStarted();
+    await vi.advanceTimersByTimeAsync(20);
+    await flushTurns();
+    expect(calls.slowStarted).toBe(true);
+    expect(readSettled).toBe(true);
+    expect(value).toBeNull();
+    expect(calls.slowFinished).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: ADR 0207 — an abort during a file system step ends the read at once, and no evidence
 // is returned after the abort. The read is cancellation-aware, not only deadline-bounded.
 test("an abort during a slow fs step omits the evidence", async () => {
   const warn = vi.spyOn(console, "error").mockImplementation(() => {});
-  const controller = new AbortController();
-  calls.slowPath = trace2Dir;
-  const pending = readHookEvidence({
-    trace2Dir,
-    slotLogPath: slotLog,
-    deadlineMs: Date.now() + 10_000,
-    signal: controller.signal,
-  });
-  setTimeout(() => controller.abort(new Error("canceled")), 20);
-  const started = Date.now();
-  expect(await pending).toBeNull();
-  expect(Date.now() - started).toBeLessThan(150);
-  expect(warn).toHaveBeenCalledTimes(1);
-  warn.mockRestore();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const controller = new AbortController();
+    calls.slowPath = trace2Dir;
+    let readSettled = false;
+    let value;
+    const pending = readHookEvidence({
+      trace2Dir,
+      slotLogPath: slotLog,
+      deadlineMs: Date.now() + 10_000,
+      signal: controller.signal,
+    });
+    pending.then((result) => {
+      value = result;
+      readSettled = true;
+    });
+    await waitSlowStarted();
+    controller.abort(new Error("canceled"));
+    await flushTurns();
+    expect(calls.slowStarted).toBe(true);
+    expect(readSettled).toBe(true);
+    expect(value).toBeNull();
+    expect(calls.slowFinished).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+    warn.mockRestore();
+  }
 });
 
 // Usefulness: ADR 0207 — the trace2 files share one aggregate byte cap, so a turn cannot exhaust

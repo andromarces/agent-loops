@@ -110,8 +110,13 @@ async function blockedShimFailure(after) {
       shimDir = shim.shimDir;
       const held = execa("blocked-shim", { reject: false, env: shim.env });
       held.catch(() => {});
+      // The shim creates `started.txt` before it writes the record, so wait for a whole record
+      // (`<pid> <start>`, the form the helper accepts), not for the file to exist.
       await pollUntil(
-        async () => (existsSync(join(shimDir, "started.txt")) ? true : undefined),
+        async () => {
+          const text = await readFile(join(shimDir, "started.txt"), "utf8").catch(() => "");
+          return /^(\d+) (\d+)$/.test(text) ? true : undefined;
+        },
         10_000,
         "shim startup",
       );

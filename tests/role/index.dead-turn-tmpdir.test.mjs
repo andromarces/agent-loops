@@ -1390,8 +1390,7 @@ test("a liveness read that reaches its bound waits for the read to settle", asyn
     return { value: false };
   });
 
-  const startedAt = performance.now();
-  const outcome = await readLiveness(helper, startedAt + 10, "the helper read", startedAt + 1010);
+  const outcome = await readLiveness(helper, 10, "the helper read", 1000, () => 0);
 
   expect(outcome.error).toContain("did not finish within 10 ms");
   expect(settled).toBe(true);

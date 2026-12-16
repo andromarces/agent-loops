@@ -1,6 +1,6 @@
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { execa } from "execa";
 import { afterAll, expect, test } from "vite-plus/test";
 import { removePath } from "../fs-helpers.mjs";
@@ -23,50 +23,74 @@ const HARD_LINK =
 let setup;
 const roots = [];
 
+// The six pull request heads of the shared fixture: each adds its files in one commit on the
+// base, so the pairs 13/14 and 15/16 conflict and 11/12 merge cleanly.
+const PR_HEADS = [
+  { number: 11, files: { "common.txt": "same\n", "left.txt": "left\n" } },
+  { number: 12, files: { "common.txt": "same\n", "right.txt": "right\n" } },
+  { number: 13, files: { "shared.txt": "left\n" } },
+  { number: 14, files: { "shared.txt": "right\n" } },
+  { number: 15, files: { " leading.txt": "left\n" } },
+  { number: 16, files: { " leading.txt": "right\n" } },
+];
+
 async function trialRepo() {
   if (setup) return setup;
   const main = await createTempRepo();
-  const base = (await execa("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: main })).stdout;
+  const [baseSha, base] = (
+    await execa("git", ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"], { cwd: main })
+  ).stdout.split("\n");
   const remote = await mkdtemp(join(tmpdir(), "trial-merge-remote-"));
   await execa("git", ["init", "--bare", "-q"], { cwd: remote });
   await execa("git", ["remote", "add", "origin", remote], { cwd: main });
-  await execa("git", ["push", "-q", "-u", "origin", base], { cwd: main });
-  await execa("git", ["update-ref", `refs/remotes/origin/${base}`, "HEAD"], { cwd: main });
+  // One fast-import builds every head commit on the base and sets its `pr-<n>` branch. The marks
+  // file is inside `.git`, so the work tree stays clean. A quoted path keeps a leading space.
+  const marksPath = join(main, ".git", "trial-merge-marks");
+  const stream = PR_HEADS.map(({ number, files }, index) => {
+    const message = `pr ${number}\n`;
+    const lines = [
+      `commit refs/heads/pr-${number}`,
+      `mark :${index + 1}`,
+      "author test <test@example.com> 1700000000 +0000",
+      "committer test <test@example.com> 1700000000 +0000",
+      `data ${Buffer.byteLength(message)}`,
+      message,
+      `from ${baseSha}`,
+    ];
+    for (const [path, text] of Object.entries(files)) {
+      lines.push(
+        `M 100644 inline ${JSON.stringify(path)}`,
+        `data ${Buffer.byteLength(text)}`,
+        text,
+      );
+    }
+    return lines.join("\n");
+  }).join("\n");
+  await execa("git", ["fast-import", `--export-marks=${marksPath}`], {
+    cwd: main,
+    input: `${stream}\n`,
+  });
+  const heads = new Map();
+  for (const line of (await readFile(marksPath, "utf8")).trim().split("\n")) {
+    const [mark, sha] = line.split(" ");
+    heads.set(PR_HEADS[Number(mark.slice(1)) - 1].number, sha);
+  }
+  // One push serves the base branch and every pull head ref of the remote.
+  await execa(
+    "git",
+    [
+      "push",
+      "-q",
+      "origin",
+      `${base}:refs/heads/${base}`,
+      ...PR_HEADS.map(({ number }) => `pr-${number}:refs/pull/${number}/head`),
+    ],
+    { cwd: main },
+  );
+  await execa("git", ["update-ref", `refs/remotes/origin/${base}`, baseSha], { cwd: main });
   await execa("git", ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${base}`], {
     cwd: main,
   });
-  const heads = new Map();
-  const commit = async (number, files) => {
-    await execa("git", ["checkout", "-q", "-B", `pr-${number}`, base], { cwd: main });
-    for (const [path, text] of Object.entries(files)) {
-      await mkdir(dirname(join(main, path)), { recursive: true });
-      await writeFile(join(main, path), text);
-    }
-    await execa("git", ["add", "-A"], { cwd: main });
-    await execa(
-      "git",
-      [
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "-m",
-        `pr ${number}`,
-      ],
-      { cwd: main },
-    );
-    await execa("git", ["push", "-q", "origin", `HEAD:refs/pull/${number}/head`], { cwd: main });
-    heads.set(number, (await execa("git", ["rev-parse", "HEAD"], { cwd: main })).stdout);
-    await execa("git", ["checkout", "-q", base], { cwd: main });
-  };
-  await commit(11, { "common.txt": "same\n", "left.txt": "left\n" });
-  await commit(12, { "common.txt": "same\n", "right.txt": "right\n" });
-  await commit(13, { "shared.txt": "left\n" });
-  await commit(14, { "shared.txt": "right\n" });
-  await commit(15, { " leading.txt": "left\n" });
-  await commit(16, { " leading.txt": "right\n" });
   setup = { main, base, remote, heads };
   return setup;
 }
