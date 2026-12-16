@@ -1156,7 +1156,7 @@ test("fixed reviewer text excludes the test slot rule paths and still catches a 
 test("reviewer prompt bans the probe-copy link for every copy and states the link-safe removal", () => {
   const prompt = fixedReviewerText("win32");
   expect(prompt).toContain(
-    "A probe copy of the repository can be of the current commit or another commit. It never links or junctions any work tree or checkout directory (the work tree, the primary checkout, or another work tree) into it.",
+    "A probe copy of the repository can be of the current commit or another commit. It never links or junctions a directory of any work tree or checkout (work tree, the primary checkout, or another work tree) into it.",
   );
   expect(prompt).toContain(
     'When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
@@ -1173,7 +1173,7 @@ test("reviewer prompt bans the probe-copy link for every copy and states the lin
 test("reviewer prompt tells a probe copy to avoid the package manager dependency check install", () => {
   const prompt = fixedReviewerText();
   const rule =
-    "The runtime sets the environment of this turn. The dependency check of a package manager warns. It never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command. Or report the probe as unresolved in Checks.";
+    "The runtime sets the environment. In that environment, the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary instead of a package manager run or exec command, or report the probe as unresolved in Checks.";
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
 });

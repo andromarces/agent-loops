@@ -252,31 +252,32 @@ Apply these parent rules:
 - A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
 - The worker inherited read is bounded at 5 seconds.
 - A read that passes the bound drops only the inherited entries and logs a warning.
-- An absent inherited entry proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
+- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
 - The field names the entries, redacted like the test command output, and never their
   content, at most 20. The directories are shared with other processes.
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
   them once after the turn, with no re-read and no wait. The field creates no `open` item by
   itself, and it never refuses a finish.
   - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item. Any other unattributed name with that prefix goes under `notes`.
-  - Every other unattributed entry goes nowhere in the finish summary. It adds no `open` item and no `notes` item. That covers a `registered/` name. It covers a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
+  - Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item. That covers a `registered/` name. It covers a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
     the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
     only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
     literal root that resolves to the inherited directory while it reads that directory too. A
     new entry there is reported once as an inherited entry. A root that holds the inherited
-    directory is read, and a write directly in it is still seen.
+    directory is read, and a write directly in it is seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
     as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
-    entry is unattributed like every other entry, and a turn that reports its own leftover makes it
+    entry is unattributed like every entry, and a turn that reports its leftover makes it
     actionable.
-  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name too.
+  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name.
   - A name with the prefix `registered/` is the turn directory of another agent-loop process,
-    most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by
+    a concurrent run. The prefix is a hint, not proof, and it needs no action by
     itself.
   - An entry that a turn explicitly reports as its own leftover stays actionable: report it under
-    `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning. That warning names the directory
-    to delete by hand. It goes to the operator. The parent adds no `open` item for it.
+    `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, which names the directory
+    to delete by hand. The warning goes to the operator, and the parent adds no `open` item
+    for that failure.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer
@@ -362,7 +363,7 @@ once as a first turn, with the worker preamble and the `Init task:` block. A rev
 
 When `--cwd` is a linked work tree, the init call copies the untracked local files of the
 main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. One exception is a run of concurrent runs in one repository that the rule of [Several runs at once](#several-runs-at-once) keeps. The
+instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 

@@ -1092,9 +1092,9 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
     "- A read that failed for another reason, such as a transport failure, warned and let the run start. The gate can still refuse at finish.",
   ].join("\n");
   const rule =
-    "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the run's delivered state. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules. A pending or failing check still goes into notDone or blocks the finish. An unresolved PR head compare still goes under notDone and open.";
+    "- When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the run's delivered state. It does not go into notDone. notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules. A pending or failing check still goes into notDone or blocks the finish. An unresolved PR head compare still goes under notDone and open.";
   const supplied =
-    " This run names PR #42. The runtime reads the required-check status for that PR head. It supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks. The reviewer reports it. It keeps its own read as the fallback. It reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports the status it read beside the reviewer result. Compare it with the reviewer checks value.";
+    " This run names PR #42. The runtime reads the required-check status for that PR head. It supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks. The reviewer reports it. It keeps its own read as the fallback. It reads the checks itself when the supplied status is unresolved. The --require-ci finish gate re-reads GitHub and enforces the condition. The runtime reports its status beside the reviewer result. Compare it with the reviewer checks value.";
   const advisory = " The advisory status read above reports to the reviewer and never enforces.";
 
   const noGate = initialPrompt({ task: "T", maxSteps: 10 });
@@ -1107,8 +1107,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   // A declared run's gate line is reworded, because it now has an advisory read
   // to distinguish from the enforcing one. Matched as a prefix: the line also
   // carries the advisory clause and the pending-check rule that follow it.
-  const reworded =
-    "- The --require-ci finish gate is the only check read in this run that enforces anything.";
+  const reworded = "- The --require-ci finish gate is the only enforcing check read in this run.";
   // The declared prompt carries the block, the supplied-read clause, and the
   // reworded gate line.
   expect(withPrAndGate).toContain(block);
@@ -1122,7 +1121,7 @@ test("the headless prompt adds the declaration rule and nothing else", () => {
   expect(gated).toContain(advisory);
   // The existing gate line is still what follows, naming the declared PR.
   expect(withPrAndGate).toContain(
-    `${block}\n${rule}\n- This run enforces the PR gate (--require-ci 42). The runtime resolves the PR head from the run's PR number. It refuses a finish until the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It has no merge conflicts, is not blocked, and every required check passed.`,
+    `${block}\n${rule}\n- This run has the PR gate (--require-ci 42). The runtime resolves the PR head from the PR number. It refuses a finish until the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It refuses until the PR has no merge conflicts, is not blocked, and every required check passed.`,
   );
 });
 
@@ -1146,7 +1145,7 @@ test("initialPrompt adds nothing to a run that declares no PR", () => {
   expect(prompt).not.toContain("This run declares");
   // The gate block for the same inputs is still present and unchanged.
   expect(prompt).toContain(
-    "This run enforces the PR gate (--require-ci 42). The runtime resolves the PR head from the run's PR number. It refuses a finish until the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It has no merge conflicts, is not blocked, and every required check passed.",
+    "This run has the PR gate (--require-ci 42). The runtime resolves the PR head from the PR number. It refuses a finish until the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It refuses until the PR has no merge conflicts, is not blocked, and every required check passed.",
   );
 });
 
@@ -1315,10 +1314,8 @@ test("a PR-declared run keeps a merge-pending pull request out of notDone", () =
       /delivered state/i,
     );
     expect(prompt).not.toContain("every finish gate has passed");
-    expectRule(
-      prompt,
-      /does not go into notDone/i,
-      /notDone is none when nothing else is not done/i,
+    expect(prompt).toContain(
+      "It does not go into notDone. notDone is none when nothing else is not done.",
     );
     expectRule(prompt, /pending or failing check/i, /notDone/i, /blocks the finish/i);
     expectRule(prompt, /unresolved PR head compare/i, /notDone/i, /open/i);
@@ -1389,7 +1386,7 @@ test("a run with no read-only network on either role names the gate as the only 
   expect(prompt).not.toMatch(/reviewer turn reads/i);
 
   const gateIndex = lines.findIndex(
-    (line) => /--require-ci/.test(line) && /only check read/i.test(line),
+    (line) => /--require-ci/.test(line) && /only enforcing check read/i.test(line),
   );
   const gateLine = lines[gateIndex];
   // The pending-check rule follows as its own nested item.
@@ -1444,9 +1441,9 @@ test("the headless wait names the timedOut outcome as a pending check", () => {
   }).replace(/\s+/g, " ");
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
-  expect(prompt).toContain("Run the same command once with --all added");
-  expect(prompt).toContain("Run the same --all command once, as for noRequiredChecks");
-  expect(prompt).toContain("Run the --all command once.");
+  expectRule(prompt, /Run the same command once with --all added/);
+  expectRule(prompt, /Run the same --all command once, as for noRequiredChecks/);
+  expectRule(prompt, /Run the --all command once/);
   expect(prompt).not.toContain("Run the same command again for up to");
 });
 
@@ -1630,7 +1627,7 @@ test("a null wait command renders the no-wait text at every wait count", () => {
         timeout,
         waitCommand: null,
       });
-      expect(prompt).toContain("--require-ci finish gate is the only check read");
+      expect(prompt).toContain("--require-ci finish gate is the only enforcing check read");
       expect(prompt).not.toContain("Run the same command again for up to");
     }
   }
@@ -1920,7 +1917,7 @@ test("a line calling the gate the only check read names the advisory runtime rea
   ]) {
     if (text === null) continue;
     for (const line of text.split("\n")) {
-      if (!/only check read/i.test(line)) continue;
+      if (!/only enforcing check read/i.test(line)) continue;
       // The line must scope the claim to the reads that enforce, and must not
       // leave the advisory read unmentioned.
       expect(line, label).toMatch(/enforc/i);
@@ -2467,9 +2464,8 @@ describe("compare-head run prompt", () => {
       const prompt = initialPrompt({ ...base, compareHead: 42, continued });
       expect(prompt).toContain("--compare-head 42");
       expect(prompt).toContain(
-        "The transcript records the flag. A continuation does not restore it",
+        "The transcript records the flag. A continuation does not restore it. Each invocation selects --compare-head again. Omitting it on a continuation runs no runtime compare.",
       );
-      expect(prompt).toContain("Omitting it on a continuation runs no runtime compare");
     }
     expect(initialPrompt(base)).not.toContain("--compare-head");
   });

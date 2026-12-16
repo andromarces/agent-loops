@@ -690,15 +690,12 @@ test("each restore sentence appears once in the body-lock rule and the gated fir
 function expectAppendRule(text) {
   expectRule(text, /append-only edit/i, /append form/i);
   expectRule(text, /appends? only the lines/i, /lacks/i);
-  expectRule(text, /writes? with --body-file/i);
-  expectRule(text, /re-reads?/i);
-  expect(
-    text.search(/writes? with --body-file/i),
-    "the append writes before it re-reads",
-  ).toBeLessThan(text.search(/re-reads?/i));
+  expect(text).toContain("It writes with --body-file. It re-reads.");
   expectRule(text, /restores? only a missing line/i, /valid re-read/i);
   expect(text).toContain("--append <line>");
-  expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
+  expect(text).toContain(
+    "pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+  );
 }
 
 // The body-lock rule slice of one worker prompt. It ends before the body-read rule, so the slice
@@ -761,9 +758,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     const prompt = workerPrompt("do the task", true, null, options, null, {
       pr: 42,
     }).replace(/\s+/g, " ");
-    expectRule(prompt, /one .*body-lock.* call/i);
-    expectRule(prompt, /read to a file/i, /re-read/i);
-    expect(prompt.search(/one .*body-lock.* call/i)).toBeLessThan(prompt.search(/read to a file/i));
+    expect(prompt).toContain(
+      "pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+    );
     expectRule(prompt, /scratch script outside the repository/i);
     const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 }));
     expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
@@ -779,8 +776,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
       "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
     );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
-    expectRule(prompt, /only writers on this machine that take it/i);
-    expectRule(prompt, /human edit/i, /another machine/i, /takes no lock/i);
+    expect(prompt).toContain(
+      "only writers on this machine that take it. A human edit or an edit from another machine takes no lock and races.",
+    );
     expect(prompt).not.toMatch(/on PATH/);
   }
   const resumed = workerPrompt("do the task", false, null, options, null, {
@@ -805,11 +803,12 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     null,
     { pr: 42 },
   ).replace(/\s+/g, " ");
-  expectRule(prompt, /read-write-read/i);
-  expectRule(prompt, /right before the write/i);
-  expectRule(prompt, /restore any item/i, /first read held/i, /re-read lacks/i);
-  expect(prompt.search(/read-write-read/i)).toBeLessThan(prompt.search(/right before the write/i));
-  expect(prompt.search(/right before the write/i)).toBeLessThan(prompt.search(/restore any item/i));
+  expect(prompt).toContain(
+    "Run the body edit as a read-write-read. Read the body to a file right before the write.",
+  );
+  expect(prompt).toContain(
+    "Re-read it. Then restore any item that the first read held and the re-read lacks.",
+  );
   expectRule(
     prompt,
     /re-read the same way as the first read/i,
@@ -820,8 +819,9 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
   expect(prompt).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
-  expectRule(prompt, /no lock is taken/i);
-  expectRule(prompt, /concurrent writer can still drop a line/i);
+  expect(prompt).toContain(
+    "So no lock is taken. An append-only edit takes the same read-write-read path. A concurrent writer can still drop a line.",
+  );
   expect(prompt).not.toContain("agent-loop body-lock");
   expect(prompt).not.toMatch(/on PATH/);
 });
@@ -1009,7 +1009,7 @@ test("first worker turn makes a probe copy a Git work tree and states the link-s
     " ",
   );
   expect(prompt).toContain(
-    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. Not an archive extraction. It never links or junctions any work tree or checkout directory (the run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies of its own runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
+    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. The copy is not an archive extraction. It never links or junctions a directory of any work tree or checkout (run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
   );
   expect(prompt).toContain(
     'Remove the probe work tree with `git worktree remove --force "<probe copy>"` before any folder delete.',
