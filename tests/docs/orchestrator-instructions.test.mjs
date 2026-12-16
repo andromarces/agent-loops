@@ -1546,6 +1546,28 @@ test("instructions and out-of-tree rule skip the dependency setup and restore it
   }
 });
 
+// Usefulness: verifies the remote bound, the killed-turn trigger, the ownership proof, and the
+// read condition in both files (#2411). No other test reads these sentences.
+test("out-of-tree rule bounds a remote command and proves ownership after a killed turn", async () => {
+  const outOfTree = await readSectionText("out-of-tree-change.md");
+  const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  const rules = [
+    "Give each remote command that can be long its own bound on the remote host, for example `timeout <seconds>`, that ends before the turn timeout.",
+    "After a worker or reviewer turn of such a task that timed out or was canceled, and before the next dispatch, dispatch a worker turn that looks on that host for processes and scratch files of the run.",
+    "End or delete only what all of this proof covers: the run-specific scratch path or command line, the remote user, and a start time inside the killed turn.",
+  ];
+  for (const rule of rules) {
+    expect(outOfTree, "out-of-tree-change.md").toContain(rule);
+  }
+  for (const [name, text] of [
+    ["instructions", core],
+    ["out-of-tree-change.md", outOfTree],
+  ]) {
+    expect(text, name).toContain("uses a remote host");
+    expect(text, name).toContain("after a turn of such a task that timed out or was canceled");
+  }
+});
+
 // Usefulness: verifies the instructions state the non-Node coverage and the rerun action, so a
 // requirements change reaches the parent. The removed gap text stays gone.
 test("instructions state the non-Node lockfileChanged coverage and action", async () => {
