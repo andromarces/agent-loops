@@ -79,6 +79,7 @@ export function createLoopLauncher({
   reconcile,
   markNeedsOwner,
   finishSuccess,
+  finishFailure,
   continueLoop,
   settleChild,
   flushControl,
@@ -684,6 +685,21 @@ export function createLoopLauncher({
     }
     if (!reviewOnly && previousAttempts === 0 && isWorkerModelRefused(workerModel)) {
       await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, former);
+      return false;
+    }
+    // A worker fallback that continueLoop selected can be refused by another loop, also during the
+    // control flush above. At this decision point, after the last stop check, it keeps the failed
+    // outcome of a loop with no usable fallback and starts nothing. A pending stop or control keeps
+    // its outcome, because it was handled before this check.
+    const fallbackSelection = resume.workerFallbackSelection;
+    if (fallbackSelection && isWorkerModelRefused(fallbackSelection.model)) {
+      await writeFormer();
+      await finishFailure(issue, loops.get(issue) ?? loop, fallbackSelection.reason, {
+        stepsUsed: fallbackSelection.stepsUsed,
+        remainingSteps: fallbackSelection.remainingSteps,
+        transcript: fallbackSelection.transcript,
+        detail: fallbackSelection.detail,
+      });
       return false;
     }
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;

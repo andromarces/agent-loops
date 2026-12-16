@@ -2101,6 +2101,59 @@ test("a main work tree change stop offers the resume and abandon decision", asyn
   }
 });
 
+// Usefulness: a no-route worker envelope that also reports a changed main work tree stops as
+// needs-owner before the no-route fallback, on the live path and on a resume with no answer, and
+// no fallback child starts.
+test("a no-route turn with a main work tree change stops as needs-owner before the fallback", async () => {
+  const prepared = await waitPrepared([1], { fallbackWorkerModel: "p/m2" });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const reads = [];
+  const stopped = mainWorkTreeAbort({
+    steps: 0,
+    mainWorkTreeChanged: null,
+    workerNoRoute: true,
+    noRouteMainWorkTreeChanged: [".mcp.json"],
+  });
+  try {
+    const first = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: scriptedGitReads({ reads }),
+        notifier: noNotify,
+        spawn: stopped.spawn,
+        installSignal: false,
+      },
+    });
+    expect(stopped.calls).toHaveLength(1);
+    expect(first.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+    });
+    const resumedChild = childDouble({ exitCode: 0 });
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: resumedChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumedChild.calls).toHaveLength(0);
+    expect(resumed.summary.loops[0]).toMatchObject({
+      status: "needs-owner",
+      reason: "main-work-tree-changed",
+    });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: the owner answer resume continues the same transcript on the same work tree with the
 // remaining steps, which is the abort-then-resume path of the issue. Not redundant: no other test
 // resumes this stop.

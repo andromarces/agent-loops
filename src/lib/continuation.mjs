@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
-import { latestWorkerRefusedModelFromData, reviewerRefusalFromData } from "./refusal.mjs";
+import {
+  latestWorkerNoRouteFromData,
+  latestWorkerRefusedModelFromData,
+  reviewerRefusalFromData,
+} from "./refusal.mjs";
 import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
@@ -423,8 +427,9 @@ async function applySessionRecord(path, bytes, transcript) {
  * project directory. Model and effort compare exactly, so an omitted value matches only an omitted
  * value, with two exceptions: when the earlier transcript's final child turn is a provider-safety
  * refusal, the reviewer may change CLI or model, with its effort, and starts a new session
- * (ADR 0183, ADR 0219); when the final child turn is a failed worker turn with `refusedModel`, the
- * worker may change model, with the same CLI and effort, and starts a new session (ADR 0274). An
+ * (ADR 0183, ADR 0219); when the latest worker turn is a failed turn with `refusedModel` or
+ * `transient: "no-route"`, the worker may change model, with the same CLI and effort, and starts a
+ * new session (ADR 0274, ADR 0276). An
  * effort-only change stays refused. The resolved model and its source carry over, and `verifyResolvedModels` compares the
  * model with the current default. A role that never ran keeps a null id and starts a new session,
  * and a throw changes no role.
@@ -441,7 +446,8 @@ export function restoreSessions(roles, earlier, cwd) {
     );
   }
   const afterRefusal = reviewerRefusalFromData(earlier) === "provider-safety";
-  const afterWorkerRefusal = latestWorkerRefusedModelFromData(earlier) !== null;
+  const afterWorkerRefusal =
+    latestWorkerRefusedModelFromData(earlier) !== null || latestWorkerNoRouteFromData(earlier);
   const changes = {};
   const at = new Date().toISOString();
   const changedRoles = new Set();

@@ -613,6 +613,325 @@ test("a worker model refusal continues with the fallback worker model on the sam
   }
 });
 
+// Usefulness: verifies a no-route abort continues its loop on the fallback while a fresh queued
+// item keeps the primary model, because no-route records no refused model.
+test("a no-route abort continues with the fallback and a queued item keeps the primary model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    workerEffort: "high",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    pr: 42,
+  });
+  const resumed = childDouble({ exitCode: 0, steps: 2, pr: 42 });
+  const second = childDouble({ exitCode: 0 });
+  const spawn = (options) => {
+    if (options.cwd.endsWith("issue-1")) {
+      return failed.calls.length === 0 ? failed.spawn(options) : resumed.spawn(options);
+    }
+    return second.spawn(options);
+  };
+  try {
+    const { exitCode, summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({ status: "resume", reason: null, pr: 42 }),
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+      },
+    });
+    expect(exitCode).toBe(0);
+    expect(resumed.calls).toHaveLength(1);
+    expect(valueAfter(resumed.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(valueAfter(resumed.calls[0].args, "--continue-from")).toBe(
+      valueAfter(failed.calls[0].args, "--transcript"),
+    );
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded", fallbackWorkerUsed: true });
+    expect(summary.loops[1]).toMatchObject({ status: "succeeded" });
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.refusedWorkerModels ?? []).toEqual([]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies a no-route fallback that another loop refused before the final store read
+// does not start, restores the checkpoint, and leaves the loop failed with the abort outcome.
+test("a no-route fallback that another loop refuses does not start", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    pr: 42,
+  });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => {
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            refusedWorkerModels: ["p/m2"],
+          }));
+          return { status: "resume", reason: null, pr: 42 };
+        },
+        notifier: noNotify,
+        spawn: failed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(failed.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.attempts).toBe(1);
+    expect(loop.fallbackWorkerUsed).toBeUndefined();
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m2"]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies a refusedModel fallback that another loop refused before the final store
+// read does not start, and the loop keeps the worker-model-refused failure.
+test("a refusedModel fallback that another loop refuses does not start", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+    pr: 42,
+  });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => {
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            refusedWorkerModels: [...(value.refusedWorkerModels ?? []), "p/m2"],
+          }));
+          return { status: "resume", reason: null, pr: 42 };
+        },
+        notifier: noNotify,
+        spawn: failed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(failed.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed" });
+    expect(summary.loops[0].reason).toContain("worker-model-refused");
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.attempts).toBe(1);
+    expect(loop.fallbackWorkerUsed).toBeUndefined();
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual([
+      "p/m1",
+      "p/m2",
+    ]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies a pending stop request keeps its stopped outcome when the selected
+// fallback is also refused, and no child starts.
+test("a pending stop wins over a fallback that another loop refuses", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    pr: 42,
+  });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => {
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            refusedWorkerModels: ["p/m2"],
+          }));
+          await createControlRequest({
+            paths,
+            batchId: prepared.id,
+            record: {
+              kind: "stop",
+              batchId: prepared.id,
+              item: 1,
+              reason: "probe",
+              keepClaim: true,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          return { status: "resume", reason: null, pr: 42 };
+        },
+        notifier: noNotify,
+        spawn: failed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(failed.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "stopped" });
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("stopped");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies a no-route abort without a usable fallback keeps its failed result with the
+// abort reason and still launches a queued item with the primary model.
+test("a no-route abort without a fallback keeps the failed loop and launches a queued item", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+  });
+  const second = childDouble({ exitCode: 0 });
+  const spawn = (options) =>
+    options.cwd.endsWith("issue-1") ? failed.spawn(options) : second.spawn(options);
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+    expect(second.calls).toHaveLength(1);
+    expect(valueAfter(second.calls[0].args, "--worker-model")).toBe("p/m1");
+    const manifest = await readManifest(runsRoot, prepared.id);
+    expect(manifest.refusedWorkerModels ?? []).toEqual([]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: verifies batch resume continues a no-route loop with the fallback and records no
+// refused model, so the next fresh item still starts with the primary model.
+test("batch resume continues a no-route loop with the fallback", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(prepared, [1], { fallbackWorkerModel: "p/m2" });
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: 2 ** 30,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", transient: "no-route" },
+        },
+        { type: "action", action: { action: "abort", reason: "no route" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: fallback.spawn, installSignal: false },
+    });
+    expect(fallback.calls).toHaveLength(1);
+    expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(valueAfter(fallback.calls[0].args, "--continue-from")).toBe(loop.transcript);
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+    const updated = await readManifest(runsRoot, prepared.id);
+    expect(updated.refusedWorkerModels ?? []).toEqual([]);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: verifies that after the first worker refusal in a batch, each queued item starts
 // with the fallback worker model instead of the refused model.
 test("a queued item starts with the fallback worker model after the first refusal", async () => {

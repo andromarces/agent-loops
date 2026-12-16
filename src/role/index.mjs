@@ -352,9 +352,10 @@ async function refreshLocal(args, { signal } = {}) {
  * without an earlier `ok` turn, a changed model or CLI clears its session id, so the next reviewer
  * turn starts a new session with the init task again. A CLI change also requires
  * `--reviewer <cli>`, a CLI that an adapter supports, and a model and effort that the new CLI
- * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after
- * an earlier `ok` turn, a changed model clears its session id, so the next worker turn starts a
- * new session with the init task. The reviewer session, the step count, and the turn history stay.
+ * accepts. The worker is another exception: when its latest turn failed with `refusedModel` or
+ * `transient: "no-route"` after an earlier `ok` turn, a changed model clears its session id, so the
+ * next worker turn starts a new session with the init task. The reviewer session, the step count,
+ * and the turn history stay.
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
@@ -402,7 +403,8 @@ async function setModel(args, { agents = {} } = {}) {
         latestTurn?.status === "error" &&
         latestTurn.refusal === "provider-safety";
       // A worker takes the change after a refused model, with or without an earlier `ok` turn.
-      // A run with no `ok` worker turn keeps its present rule, which keeps the stored session.
+      // The refusedModel rule for a run with no `ok` worker turn keeps the stored session. A
+      // no-route turn clears the session with or without an earlier `ok` turn.
       const workerHasOkTurn = roleTurns?.some((turn) => turn.status === "ok") ?? false;
       const afterWorkerModelRefusal =
         roleName === "worker" &&
@@ -410,10 +412,19 @@ async function setModel(args, { agents = {} } = {}) {
         latestTurn?.status === "error" &&
         typeof latestTurn.refusedModel === "string" &&
         latestTurn.refusedModel !== "";
+      // A no-route failure can mean that the provider retired the model, so it opens the same
+      // worker exception, with or without an earlier `ok` turn. A first failed turn can keep a
+      // session id, and that session must not resume on the new model. Other transient classes
+      // keep the exception closed.
+      const afterWorkerNoRoute =
+        roleName === "worker" &&
+        latestTurn?.status === "error" &&
+        latestTurn.transient === "no-route";
+      const afterWorkerException = afterWorkerModelRefusal || afterWorkerNoRoute;
       if (
         roleTurns === null ||
         (!afterProviderSafetyRefusal &&
-          !afterWorkerModelRefusal &&
+          !afterWorkerException &&
           roleTurns.some((turn) => turn.status === "ok"))
       ) {
         throw new RoleError(
@@ -482,7 +493,7 @@ async function setModel(args, { agents = {} } = {}) {
       // turn. A successful change on the provider-safety path or the worker model-refusal path
       // starts a new session, so the old id, its unconfirmed mark, and a replaced-conversation mark
       // go. A CLI change reaches this path only, so the new CLI never resumes the old CLI's session.
-      if (afterProviderSafetyRefusal || afterWorkerModelRefusal) {
+      if (afterProviderSafetyRefusal || afterWorkerException) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;

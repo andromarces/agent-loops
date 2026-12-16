@@ -117,17 +117,21 @@ relaunches that loop once on its own work tree and branch with the fallback revi
 normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed
 loop. A final aborted attempt ending on a worker turn with refusedModel records the configured
 transcript worker model as refused, with null for the CLI default, and continues with
---fallback-worker-model on the same transcript and pull request. Only an item with no earlier
+--fallback-worker-model on the same transcript and pull request. A final aborted attempt ending on
+a worker turn with transient no-route continues with the fallback too, unless a main work tree
+change is reported or the fallback is refused at the final read; it records no refused model, so
+each fresh item still starts with the primary model. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal. The setting and refused models survive
-batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
+refused; a started loop changes only after its own refusal or no-route abort. The setting and
+refused models survive batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
 refused model and fresh queued items that run a worker end skipped naming the unavailable model;
 review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
 except after that stored reviewer refusal, when the reviewer CLI or model may change with its
-effort, and when the latest worker turn was refused, when the worker model may change with the
-same CLI and effort; a manual --continue-from takes a new worker model when the latest worker
-turn was refused. Each starts a new session; an effort-only change stays refused. The change is
-recorded in modelChanges and a reviewer CLI change in cliChanges.
+effort, and when the latest worker turn was refused or failed with transient no-route, when the
+worker model may change with the same CLI and effort; a manual --continue-from takes a new worker
+model when the latest worker turn was refused or failed with transient no-route. Each starts a new
+session; an effort-only change stays refused. The change is recorded in modelChanges and a reviewer
+CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and

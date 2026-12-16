@@ -993,10 +993,10 @@ export async function recordUncertainTurn(state, fallbackRole = "worker") {
 /**
  * Appends one turn entry to `turns`, which survives every later overwrite of
  * `lastDispatch` and `lastResult`. The entry records the turn's identity, not
- * its text: `role`, `status`, `verdict`, the reviewed `head`, `at`, and a
- * provider `refusal` class when the turn failed with one. Report and response
- * text stay out of it, so the state file cannot grow with the text a child
- * returns.
+ * its text: `role`, `status`, `verdict`, the reviewed `head`, `at`, a
+ * provider `refusal` class when the turn failed with one, and the `no-route`
+ * transient class. Report and response text stay out of it, so the state file
+ * cannot grow with the text a child returns.
  *
  * Exactly one entry exists per dispatched turn. A first turn that a recognized model refusal ends
  * charges no step but still records one, so a later refusal charges a step. An entry
@@ -1020,6 +1020,9 @@ function recordTurn(state, roleName, result, at) {
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
     // A refused model keeps its class for a later call, so a model change needs no error text.
     ...(typeof result.refusedModel === "string" ? { refusedModel: result.refusedModel } : {}),
+    // A no-route failure keeps its class for a later call, so a model change after it needs no
+    // error text. Other transient classes stay out of the entry.
+    ...(result.transient === "no-route" ? { transient: "no-route" } : {}),
     // A context-limit failure keeps its error kind for a later call (ADR 0255).
     ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
