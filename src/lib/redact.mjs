@@ -143,8 +143,9 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
 
 // The fixed marker for the shape-based rule (ADR 0275).
 const TOKEN_URL_MARKER = "[redacted:token]";
-// One run from the host to the next space, quote, backtick, or angle bracket. Backslashes and
-// commas stay inside the run, so an escaped URL and a comma list stay in one linear scan.
+// One run from the host to the next space, quote, backtick, or angle bracket. Backslashes,
+// commas, and escaped line breaks stay inside the run, so an escaped URL and URL joins stay in
+// one linear scan.
 const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])[^\s"'`<>]*/gi;
 // The token value follows one query separator in the run. A single backslash before u0026 matches
 // the suffix of any escape depth without a repeated quantifier. The marker starts with [, which

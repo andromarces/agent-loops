@@ -456,6 +456,22 @@ test("redactTokenUrls redacts a token parameter after an ampersand escape", () =
   ).toBe("https://raw.githubusercontent.com/a?ref=main\\u0026token=[redacted:token]&x=1");
 });
 
+// Usefulness: verifies every URL after a raw.githubusercontent.com URL in one unbroken run is
+// masked, including a JSON-escaped line break join, and a URL outside the run stays unchanged
+// (issue #2403, ADR 0275).
+test("redactTokenUrls masks a token after a JSON-escaped line break join in one run", () => {
+  const first = "https://raw.githubusercontent.com/a?token=SYNTHETICTOKEN123";
+  const second = "https://raw.githubusercontent.com/b?token=SYNTHETICTOKEN123";
+  const joined = `${first}\\n${second}`;
+  expect(redactTokenUrls(joined)).toBe(
+    "https://raw.githubusercontent.com/a?token=[redacted:token]\\nhttps://raw.githubusercontent.com/b?token=[redacted:token]",
+  );
+  const outside = `${first} https://example.com/b?token=SYNTHETICTOKEN123`;
+  expect(redactTokenUrls(outside)).toBe(
+    "https://raw.githubusercontent.com/a?token=[redacted:token] https://example.com/b?token=SYNTHETICTOKEN123",
+  );
+});
+
 // Usefulness: verifies every URL in one text is redacted, raw and JSON-escaped, and the rule is
 // idempotent (issue #2403, ADR 0275).
 test("redactTokenUrls redacts multiple raw and JSON-escaped URLs and is idempotent", () => {
