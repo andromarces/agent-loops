@@ -258,27 +258,26 @@ Apply these parent rules:
   The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
   them once after the turn, with no re-read and no wait. The field creates no `open` item by
   itself, and it never refuses a finish.
-  - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id: the OpenCode pty daemon's runtime folder is an expected tool entry on any turn, and it adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`.
-  - Every other unattributed entry, a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar included, goes nowhere in the finish summary: it adds no `open` item and no `notes` item. `open` stays `none` when nothing else is open.
+  - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item. Any other unattributed name with that prefix goes under `notes`.
+  - Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item. That covers a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
     the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
     only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
-    literal root that resolves to the inherited directory while it reads that directory too, and a
+    literal root that resolves to the inherited directory while it reads that directory too. A
     new entry there is reported once as an inherited entry. A root that holds the inherited
     directory is read, and a write directly in it is still seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
-    as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
-    entry is unattributed like every other entry, and a turn that reports its own leftover makes it
+    as `/tmp/x` on macOS. The prompt forbids that write, and the field names it afterwards. The
+    entry is unattributed like every entry, and a turn that reports its leftover makes it
     actionable.
-  - Turn directories that this process created are left out, and every other name of that one
-    read is listed, an `al-` name too.
+  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name too.
   - A name with the prefix `registered/` is the turn directory of another agent-loop process,
     most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by
     itself.
   - An entry that a turn explicitly reports as its own leftover stays actionable: report it under
-    `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning,
-    which names the directory to delete by hand: the warning goes to the operator, and the parent
-    adds no `open` item for it.
+    `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, which names the directory
+    to delete by hand. The warning goes to the operator, and the parent adds no `open` item
+    for it.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer
@@ -364,7 +363,7 @@ once as a first turn, with the worker preamble and the `Init task:` block. A rev
 
 When `--cwd` is a linked work tree, the init call copies the untracked local files of the
 main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it, or the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
+instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 
@@ -373,7 +372,7 @@ For `source`, the main work tree changed after init. Run
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn
 changed the copy: report a breach under `open`. For `both`, report a breach under `open`.
 
-Remove the work tree only after the run is terminal and, for concurrent runs in one repository, only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
+Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
 with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
 `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its
 lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation
@@ -499,7 +498,7 @@ excludes issues that have open pull requests, or excludes an issue that a pull r
 
 ## Several runs at once
 
-Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
+Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session. Read it before the last `finish` of concurrent runs in one repository. Read it before you remove the work tree or the run state of a terminal run among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
 - For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.

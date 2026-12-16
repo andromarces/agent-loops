@@ -78,11 +78,13 @@ Subcommands:
                                 bounds the wait: no attempt starts at or after the bound, and
                                 the command never runs after a timeout. Its append mode
                                 (--append <line>, repeatable) reads, appends, writes, and
-                                re-reads the body in the same lock. One quoted argument
-                                runs through the platform shell, and two or
-                                more arguments after -- (-- <executable> <arg> [<arg>...]) run
-                                without a shell. It exits with the command's code, 75 on a wait
-                                timeout, 64 on a usage error, or 130 or 143 on a signal. See
+                                re-reads the body in the same lock. For a line with shell
+                                characters, --append-file <path> is the safe input: its rows
+                                pass through no shell. One quoted argument runs through
+                                the platform shell, and two or more arguments after --
+                                (-- <executable> <arg> [<arg>...]) run without a shell. It
+                                exits with the command's code, 75 on a wait timeout, 64 on a
+                                usage error, or 130 or 143 on a signal. See
                                 agent-loop body-lock --help.
   agent-loop body-diff          Compare two files as latin1 bytes with line endings included. It
                                 prints each changed line as a - or + JSON-quoted line, with \\r
