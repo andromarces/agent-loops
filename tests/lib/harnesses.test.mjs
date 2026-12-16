@@ -12,7 +12,9 @@ test("every registry command resolves to its harness in process detection and th
       expect(harnessForProcessName(command)).toBe(harness);
 
       process.exitCode = undefined;
-      await runHarnessCheckCommand([command], { lookup: async () => harness });
+      await runHarnessCheckCommand([command], {
+        lookup: async () => ({ harness, reason: null }),
+      });
       expect(process.exitCode).toBe(0);
     }
   }

@@ -45,17 +45,20 @@ export async function runHarnessCheckCommand(argv, { lookup = nearestHarness, si
     process.exitCode = 1;
     return;
   }
-  if (found === harness) {
+  const { harness: foundHarness, reason } = found ?? {};
+  if (foundHarness === harness) {
     process.exitCode = 0;
     return;
   }
-  if (found === null || found === undefined) {
+  if (foundHarness === null || foundHarness === undefined) {
     logError(
-      `no known harness process was found above this shell, so not ${harness}. Not starting a run.`,
+      reason === "missing-parent"
+        ? `no known harness process was found above this shell, so not ${harness}: the parent process no longer exists, so the chain above this shell is broken. Run the command directly in the tool shell, not through a nested bash <script>. Not starting a run.`
+        : `no known harness process was found above this shell, so not ${harness}. Not starting a run.`,
     );
     process.exitCode = 1;
     return;
   }
-  logError(`nearest harness ancestor is ${found}, not ${harness}. Refusing to start a run.`);
+  logError(`nearest harness ancestor is ${foundHarness}, not ${harness}. Refusing to start a run.`);
   process.exitCode = HARNESS_MISMATCH_EXIT;
 }

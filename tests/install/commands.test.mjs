@@ -338,16 +338,22 @@ test("harness-check separates a harness mismatch from a check that cannot run", 
   console.error = () => {};
   try {
     process.exitCode = 0;
-    await runHarnessCheckCommand(["claude"], { lookup: async () => "claude" });
+    await runHarnessCheckCommand(["claude"], {
+      lookup: async () => ({ harness: "claude", reason: null }),
+    });
     expect(process.exitCode).toBe(0);
 
     process.exitCode = 0;
-    await runHarnessCheckCommand(["claude"], { lookup: async () => "codex" });
+    await runHarnessCheckCommand(["claude"], {
+      lookup: async () => ({ harness: "codex", reason: null }),
+    });
     expect(process.exitCode).toBe(HARNESS_MISMATCH_EXIT);
     expect(HARNESS_MISMATCH_EXIT).not.toBe(1);
 
     process.exitCode = 0;
-    await runHarnessCheckCommand(["claude"], { lookup: async () => null });
+    await runHarnessCheckCommand(["claude"], {
+      lookup: async () => ({ harness: null, reason: "top-of-tree" }),
+    });
     expect(process.exitCode).toBe(1);
 
     process.exitCode = 0;
@@ -357,6 +363,40 @@ test("harness-check separates a harness mismatch from a check that cannot run", 
       },
     });
     expect(process.exitCode).toBe(1);
+  } finally {
+    console.error = originalError;
+    process.exitCode = 0;
+  }
+});
+
+// Usefulness: verifies a walk that ends at a missing parent names the broken chain and the
+// direct run step in one log line with exit 1, while the top-of-tree message stays unchanged.
+test("harness-check names a missing parent chain and keeps the top-of-tree message", async () => {
+  const originalError = console.error;
+  const errors = [];
+  console.error = (text) => errors.push(String(text));
+  try {
+    process.exitCode = 0;
+    await runHarnessCheckCommand(["claude"], {
+      lookup: async () => ({ harness: null, reason: "missing-parent" }),
+    });
+    expect(process.exitCode).toBe(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("the parent process no longer exists");
+    expect(errors[0]).toContain("chain above this shell is broken");
+    expect(errors[0]).toContain("Run the command directly in the tool shell");
+    expect(errors[0]).toContain("not through a nested bash <script>");
+    expect(errors[0]).toContain("Not starting a run.");
+
+    process.exitCode = 0;
+    errors.length = 0;
+    await runHarnessCheckCommand(["claude"], {
+      lookup: async () => ({ harness: null, reason: "top-of-tree" }),
+    });
+    expect(process.exitCode).toBe(1);
+    expect(errors).toEqual([
+      "[agent-loop] error: no known harness process was found above this shell, so not claude. Not starting a run.",
+    ]);
   } finally {
     console.error = originalError;
     process.exitCode = 0;
@@ -376,7 +416,7 @@ test("harness-check passes its cancel signal to the lookup and exits 130 on a ca
       signal: controller.signal,
       lookup: async (options) => {
         received = options;
-        return "claude";
+        return { harness: "claude", reason: null };
       },
     });
     expect(received.signal).toBe(controller.signal);
