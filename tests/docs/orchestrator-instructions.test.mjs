@@ -2408,6 +2408,7 @@ test("the body-lock reference names the append mode", async () => {
     " ",
   );
   expectRule(text, /append mode/i, /--append-file <path>/i);
+  expectRule(text, /holds shell characters/i, /backticks or a dollar sign/i);
   expectRule(text, /appends? only the lines/i, /does not already hold/i);
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
@@ -2433,6 +2434,7 @@ test("the shared-artifact rule names the append form", async () => {
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
   expectRule(section, /append-only edit/i, /--append-file <path>/i, /--kind issue\|pr/i);
+  expectRule(section, /shell can expand a line/i, /keeps shell characters unchanged/i);
   expectRule(section, /appends? only the missing lines/i, /does not already hold/i);
   expectRule(section, /restores? a missing line/i, /CLI/i);
   expectRule(section, /not append-only/i, /restore/i);

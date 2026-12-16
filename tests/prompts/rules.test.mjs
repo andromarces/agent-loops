@@ -350,6 +350,7 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   );
   expect(win).toContain("--append-file <path>");
   expect(win).not.toContain("--append <line>");
+  expect(win).toMatch(/Write the lines, one per row, to <path> outside the repository/);
   const mac = bodyLockRule({
     execPath: "/private/var/folders/x/node",
     cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
@@ -360,6 +361,7 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   );
   expect(mac).toContain("--append-file <path>");
   expect(mac).not.toContain("--append <line>");
+  expect(mac).toMatch(/Write the lines, one per row, to <path> outside the repository/);
 });
 
 // Usefulness: verifies the checkpoint names its real trigger with short sentences on both platforms.

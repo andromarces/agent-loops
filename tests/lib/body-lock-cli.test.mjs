@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath, trackedTempDir } from "../fs-helpers.mjs";
 import { bodyLockFile } from "../../src/lib/body-lock.mjs";
+import { bodyLockLogFile } from "../../src/lib/body-lock-log.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { appendSharedBody, parseBodyLockArgs, runBodyLock } from "../../src/lib/body-lock-cli.mjs";
 
@@ -297,6 +298,8 @@ test("the body-lock help names the append form", async () => {
   const help = logs.join(" ").replace(/\s+/g, " ");
   expect(help).toContain("--append <line>");
   expect(help).toContain("--append-file <path>");
+  expect(help).toMatch(/holds shell characters/i);
+  expect(help).toMatch(/write the lines to a file/i);
   expect(help).toContain("--kind issue|pr");
   expect(help).toMatch(/append form/i);
   expect(help).toMatch(/takes no command after --/i);
@@ -956,6 +959,15 @@ test("append-file rows append with LF, CRLF, no final ending, and a byte order m
   const bom = fakeGh("kept\n");
   expect(await runBodyLock(appendFileArgv(bomFile), { gh: bom.gh })).toBe(0);
   expect(bom.body()).toBe("kept\nbom-line\n");
+  // Usefulness: issue #2367 review - the decoder drops one leading mark only, so a second mark is row text and stays.
+  const twoBomFile = join(ctx.cwd, "two-bom.txt");
+  await writeFile(
+    twoBomFile,
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf]), Buffer.from("bom-line\n")]),
+  );
+  const twoBom = fakeGh("kept\n");
+  expect(await runBodyLock(appendFileArgv(twoBomFile), { gh: twoBom.gh })).toBe(0);
+  expect(twoBom.body()).toBe("kept\n\uFEFFbom-line\n");
 });
 
 // Usefulness: issue #2367 — rows that look like options stay literal lines, so a checklist that
@@ -1023,6 +1035,7 @@ test("each refused append-file is exit 64 with no gh call and no lock", async ()
     expect(code, label).toBe(64);
     expect(calls, label).toEqual([]);
     expect(existsSync(bodyLockFile("owner/repo", 7)), label).toBe(false);
+    expect(existsSync(bodyLockLogFile(bodyLockFile("owner/repo", 7))), label).toBe(false);
     expect(errors.join(" "), label).not.toContain("one\rtwo");
   }
 });

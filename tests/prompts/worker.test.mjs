@@ -694,8 +694,8 @@ function expectAppendRule(text) {
   expectRule(text, /restores? only a missing line/i, /valid re-read/i);
   expect(text).toContain("--append-file <path>");
   expect(text).not.toContain("--append <line>");
-  expectRule(text, /one line per row/i, /file outside the repository/i);
-  expectRule(text, /shell can expand a line/i);
+  expectRule(text, /one per row/i, /to <path> outside the repository/i);
+  expectRule(text, /shell can expand an argument/i);
   expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
 }
 

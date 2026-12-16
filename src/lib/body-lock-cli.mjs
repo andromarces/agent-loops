@@ -1,4 +1,4 @@
-// The `agent-loop body-lock` command (ADR 0208, ADR 0238). It parses one repository and number,
+// The `agent-loop body-lock` command (ADR 0208, ADR 0238, ADR 0271). It parses one repository and number,
 // waits for the machine-wide lock of that body, and either runs one command while it holds the
 // lock or appends the given lines to the body itself.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -21,7 +21,7 @@ Usage:
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] [--] "<command>"
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] -- <executable> <argument> [<argument>...]
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]
-  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--append-file <path>] [--kind issue|pr]
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append-file <path> [--append <line> ...] [--kind issue|pr]
 
 Runs a command only while this process holds the machine-wide exclusive lock of
 one issue or pull request body. Workers of concurrent loops on this machine
@@ -39,8 +39,10 @@ nothing more. A valid re-read restores only the missing lines and reports each
 one. A cancel at any phase, including the body-file preparation, exits 130,
 starts no further call, and reports no success; the write that already ran can
 stay. The append form takes no command after --.
-For a line that holds shell characters, write the lines to a file and pass it with
---append-file <path>. The file holds one line per row, and a shell does not expand its rows.
+
+For a line that holds shell characters, write the lines to a file and pass it
+with --append-file <path>. The file holds one line per row, and a shell does
+not expand its rows.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -72,9 +74,9 @@ Options:
                          --append lines come first. A missing, unreadable, or
                          empty file, invalid UTF-8, a bare carriage return, and
                          an empty row are usage errors before any lock or read.
-  --kind issue|pr        Body kind for --append and --append-file. Defaults to issue. A pull
-                         request uses gh pr view and gh pr edit. The
-                         command form accepts the flag and does not use it.
+  --kind issue|pr        Body kind for --append and --append-file. Defaults to
+                         issue. A pull request uses gh pr view and gh pr edit.
+                         The command form accepts the flag and does not use it.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
                          __WAIT_DEFAULT__. 0 is one attempt: run if the lock is free
                          now, else exit 75 at once. Env: AGENT_LOOP_BODY_LOCK_WAIT.
@@ -289,6 +291,7 @@ function splitBodyLines(body) {
   if (lines.at(-1) === "") lines.pop();
   return lines;
 }
+
 /**
  * Reads the `--append-file` rows: UTF-8 text, one line per row, with LF or CRLF endings and a
  * dropped leading byte order mark. Every row is literal text. Throws a usage error, before any
@@ -308,7 +311,6 @@ async function readAppendFileLines(path) {
   } catch {
     throw usageError(`--append-file file "${path}" is not valid UTF-8.`);
   }
-  if (text.startsWith("\uFEFF")) text = text.slice(1);
   if (text === "") {
     throw usageError(`--append-file file "${path}" is empty.`);
   }
@@ -567,7 +569,7 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
   if (options.appendFile !== undefined) {
     try {
       const fileLines = await readAppendFileLines(options.appendFile);
-      options = { ...options, append: [...(options.append ?? []), ...fileLines] };
+      options = { ...options, append: [...options.append, ...fileLines] };
     } catch (err) {
       if (!err.usage) {
         throw err;

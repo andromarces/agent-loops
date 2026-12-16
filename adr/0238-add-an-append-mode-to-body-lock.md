@@ -16,7 +16,7 @@ Superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md) 
 Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule
 as far as it renders that form alone. No consequence bullet states the only-line-input rule, so
 every consequence stays in force as scoped here. Every other decision, consequence, and
-alternative stays in force.
+alternative stays in force except the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
 
 ## Superseded by
 
@@ -24,7 +24,7 @@ alternative stays in force.
 
 [ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force except the parts superseded by ADR 0271.
 
-[ADR 0271: Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) partially supersedes this ADR. The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. Every other decision, consequence, and alternative stays in force.
+[ADR 0271: Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) partially supersedes this ADR. The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. Every other decision, consequence, and alternative stays in force except the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
 
 ## Supersedes
 

@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md). The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. No consequence bullet of ADR 0238 states the only-line-input rule. Every other decision, consequence, and alternative of ADR 0238 stays in force.
+This ADR partially supersedes [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md). The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. No consequence bullet of ADR 0238 states the only-line-input rule. Every other decision, consequence, and alternative of ADR 0238 stays in force except the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
 
 ## Date
 
@@ -49,8 +49,8 @@ Andro Marces
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - Implementation:
-  - Source: `parseBodyLockArgs` and `appendSharedBody` in `src/lib/body-lock-cli.mjs`
+  - Source: `parseBodyLockArgs`, `readAppendFileLines`, and `appendSharedBody` in `src/lib/body-lock-cli.mjs`
   - Source: `bodyLockRule` and `BODY_LOCK_APPEND_COMMAND` in `src/prompts/rules.mjs`
-  - Docs: `docs/reference/body-lock.md` and `docs/orchestrator/shared-tracking-artifacts.md`
+  - Docs: `src/help.mjs`, `docs/reference/body-lock.md`, and `docs/orchestrator/shared-tracking-artifacts.md`
   - Tests: `tests/lib/body-lock-cli.test.mjs`, `tests/prompts/worker.test.mjs`, and `tests/prompts/rules.test.mjs`
 - [ADR Index](README.md)
