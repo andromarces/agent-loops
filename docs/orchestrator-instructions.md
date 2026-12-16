@@ -356,7 +356,7 @@ the `Init task:` block. A reviewer rerun gets the
 
 When `--cwd` is a linked work tree, the init call copies the untracked local files of the
 main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
+instructions and `.env`. Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 

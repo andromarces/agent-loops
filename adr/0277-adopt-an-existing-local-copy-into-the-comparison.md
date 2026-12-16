@@ -53,7 +53,7 @@ An existing copy is not proof that the source did not change, and a copy that a 
 ## Known limits
 
 - A file whose source left the main work tree between the runs is not in any list, because the walk does not see it.
-- A previous run with `--no-copy-local-files` leaves no stored hash, so an existing file is `unknown`.
+- A previous run with `--no-copy-local-files` leaves no stored hash, so an existing file that differs from its source is `unknown`.
 - A swap between the guarded read and a later write is the approved limit of ADR 0018.
 
 ## Alternatives

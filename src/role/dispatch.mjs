@@ -914,8 +914,8 @@ function reportedLocalFileChanges(changes, cap = MAX_ENTRIES) {
 }
 
 /**
- * Adds the copied and skipped path names of the init copy to the envelope. On a later dispatch it
- * adds the names and sides of copies that differ from the stored hash.
+ * Adds the copied, existing, and skipped path names of the init copy to the envelope. On a later
+ * dispatch it adds the names and sides of copies that differ from the stored hash.
  */
 function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_ENTRIES) {
   return {
