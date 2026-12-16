@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -894,11 +895,16 @@ test("the adopted init reports no hash and no content", async () => {
     errorSpy.mockRestore();
   }
 
+  expect(result.payload.localFiles.existing).toEqual([".env"]);
+  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "source" }]);
+  const newContent = "KEY=ADOPTED-MUST-NOT-APPEAR\n";
+  const newHash = createHash("sha256").update(newContent).digest("hex");
   const envelope = JSON.stringify(result.payload);
   const event = await readFile(transcript, "utf8");
   for (const text of [envelope, event, ...lines]) {
-    expect(text.includes(oldHash)).toBe(false);
-    expect(text.includes("ADOPTED-MUST-NOT-APPEAR")).toBe(false);
+    for (const hidden of [oldHash, newHash, SECRET, "ADOPTED-MUST-NOT-APPEAR"]) {
+      expect(text.includes(hidden)).toBe(false);
+    }
   }
   expect(event).toContain('"type":"local-files"');
   expect(event).toContain(".env");

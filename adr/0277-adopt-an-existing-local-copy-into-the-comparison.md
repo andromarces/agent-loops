@@ -14,10 +14,11 @@ This ADR partially supersedes [ADR 0074: Report the side that changed in localFi
 - Decision 2: the init envelope now carries `localFilesDiffer` too.
 - Decision 3: an existing copy that cannot be adopted is reported as `unknown` once on the init envelope, and no later dispatch repeats it.
 - Decision 4: the init envelope is not capped at 20 entries. The redaction and the sort stay.
+- The Consequences sentence that the state file grows by one hash per copied file: an adopted existing file adds one too.
 
 The rest of ADR 0074 stays in force: the `source`, `copy`, and `both` sides, the rule that a missing or unreadable side counts as changed, and the 20-entry cap of a later dispatch.
 
-This ADR partially supersedes [ADR 0078: Record a hand refresh of a copied local file](0078-record-a-hand-refresh-of-a-copied-local-file.md). The replaced part is decision 3's refusal of "a path that init did not copy": an adopted path is accepted. Every other decision stays in force.
+This ADR partially supersedes [ADR 0078: Record a hand refresh of a copied local file](0078-record-a-hand-refresh-of-a-copied-local-file.md). The replaced parts are decision 1's copied-file scope, decision 3's refusal of "a path that init did not copy", and the Consequences sentence that the state field keeps one hash per copied file. An adopted path is accepted, and it keeps one hash. Every other decision stays in force.
 
 No sentence of ADR 0050, ADR 0075, or ADR 0148 is replaced. ADR 0050's operator paths, ADR 0075's turn window over `localFilesCopied`, and ADR 0148's omission of the `localFilesDiffer` rules from the headless prompt keep their text: an adopted path joins `localFilesCopied`, and a headless result still cannot carry the field.
 
@@ -33,12 +34,12 @@ An existing copy is not proof that the source did not change, and a copy that a 
 
 ## Decision
 
-1. **Existing, apart from skipped.** `copyLocalFiles` returns `{ copied, existing, skipped }`, each a sorted list of root-relative names. `copied` holds the files that this call wrote. A path is `existing` only when its target is already a plain file, is ignored in the work tree, and passes every other copy rule, the source checks of `copyOne` included. Every other refused target, such as a link, a directory, a control file, a lock file, a blocked ancestor, a file that is not ignored, or a source over the size cap, stays in `skipped`. The source checks are the same function, not a second copy. The count log line counts existing files, and the headless `local-files` event carries the field.
+1. **Existing, apart from skipped.** `copyLocalFiles` returns `{ copied, existing, skipped }`, each a sorted list of root-relative names. `copied` holds the files that this call wrote. A path is `existing` only when its target is already a plain file, is ignored in the work tree, and passes every other copy rule, the source checks of `copyOne` included. Every other refused target, such as a link, a directory, a control file, a lock file, a blocked ancestor, a file that is not ignored, a source over the size cap, or a path under a gitlink, stays in `skipped`. The source checks are the same function, not a second copy. The count log line counts existing files, and the headless `local-files` event carries the field.
 2. **Adoption, one guarded read per side.** On a later init, each existing path is compared by `adoptExistingLocalFiles` with the guarded read of `readGuardedFile`. The rules run in this order:
    1. The copy equals the source: adopt it with the hash of that read.
    2. The copy equals the hash that the previous terminal run state of this same `--cwd` stored for the path, and the source was read and differs: adopt it with that stored hash, and report `source`.
    3. Any other case, a read failure included: adopt nothing, and report `unknown`.
-      The stored hash is validated with `isSha256Hex` and an own-property check, so a legacy or malformed value gives case 3 and no throw.
+      The stored hash is validated with `isSha256Hex` and an own-property check, so a legacy or malformed value gives case 3 for a copy that differs from its source, and no throw.
 3. **State.** Adopted names join `localFilesCopied`, and their hashes join `localFilesCopiedSha256`, so the later compare, the turn source window, and `refresh-local` cover them with no second code path. The envelope field `localFiles.copied` still holds only the written files. A case 3 path joins neither, so `refresh-local` refuses it. Init never overwrites, deletes, or changes the mode of an existing file, and no consumer of `localFilesCopied` does so without an explicit `refresh-local` call.
 4. **Envelope.** The init envelope carries `localFilesDiffer` for cases 2 and 3, and the failed-first-turn envelope carries it too. The init list is not cut at 20 entries, because an `unknown` entry appears once only and a cut would lose it. The path redaction and the sort apply on both paths, and a later dispatch keeps the 20-entry cap.
 5. **No content.** Hashes and content never reach an envelope, an event, a log line, or an error text.
@@ -55,6 +56,7 @@ An existing copy is not proof that the source did not change, and a copy that a 
 - A file whose source left the main work tree between the runs is not in any list, because the walk does not see it.
 - A previous run with `--no-copy-local-files` leaves no stored hash, so an existing file that differs from its source is `unknown`.
 - A swap between the guarded read and a later write is the approved limit of ADR 0018.
+- A listed path whose on-disk spelling in the main work tree differs only in case from the listed name fails the canonical-path check of the guarded read, so an existing copy is reported as `unknown` and is not adopted, even when the content is equal.
 
 ## Alternatives
 

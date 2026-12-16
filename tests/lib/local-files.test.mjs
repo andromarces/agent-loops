@@ -32,7 +32,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { copyLocalFiles, MAX_WALKED_ENTRIES } from "../../src/lib/local-files.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
-import { exists, removePath } from "../fs-helpers.mjs";
+import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
 import { cleanRepoGit, createCleanRepoDir, createLinkedWorkTree } from "../git-helpers.mjs";
 
 const SECRET = "TOKEN-VALUE-MUST-NOT-APPEAR";
@@ -243,18 +243,40 @@ test("skips an existing target that fails a copy rule", async () => {
 // Usefulness: verifies a link at an existing target stays in `skipped`, and nothing reads
 // or writes through it.
 // Not redundant: it is the existing-target link case, while the overwrite test has a plain file.
-test.skipIf(process.platform === "win32")("skips an existing target that is a link", async () => {
+test("skips an existing target that is a link", async (ctx) => {
   const { base, main, linked } = await createLinked({ ignore: [".env"] });
   await writeFile(join(main, ".env"), "from-main\n");
   const outside = join(base, "outside");
   await mkdir(outside);
   await writeFile(join(outside, "secret"), "outside\n");
-  await symlink(join(outside, "secret"), join(linked, ".env"));
+  await symlinkOrSkip(ctx, join(outside, "secret"), join(linked, ".env"), "file");
 
   const report = await copyLocalFiles(linked);
 
   expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
   expect(await readFile(join(outside, "secret"), "utf8")).toBe("outside\n");
+});
+
+// Usefulness: verifies a file under a gitlink of the receiving work tree is refused
+// before `git check-ignore`, which exits 128 there, so the init completes and another
+// existing file is still named.
+// Not redundant: no other test tracks a directory of the receiving work tree as a gitlink.
+test("skips an existing target under a gitlink of the receiving work tree", async () => {
+  const { main, linked } = await createLinked({ ignore: [".env", ".claude/"] });
+  await writeFile(join(main, ".env"), "a\n");
+  await writeFile(join(linked, ".env"), "kept\n");
+  await mkdir(join(main, ".claude", "plugins"), { recursive: true });
+  await writeFile(join(main, ".claude", "plugins", "settings.json"), "{}\n");
+  await mkdir(join(linked, ".claude", "plugins"), { recursive: true });
+  await writeFile(join(linked, ".claude", "plugins", "settings.json"), "kept\n");
+  const head = (await git(linked, "rev-parse", "HEAD")).stdout.trim();
+  await git(linked, "update-index", "--add", "--cacheinfo", "160000", head, ".claude/plugins");
+  await git(linked, "commit", "-m", "gitlink");
+
+  const report = await copyLocalFiles(linked);
+
+  expect(report.existing).toEqual([".env"]);
+  expect(report.skipped).toEqual([".claude/plugins/settings.json"]);
 });
 
 // Usefulness: verifies a path that the main work tree tracks is not a local file, so it
@@ -1307,7 +1329,8 @@ test("copies an operator-named ignored directory and names its files", async () 
 });
 
 // Usefulness: verifies acceptance of issue #1131 — a copy with an operator path lists the
-// tracked names of the main work tree once, not once for the operator path check and again for the copy.
+// tracked names of the main work tree once, not once for the operator path check and again for
+// the copy, and reads the receiving index once for its gitlinks.
 // Not redundant: the other operator path tests assert the copy result, never how often Git runs.
 test("a copy with an operator path lists the tracked names once", async () => {
   const { main, linked } = await createLinked({ ignore: ["specs/"] });
@@ -1321,7 +1344,9 @@ test("a copy with an operator path lists the tracked names once", async () => {
 
   expect(report.copied).toEqual(["specs/a.json"]);
   const lines = (await readFile(trace, "utf8")).split("\n");
-  expect(lines.filter((line) => /\bgit ls-files\b/.test(line))).toHaveLength(1);
+  const lsFiles = lines.filter((line) => /\bgit ls-files\b/.test(line));
+  expect(lsFiles.filter((line) => line.trim().endsWith("ls-files -z"))).toHaveLength(1);
+  expect(lsFiles.filter((line) => line.trim().endsWith("ls-files -s -z"))).toHaveLength(1);
 });
 
 // Usefulness: verifies the existing rules still bind an operator path: no replacement, and

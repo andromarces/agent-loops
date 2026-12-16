@@ -360,7 +360,7 @@ instructions and `.env`. Do not read, print, or quote any copied or existing fil
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 
-For `source`, the main work tree changed after init. Run
+For `source`, the source changed after the copy. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`.
 

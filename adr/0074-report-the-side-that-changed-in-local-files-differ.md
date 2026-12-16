@@ -6,7 +6,7 @@ partially-superseded
 
 Partially superseded by [ADR 0075](0075-report-a-copied-source-that-changed-inside-a-turn-window.md), [ADR 0078](0078-record-a-hand-refresh-of-a-copied-local-file.md), and [ADR 0148](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md).
 
-Partially superseded by [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md). The replaced parts are decision 1's set of hashed files (an adopted existing copy gets a stored hash too), decision 2's init envelope (it carries `localFilesDiffer`), decision 3's meaning of `unknown` for an existing copy (reported once on the init envelope), and decision 4's cap (the init envelope is not capped).
+Partially superseded by [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md). The replaced parts are decision 1's set of hashed files (an adopted existing copy gets a stored hash too), decision 2's init envelope (it carries `localFilesDiffer`), decision 3's meaning of `unknown` for an existing copy (reported once on the init envelope), decision 4's cap (the init envelope is not capped), and the Consequences sentence that the state file grows by one hash per copied file (an adopted existing file adds one too).
 
 - Decision 5's action for `changed: "source"`: superseded by [ADR 0075](0075-report-a-copied-source-that-changed-inside-a-turn-window.md). When `localSourceChangedInTurn` names the path, the parent reports it under `open` and asks the user before a refresh.
 - Decision 2's init-hash compare and decision 3's init-hash comparison: superseded by [ADR 0078](0078-record-a-hand-refresh-of-a-copied-local-file.md). Both sides are compared with the stored hash, which a recorded refresh updates.
@@ -40,7 +40,7 @@ ADR 0018 copies ignored local files into a linked run work tree. `localFilesDiff
 
 - A parent can act on the reported side without reading the file.
 - A legacy state reports every copied path as `unknown` once. The parent refreshes or re-inits.
-- The state file grows by one hash per copied file, never by content.
+- The state file grows by one hash per copied file, never by content. Partially superseded by [ADR 0277](0277-adopt-an-existing-local-copy-into-the-comparison.md): an adopted existing file adds one hash too.
 - A source that changes and returns to the init bytes is not reported.
 - A copy that a turn changes and restores is not reported.
 

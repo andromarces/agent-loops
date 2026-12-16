@@ -193,6 +193,37 @@ async function listTrackedNames(dir, read) {
   return (await read(dir, ["ls-files", "-z"])).stdout.split("\0").filter(Boolean);
 }
 
+/**
+ * The folded leading segments of each gitlink (mode 160000) that the work tree `dir` tracks.
+ * `git check-ignore` refuses a path under a gitlink with exit 128, so such a path is skipped
+ * before that read.
+ */
+async function gitlinkPrefixes(dir, read) {
+  const prefixes = [];
+  for (const entry of (await read(dir, ["ls-files", "-s", "-z"])).stdout.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0 || entry.slice(0, tab).split(" ")[0] !== "160000") {
+      continue;
+    }
+    prefixes.push(
+      entry
+        .slice(tab + 1)
+        .split("/")
+        .map(foldName),
+    );
+  }
+  return prefixes;
+}
+
+/** True when `rel` is a gitlink path or lies under one. Segments are compared folded. */
+function isUnderGitlink(rel, prefixes) {
+  const parts = rel.split("/").map(foldName);
+  return prefixes.some(
+    (prefix) =>
+      prefix.length <= parts.length && prefix.every((part, index) => parts[index] === part),
+  );
+}
+
 /** The names among `names` that `git check-ignore` reports ignored in the work tree `root`. */
 async function ignoredNames(read, root, names) {
   if (names.length === 0) {
@@ -458,6 +489,7 @@ export async function copyLocalFiles(
   );
   const trackedCanon = await canonOfTracked(mainReal, listed, trackedNames);
   const tracked = new Set(trackedNames);
+  const gitlinks = await gitlinkPrefixes(rootReal, read);
   const pending = [];
   // An existing target that is a plain file gets the same checks as a copy, so
   // it can be reported as `existing`. Every other existing target is refused.
@@ -473,6 +505,11 @@ export async function copyLocalFiles(
       isClaudeLockFile(file.rel) ||
       (await hasBlockedAncestor(rootReal, file.rel, targetBlocked, false, ancestors.target))
     ) {
+      skipped.add(file.rel);
+      continue;
+    }
+    // A path under a gitlink is skipped before `git check-ignore`, which refuses it.
+    if (isUnderGitlink(file.rel, gitlinks)) {
       skipped.add(file.rel);
       continue;
     }
