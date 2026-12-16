@@ -1947,10 +1947,10 @@ const REVIEWER_RESULT_WITH_CHECKS = {
   reviewed: { head: "abc", clean: true, exact: true, digest: "d" },
   prChecks: {
     pr: 42,
-    head: "abc",
+    head: "def",
     status: "failing",
     checks: ["ci (macos-latest)"],
-    summary: "failing required checks on PR head abc: ci (macos-latest)",
+    summary: "failing required checks on PR head def: ci (macos-latest)",
     advisory: true,
   },
 };
@@ -1969,7 +1969,11 @@ test("the result prompt carries the runtime-read required-check status", () => {
   expect(prompt).toMatch(/"prChecks"/);
   expect(prompt).toMatch(/"failing"/);
   // The head the status describes, so a parent can tell which commit it covers.
-  expect(prompt).toMatch(/"head":"abc"/);
+  // Assert it inside the rendered prChecks object, because the reviewed head
+  // elsewhere in the prompt must not satisfy this assertion.
+  const prChecks = prompt.match(/"prChecks":(\{[^}]*\})/);
+  expect(prChecks).not.toBeNull();
+  expect(prChecks[1]).toMatch(/"head":"def"/);
 });
 
 // Usefulness: verifies a worker result carries no status field, because only a
