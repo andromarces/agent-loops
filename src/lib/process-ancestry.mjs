@@ -1,9 +1,9 @@
 // Process-ancestry harness detection. A nested harness inherits the
 // parent's session variables, so no environment variable can identify the
 // running harness. The nearest harness process above the shell command can.
-// Returns null when the platform, the process table, or the ancestry is absent,
-// so the Claude, Codex, and Antigravity skills refuse to start instead of
-// registering the wrong parent.
+// Reports no harness, with the reason, when the ancestry is absent or broken, and throws
+// when the process table cannot be read, so the Claude, Codex, and Antigravity skills refuse
+// to start instead of registering the wrong parent.
 import { exec } from "./exec.mjs";
 import { harnessForCommand } from "./harnesses.mjs";
 

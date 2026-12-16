@@ -38,7 +38,7 @@ Because the helper can now outlive its parent while it finishes startup and remo
 
 - A short role command on Windows starts no PowerShell process and leaves no compiler file.
 - `role dispatch` and `role wait-checks` still hold the host awake for the whole command on every platform.
-- A `role dispatch` that fails validation at once starts a helper that exits at once and leaves no file in the temporary directory.
+- A `role dispatch` that fails validation at once starts a helper that exits within a few seconds and leaves no file in the temporary directory.
 - On Windows the helper can outlive the parent for a few seconds while it removes its startup policy files, then exits. A normal parent exit no longer kills PowerShell through the parent job; `cmd.exe` stays in the job and PowerShell leaves it.
 - A reused parent pid whose process started after the helper, and an unreadable start time, make the helper exit 0 rather than wait on an unrelated process.
 - `batch start`, `batch resume`, and a headless run keep the assertion on every platform.
