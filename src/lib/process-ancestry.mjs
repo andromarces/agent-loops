@@ -184,7 +184,11 @@ export function readProcessTableWithCreation(options) {
 
 /**
  * Walks from `startPid` to the first process that is a known harness.
- * @returns {Promise<string|null>} the harness id, or null when ancestry is absent
+ * @returns {Promise<{ harness: string | null, reason: "missing-parent" | "top-of-tree" | "invalid-start" | "cycle" | null }>}
+ *   `harness` is the harness id, or null when ancestry is absent. `reason` is null on a match,
+ *   `missing-parent` when the start pid or a parent pid is absent from the process table,
+ *   `invalid-start` when `startPid` is not a positive integer, `top-of-tree` when the walk
+ *   ends at parent pid 0, 1, or none, and `cycle` when a repeated pid ends the walk.
  */
 export async function nearestHarness({
   startPid = process.ppid,
@@ -192,7 +196,7 @@ export async function nearestHarness({
   signal,
 } = {}) {
   if (!Number.isInteger(Number(startPid)) || Number(startPid) <= 0) {
-    return null;
+    return { harness: null, reason: "invalid-start" };
   }
   const byPid = new Map();
   for (const entry of await readProcesses({ signal })) {
@@ -205,19 +209,19 @@ export async function nearestHarness({
     seen.add(pid);
     const entry = byPid.get(pid);
     if (!entry) {
-      return null;
+      return { harness: null, reason: "missing-parent" };
     }
     const harness = harnessForProcessName(entry.name);
     if (harness) {
-      return harness;
+      return { harness, reason: null };
     }
     if (entry.ppid === undefined || entry.ppid === null) {
-      return null;
+      return { harness: null, reason: "top-of-tree" };
     }
     pid = entry.ppid;
     if (pid === 0 || pid === 1) {
-      return null;
+      return { harness: null, reason: "top-of-tree" };
     }
   }
-  return null;
+  return { harness: null, reason: "cycle" };
 }

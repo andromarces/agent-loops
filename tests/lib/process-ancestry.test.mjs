@@ -51,10 +51,9 @@ async function failureAndOutput(fn) {
 }
 
 // Usefulness: verifies the process-ancestry mechanism — the nearest harness
-// above the shell decides the running harness, an unknown or missing ancestor
-// returns null, and a nested Copilot session under a Codex shell resolves to
-// Copilot.
-test("nearestHarness resolves the running harness and fails closed when absent", async () => {
+// above the shell decides the running harness, a missing ancestor reports why no
+// harness was found, and a nested Copilot session under a Codex shell resolves to Copilot.
+test("nearestHarness resolves the running harness and reports why no harness was found", async () => {
   const table = [
     { pid: 10, ppid: 1, name: "codex.exe" },
     { pid: 20, ppid: 10, name: "cmd.exe" },
@@ -63,10 +62,43 @@ test("nearestHarness resolves the running harness and fails closed when absent",
     { pid: 50, ppid: 40, name: "copilot.exe" },
   ];
   const readProcesses = async () => table;
-  expect(await nearestHarness({ startPid: 40, readProcesses })).toBe("codex");
-  expect(await nearestHarness({ startPid: 50, readProcesses })).toBe("copilot");
-  expect(await nearestHarness({ startPid: 999, readProcesses })).toBe(null);
-  expect(await nearestHarness({ startPid: 0, readProcesses })).toBe(null);
+  expect(await nearestHarness({ startPid: 40, readProcesses })).toEqual({
+    harness: "codex",
+    reason: null,
+  });
+  expect(await nearestHarness({ startPid: 50, readProcesses })).toEqual({
+    harness: "copilot",
+    reason: null,
+  });
+  expect(await nearestHarness({ startPid: 999, readProcesses })).toEqual({
+    harness: null,
+    reason: "missing-parent",
+  });
+  expect(await nearestHarness({ startPid: 0, readProcesses })).toEqual({
+    harness: null,
+    reason: "invalid-start",
+  });
+});
+
+// Usefulness: verifies a walk stopped by a parent pid absent from the table reports
+// missing-parent, separate from a walk that reaches the top of the process tree (parent
+// pid 0, 1, or none), so the check can name the broken chain only when one exists.
+test("nearestHarness separates a missing parent from the top of the process tree", async () => {
+  const broken = [
+    { pid: 30, ppid: 20, name: "bash" },
+    { pid: 20, ppid: 10, name: "node.exe" },
+  ];
+  expect(await nearestHarness({ startPid: 30, readProcesses: async () => broken })).toEqual({
+    harness: null,
+    reason: "missing-parent",
+  });
+  for (const ppid of [0, 1, undefined]) {
+    const top = [{ pid: 20, ppid, name: "node.exe" }];
+    expect(await nearestHarness({ startPid: 20, readProcesses: async () => top })).toEqual({
+      harness: null,
+      reason: "top-of-tree",
+    });
+  }
 });
 
 // Usefulness: verifies the binary-name mapping accepts each harness binary and rejects a
