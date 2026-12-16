@@ -1229,12 +1229,15 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(deferredBullet(prompt)).toContain("later worker turn reports it done");
   }
 
-  // Continued gate restored: review-only drops the worker-turn wording and keeps the state change.
+  // Continued gate restored: review-only counts a returned reviewer report until a state change, and leaves a null report to the report:null rule.
   const continuedBlockOf = (text) =>
     between(text, "This run continues an earlier run", "Each child turn ends");
   const continuedReviewOnly = render("review-only", { continued: true, gateRestored: true });
   expect(continuedBlockOf(continuedReviewOnly)).toContain(
-    "If a reviewer turn ran on that state, it counts until a state change",
+    "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn.",
+  );
+  expect(continuedBlockOf(continuedReviewOnly)).not.toContain(
+    "If a reviewer turn ran on that state",
   );
   expect(continuedBlockOf(continuedReviewOnly)).not.toContain("until a worker turn");
   for (const mode of ["work-first", "review-first", null]) {

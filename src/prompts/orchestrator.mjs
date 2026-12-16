@@ -647,10 +647,11 @@ const CONTINUED_LEAD =
 function continuedBlock(continued, gateRestored, mode = null) {
   if (!continued) return "";
   if (gateRestored) {
-    if (mode === "review-only") {
-      return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If a reviewer turn ran on that state, it counts until a state change: a finish needs no new reviewer turn.`;
-    }
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.`;
+    const lastSentence =
+      mode === "review-only"
+        ? "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn."
+        : "If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.";
+    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
   }
   return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish. Under --require-accept the runtime refuses a finish until you do.`;
 }
