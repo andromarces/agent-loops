@@ -1007,6 +1007,241 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
   });
   expect(continuedReviewOnly).not.toContain("accepted note");
 });
+
+// Usefulness: verifies the review-only prompt holds none of the worker-only rules and keeps each reworded rule, while work-first, review-first, and no mode hold each worker rule in its own block, so a reverted gate for any one rule fails (issue #2369).
+test("a review-only prompt holds none of the worker-only rules and keeps the reworded rules", () => {
+  const lockBody = {
+    append: [{ shell: "bash", command: "node cli body-lock append" }],
+    script: [{ shell: "bash", command: "node cli body-lock script" }],
+  };
+  const render = (mode, extra = {}) =>
+    initialPrompt({ task: "T", maxSteps: 10, mode, bodyLock: lockBody, ...extra });
+  const between = (text, start, end) => {
+    const from = text.indexOf(start);
+    expect(from, start).toBeGreaterThanOrEqual(0);
+    const to = end === undefined ? -1 : text.indexOf(end, from);
+    return text.slice(from, to === -1 ? undefined : to);
+  };
+  const bullet = (text, prefix) => {
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) => line.startsWith(prefix));
+    if (start === -1) return "";
+    const block = [lines[start]];
+    for (const line of lines.slice(start + 1)) {
+      if (!line.startsWith("  ")) break;
+      block.push(line);
+    }
+    return block.join("\n");
+  };
+  const parentRules = (text) =>
+    between(text, "Apply these parent rules:", "A task whose change is outside");
+  const reviewOnly = render("review-only");
+  const others = ["work-first", "review-first", null].map((mode) => render(mode));
+
+  // Role list and step charge: only the reviewer role and run_reviewer charge in review-only.
+  const roleBlock = (text) =>
+    between(text, "You have", "A step is consumed only when you dispatch a child role");
+  expect(roleBlock(reviewOnly)).toContain("- reviewer:");
+  expect(roleBlock(reviewOnly)).not.toContain("- worker:");
+  for (const prompt of others) {
+    expect(roleBlock(prompt)).toContain("- worker:");
+    expect(roleBlock(prompt)).toContain("- reviewer:");
+  }
+  const stepLine = (text) => text.split("\n").find((line) => line.startsWith("A step is consumed"));
+  expect(stepLine(reviewOnly)).toContain("(run_reviewer)");
+  expect(stepLine(reviewOnly)).not.toContain("run_worker");
+  for (const prompt of others) expect(stepLine(prompt)).toContain("(run_worker or run_reviewer)");
+
+  // Completion: review-only finishes on the reviewer report whatever the verdict.
+  const completion = (text) => between(text, "Completion:", "- This headless loop");
+  expect(completion(reviewOnly)).not.toContain(
+    "Do not finish while the latest changed state lacks a reviewer accept",
+  );
+  expect(completion(reviewOnly)).not.toContain("After any worker turn");
+  expect(completion(reviewOnly)).not.toContain("When no worker turn has run");
+  expect(completion(reviewOnly)).toContain("Do not finish before a reviewer turn has run");
+  expect(completion(reviewOnly)).toContain(
+    "Finish after the reviewer report, whatever the verdict, and record the verdict in verified",
+  );
+  for (const prompt of others) {
+    expect(completion(prompt)).toContain(
+      "Do not finish while the latest changed state lacks a reviewer accept",
+    );
+    expect(completion(prompt)).toContain("After any worker turn");
+    expect(completion(prompt)).toContain("When no worker turn has run, the task is review-only");
+  }
+
+  // Report format: the report:null rule names only the reviewer, and keeps the raw ban and void rule.
+  const reportBlock = (text) => between(text, "Each child turn ends", "Every child turn reports");
+  expect(reportBlock(reviewOnly)).not.toContain("A worker or reviewer result with");
+  expect(reportBlock(reviewOnly)).toContain(
+    "A reviewer result with `report: null` gets one run_reviewer turn",
+  );
+  expect(reportBlock(reviewOnly)).toContain("Never use the response text");
+  expect(reportBlock(reviewOnly)).toContain(
+    "credit the restated verdict only on an exact snapshot",
+  );
+  expect(reportBlock(reviewOnly)).toContain("treat the restated verdict as void");
+  expect(reportBlock(reviewOnly)).toContain("Dispatch a full run_reviewer turn");
+  for (const prompt of others) {
+    expect(reportBlock(prompt)).toContain("A worker or reviewer result with `report: null`");
+    expect(reportBlock(prompt)).toContain("one run_worker or run_reviewer turn");
+  }
+
+  // Checks paragraph: no worker checks clause in review-only.
+  const checksBlock = (text) =>
+    between(text, "Every child turn reports a checks value", "A reviewer result carries");
+  expect(checksBlock(reviewOnly)).toContain("checks is null when the child omits it");
+  expect(checksBlock(reviewOnly)).toContain("Only the reviewer checks value is a gate input");
+  expect(checksBlock(reviewOnly)).not.toContain("worker checks value");
+  for (const prompt of others) expect(checksBlock(prompt)).toContain("worker checks value");
+
+  // Reviewed-state paragraph: no worker prompt or push sentences in review-only.
+  const reviewedBlock = (text) =>
+    between(text, "A reviewer result carries", "In a headless run, the task names the PR number");
+  expect(reviewedBlock(reviewOnly)).toContain("head, clean, exact, and digest");
+  expect(reviewedBlock(reviewOnly)).toContain(
+    "A task is PR work when its change is delivered on a pull request",
+  );
+  expect(reviewedBlock(reviewOnly)).toContain(
+    "The run supplies the PR number, and the head commit comes from that PR",
+  );
+  expect(reviewedBlock(reviewOnly)).not.toContain("name the PR branch in the worker prompt");
+  expect(reviewedBlock(reviewOnly)).not.toContain("named-refspec push rule");
+  expect(reviewedBlock(reviewOnly)).not.toContain("matching push-default warning");
+  for (const prompt of others) {
+    expect(reviewedBlock(prompt)).toContain("name the PR branch in the worker prompt");
+    expect(reviewedBlock(prompt)).toContain("named-refspec push rule");
+    expect(reviewedBlock(prompt)).toContain("matching push-default warning");
+  }
+
+  // PR body lead: no after-push body or title rule in review-only.
+  const prLead = (text) =>
+    between(text, "In a headless run, the task names the PR number", "- Compare reviewed.head");
+  expect(prLead(reviewOnly)).toContain("Apply these parent rules:");
+  expect(prLead(reviewOnly)).not.toContain("After each push");
+  expect(prLead(reviewOnly)).not.toContain("updates the PR body");
+  expect(prLead(reviewOnly)).not.toContain(
+    "The body describes only the committed or published repository state",
+  );
+  for (const prompt of others) {
+    expect(prLead(prompt)).toContain("After each push");
+    expect(prLead(prompt)).toContain("updates the PR body");
+    expect(prLead(prompt)).toContain(
+      "The body describes only the committed or published repository state",
+    );
+  }
+
+  // Parent rules kept in review-only: compare, clean, accept without checks, unresolved head, marker.
+  for (const prompt of [reviewOnly, ...others]) {
+    expect(parentRules(prompt)).toContain("Compare reviewed.head with the PR head before finish");
+    expect(parentRules(prompt)).toContain("Require reviewed.clean: true for PR work");
+    expect(parentRules(prompt)).toContain("Treat an accept without a non-empty checks value");
+    expect(parentRules(prompt)).toContain("When the PR head cannot be resolved");
+    expect(parentRules(prompt)).toContain("unresolvedCompare");
+  }
+
+  // Closing keyword: review-only records the finding under open instead of dispatching.
+  const closing = (text) => bullet(text, "- When a PR resolves its issue only in part");
+  expect(closing(reviewOnly)).toContain("read the commit messages of the PR branch before finish");
+  expect(closing(reviewOnly)).toContain("A closing keyword in one");
+  expect(closing(reviewOnly)).toContain("Record the finding under `open`");
+  expect(closing(reviewOnly)).not.toContain("Dispatch a worker to remove it");
+  for (const prompt of others) expect(closing(prompt)).toContain("Dispatch a worker to remove it");
+
+  // Missing closing issue: review-only records it under open and keeps the non-default-base sub-rule.
+  const missing = (text) => bullet(text, "- For PR work that must close an issue");
+  expect(missing(reviewOnly)).toContain("read `closingIssuesReferences` on the PR before finish");
+  expect(missing(reviewOnly)).toContain("A missing issue goes under `open`");
+  expect(missing(reviewOnly)).not.toContain("A missing issue gets a worker turn");
+  expect(missing(reviewOnly)).toContain(
+    "When the PR base is not the default branch, skip that read",
+  );
+  expect(missing(reviewOnly)).toContain("needs a manual close after the merge");
+  for (const prompt of others)
+    expect(missing(prompt)).toContain(
+      "A missing issue gets a worker turn before the final reviewer turn",
+    );
+
+  // Dropped parent rules: workTree, other checkout, and the shared body-edit block in both forms.
+  expect(parentRules(reviewOnly)).not.toContain("A worker result carries workTree");
+  expect(parentRules(reviewOnly)).not.toContain("dispatch a worker to commit or discard");
+  expect(parentRules(reviewOnly)).not.toContain("edit landed in another checkout");
+  for (const prompt of others) {
+    expect(parentRules(prompt)).toContain("A worker result carries workTree");
+    expect(parentRules(prompt)).toContain("dispatch a worker to commit or discard");
+    expect(parentRules(prompt)).toContain("edit landed in another checkout");
+  }
+  expect(parentRules(reviewOnly)).not.toContain("body-lock call");
+  expect(parentRules(reviewOnly)).not.toContain("read-write-read");
+  for (const prompt of others)
+    expect(parentRules(prompt)).toContain("runs the edit inside one body-lock call");
+  const reviewOnlyNoLock = render("review-only", { bodyLock: null });
+  const othersNoLock = ["work-first", "review-first", null].map((mode) =>
+    render(mode, { bodyLock: null }),
+  );
+  expect(parentRules(reviewOnlyNoLock)).not.toContain("read-write-read");
+  expect(parentRules(reviewOnlyNoLock)).not.toContain("body-lock");
+  for (const prompt of othersNoLock)
+    expect(parentRules(prompt)).toContain("runs the edit as a read-write-read");
+
+  // Out-of-tree lead: review-only drops the worker-applies wording and keeps the rest.
+  const outOfTree = (text) =>
+    text.split("\n").find((line) => line.startsWith("A task whose change is outside"));
+  expect(outOfTree(reviewOnly)).not.toContain("that a worker applies");
+  expect(outOfTree(reviewOnly)).toContain("such as a service configuration on a remote host");
+  expect(reviewOnly).toContain("An accept is the reviewer report on the out-of-tree state");
+  for (const prompt of others) expect(outOfTree(prompt)).toContain("that a worker applies");
+
+  // Durable path: kept in every mode.
+  expect(reviewOnly).toContain("Name a durable path for a kept artifact");
+  for (const prompt of others) expect(prompt).toContain("Name a durable path for a kept artifact");
+
+  // Dependency setup: review-only keeps arrival and the reviewer install ban, and drops worker sentences.
+  const deps = (text) => between(text, "The work tree arrives", "A linked work tree with");
+  expect(deps(reviewOnly)).toContain("The work tree arrives with its dependencies installed");
+  expect(deps(reviewOnly)).toContain("The reviewer installs none");
+  expect(deps(reviewOnly)).not.toContain("No worker or reviewer installs them");
+  expect(deps(reviewOnly)).not.toContain("Never tell a worker to link or junction");
+  for (const prompt of others) {
+    expect(deps(prompt)).toContain("No worker or reviewer installs them");
+    expect(deps(prompt)).toContain("Never tell a worker to link or junction");
+  }
+
+  // Sparse checkout: review-only states the paths in the reviewer prompt.
+  const sparse = (text) => between(text, "A linked work tree with", "Map the report fields");
+  expect(sparse(reviewOnly)).toContain("state the affected paths in the reviewer prompt");
+  expect(sparse(reviewOnly)).toContain("the reviewer does not report them as deleted");
+  expect(sparse(reviewOnly)).not.toContain("state the affected paths in the worker prompt");
+  for (const prompt of others) {
+    expect(sparse(prompt)).toContain("state the affected paths in the worker prompt");
+    expect(sparse(prompt)).toContain("the worker does not restore them");
+  }
+
+  // Deferred carry-forward: review-only carries reviewer items forward with no worker-done clause.
+  const deferredBullet = (text) => bullet(text, "- Carry each Deferred item forward");
+  expect(deferredBullet(reviewOnly)).toContain("from every reviewer turn");
+  expect(deferredBullet(reviewOnly)).not.toContain("worker or reviewer");
+  expect(deferredBullet(reviewOnly)).not.toContain("later worker turn reports it done");
+  expect(deferredBullet(reviewOnly)).toContain("The items that remain at finish go into deferred");
+  for (const prompt of others) {
+    expect(deferredBullet(prompt)).toContain("from every worker or reviewer turn");
+    expect(deferredBullet(prompt)).toContain("later worker turn reports it done");
+  }
+
+  // Continued gate restored: review-only drops the worker-turn wording and keeps the state change.
+  const continuedBlockOf = (text) =>
+    between(text, "This run continues an earlier run", "Each child turn ends");
+  const continuedReviewOnly = render("review-only", { continued: true, gateRestored: true });
+  expect(continuedBlockOf(continuedReviewOnly)).toContain(
+    "If a reviewer turn ran on that state, it counts until a state change",
+  );
+  expect(continuedBlockOf(continuedReviewOnly)).not.toContain("until a worker turn");
+  for (const mode of ["work-first", "review-first", null]) {
+    const continued = render(mode, { continued: true, gateRestored: true });
+    expect(continuedBlockOf(continued)).toContain("until a worker turn or state change");
+  }
+});
 // Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
 test("follow-up prompt builders list only actions the run mode accepts", () => {
   const base = { task: "T", maxSteps: 5 };
