@@ -9,6 +9,7 @@ import {
   SHELL_ONLY_LIMIT_SENTENCE,
   bodyLockCommandForms,
   cliCommandForms,
+  privateRepoFileRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
@@ -843,6 +844,8 @@ You are the orchestrator in an automated multi-agent coding loop.
 Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
+
+${privateRepoFileRule}
 
 You have ${reviewOnly ? "one child role" : "two child roles"}:
 ${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state. Writes only to ignored paths or temporary files outside the repository are allowed.

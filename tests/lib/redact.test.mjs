@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { redactEnvSecrets } from "../../src/lib/redact.mjs";
+import { redactEnvSecrets, redactJsonReplacer, redactTokenUrls } from "../../src/lib/redact.mjs";
 
 // Usefulness: verifies a short value is never redacted. Redacting a short value that matches
 // ordinary words destroys the tail (issue #420).
@@ -401,4 +401,167 @@ test("a value that occurs in the marker of another variable gives [*] where the 
     expect(perValue).not.toContain(form);
     expect(out).not.toContain(form);
   }
+});
+
+const backslashes = (count) => "\\".repeat(count);
+
+// Usefulness: verifies the shape rule redacts the token value of a raw.githubusercontent.com URL
+// and leaves the rest of the URL unchanged (issue #2403, ADR 0275).
+test("redactTokenUrls redacts a token query value in a raw.githubusercontent.com URL", () => {
+  const url =
+    "https://raw.githubusercontent.com/owner/repo/ref/path/file.txt?token=SYNTHETICTOKEN123";
+  expect(redactTokenUrls(url)).toBe(
+    "https://raw.githubusercontent.com/owner/repo/ref/path/file.txt?token=[redacted:token]",
+  );
+});
+
+// Usefulness: verifies the host match ignores letter case and token can be the first or a later
+// query parameter (issue #2403, ADR 0275).
+test("redactTokenUrls matches the host in any case and a later token parameter", () => {
+  expect(
+    redactTokenUrls(
+      "see HTTPS://RAW.GITHUBUSERCONTENT.COM/owner/repo/ref/file?ref=main&token=SYNTHETICTOKEN123&x=1",
+    ),
+  ).toBe(
+    "see HTTPS://RAW.GITHUBUSERCONTENT.COM/owner/repo/ref/file?ref=main&token=[redacted:token]&x=1",
+  );
+});
+
+// Usefulness: verifies a report that quotes contents JSON with doubled or quadruple backslash
+// escapes is still redacted (issue #2403, ADR 0275).
+test.each([2, 4])("redactTokenUrls redacts an escape depth of %i backslashes", (depth) => {
+  const b = backslashes(depth);
+  const url = `https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo?token=SYNTHETICTOKEN123&x=1`;
+  const expected = `https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo?token=[redacted:token]&x=1`;
+  expect(redactTokenUrls(url)).toBe(expected);
+});
+
+// Usefulness: verifies a comma-separated list of two download URLs redacts both tokens
+// (issue #2403, ADR 0275).
+test("redactTokenUrls redacts both URLs in a comma list", () => {
+  const first = "https://raw.githubusercontent.com/a?token=SYNTHETICTOKEN123";
+  const second = "https://raw.githubusercontent.com/b?token=SYNTHETICTOKEN123";
+  expect(redactTokenUrls(`${first},${second}`)).toBe(
+    "https://raw.githubusercontent.com/a?token=[redacted:token],https://raw.githubusercontent.com/b?token=[redacted:token]",
+  );
+});
+
+// Usefulness: verifies a later token parameter after a raw or Unicode-escaped ampersand is
+// redacted (issue #2403, ADR 0275).
+test("redactTokenUrls redacts a token parameter after an ampersand escape", () => {
+  expect(
+    redactTokenUrls(
+      "https://raw.githubusercontent.com/a?ref=main\\u0026token=SYNTHETICTOKEN123&x=1",
+    ),
+  ).toBe("https://raw.githubusercontent.com/a?ref=main\\u0026token=[redacted:token]&x=1");
+});
+
+// Usefulness: verifies every URL after a raw.githubusercontent.com URL in one unbroken run is
+// masked, including a JSON-escaped line break join, and a URL outside the run stays unchanged
+// (issue #2403, ADR 0275).
+test("redactTokenUrls masks a token after a JSON-escaped line break join in one run", () => {
+  const first = "https://raw.githubusercontent.com/a?token=SYNTHETICTOKEN123";
+  const second = "https://raw.githubusercontent.com/b?token=SYNTHETICTOKEN123";
+  const joined = `${first}\\n${second}`;
+  expect(redactTokenUrls(joined)).toBe(
+    "https://raw.githubusercontent.com/a?token=[redacted:token]\\nhttps://raw.githubusercontent.com/b?token=[redacted:token]",
+  );
+  const outside = `${first} https://example.com/b?token=SYNTHETICTOKEN123`;
+  expect(redactTokenUrls(outside)).toBe(
+    "https://raw.githubusercontent.com/a?token=[redacted:token] https://example.com/b?token=SYNTHETICTOKEN123",
+  );
+});
+
+// Usefulness: verifies every URL in one text is redacted, raw and JSON-escaped, and the rule is
+// idempotent (issue #2403, ADR 0275).
+test("redactTokenUrls redacts multiple raw and JSON-escaped URLs and is idempotent", () => {
+  const raw = "https://raw.githubusercontent.com/a/b?token=FIRST123&x=1";
+  const escaped = `https:${backslashes(1)}/${backslashes(1)}/raw.githubusercontent.com${backslashes(1)}/c${backslashes(1)}/d?token=SECOND456&y=2`;
+  const once = redactTokenUrls(`a ${raw} b ${escaped} c`);
+  expect(once).toBe(
+    `a https://raw.githubusercontent.com/a/b?token=[redacted:token]&x=1 b https:${backslashes(1)}/${backslashes(1)}/raw.githubusercontent.com${backslashes(1)}/c${backslashes(1)}/d?token=[redacted:token]&y=2 c`,
+  );
+  expect(redactTokenUrls(once)).toBe(once);
+  const comma = `${raw},${raw}`;
+  const commaOnce = redactTokenUrls(comma);
+  expect(redactTokenUrls(commaOnce)).toBe(commaOnce);
+  expect(commaOnce).not.toContain("FIRST123");
+});
+
+// Usefulness: verifies the value ends at each stated delimiter and the delimiter stays
+// (issue #2403, ADR 0275).
+test("redactTokenUrls ends the value at a URL delimiter", () => {
+  for (const [text, expected] of [
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123&x=1",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]&x=1",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123#frag",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]#frag",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123 tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token] tail",
+    ],
+    [
+      'https://raw.githubusercontent.com/a?token=SECRET123"tail',
+      'https://raw.githubusercontent.com/a?token=[redacted:token]"tail',
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123\\tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]\\tail",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123>tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]>tail",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123,tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token],tail",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123;tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token];tail",
+    ],
+    [
+      "https://raw.githubusercontent.com/a?token=SECRET123]tail",
+      "https://raw.githubusercontent.com/a?token=[redacted:token]]tail",
+    ],
+  ]) {
+    expect(redactTokenUrls(text)).toBe(expected);
+  }
+});
+
+// Usefulness: verifies unrelated text stays unchanged (issue #2403, ADR 0275).
+test("redactTokenUrls leaves other URLs and token text outside a URL unchanged", () => {
+  for (const text of [
+    "https://raw.githubusercontent.com/owner/repo/ref/file?ref=main",
+    "https://example.com/owner/repo/ref/file?token=SYNTHETICTOKEN123",
+    "token=SYNTHETICTOKEN123 outside a URL",
+  ]) {
+    expect(redactTokenUrls(text)).toBe(text);
+  }
+});
+
+// Usefulness: verifies the shared JSON.stringify replacer masks strings and keeps an own __proto__
+// key without copying the object (issue #2403, ADR 0275).
+test("redactJsonReplacer masks string values and keeps an own __proto__ key", () => {
+  const value = JSON.parse(
+    '{"__proto__":"keep","url":"https://raw.githubusercontent.com/a?token=SYNTHETICTOKEN123"}',
+  );
+  const out = JSON.parse(JSON.stringify(value, redactJsonReplacer));
+  expect(Object.hasOwn(out, "__proto__")).toBe(true);
+  expect(out.url).toBe("https://raw.githubusercontent.com/a?token=[redacted:token]");
+});
+
+// Usefulness: verifies many token-only URLs run in bounded time with a wide host-independent bound
+// (issue #2403, ADR 0275).
+test("redactTokenUrls scans many token-only URLs in bounded time", () => {
+  const url = "https://raw.githubusercontent.com/a?token=SYNTHETICTOKEN123";
+  const text = Array.from({ length: 8_000 }, () => url).join(" ");
+  const start = performance.now();
+  const out = redactTokenUrls(text);
+  expect(performance.now() - start).toBeLessThan(15_000);
+  expect(out).not.toContain("SYNTHETICTOKEN123");
 });

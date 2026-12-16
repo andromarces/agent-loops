@@ -1,7 +1,7 @@
 // The batch identity, the progress line, and the loop record shapes shared by the batch start,
 // the audit store, and the status read. These helpers keep no run state.
 import { randomUUID } from "node:crypto";
-import { redactEnvSecrets } from "../lib/redact.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { defaultMode } from "./items.mjs";
 import { missingLoopReport } from "./report.mjs";
 
@@ -131,6 +131,18 @@ function partialReasons(loop) {
   return reasons;
 }
 
+/** Applies only the shape rule to every string of a stored checkpoint report (ADR 0275). */
+function redactStoredReport(value) {
+  if (typeof value === "string") return redactTokenUrls(value);
+  if (Array.isArray(value)) return value.map(redactStoredReport);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, redactStoredReport(item)]),
+    );
+  }
+  return value;
+}
+
 export function loopEntry(loop) {
   const partial = partialReasons(loop);
   return {
@@ -166,7 +178,7 @@ export function loopEntry(loop) {
       : {}),
     decision: loop.decision ?? null,
     blockingIssues: loop.blockingIssues ?? [],
-    report: loop.report ?? missingLoopReport(),
+    report: redactStoredReport(loop.report ?? missingLoopReport()),
     ...(partial.length === 0 ? {} : { partial: true, partialReasons: partial }),
   };
 }

@@ -15,7 +15,7 @@ import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
-import { redactAndClean } from "../lib/redact.mjs";
+import { redactAndClean, redactJsonReplacer } from "../lib/redact.mjs";
 
 import {
   TERMINAL_LIFECYCLES,
@@ -159,7 +159,7 @@ function createEventSink(transcriptFile) {
     if (!transcriptFile || events.length === 0) {
       return;
     }
-    const text = events.map((event) => `${JSON.stringify(event)}\n`).join("");
+    const text = events.map((event) => `${JSON.stringify(event, redactJsonReplacer)}\n`).join("");
     try {
       await appendFile(transcriptFile, text, "utf8");
     } catch (err) {

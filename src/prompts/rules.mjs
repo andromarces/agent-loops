@@ -45,6 +45,13 @@ export const secretFileRule =
   "Never read, print, or quote `.env`, `.dev.vars`, or another ignored secret file. Check a configuration value by name and presence only. Keep a content search to tracked files, for example `git grep`, or `rg` without `--no-ignore` and `-u`.";
 
 /**
+ * Private-repository file rule for every full worker, reviewer, and headless orchestrator turn
+ * (issue #2403, ADR 0275). A resumed turn sends a delta and does not repeat it.
+ */
+export const privateRepoFileRule =
+  'For a file of a private repository, read it with local Git (`git show <ref>:<path>`) first. If the API is necessary, use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.';
+
+/**
  * Bars contact with a host or service that the task does not name. A reviewer keeps
  * the GitHub reads of the review scope. A worker keeps the GitHub operations of its rules and a
  * host or service that the task names.
