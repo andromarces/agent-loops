@@ -69,6 +69,25 @@ test("the body-diff subcommand leaves an unchanged repeated line near changes ou
   });
 });
 
+// Usefulness: issue #2397 review — a span above the line bound prints every removed line then every added line, including equal lines, without the quadratic diff trace.
+test("the body-diff subcommand prints the whole span above the line bound", async () => {
+  const middleLines = Array(2047).fill("same");
+  const firstLines = ["old start", ...middleLines, "old end"];
+  const editedLines = ["new start", ...middleLines, "new end"];
+  const started = Date.now();
+  const result = await runCase(firstLines.join("\n") + "\n", editedLines.join("\n") + "\n");
+  const elapsed = Date.now() - started;
+  expect(result).toEqual({
+    output: [
+      ...firstLines.map((line) => `-${JSON.stringify(line + "\n")}`),
+      ...editedLines.map((line) => `+${JSON.stringify(line + "\n")}`),
+    ],
+    errors: [],
+    code: 1,
+  });
+  expect(elapsed).toBeLessThan(2000);
+});
+
 // Usefulness: the body-diff subcommand shows carriage returns as visible escape text and reports a CRLF-only change.
 test("the body-diff subcommand shows a CRLF change with visible escapes", async () => {
   const result = await runCase("a\r\nb\r\n", "a\nb\n");
