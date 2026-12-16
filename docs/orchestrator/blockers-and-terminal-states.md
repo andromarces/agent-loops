@@ -34,15 +34,15 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   reply, a dropped provider connection, or a provider report of no route to the model. It is a
   provider outage and not a reviewer fault. OpenCode marks `"connection"` only when the last
   failure event is a provider connection reset and the OpenCode process exited with code 1. A
-  `no-route` mark proves no retirement, because a provider can report it for a model that is still
-  available. A turn is not marked when its last failure event carries another cause.
+  `no-route` mark proves no retirement: a provider can report it for an available model. A turn is
+  not marked when its last failure event carries another cause.
   - Consecutive transient failures stay marked. The runtime ignores a malformed or truncated final line.
   - The turn charged its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
-    transient. For `no-route`, dispatch the same turn again at most two times, then abort and name
-    the no-route failure in the reason. After that limit the parent can change the worker model with
-    `set-model`, or abort.
+    transient. For `no-route`, dispatch the same turn again at most two times, then change the
+    worker model with `set-model` (worker turn only, after the user names a valid model), or abort
+    and name the no-route failure in the reason.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](../reference/architecture.md#supported-agents).
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last
