@@ -194,9 +194,10 @@ async function listTrackedNames(dir, read) {
 }
 
 /**
- * The folded leading segments of each gitlink (mode 160000) that the work tree `dir` tracks.
+ * The leading segments of each gitlink (mode 160000) that the work tree `dir` tracks.
  * `git check-ignore` refuses a path under a gitlink with exit 128, so such a path is skipped
- * before that read.
+ * before that read. Segments are compared exactly: when Git reports a path in a submodule, it
+ * compares the index name by bytes, also with `core.ignorecase` true.
  */
 async function gitlinkPrefixes(dir, read) {
   const prefixes = [];
@@ -205,19 +206,14 @@ async function gitlinkPrefixes(dir, read) {
     if (tab < 0 || entry.slice(0, tab).split(" ")[0] !== "160000") {
       continue;
     }
-    prefixes.push(
-      entry
-        .slice(tab + 1)
-        .split("/")
-        .map(foldName),
-    );
+    prefixes.push(entry.slice(tab + 1).split("/"));
   }
   return prefixes;
 }
 
-/** True when `rel` is a gitlink path or lies under one. Segments are compared folded. */
+/** True when `rel` is a gitlink path or lies under one, compared exactly like Git. */
 function isUnderGitlink(rel, prefixes) {
-  const parts = rel.split("/").map(foldName);
+  const parts = rel.split("/");
   return prefixes.some(
     (prefix) =>
       prefix.length <= parts.length && prefix.every((part, index) => parts[index] === part),

@@ -3,7 +3,6 @@ import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promis
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { executeRoleCommand } from "../../src/role/index.mjs";
-import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   ACCEPT,
   basicDeps,
@@ -775,28 +774,6 @@ test("a file present before any run is reported unknown when it differs", async 
 
   expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
   expect((await readRepoState(linked)).localFilesCopied).toEqual([]);
-});
-
-// Usefulness: verifies a legacy or malformed previous hash gives `unknown` and no throw.
-// Not redundant: it is the fail-closed input that a valid state never holds.
-test.each([
-  ["a legacy state", () => ({})],
-  ["a malformed hash", () => ({ ".env": "not-a-hash" })],
-])("%s gives unknown for an existing copy", async (_label, hashes) => {
-  await setup();
-  const { main, linked } = await linkedWithEnv();
-  await initAgain(linked);
-  await writeFile(join(main, ".env"), "KEY=CHANGED\n");
-  await abortRun(linked);
-  const file = statePaths({ cwd: linked }).stateFile;
-  const state = await readRepoState(linked);
-  state.localFilesCopiedSha256 = hashes();
-  await writeFile(file, JSON.stringify(state));
-
-  const result = await initAgain(linked);
-
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
 });
 
 // Usefulness: verifies a failed read of one existing file gives `unknown` for it only, and the

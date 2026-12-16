@@ -257,6 +257,13 @@ test("skips an existing target that is a link", async (ctx) => {
   expect(await readFile(join(outside, "secret"), "utf8")).toBe("outside\n");
 });
 
+/** Tracks `path` as a gitlink in the receiving work tree `linked`. */
+async function trackGitlink(linked, path) {
+  const head = (await git(linked, "rev-parse", "HEAD")).stdout.trim();
+  await git(linked, "update-index", "--add", "--cacheinfo", "160000", head, path);
+  await git(linked, "commit", "-m", "gitlink");
+}
+
 // Usefulness: verifies a file under a gitlink of the receiving work tree is refused
 // before `git check-ignore`, which exits 128 there, so the init completes and another
 // existing file is still named.
@@ -269,14 +276,27 @@ test("skips an existing target under a gitlink of the receiving work tree", asyn
   await writeFile(join(main, ".claude", "plugins", "settings.json"), "{}\n");
   await mkdir(join(linked, ".claude", "plugins"), { recursive: true });
   await writeFile(join(linked, ".claude", "plugins", "settings.json"), "kept\n");
-  const head = (await git(linked, "rev-parse", "HEAD")).stdout.trim();
-  await git(linked, "update-index", "--add", "--cacheinfo", "160000", head, ".claude/plugins");
-  await git(linked, "commit", "-m", "gitlink");
+  await trackGitlink(linked, ".claude/plugins");
 
   const report = await copyLocalFiles(linked);
 
   expect(report.existing).toEqual([".env"]);
   expect(report.skipped).toEqual([".claude/plugins/settings.json"]);
+});
+
+// Usefulness: verifies the gitlink compare is exact, so a gitlink of another case does not
+// skip a separate file, which the copy made before this filter.
+// Not redundant: the other gitlink test matches the exact spelling.
+test("copies a file beside a gitlink spelled with another case", async () => {
+  const { main, linked } = await createLinked({ ignore: [".claude/"] });
+  await mkdir(join(main, ".claude", "plugins"), { recursive: true });
+  await writeFile(join(main, ".claude", "plugins", "settings.json"), "{}\n");
+  await trackGitlink(linked, ".claude/Plugins");
+
+  const report = await copyLocalFiles(linked);
+
+  expect(report.copied).toEqual([".claude/plugins/settings.json"]);
+  expect(await readFile(join(linked, ".claude", "plugins", "settings.json"), "utf8")).toBe("{}\n");
 });
 
 // Usefulness: verifies a path that the main work tree tracks is not a local file, so it

@@ -209,7 +209,7 @@ function changedSide(rel, source, copy, hashes) {
  * 2. The copy equals the hash that `previousHashes` stored for it, the source was read, and it
  *    differs: adopt the copy with that stored hash, and report `source`.
  * 3. Any other case, a read failure included: adopt nothing and report `unknown`.
- * A malformed stored hash is case 3, never a throw. A failed read of one path leaves the other
+ * A malformed stored hash is case 3 for a copy that differs from its source, never a throw. A failed read of one path leaves the other
  * paths' results alone. Returns `{ hashes, differ }`; content and hashes never reach a log line
  * or an error text.
  * @param {string} cwd

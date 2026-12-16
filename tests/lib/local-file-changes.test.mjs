@@ -49,6 +49,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import {
+  adoptExistingLocalFiles,
   findLocalFileChanges,
   hashCopiedLocalFiles,
   refreshLocalFile,
@@ -95,6 +96,27 @@ async function createComparePair() {
   };
   return { base, main, linked };
 }
+
+// Usefulness: verifies a legacy or malformed stored hash is case 3 only for a copy that
+// differs from its source; equal content is adopted first.
+// Not redundant: the role case covers the path from the previous state, and this one covers
+// both hash shapes in-process with no Git.
+test("a legacy or malformed stored hash is unknown only for a differing copy", async () => {
+  const { main, linked } = await createComparePair();
+  await writeFile(join(main, "equal.env"), "SAME\n");
+  await writeFile(join(linked, "equal.env"), "SAME\n");
+  await writeFile(join(main, "changed.env"), "SOURCE\n");
+  await writeFile(join(linked, "changed.env"), "COPY\n");
+  const names = ["changed.env", "equal.env"];
+  for (const hashes of [{}, { "changed.env": "not-a-hash" }, { "equal.env": "not-a-hash" }]) {
+    const result = await adoptExistingLocalFiles(linked, names, hashes, {
+      located: { mainReal: await realpath(main), rootReal: await realpath(linked) },
+    });
+    expect(result.differ).toEqual([{ path: "changed.env", changed: "unknown" }]);
+    expect(result.hashes["equal.env"]).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.hashes).not.toHaveProperty("changed.env");
+  }
+});
 
 // Usefulness: verifies a link on the main work tree side is never read through, so equal bytes do
 // not hide a difference. The link is a junction on Windows and a symlink elsewhere.
