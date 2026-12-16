@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2403: A child turn can capture a temporary download token from the GitHub contents API](https://github.com/andromarces/agent-loops/issues/2403)
+- [PR #2406: Redact download-token URLs from child output](https://github.com/andromarces/agent-loops/pull/2406)
 - [ADR 0017: Run an operator test command before each reviewer turn](0017-run-a-test-command-before-each-reviewer-turn.md)
 - [ADR 0256: Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
 - Implementation: `src/lib/redact.mjs`, `src/lib/transcript.mjs`, `src/lib/runstate.mjs`, `src/role/envelope.mjs`, `src/role/dispatch.mjs`, `src/batch/report.mjs`, `src/prompts/rules.mjs`, `src/prompts/worker.mjs`, `src/prompts/reviewer.mjs`, `src/prompts/orchestrator.mjs`
