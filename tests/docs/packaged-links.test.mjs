@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, normalize, relative, sep } from "node:path";
+import { posix } from "node:path/posix";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
@@ -464,6 +465,140 @@ function findUnshippedLinks(documents, shipped) {
   return problems;
 }
 
+/** Blanks the contents of inline code spans in one block to same-length spaces. */
+function maskInlineCodeSpanContents(block) {
+  const runs = [...block.matchAll(/`+/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    length: match[0].length,
+  }));
+  let masked = "";
+  let position = 0;
+  let runIndex = 0;
+  while (runIndex < runs.length) {
+    const opening = runs[runIndex];
+    const closingIndex = runs.findIndex(
+      (run, index) => index > runIndex && run.length === opening.length,
+    );
+    if (closingIndex === -1) {
+      runIndex += 1;
+      continue;
+    }
+    const closing = runs[closingIndex];
+    masked += block.slice(position, opening.end);
+    masked += block.slice(opening.end, closing.start).replace(/[^\r\n]/g, " ");
+    position = closing.start;
+    runIndex = closingIndex + 1;
+  }
+  return masked + block.slice(position);
+}
+
+/**
+ * Returns `text` for the tracked-link check with code examples masked:
+ * fenced blocks are dropped (with a blank-line separator) and the contents
+ * of inline code spans are blanked to spaces of the same length. A span
+ * closes at the next run of exactly the same number of backticks in the
+ * same blank-line-separated block; a run with no such closing run is
+ * literal text. Link labels keep their brackets, so a label code span
+ * stays a link.
+ */
+function maskCodeExamples(text) {
+  const outside = [];
+  let lastIndex = -2;
+  eachOutsideFence(text.split(/\r?\n/), (line, index) => {
+    if (index > lastIndex + 1) outside.push("");
+    outside.push(line);
+    lastIndex = index;
+    return undefined;
+  });
+  const blocks = [];
+  let block = [];
+  for (const line of outside) {
+    if (line.trim() === "") {
+      if (block.length > 0) blocks.push(block.join("\n"));
+      block = [];
+    } else {
+      block.push(line);
+    }
+  }
+  if (block.length > 0) blocks.push(block.join("\n"));
+  return blocks.map(maskInlineCodeSpanContents).join("\n\n");
+}
+
+/**
+ * Returns one message per relative link in `documents` whose target is not
+ * a tracked file in `tracked` and not a directory that holds a tracked file.
+ * A target with a trailing slash matches only such a directory. Absolute
+ * URLs, protocol-relative targets, and same-file anchors pass. Matching is
+ * exact-case; a URL-encoded path is decoded first and resolved with POSIX
+ * path rules on every platform, so an encoded backslash is an ordinary
+ * character. A malformed percent sequence fails.
+ */
+function findMissingLinkTargets(documents, tracked) {
+  const existing = new Set([...tracked].map((path) => toPosix(normalize(path))));
+  const directories = new Set();
+  if (existing.size > 0) directories.add(".");
+  for (const file of existing) {
+    const parts = file.split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      directories.add(parts.slice(0, index).join("/"));
+    }
+  }
+  const problems = [];
+  for (const { path, text } of documents) {
+    for (const target of linkTargets(maskCodeExamples(text))) {
+      if (
+        /^[a-z][a-z0-9+.-]*:/i.test(target) ||
+        target.startsWith("//") ||
+        target.startsWith("#")
+      ) {
+        continue;
+      }
+      const pathOnly = target.split("#")[0].split("?")[0];
+      if (!pathOnly) continue;
+      let decoded = pathOnly;
+      let malformed = false;
+      try {
+        decoded = decodeURIComponent(pathOnly);
+      } catch {
+        malformed = true;
+      }
+      const resolved =
+        posix
+          .normalize(posix.join(posix.dirname(toPosix(normalize(path))), decoded))
+          .replace(/\/+$/, "") || ".";
+      const exists =
+        !malformed &&
+        (decoded.endsWith("/")
+          ? directories.has(resolved)
+          : existing.has(resolved) || directories.has(resolved));
+      if (!exists) {
+        problems.push(`${path}: ${target} does not exist (${resolved})`);
+      }
+    }
+  }
+  return problems;
+}
+
+let trackedListing;
+
+/**
+ * Lists the tracked files once and reads each tracked Markdown file once,
+ * shared by the repository-wide link checks.
+ */
+function trackedListingAndDocuments() {
+  trackedListing ??= (async () => {
+    const { stdout } = await execa("git", ["ls-files", "-z"], { cwd: root });
+    const paths = stdout.split("\0").filter(Boolean);
+    const markdownPaths = paths.filter((path) => path.endsWith(".md"));
+    const documents = await Promise.all(
+      markdownPaths.map(async (path) => ({ path, text: await readFile(join(root, path), "utf8") })),
+    );
+    return { paths, documents };
+  })();
+  return trackedListing;
+}
+
 // Requirement: no shipped Markdown file links to a path outside the package.
 // Usefulness: verifies every relative link resolves to a shipped file, so a
 // shipped file cannot break with a link such as ../../adr/. No other check reads
@@ -727,12 +862,8 @@ test("the link check ignores definitions inside fenced code and four-space inden
 // Usefulness: verifies every tracked Markdown anchor against the headings of its target, so a renamed
 // heading cannot leave a silent stale link. No other check reads anchors.
 test("every relative anchor in a tracked Markdown file matches a heading", async () => {
-  const { stdout } = await execa("git", ["ls-files", "-z", "--", "*.md"], { cwd: root });
-  const paths = stdout.split("\0").filter(Boolean);
-  expect(paths.length).toBeGreaterThan(0);
-  const documents = await Promise.all(
-    paths.map(async (path) => ({ path, text: await readFile(join(root, path), "utf8") })),
-  );
+  const { documents } = await trackedListingAndDocuments();
+  expect(documents.length).toBeGreaterThan(0);
   const problems = findStaleAnchors(documents);
   expect(problems, `Stale anchors in tracked Markdown files:\n${problems.join("\n")}`).toEqual([]);
 });
@@ -960,5 +1091,70 @@ test("the anchor check ends a block quote fence when the quote ends", () => {
   ];
   expect(findUnshippedLinks(shippedDocuments, new Set(["docs/a.md"]))).toEqual([
     "docs/a.md: ../after.md is not shipped (after.md)",
+  ]);
+});
+
+// Requirement: a relative link in a tracked Markdown file names a tracked file or a directory that holds one.
+// Usefulness: verifies every relative link in every tracked Markdown file, so a renamed or removed
+// target cannot leave a silent broken link. No other check reads the links of unshipped Markdown files.
+test("every relative link in a tracked Markdown file names an existing target", async () => {
+  const { paths, documents } = await trackedListingAndDocuments();
+  expect(paths.length).toBeGreaterThan(0);
+  expect(documents.length).toBeGreaterThan(0);
+  const problems = findMissingLinkTargets(documents, new Set(paths));
+  expect(
+    problems,
+    `Missing link targets in tracked Markdown files:\n${problems.join("\n")}`,
+  ).toEqual([]);
+});
+
+// Requirement: a relative link to a missing target fails the tracked-link check.
+// Usefulness: covers a missing target, an exact-case mismatch, a trailing slash on a file, a
+// code-span label with a missing target, and an encoded backslash, which the repository-wide
+// test cannot show because the tracked files hold no such link after the fixes, so a broken
+// matcher cannot make the repository-wide test pass. Existing files and directories, with or
+// without a trailing slash, a URL-encoded path, a query and anchor suffix, a URL scheme, a
+// protocol-relative target, an anchor-only target, an inline-code example, and a fenced
+// example must pass.
+test("the tracked-link check flags a relative target that does not exist", () => {
+  const tracked = new Set([
+    "docs/a.md",
+    "docs/b.md",
+    "docs/my file.md",
+    "README.md",
+    "adr/0001-x.md",
+  ]);
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "[exists](b.md)",
+        "[dir](../adr)",
+        "[dirSlash](../adr/)",
+        "[root](..)",
+        "[encoded](my%20file.md)",
+        "[query](b.md?x=1#part)",
+        "[anchorOnly](#section)",
+        "[site](https://example.com/missing.md)",
+        "[proto](//example.com/missing.md)",
+        "[missing](c.md)",
+        "[case](B.md)",
+        "[fileSlash](b.md/)",
+        "[backslash](docs%5Creference%5Crole.md)",
+        "[`code`](missing-label.md)",
+        "`[inline](missing-inline.md)`",
+        "```md",
+        "[fenced](missing-fenced.md)",
+        "```",
+      ].join("\n"),
+    },
+    { path: "README.md", text: "[adr](adr/0001-x.md#top)" },
+  ];
+  expect(findMissingLinkTargets(documents, tracked)).toEqual([
+    "docs/a.md: c.md does not exist (docs/c.md)",
+    "docs/a.md: B.md does not exist (docs/B.md)",
+    "docs/a.md: b.md/ does not exist (docs/b.md)",
+    "docs/a.md: docs%5Creference%5Crole.md does not exist (docs/docs\\reference\\role.md)",
+    "docs/a.md: missing-label.md does not exist (docs/missing-label.md)",
   ]);
 });

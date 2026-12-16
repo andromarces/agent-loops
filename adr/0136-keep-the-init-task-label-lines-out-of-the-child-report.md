@@ -113,7 +113,7 @@ Andro Marces
   - [Implementation: closing-block docs](../docs/orchestrator/closing-block.md)
   - [Implementation: task delivery docs](../docs/orchestrator/task-delivery.md)
   - [Implementation: role reference](../docs/reference/role.md)
-  - [Implementation: parser tests](../tests/lib/report.test.mjs)
+  - [Implementation: parser tests](https://github.com/andromarces/agent-loops/blob/c3f71b17cac5b07c94635ca75fea523803dcc5ee/tests/lib/report.test.mjs)
   - [Implementation: OpenCode stream tests](../tests/agents/opencode.stream.test.mjs)
   - [Implementation: prompt tests](../tests/prompts/rules.test.mjs)
 - [ADR Index](README.md)
