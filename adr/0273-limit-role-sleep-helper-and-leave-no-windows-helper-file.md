@@ -48,6 +48,7 @@ The same issue records that a script which ended after 300 ms left the six files
 ## Links
 
 - [Issue #2401: A short role command on Windows leaves Add-Type compiler files in the temporary directory](https://github.com/andromarces/agent-loops/issues/2401)
+- [PR #2407: Limit the role sleep helper and leave no Windows compiler file](https://github.com/andromarces/agent-loops/pull/2407)
 - [ADR 0266: Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md)
 - [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md)
 - [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md)
