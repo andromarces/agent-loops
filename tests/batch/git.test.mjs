@@ -6,6 +6,7 @@ import { execa } from "execa";
 import {
   branchCheckedOutElsewhere,
   createPrWorkTree,
+  fetchRemoteBranch,
   git,
   identityEqual,
   pathIdentity,
@@ -346,10 +347,58 @@ beforeAll(async () => {
     );
     return { before, after: await refSnapshot(repo), code };
   });
+
+  // This case has its own remote, so its tag never reaches the shared remote. The clone holds the
+  // local tag release and lacks release/v1, and the pushed branch holds a commit that the clone
+  // lacks, so a fetch with tag following would try to create release/v1 under release.
+  scenarios.tagFollow = await scenarioRepo(seed, async (repo) => {
+    const ownRemote = await mkdtemp(join(tmpdir(), "batch-pr-tag-remote-"));
+    scenarioDirs.push(ownRemote);
+    await execa("git", ["init", "--bare"], { cwd: ownRemote });
+    await execa("git", ["remote", "set-url", "origin", ownRemote], { cwd: repo });
+    await execa("git", ["commit", "--allow-empty", "-m", "remote only"], { cwd: repo });
+    const head = (await execa("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
+    await execa("git", ["push", "origin", "feature-a"], { cwd: repo });
+    await execa("git", ["tag", "release/v1", "feature-a"], { cwd: ownRemote });
+    await execa("git", ["reset", "--hard", "HEAD~1"], { cwd: repo });
+    await execa("git", ["tag", "release", mainHead], { cwd: repo });
+    await execa("git", ["update-ref", "-d", "refs/remotes/origin/feature-a"], {
+      cwd: repo,
+      reject: false,
+    });
+    const fetched = await fetchRemoteBranch(repo, "feature-a");
+    return { head, fetched };
+  });
+
+  // The clone's fetch mapping sends every branch into refs/heads/*, and feature-a is checked out
+  // in a linked work tree, so an opportunistic mapping would refuse to update it.
+  scenarios.refmapFetch = await scenarioRepo(seed, async (repo, root) => {
+    await execa("git", ["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"], {
+      cwd: repo,
+    });
+    await execa("git", ["checkout", "--detach", mainHead], { cwd: repo });
+    await execa("git", ["worktree", "add", join(root, "refmap-linked"), "feature-a"], {
+      cwd: repo,
+    });
+    const head = (await execa("git", ["rev-parse", "feature-a"], { cwd: repo })).stdout.trim();
+    const fetched = await fetchRemoteBranch(repo, "feature-a");
+    return { head, fetched };
+  });
 }, 120_000);
 
 afterAll(async () => {
   for (const dir of scenarioDirs.splice(0)) await removePath(dir);
+});
+
+// Usefulness: a local tag that blocks a followed remote tag never fails the branch fetch.
+test("a branch fetch follows no tag", () => {
+  expect(scenarios.tagFollow.fetched).toBe(scenarios.tagFollow.head);
+});
+
+// Usefulness: a configured mapping into refs/heads/* never fails the fetch of a branch checked
+// out in a linked work tree, and the remote-tracking head is returned.
+test("a branch fetch ignores the configured fetch mapping", () => {
+  expect(scenarios.refmapFetch.fetched).toBe(scenarios.refmapFetch.head);
 });
 
 // Usefulness: a local branch with commits the frozen head lacks is skipped, never reset.
