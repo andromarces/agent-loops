@@ -180,7 +180,7 @@ test("copies only the untracked files of a partly tracked directory", async () =
 });
 
 // Usefulness: verifies a file that already exists in the linked work tree is not
-// replaced and is reported as skipped.
+// replaced and is reported as existing.
 // Not redundant: the file exists before the copy starts. The test for a destination
 // that appears during the copy covers a file that arrives after that check.
 test("never overwrites an existing file in the linked work tree", async () => {
@@ -191,8 +191,70 @@ test("never overwrites an existing file in the linked work tree", async () => {
   const report = await copyLocalFiles(linked);
 
   expect(report.copied).toEqual([]);
-  expect(report.skipped).toEqual([".env"]);
+  expect(report.existing).toEqual([".env"]);
+  expect(report.skipped).toEqual([]);
   expect(await readFile(join(linked, ".env"), "utf8")).toBe("already-here\n");
+});
+
+// Usefulness: verifies that only a plain ignored target that passes every copy rule is
+// `existing`: an unignored target, a directory target, a tracked target, a blocked
+// ancestor, and a source over the size cap stay in `skipped`.
+// Not redundant: the overwrite test has one accepted existing target, and no other test
+// puts the refused target shapes beside it.
+test("skips an existing target that fails a copy rule", async () => {
+  const { main, linked } = await createLinked({
+    ignore: [".env", ".mcp.json", "AGENTS.md", ".codex/", ".agents/"],
+  });
+  await writeFile(join(main, ".env"), "a\n");
+  await writeFile(join(main, "CLAUDE.md"), "b\n");
+  await writeFile(join(main, ".mcp.json"), "c\n");
+  await writeFile(join(main, "AGENTS.md"), "d\n");
+  await mkdir(join(main, ".codex"));
+  await writeFile(join(main, ".codex", "config.toml"), "e\n");
+  await mkdir(join(main, ".agents"));
+  await writeFile(join(main, ".agents", "big.bin"), Buffer.alloc(1024 * 1024 + 1));
+
+  await writeFile(join(linked, ".env"), "kept\n");
+  await writeFile(join(linked, "CLAUDE.md"), "kept\n");
+  await mkdir(join(linked, ".mcp.json"));
+  await writeFile(join(linked, "AGENTS.md"), "kept\n");
+  await git(linked, "add", "-f", "AGENTS.md");
+  await git(linked, "commit", "-m", "track agents");
+  await mkdir(join(linked, ".codex"));
+  await mkdir(join(linked, ".codex", ".git"));
+  await writeFile(join(linked, ".codex", "config.toml"), "kept\n");
+  await mkdir(join(linked, ".agents"));
+  await writeFile(join(linked, ".agents", "big.bin"), "kept\n");
+
+  const report = await copyLocalFiles(linked);
+
+  expect(report.copied).toEqual([]);
+  expect(report.existing).toEqual([".env"]);
+  expect(report.skipped).toEqual([
+    ".agents/big.bin",
+    ".codex/config.toml",
+    ".mcp.json",
+    "AGENTS.md",
+    "CLAUDE.md",
+  ]);
+  expect(await readFile(join(linked, ".env"), "utf8")).toBe("kept\n");
+});
+
+// Usefulness: verifies a link at an existing target stays in `skipped`, and nothing reads
+// or writes through it.
+// Not redundant: it is the existing-target link case, while the overwrite test has a plain file.
+test.skipIf(process.platform === "win32")("skips an existing target that is a link", async () => {
+  const { base, main, linked } = await createLinked({ ignore: [".env"] });
+  await writeFile(join(main, ".env"), "from-main\n");
+  const outside = join(base, "outside");
+  await mkdir(outside);
+  await writeFile(join(outside, "secret"), "outside\n");
+  await symlink(join(outside, "secret"), join(linked, ".env"));
+
+  const report = await copyLocalFiles(linked);
+
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
+  expect(await readFile(join(outside, "secret"), "utf8")).toBe("outside\n");
 });
 
 // Usefulness: verifies a path that the main work tree tracks is not a local file, so it
@@ -207,7 +269,7 @@ test("ignores a tracked path in the main work tree", async () => {
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [], skipped: [] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [] });
 });
 
 // Usefulness: verifies Claude Code's own work tree directory is never copied, though it
@@ -416,7 +478,7 @@ test("copies from the main work tree of a clone", async () => {
   const linked = join(base, "linked");
   await git(clone, "worktree", "add", linked, "-b", "run");
 
-  expect(await copyLocalFiles(linked)).toEqual({ copied: [".env"], skipped: [] });
+  expect(await copyLocalFiles(linked)).toEqual({ copied: [".env"], existing: [], skipped: [] });
 });
 
 // Usefulness: verifies copied files leave the `clean` flag and the snapshot digest
@@ -506,7 +568,7 @@ test.skipIf(process.platform === "win32")("skips a symlink that resolves into .g
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [], skipped: [".env"] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
   expect(await exists(join(linked, ".env"))).toBe(false);
 });
 
@@ -523,7 +585,7 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [], skipped: [".env"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
     expect(await exists(join(linked, ".env"))).toBe(false);
   },
 );
@@ -543,7 +605,7 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [], skipped: [".envrc"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".envrc"] });
     expect(await exists(join(linked, ".envrc"))).toBe(false);
   },
 );
@@ -586,7 +648,11 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [], skipped: [".github/copilot-instructions.md"] });
+    expect(report).toEqual({
+      copied: [],
+      existing: [],
+      skipped: [".github/copilot-instructions.md"],
+    });
     expect(await exists(join(linked, ".github"))).toBe(false);
   },
 );
@@ -636,7 +702,7 @@ test("drops a case alias of .git and of .claude/worktrees", async () => {
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [".claude/settings.json"], skipped: [] });
+  expect(report).toEqual({ copied: [".claude/settings.json"], existing: [], skipped: [] });
 });
 
 // Usefulness: verifies a source file swapped for a symlink to a secret after the walk
@@ -659,7 +725,7 @@ test.skipIf(process.platform === "win32")(
       },
     });
 
-    expect(report).toEqual({ copied: [], skipped: [".env"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
     expect(await exists(join(linked, ".env"))).toBe(false);
   },
 );
@@ -685,7 +751,7 @@ test.skipIf(process.platform === "win32")(
       },
     });
 
-    expect(report).toEqual({ copied: [], skipped: [".codex/config.toml"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".codex/config.toml"] });
     expect(await exists(join(linked, ".codex"))).toBe(false);
   },
 );
@@ -709,7 +775,7 @@ test.skipIf(process.platform === "win32")(
       },
     });
 
-    expect(report).toEqual({ copied: [], skipped: [".claude/settings.json"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".claude/settings.json"] });
     expect(await exists(join(outside, "settings.json"))).toBe(false);
   },
 );
@@ -732,7 +798,7 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [], skipped: [".claude/settings.json"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".claude/settings.json"] });
     expect(await exists(join(outside, "settings.json"))).toBe(false);
   },
 );
@@ -828,7 +894,7 @@ test("never copies from a registered work tree whose .git entry is absent", asyn
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [".agents/skill.md"], skipped: [] });
+  expect(report).toEqual({ copied: [".agents/skill.md"], existing: [], skipped: [] });
   expect(await exists(join(linked, ".agents", "wt"))).toBe(false);
 });
 
@@ -845,7 +911,7 @@ test("never copies from a nested repository", async () => {
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [".agents/skill.md"], skipped: [] });
+  expect(report).toEqual({ copied: [".agents/skill.md"], existing: [], skipped: [] });
 });
 
 // Usefulness: verifies no file is written inside a work tree that Git lists under the
@@ -862,7 +928,7 @@ test("never writes inside a registered work tree nested in the linked work tree"
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [], skipped: [".agents/sub/f.md"] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".agents/sub/f.md"] });
   expect(await exists(join(linked, ".agents", "sub", "f.md"))).toBe(false);
 });
 
@@ -879,7 +945,7 @@ test("never writes into a directory of the linked work tree that holds a .git fi
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [], skipped: [".vscode/tasks.json"] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".vscode/tasks.json"] });
   expect(await exists(join(linked, ".vscode", "tasks.json"))).toBe(false);
 });
 
@@ -915,7 +981,7 @@ test("a destination that appears during the copy survives byte for byte", async 
     },
   });
 
-  expect(report).toEqual({ copied: [], skipped: [".env"] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".env"] });
   expect(Buffer.compare(await readFile(join(linked, ".env")), present)).toBe(0);
 });
 
@@ -935,7 +1001,7 @@ test("a failed copy leaves the snapshot unchanged", async () => {
     },
   });
 
-  expect(report).toEqual({ copied: [], skipped: [".claude/settings.json"] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [".claude/settings.json"] });
   expect(reviewedState(await snapshot(linked))).toEqual(before);
   expect(before.clean).toBe(true);
   expect(await readdir(join(linked, ".claude"))).toEqual(["settings.json"]);
@@ -1003,7 +1069,7 @@ test.skipIf(process.platform === "win32")(
       lookalike: join(base, "MAIN"),
     });
 
-    expect(report).toEqual({ copied: [], skipped: [".codex/config.toml"] });
+    expect(report).toEqual({ copied: [], existing: [], skipped: [".codex/config.toml"] });
     expect(await exists(join(linked, ".codex"))).toBe(false);
   },
 );
@@ -1043,7 +1109,7 @@ test("copies between work trees whose paths differ only in case", async ({ skip 
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [".env"], skipped: [] });
+  expect(report).toEqual({ copied: [".env"], existing: [], skipped: [] });
   expect(await readFile(join(linked, ".env"), "utf8")).toBe("A=1\n");
 });
 
@@ -1063,7 +1129,7 @@ test("copies a listed directory whose on-disk name differs in case", async ({ sk
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [".claude/settings.json"], skipped: [] });
+  expect(report).toEqual({ copied: [".claude/settings.json"], existing: [], skipped: [] });
 });
 
 // Usefulness: verifies a file that the main work tree tracks is never copied through
@@ -1083,7 +1149,7 @@ test("does not copy a tracked file through a different spelling of its path", as
 
   const report = await copyLocalFiles(linked);
 
-  expect(report).toEqual({ copied: [], skipped: [] });
+  expect(report).toEqual({ copied: [], existing: [], skipped: [] });
   expect(await exists(join(linked, ".claude"))).toBe(false);
 });
 
@@ -1201,7 +1267,7 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [".env"], skipped: [] });
+    expect(report).toEqual({ copied: [".env"], existing: [], skipped: [] });
   },
 );
 
@@ -1222,7 +1288,7 @@ test.skipIf(process.platform === "win32")(
 
     const report = await copyLocalFiles(linked);
 
-    expect(report).toEqual({ copied: [".claude/a\nb.json"], skipped: [] });
+    expect(report).toEqual({ copied: [".claude/a\nb.json"], existing: [], skipped: [] });
   },
 );
 
@@ -1275,7 +1341,8 @@ test("an operator path never replaces a file and keeps the entry bound", async (
 
   expect(await readFile(join(linked, "specs", "a.json"), "utf8")).toBe("linked\n");
   expect(report.copied).toEqual([]);
-  expect(report.skipped).toEqual(["big", "specs/a.json"]);
+  expect(report.existing).toEqual(["specs/a.json"]);
+  expect(report.skipped).toEqual(["big"]);
 });
 
 // Usefulness: verifies acceptance 2 of issue #980 — a tracked path is refused.

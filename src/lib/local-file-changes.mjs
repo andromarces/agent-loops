@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { DEFAULT_BATCH_SIZE, mapInBatches } from "./map-in-batches.mjs";
 import { isSha256Hex, sha256 } from "./hash.mjs";
 import { isJsonObject } from "./json.mjs";
+import { readProp } from "./error-message.mjs";
 import { hasBlockedAncestor, MAX_FILE_BYTES, namesFile, sameFile } from "./local-files.mjs";
 import { locateWorkTrees, signalBoundReadWorkTree } from "./work-tree-layout.mjs";
 
@@ -199,6 +200,82 @@ function changedSide(rel, source, copy, hashes) {
     return "both";
   }
   return sourceChanged ? "source" : copyChanged ? "copy" : null;
+}
+
+/**
+ * Adopts an existing local copy into the comparison (ADR 0277). Each name is read once on each
+ * side with the guarded read of `readGuardedFile`. In this order:
+ * 1. The copy equals its source: adopt it with the hash of that read.
+ * 2. The copy equals the hash that `previousHashes` stored for it, the source was read, and it
+ *    differs: adopt the copy with that stored hash, and report `source`.
+ * 3. Any other case, a read failure included: adopt nothing and report `unknown`.
+ * A malformed stored hash is case 3, never a throw. A failed read of one path leaves the other
+ * paths' results alone. Returns `{ hashes, differ }`; content and hashes never reach a log line
+ * or an error text.
+ * @param {string} cwd
+ * @param {string[]} names
+ * @param {unknown} previousHashes the stored hash map of the previous terminal run state
+ * @param {{ signal?: AbortSignal, located?: object | null }} [options]
+ * @returns {Promise<{ hashes: Record<string, string>, differ: { path: string, changed: string }[] }>}
+ */
+export async function adoptExistingLocalFiles(
+  cwd,
+  names,
+  previousHashes,
+  { signal, located } = {},
+) {
+  if (names.length === 0) {
+    return { hashes: {}, differ: [] };
+  }
+  const found =
+    located === undefined ? await locateWorkTrees(cwd, signalBoundReadWorkTree(signal)) : located;
+  if (found === null) {
+    return {
+      hashes: {},
+      differ: names.map((path) => ({ path: String(path), changed: "unknown" })),
+    };
+  }
+  const previous = isJsonObject(previousHashes) ? previousHashes : {};
+  const entries = await mapInBatches(names, DEFAULT_BATCH_SIZE, async (rel) => {
+    if (!isPlainRelativeName(rel)) {
+      return { rel, changed: "unknown" };
+    }
+    try {
+      const [source, copy] = await Promise.all([
+        sha256Of(found.mainReal, rel),
+        sha256Of(found.rootReal, rel),
+      ]);
+      if (typeof source === "string" && typeof copy === "string" && source === copy) {
+        return { rel, hash: copy };
+      }
+      if (
+        typeof source === "string" &&
+        typeof copy === "string" &&
+        Object.hasOwn(previous, rel) &&
+        isSha256Hex(previous[rel]) &&
+        copy === previous[rel]
+      ) {
+        return { rel, hash: copy, changed: "source" };
+      }
+    } catch (err) {
+      if (readProp(err, "isCanceled")) {
+        throw err;
+      }
+    }
+    return { rel, changed: "unknown" };
+  });
+  const hashes = {};
+  const differ = [];
+  for (const entry of entries) {
+    if (entry.hash !== undefined) {
+      hashes[entry.rel] = entry.hash;
+    }
+    if (entry.changed !== undefined) {
+      differ.push({ path: String(entry.rel), changed: entry.changed });
+    }
+  }
+  differ.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { hashes, differ };
 }
 
 /**

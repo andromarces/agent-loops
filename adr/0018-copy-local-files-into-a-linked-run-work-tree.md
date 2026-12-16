@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0050: Let an operator add ignored paths to the local-file copy](0050-let-an-operator-add-ignored-paths-to-the-local-file-copy.md): the sentence of decision 12 "The state file holds the boolean, not the names." no longer holds, because the run state also holds the operator paths of `--copy-local-path`. Every other decision of this ADR remains in force.
 
+Partially superseded by [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md). ADR 0277 replaces decision 4's rule that an existing file is reported as skipped with a separate `existing` list, and decision 13's report shape. Decision 5, no overwrite, and every other decision remain in force.
+
 ## Date
 
 2026-10-04
@@ -48,7 +50,9 @@ files is a new runtime contract, and it handles files that can hold secrets.
    `--cwd` root is the toplevel of its work tree, so a `--cwd` in a subdirectory
    still receives the files at the root.
 4. **Skipped, not copied.** An untracked file that is not ignored in `--cwd` is not
-   copied and is reported as skipped. A file that already exists in `--cwd`, a
+   copied and is reported as skipped. A file that already exists in `--cwd` is reported as
+   `existing` when it is a plain ignored file that passes the other checks, and as skipped
+   otherwise (partially superseded by [ADR 0277](0277-adopt-an-existing-local-copy-into-the-comparison.md)), a
    file whose target path sits under a symlinked directory, a registered work
    tree, or a directory that holds a `.git` entry in `--cwd`, a file over the size
    cap, a `.gitignore` or `.gitattributes`, a `*.lock` file under `.claude/`, and
@@ -204,8 +208,9 @@ files is a new runtime contract, and it handles files that can hold secrets.
     path names. A copy failure logs the error code only. The state file holds the
     boolean, not the names.
 13. **Reporting.** The interactive init envelope carries
-    `localFiles: { copied, skipped }`. Both paths emit one `local-files` event with
-    the same two lists, which the transcript records. A run with the opt-out, a main
+    `localFiles: { copied, existing, skipped }` (partially superseded by
+    [ADR 0277](0277-adopt-an-existing-local-copy-into-the-comparison.md)). Both paths emit one
+    `local-files` event with the same three lists, which the transcript records. A run with the opt-out, a main
     work tree, or a bare repository has no envelope key and no event. The log holds
     counts only.
 14. **Snapshot.** A copied file is ignored, so `git status` never lists it, and
@@ -271,4 +276,5 @@ Andro Marces
 - Implementation: `copyLocalFiles` in `src/lib/local-files.mjs`, the init copy in
   `src/role/dispatch.mjs` and `runLoop` in `src/runtime.mjs`, and the flags in `src/cli.mjs`;
   documented in [Local files in a linked work tree](../docs/reference/harness-entry-points.md#local-files-in-a-linked-work-tree) and `docs/orchestrator-instructions.md`
+- Partially superseded by [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md)
 - [ADR Index](README.md)

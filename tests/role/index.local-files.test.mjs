@@ -1,7 +1,8 @@
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { executeRoleCommand } from "../../src/role/index.mjs";
+import { statePaths } from "../../src/lib/runstate.mjs";
 import {
   ACCEPT,
   basicDeps,
@@ -138,7 +139,7 @@ test("init copies a local file before the first child turn and names it in the e
 
   expect(result.exitCode).toBe(0);
   expect(presentInTurn).toBe(true);
-  expect(result.payload.localFiles).toEqual({ copied: [".env"], skipped: [] });
+  expect(result.payload.localFiles).toEqual({ copied: [".env"], existing: [], skipped: [] });
   expect(JSON.stringify(result.payload)).not.toContain(SECRET);
   expect(JSON.stringify(await readRepoState(linked))).not.toContain(SECRET);
 });
@@ -645,4 +646,260 @@ test.each([
   expect(result.payload.error).toContain(text);
   expect(spawned).toBe(false);
   await expect(readRepoState(cwd)).rejects.toThrow();
+});
+
+const abortRun = (linked) =>
+  executeRoleCommand(withRepo(["abort", "--cwd", "<repo>", "--reason", "stop"], linked));
+
+const initAgain = (linked, deps = basicDeps()) =>
+  executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), linked), deps);
+
+const refreshOp = (linked, path) =>
+  executeRoleCommand(
+    withRepo(
+      ["refresh-local", "--cwd", "<repo>", "--parent-session", "parent-sess-1", "--path", path],
+      linked,
+    ),
+  );
+
+// Usefulness: verifies acceptance 1 of issue #2409 — after an abort, a second init in the same
+// work tree reports the earlier copy as existing and keeps a refused path in skipped.
+// Not redundant: no other test runs two inits in one work tree with an abort between them.
+test("a second init separates existing files from refused files", async () => {
+  await setup();
+  const { main, linked } = await linkedWithEnv();
+  await writeFile(join(main, "CLAUDE.md"), "not ignored\n");
+  const first = await initAgain(linked);
+  expect(first.payload.localFiles).toEqual({
+    copied: [".env"],
+    existing: [],
+    skipped: ["CLAUDE.md"],
+  });
+  await abortRun(linked);
+
+  const second = await initAgain(linked);
+
+  expect(second.exitCode).toBe(0);
+  expect(second.payload.localFiles).toEqual({
+    copied: [],
+    existing: [".env"],
+    skipped: ["CLAUDE.md"],
+  });
+  expect(await readFile(join(linked, ".env"), "utf8")).toBe(`KEY=${SECRET}\n`);
+});
+
+// Usefulness: verifies acceptance 2 of issue #2409 and the adoption rule for a changed source:
+// the second init reports `source`, a later dispatch still reports it, refresh-local works, and
+// the next dispatch reports nothing.
+// Not redundant: it follows the path from adoption through the refresh to the cleared report.
+test("a changed source of an existing copy is reported, refreshed, and cleared", async () => {
+  await setup();
+  const { main, linked } = await linkedWithEnv();
+  await initAgain(linked);
+  const oldHash = (await readRepoState(linked)).localFilesCopiedSha256[".env"];
+  await writeFile(join(main, ".env"), "KEY=CHANGED-MUST-NOT-APPEAR\n");
+  await abortRun(linked);
+
+  const second = await initAgain(linked);
+
+  expect(second.payload.localFiles).toEqual({ copied: [], existing: [".env"], skipped: [] });
+  expect(second.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "source" }]);
+  expect(JSON.stringify(second.payload)).not.toContain("CHANGED-MUST-NOT-APPEAR");
+  expect(JSON.stringify(second.payload)).not.toContain(oldHash);
+  expect((await dispatchAgain(linked)).payload.localFilesDiffer).toEqual([
+    { path: ".env", changed: "source" },
+  ]);
+
+  const refreshed = await refreshOp(linked, ".env");
+
+  expect(refreshed.exitCode).toBe(0);
+  expect(await readFile(join(linked, ".env"), "utf8")).toBe("KEY=CHANGED-MUST-NOT-APPEAR\n");
+  expect((await dispatchAgain(linked)).payload).not.toHaveProperty("localFilesDiffer");
+});
+
+// Usefulness: verifies the third adoption rule for a copy changed by hand: one `unknown` on
+// init, nothing later, unchanged bytes and mode, and a refused refresh.
+// Not redundant: the other adoption tests change the source or the previous state, never the copy.
+test("a hand-changed copy is reported once as unknown and stays unchanged", async () => {
+  await setup();
+  const { linked } = await linkedWithEnv();
+  await initAgain(linked);
+  const copy = join(linked, ".env");
+  await writeFile(copy, "KEY=HAND-EDIT-MUST-NOT-APPEAR\n");
+  await chmod(copy, 0o640);
+  const before = await stat(copy);
+  await abortRun(linked);
+
+  const second = await initAgain(linked);
+
+  expect(second.payload.localFiles).toEqual({ copied: [], existing: [".env"], skipped: [] });
+  expect(second.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
+  const after = await stat(copy);
+  expect(after.mode).toBe(before.mode);
+  expect(await readFile(copy, "utf8")).toBe("KEY=HAND-EDIT-MUST-NOT-APPEAR\n");
+  expect((await dispatchAgain(linked)).payload).not.toHaveProperty("localFilesDiffer");
+
+  const refused = await refreshOp(linked, ".env");
+
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("did not copy or adopt");
+});
+
+// Usefulness: verifies the first adoption rule for a file that was there before any run: equal
+// content is adopted with its hash and reported as no difference.
+// Not redundant: every other case has a previous run state, and this one has none.
+test("a file present before any run is adopted when it equals the source", async () => {
+  await setup();
+  const { linked } = await linkedWithEnv();
+  await writeFile(join(linked, ".env"), `KEY=${SECRET}\n`);
+
+  const result = await initAgain(linked);
+
+  expect(result.payload.localFiles).toEqual({ copied: [], existing: [".env"], skipped: [] });
+  expect(result.payload).not.toHaveProperty("localFilesDiffer");
+  const state = await readRepoState(linked);
+  expect(state.localFilesCopied).toEqual([".env"]);
+  expect(state.localFilesCopiedSha256[".env"]).toMatch(/^[0-9a-f]{64}$/);
+});
+
+// Usefulness: verifies the third adoption rule for a file present before any run, with no
+// previous hash: different content is reported `unknown` and is not tracked.
+// Not redundant: it is the differing counterpart of the equal case above.
+test("a file present before any run is reported unknown when it differs", async () => {
+  await setup();
+  const { linked } = await linkedWithEnv();
+  await writeFile(join(linked, ".env"), "KEY=OTHER\n");
+
+  const result = await initAgain(linked);
+
+  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
+  expect((await readRepoState(linked)).localFilesCopied).toEqual([]);
+});
+
+// Usefulness: verifies a legacy or malformed previous hash gives `unknown` and no throw.
+// Not redundant: it is the fail-closed input that a valid state never holds.
+test.each([
+  ["a legacy state", () => ({})],
+  ["a malformed hash", () => ({ ".env": "not-a-hash" })],
+])("%s gives unknown for an existing copy", async (_label, hashes) => {
+  await setup();
+  const { main, linked } = await linkedWithEnv();
+  await initAgain(linked);
+  await writeFile(join(main, ".env"), "KEY=CHANGED\n");
+  await abortRun(linked);
+  const file = statePaths({ cwd: linked }).stateFile;
+  const state = await readRepoState(linked);
+  state.localFilesCopiedSha256 = hashes();
+  await writeFile(file, JSON.stringify(state));
+
+  const result = await initAgain(linked);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
+});
+
+// Usefulness: verifies a failed read of one existing file gives `unknown` for it only, and the
+// hash of a file that this init copied is kept.
+// Not redundant: the other cases fail no read, and this one has a copy beside it.
+test("a failed read of one existing file keeps a copied hash", async () => {
+  await setup();
+  const { base, main, linked } = await createLinkedWorkTree({ ignore: [".env", ".envrc"] });
+  repos.push(base);
+  await writeFile(join(main, ".env"), "a\n");
+  await writeFile(join(main, ".envrc"), "b\n");
+  // Over the size cap, so the guarded read of the copy is not comparable.
+  await writeFile(join(linked, ".env"), Buffer.alloc(1024 * 1024 + 1));
+
+  const result = await initAgain(linked);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.localFiles).toEqual({
+    copied: [".envrc"],
+    existing: [".env"],
+    skipped: [],
+  });
+  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "unknown" }]);
+  const state = await readRepoState(linked);
+  expect(state.localFilesCopied).toEqual([".envrc"]);
+  expect(state.localFilesCopiedSha256[".envrc"]).toMatch(/^[0-9a-f]{64}$/);
+  expect(state.localFilesCopiedSha256).not.toHaveProperty(".env");
+});
+
+// Usefulness: verifies more than 20 `unknown` paths all appear on the init envelope, with no cap.
+// Not redundant: the 20-entry cap is asserted on a later dispatch elsewhere.
+test("more than 20 unknown paths all appear on the init envelope", async () => {
+  await setup();
+  const { base, main, linked } = await createLinkedWorkTree({ ignore: [".claude/"] });
+  repos.push(base);
+  await mkdir(join(main, ".claude"));
+  await mkdir(join(linked, ".claude"));
+  for (let i = 0; i < 21; i += 1) {
+    const name = `.claude/f${String(i).padStart(2, "0")}.json`;
+    await writeFile(join(main, name), `main-${i}\n`);
+    await writeFile(join(linked, name), `linked-${i}\n`);
+  }
+
+  const result = await initAgain(linked);
+
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.localFiles.existing).toHaveLength(21);
+  expect(result.payload.localFilesDiffer).toHaveLength(21);
+  expect(result.payload.localFilesDiffer.every((entry) => entry.changed === "unknown")).toBe(true);
+});
+
+// Usefulness: verifies the failed-first-turn init envelope carries `localFiles` and
+// `localFilesDiffer`.
+// Not redundant: it reads the error path of the init, which the success tests never do.
+test("a failed first turn init envelope carries the existing fields", async () => {
+  await setup();
+  const { main, linked } = await linkedWithEnv();
+  await initAgain(linked);
+  await writeFile(join(main, ".env"), "KEY=CHANGED\n");
+  await abortRun(linked);
+  const deps = basicDeps();
+  deps.agents.fake1.run = async () => {
+    throw new Error("boom");
+  };
+
+  const result = await initAgain(linked, deps);
+
+  expect(result.exitCode).toBe(1);
+  expect(result.payload.localFiles).toEqual({ copied: [], existing: [".env"], skipped: [] });
+  expect(result.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "source" }]);
+});
+
+// Usefulness: verifies the init envelope, the `local-files` event, and the log name paths only,
+// with no hash and no content.
+// Not redundant: the existing no-hash test reads a later dispatch, not the init that adopts.
+test("the adopted init reports no hash and no content", async () => {
+  await setup();
+  const { base, main, linked } = await linkedWithEnv();
+  await initAgain(linked);
+  const oldHash = (await readRepoState(linked)).localFilesCopiedSha256[".env"];
+  await writeFile(join(main, ".env"), "KEY=ADOPTED-MUST-NOT-APPEAR\n");
+  await abortRun(linked);
+  const transcript = join(base, "transcript.jsonl");
+  const lines = [];
+  const capture = (...args) => lines.push(args.map(String).join(" "));
+  const logSpy = vi.spyOn(console, "log").mockImplementation(capture);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(capture);
+  let result;
+  try {
+    result = await executeRoleCommand(
+      withRepo(dispatchArgv([...INIT_OVERRIDES, "--transcript", transcript]), linked),
+      basicDeps(),
+    );
+  } finally {
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+  }
+
+  const envelope = JSON.stringify(result.payload);
+  const event = await readFile(transcript, "utf8");
+  for (const text of [envelope, event, ...lines]) {
+    expect(text.includes(oldHash)).toBe(false);
+    expect(text.includes("ADOPTED-MUST-NOT-APPEAR")).toBe(false);
+  }
+  expect(event).toContain('"type":"local-files"');
+  expect(event).toContain(".env");
 });

@@ -6,9 +6,12 @@ When `--cwd` is a linked work tree, the init call copies the untracked local fil
 of the main work tree into `--cwd`. It copies the files that `--cwd` ignores,
 before the first child turn. The copied set, the exclusion rules, and the refusal conditions are in
 [Local files in a linked work tree](../reference/harness-entry-points.md#local-files-in-a-linked-work-tree).
-The init envelope reports the paths as `localFiles: {copied, skipped}`,
-by name only. A path in `skipped` is untracked in the main work tree but not
-copied: the child does not have it. Do not read, print, or quote any copied file.
+The init envelope reports the paths as `localFiles: {copied, existing, skipped}`,
+by name only. `copied` holds the files that this init wrote. `existing` holds a
+path whose target is already a plain file, is ignored, and passes every other copy
+rule; the init writes nothing for it. A path in `skipped` was refused by a copy
+rule, so it is neither copied nor existing. Do not read, print, or quote any copied
+file.
 
 Remove the run work tree when the run ends, unless the
 [core removal rule](../orchestrator-instructions.md#work-tree-ownership) keeps it. That rule
@@ -29,24 +32,36 @@ and its files appear in `localFiles.copied`. A refused init writes no state and 
 
 The copy runs once. No dispatch replaces or refreshes a copied file; only an explicit
 `refresh-local` call writes a copy after init. The init
-stores the content hash of each copy in the run state only. Each later dispatch compares the
-source and the copy with that hash.
+stores the content hash of each copy in the run state only. For an existing file it adopts
+the copy in this order: when its content equals the source, with that hash; when its content
+equals the hash that the previous terminal run state of the same `--cwd` stored for it, with
+that stored hash; otherwise it adopts nothing. Each later dispatch compares the source and
+the copy with that hash.
 
 The envelope reports `localFilesDiffer` as a list of `{path, changed}` entries. The key is
 absent when neither side changed. `changed` is `source`, `copy`, `both`, or `unknown`.
+On the init envelope it holds only an existing file that was adopted because the source
+differs (`source`), or that could not be adopted (`unknown`), with no 20-entry cap. A later
+dispatch caps it at 20 entries.
 
 A side counts as changed when it is missing, unreadable, or its hash differs from the stored
-hash. The stored hash is the init hash, or the hash of the last refresh. `unknown` means the
-runtime cannot prove a side, and it never means no change. A legacy state with no init hash
-reports every copied path as `unknown`.
+hash. The stored hash is the one recorded at init or adoption, or the hash of the last refresh.
+`unknown` means the runtime cannot prove a side, and it never means no change. A legacy state
+with no stored hash leaves an existing file unadopted, and a later dispatch reports every
+copied path as `unknown`.
 
-For `source`, the main work tree changed after init. Run
+For `source`, the source differs from the stored hash: the main work tree changed after
+the copy or the last refresh. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. The command writes the
 source bytes over the copy and stores their hash. The copy keeps its prior mode, including the read-only attribute on Windows.
 
-The command refuses a path that init did not copy, a missing or unreadable side, and a link at the
-file or a parent component. It also refuses a copy that differs from its stored hash, a terminal
+An `unknown` entry on the init envelope means the run adopted no hash for that path. Report
+it under `open`. The run does not track the path, so no later dispatch reports it, and
+`refresh-local` refuses it.
+
+The command refuses a path that init neither copied nor adopted, a missing or unreadable
+side, and a link at the file or a parent component. It also refuses a copy that differs from its stored hash, a terminal
 run, and a child role. A refused refresh writes nothing. It reports the path only, never the content
 or a hash.
 

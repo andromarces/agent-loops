@@ -377,13 +377,16 @@ export async function locateLocalFiles(cwd, { signal } = {}) {
  * `.gitattributes`, a `*.lock` file under `.claude/`, and a target under a symlinked directory of the linked work
  * tree, as far as the approved limit below allows. The excluded names are matched
  * folded, which can only skip more; paths are compared as canonical strings from
- * `realpath`. Returns `{ copied, skipped }` as sorted root-relative path names, or
- * null, where nothing is copied, when there is no main work tree to copy from (`cwd`
- * is the main work tree, or the main work tree rule of `findMainWorkTree` finds none)
- * or when `--cwd`, the work tree path, a registered work tree path, or the common Git
- * directory or main work tree path holds a control character. A Git command that
- * fails while the main work tree is looked up throws, and fails the init. An
- * untracked file that is not copied is in `skipped`. A listed directory that holds more than
+ * `realpath`. Returns `{ copied, existing, skipped }` as sorted root-relative path
+ * names, or null, where nothing is copied, when there is no main work tree to copy
+ * from (`cwd` is the main work tree, or the main work tree rule of
+ * `findMainWorkTree` finds none) or when `--cwd`, the work tree path, a registered
+ * work tree path, or the common Git directory or main work tree path holds a control
+ * character. A Git command that fails while the main work tree is looked up throws,
+ * and fails the init. `copied` holds the files that this call wrote. `existing` holds
+ * a path whose target is already a plain file, is ignored, and passes every other
+ * copy rule; nothing is written for it. An untracked file that is neither copied nor
+ * existing is refused by a copy rule and is in `skipped`. A listed directory that holds more than
  * `MAX_WALKED_ENTRIES` entries is in `skipped` as one name and none of its files
  * is copied. A file whose check fails is in `skipped`.
  *
@@ -406,7 +409,7 @@ export async function locateLocalFiles(cwd, { signal } = {}) {
  * @param {string} cwd
  * @param {{ beforeSourceOpen?: (rel: string) => Promise<void>, beforeCopy?: (rel: string) => Promise<void> }} [hooks]
  * @param {{ signal?: AbortSignal, maxEntries?: number, extraPaths?: string[] }} [options]
- * @returns {Promise<{ copied: string[], skipped: string[] } | null>}
+ * @returns {Promise<{ copied: string[], existing: string[], skipped: string[] } | null>}
  */
 export async function copyLocalFiles(
   cwd,
@@ -456,6 +459,9 @@ export async function copyLocalFiles(
   const trackedCanon = await canonOfTracked(mainReal, listed, trackedNames);
   const tracked = new Set(trackedNames);
   const pending = [];
+  // An existing target that is a plain file gets the same checks as a copy, so
+  // it can be reported as `existing`. Every other existing target is refused.
+  const present = [];
   for (const file of files) {
     if (tracked.has(file.rel) || trackedCanon.has(file.canon)) {
       continue;
@@ -465,19 +471,25 @@ export async function copyLocalFiles(
     if (
       GIT_CONTROL_FILES.has(foldName(basename(file.rel))) ||
       isClaudeLockFile(file.rel) ||
-      (await lstatOrNull(join(rootReal, file.rel))) !== null ||
       (await hasBlockedAncestor(rootReal, file.rel, targetBlocked, false, ancestors.target))
     ) {
       skipped.add(file.rel);
-    } else {
+      continue;
+    }
+    const target = await lstatOrNull(join(rootReal, file.rel));
+    if (target === null) {
       pending.push(file);
+    } else if (target.isFile()) {
+      present.push(file);
+    } else {
+      skipped.add(file.rel);
     }
   }
 
   const ignored = await ignoredNames(
     read,
     rootReal,
-    pending.map((file) => file.rel),
+    [...pending, ...present].map((file) => file.rel),
   );
   const copied = [];
   for (const file of pending) {
@@ -488,9 +500,21 @@ export async function copyLocalFiles(
       skipped.add(rel);
     }
   }
+  const existing = [];
+  for (const file of present) {
+    const { rel } = file;
+    // The source checks of a copy decide an existing path too, and nothing is written.
+    if (ignored.has(rel) && (await copyOne(file, rootReal, targetBlocked, hooks, false))) {
+      existing.push(rel);
+    } else {
+      skipped.add(rel);
+    }
+  }
 
-  logInfo(`local files: ${copied.length} copied, ${skipped.size} skipped`);
-  return { copied: copied.sort(), skipped: [...skipped].sort() };
+  logInfo(
+    `local files: ${copied.length} copied, ${existing.length} existing, ${skipped.size} skipped`,
+  );
+  return { copied: copied.sort(), existing: existing.sort(), skipped: [...skipped].sort() };
 }
 
 /**
@@ -566,8 +590,10 @@ export async function namesFile(path, canon, opened) {
  *    deletes one.
  * The checks run before `copyFile`, which reads and writes by path. A swap in
  * between is the approved limit of `copyLocalFiles`.
+ * With `write` false it runs check 1 only and writes nothing, for a target that
+ * already exists.
  */
-async function copyOne({ rel, src, canon }, rootReal, blocked, hooks) {
+async function copyOne({ rel, src, canon }, rootReal, blocked, hooks, write = true) {
   let source = null;
   try {
     await hooks.beforeSourceOpen?.(rel);
@@ -579,6 +605,9 @@ async function copyOne({ rel, src, canon }, rootReal, blocked, hooks) {
       !(await namesFile(src, canon, stat))
     ) {
       return false;
+    }
+    if (!write) {
+      return true;
     }
     if (await hasBlockedAncestor(rootReal, rel, blocked, true)) {
       return false;

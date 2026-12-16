@@ -259,9 +259,10 @@ Role operations:
                                 non-terminal run. Copy the main work tree source over
                                 the run copy and store the new hash, so a later
                                 envelope stops reporting it. Needs --path and the
-                                stored --parent-session id. Refuses an uncopied path,
-                                a missing or linked side, and a copy that a turn
-                                changed. Refuses a terminal run and a child role.
+                                stored --parent-session id. Refuses a path that init
+                                neither copied nor adopted, a missing or linked side,
+                                and a copy that a turn changed. Refuses a terminal run
+                                and a child role.
   set-model                     Replace the model of one role that has completed no
                                 ok turn, the model or CLI of the reviewer whose
                                 latest turn is a provider-safety refusal, or the
@@ -362,8 +363,9 @@ Role flags:
                                 calls read it from the state file and reject any
                                 attempt to change it, except declare-pr on a run
                                 that has none. declare-pr and wait-checks also take it.
-  --path <relative path>        refresh-local only: the copied local file to record.
-                                It must be a path that init copied, with a stored hash.
+  --path <relative path>        refresh-local only: the copied or adopted local file to
+                                record. It must be a path that init copied or adopted,
+                                with a stored hash.
   --all                         wait-checks only: wait on every check of the PR head,
                                 not only the required ones.
   --expect <check name>         wait-checks only, with --all, repeatable: the wait
@@ -489,7 +491,7 @@ Options:
                                 tree that --cwd ignores (agent instructions, harness configuration,
                                 .env, .envrc, and the other paths in the reference docs) before the
                                 first turn, never overwriting a file and never following a symlink.
-                                The transcript names the copied and skipped paths and never a content.
+                                The transcript names the copied, existing, and skipped paths and never a content.
   --verbose                     Enable debug-level lifecycle logging, including snapshot activity.
   --require-accept              Refuse finish until a reviewer turn reports on the state, and
                                 after a worker turn that reviewer turn accepts with a Checks

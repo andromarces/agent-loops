@@ -306,7 +306,7 @@ A `pr-undeclared` event records the PR that a worker turn opened and the runtime
 
 A `pr-declared` event records the PR that the runtime resolved after a worker turn of a run with no `--pr` and no `--require-ci`. It carries `pr` and `stepsUsed` (ADR 0043, ADR 0045). A continuation of a declared run emits the same event with `restored: true`, except for a same-PR compare (ADR 0186). The runtime resolves the PR from Git and GitHub state only, and applies the `--require-ci` gate to that PR at finish (ADR 0045). The run ends through a reviewer accept with passing required checks, and a finish is refused while a check fails or is pending. The orchestrator instructions, "A headless task whose worker opens the PR", list the states that leave a run undeclared.
 
-A `local-files` event records the paths the init copy of local files copied and skipped, by name only, with no file content (ADR 0018).
+A `local-files` event records the paths the init copy of local files copied, found existing, and skipped, by name only, with no file content (ADR 0018, ADR 0277).
 
 A `no-required-checks` event records a finish the `--require-ci` gate passed because every required-check source stated that the base branch has no required check, and the merge state was one the gate could read, so the gate verified the PR head, the clean reviewed tree, and the merge state, and no check status at all. It carries the gated `pr` and the `stepsUsed`, and is emitted on an accepted finish only, so a run on a branch that does require a check never carries it and a refused finish never reports an absence. Without the event a finish on such a branch reads exactly like one whose checks passed, which is the gap issue #336 closed (issue #336).
 
