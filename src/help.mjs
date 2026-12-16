@@ -269,10 +269,9 @@ Role operations:
                                 ok turn, the model or CLI of the reviewer whose
                                 latest turn is a provider-safety refusal, or the
                                 model of the worker whose latest turn failed with
-                                refusedModel or transient no-route after an earlier ok turn, on
-                                an active
-                                run, with --worker-model or --reviewer-model
-                                (exactly one). --reviewer <cli> with --reviewer-model
+                                refusedModel or transient no-route after an earlier ok
+                                turn, on an active run, with --worker-model or
+                                --reviewer-model (exactly one). --reviewer <cli> with --reviewer-model
                                 changes the reviewer CLI, and --reviewer-effort sets
                                 its effort; an omitted effort clears it. The new CLI
                                 must be supported, and its model and effort valid. A
@@ -468,9 +467,9 @@ Options:
                                 worker model may change when the transcript's latest worker turn
                                 was refused with refusedModel or failed with transient no-route,
                                 even after a cancel or another ending, with the same worker CLI
-                                and effort; a later worker
-                                invocation without a result closes that exception. Each starts a
-                                new session, and any other worker change stays refused. For claude, copilot, and opencode, which report the
+                                and effort; a later worker invocation without a result
+                                closes that exception. Each starts a new session, and any
+                                other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
                                 with one read-only turn before any turn of the run, under the
                                 mutation check and SIGINT cancel of a child turn. A changed

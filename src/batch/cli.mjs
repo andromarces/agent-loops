@@ -128,8 +128,9 @@ review-only items still launch. A continued run keeps the reviewer CLI, model, a
 except after that stored reviewer refusal, when the reviewer CLI or model may change with its
 effort, and when the latest worker turn was refused or failed with transient no-route, when the
 worker model may change with the same CLI and effort; a manual --continue-from takes a new worker
-model when the latest worker turn was refused or failed with transient no-route. Each starts a new session; an effort-only change stays refused. The change is
-recorded in modelChanges and a reviewer CLI change in cliChanges.
+model when the latest worker turn was refused or failed with transient no-route. Each starts a new
+session; an effort-only change stays refused. The change is recorded in modelChanges and a reviewer
+CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and

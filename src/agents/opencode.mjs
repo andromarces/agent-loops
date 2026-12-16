@@ -375,7 +375,7 @@ function isNoRouteError(error) {
  */
 function goActiveRetryAfterMs(error) {
   const responseBody = error.response?.body;
-  const body = typeof responseBody === "string" ? tryParseJson(responseBody) : responseBody;
+  const body = typeof responseBody === "string" ? tryParseJson(responseBody) : undefined;
   for (const container of [error, error.data, error.data?.error, body, body?.error]) {
     if (isJsonObject(container) && Object.hasOwn(container, "retryAfterMs")) {
       return container.retryAfterMs;
