@@ -27,7 +27,7 @@ the inline form. This applies to every flag, including `--harness` for
 
 ## Host sleep
 
-A headless run and every `agent-loop role` subcommand hold a system sleep assertion until the process ends. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues.
+A headless run, `agent-loop role dispatch` (also the default operation), and `agent-loop role wait-checks` hold a system sleep assertion until the process ends. The other `role` operations start no helper. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows that runs through `cmd.exe` and exits shortly after the process ends. A host that cannot take one logs one warning and continues.
 
 On macOS, a timed-out child turn logs the part of its window that the host spent asleep, read from `pmset -g log`. Other platforms log that the asleep time is not known.
 

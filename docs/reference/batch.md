@@ -45,7 +45,7 @@ Every refusal happens before a claim, work tree, checkpoint, or child exists, an
 
 ## Host sleep
 
-`batch start` and `batch resume` hold a system sleep assertion until the command ends. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows. A host that cannot take one logs one warning and continues. A headless `agent-loop` run and every `agent-loop role` subcommand hold the same assertion.
+`batch start` and `batch resume` hold a system sleep assertion until the command ends. The assertion is `caffeinate -i -w <pid>` on macOS, `systemd-inhibit` on Linux where present, and a `SetThreadExecutionState` helper on Windows that runs through `cmd.exe` and exits shortly after the command ends. A host that cannot take one logs one warning and continues. A headless `agent-loop` run, `agent-loop role dispatch` (also the default operation), and `agent-loop role wait-checks` hold the same assertion. The other `role` operations start no helper.
 
 When a child turn times out, macOS logs the part of the turn window that the host spent asleep, read from `pmset -g log`. Linux and Windows log that the asleep time is not known.
 

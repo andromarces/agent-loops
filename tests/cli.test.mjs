@@ -5,6 +5,19 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, vi } from "vite-plus/test";
 
+// Counts the sleep-helper starts of the in-process role calls.
+const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../src/lib/sleep-assertion.mjs", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    holdSleepAssertion: () => {
+      sleepHelpers.calls += 1;
+      return null;
+    },
+  };
+});
+
 // Answers `git` from memory for the tests that switch it on (see
 // `withContinueRepo`); every other test, and every other command, reaches the real `execa`.
 const gitDouble = vi.hoisted(() => ({ answer: null }));
@@ -747,6 +760,53 @@ test.each(["--help", "-h"])("role %s prints usage and exits 0", async (flag) => 
 test("role help parses after an operation and rejects an inline value", () => {
   expect(parseRoleArgs(["finish", "-h"]).help).toBe(true);
   expect(() => parseRoleArgs(["--help=1"])).toThrow("--help does not take a value.");
+});
+
+// Usefulness: checks only role dispatch (named or default) and wait-checks start the sleep helper,
+// while every short role operation and --help starts none (issue #2401).
+test("only role dispatch and wait-checks start the sleep helper", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "role-sleep-operations-"));
+  const runsRoot = join(scratch, "runs");
+  const previousRunsRoot = process.env.AGENT_LOOP_RUNS_ROOT;
+  const previousExitCode = process.exitCode;
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const write = vi.spyOn(process.stdout, "write").mockImplementation((chunk, callback) => {
+    if (typeof callback === "function") callback();
+    return true;
+  });
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  try {
+    const cases = [
+      [["role"], 1],
+      [["role", "dispatch"], 1],
+      [["role", "wait-checks"], 1],
+      [["role", "finish"], 0],
+      [["role", "abort"], 0],
+      [["role", "extend"], 0],
+      [["role", "declare-pr"], 0],
+      [["role", "refresh-local"], 0],
+      [["role", "set-model"], 0],
+      [["role", "overlap"], 0],
+      [["role", "remove-state", "--cwd", scratch], 0],
+      [["role", "--help"], 0],
+      [["role", "dispatch", "--help"], 0],
+    ];
+    for (const [argv, expected] of cases) {
+      sleepHelpers.calls = 0;
+      await main(argv, {}, { holdSleep: true });
+      expect(sleepHelpers.calls, argv.join(" ")).toBe(expected);
+    }
+  } finally {
+    write.mockRestore();
+    log.mockRestore();
+    error.mockRestore();
+    process.exitCode = previousExitCode;
+    setLogsToStderr(false);
+    if (previousRunsRoot === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previousRunsRoot;
+    await removePath(scratch);
+  }
 });
 
 // Usefulness: verifies an entry-point role dispatch holds one sleep helper during the turn and releases it at exit.

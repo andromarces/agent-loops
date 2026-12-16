@@ -394,8 +394,8 @@ export async function main(
     return;
   }
 
-  // Starts the idle-sleep helper once per process when holdSleep is true. The helper ends with
-  // this process.
+  // Starts the idle-sleep helper once per process when holdSleep is true. The helper holds until
+  // this process ends; on Windows it exits shortly after while it removes its startup files.
   let sleepHeld = false;
   const startHoldSleep = () => {
     if (sleepHeld || !holdSleep) return;
@@ -404,11 +404,11 @@ export async function main(
   };
 
   if (argv[0] === "role") {
-    startHoldSleep();
-    const [{ main: runRoleMain }, { runGh }] = await Promise.all([
+    const [{ main: runRoleMain, roleOperationHoldsSleep }, { runGh }] = await Promise.all([
       import("./role/index.mjs"),
       import("./lib/checks/gh-api.mjs"),
     ]);
+    if (roleOperationHoldsSleep(argv.slice(1))) startHoldSleep();
     await runRoleMain(argv.slice(1), { agents, gh: gh ?? runGh });
     return;
   }

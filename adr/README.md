@@ -143,8 +143,8 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0184 — [Fold a continuation line after one blank line into its closing-block item](0184-fold-a-continuation-after-one-blank-line.md) — superseded — Superseded by [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md).
 - 0185 — [Give the undeclared pull request to the reviewer prompt as PR work](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md) — accepted
 - 0186 — [Compare the head of a declared PR whose rulesets cannot be read](0186-compare-the-head-of-a-declared-pr-whose-rulesets-cannot-be-read.md) — accepted
-- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md). Partially superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md).
-- 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — accepted
+- 0188 — [Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md) — partially-superseded — Partially superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md). Partially superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md). Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
+- 0189 — [Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md) — partially-superseded — Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
 - 0190 — [Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md) — partially-superseded — Partially superseded by [ADR 0194](0194-accept-the-opencode-split-record-test-in-place-of-a-live-run.md). Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). Partially superseded by [ADR 0262](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md).
 - 0191 — [Trial-merge and test each batch overlap group](0191-trial-merge-and-test-each-batch-overlap-group.md) — partially-superseded — Partially superseded by [ADR 0248](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md).
 - 0192 — [Allow repeated check waits in one headless turn](0192-allow-repeated-check-waits-in-one-headless-turn.md) — accepted
@@ -212,9 +212,10 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0261 — [Bound audit consolidation prompts and trim audit reviewer rules](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md) — accepted
 - 0262 — [Send one copy of each child report in the headless result prompt](0262-send-one-copy-of-each-child-report-in-the-headless-result-prompt.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md).
 - 0263 — [Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md) — accepted
-- 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — accepted
+- 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — partially-superseded — Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
 - 0267 — [Remove the markdown report format](0267-remove-the-markdown-report-format.md) — accepted
 - 0270 — [Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) — accepted
 - 0271 — [Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) — accepted
 - 0272 — [Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) — accepted
+- 0273 — [Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md) — accepted
 - 0275 — [Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md) — accepted
