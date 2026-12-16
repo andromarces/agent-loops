@@ -63,7 +63,7 @@ Andro Marces
 - [Pull request #2342: Move rare-field, format, and body-edit rules out of the first headless prompt](https://github.com/andromarces/agent-loops/pull/2342)
 - [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
 - [ADR 0148: Omit dead rules from the headless orchestrator prompt](0148-omit-dead-rules-from-the-headless-orchestrator-prompt.md)
-- [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-validated-json-report-record.md)
+- [ADR 0190: Replace the Markdown closing block with a validated JSON report record](0190-replace-the-markdown-closing-block-with-a-json-report-record.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - Code: [`initialPrompt` and `resultPrompt`](../src/prompts/orchestrator.mjs), [report format wiring](../src/runtime.mjs), and [worker body and push rules](../src/prompts/worker.mjs)

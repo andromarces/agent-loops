@@ -303,13 +303,35 @@ function definitionTargets(text) {
   return targets;
 }
 
+/**
+ * Returns `text` with fenced code blocks and inline code spans removed.
+ * A code span inside a link label keeps its inner text, so the link keeps
+ * its target.
+ */
+function withoutCode(text) {
+  const outside = [];
+  eachOutsideFence(text.split(/\r?\n/), (line) => {
+    outside.push(line);
+    return undefined;
+  });
+  return outside
+    .join("\n")
+    .replace(/(`+)([\s\S]*?)\1/g, (span, _ticks, inner, offset, whole) =>
+      whole[offset - 1] === "[" &&
+      whole.slice(offset + span.length, offset + span.length + 2) === "]("
+        ? inner
+        : " ",
+    );
+}
+
 /** Returns the inline link and reference definition targets of a Markdown text. */
 function linkTargets(text) {
+  const clean = withoutCode(text);
   const targets = [];
   const pattern = /!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g;
   let match;
-  while ((match = pattern.exec(text))) targets.push(match[1].replace(/^<|>$/g, ""));
-  targets.push(...definitionTargets(text));
+  while ((match = pattern.exec(clean))) targets.push(match[1].replace(/^<|>$/g, ""));
+  targets.push(...definitionTargets(clean));
   return targets;
 }
 
@@ -458,6 +480,49 @@ function findUnshippedLinks(documents, shipped) {
         problems.push(`${path}: ${target} leaves the package`);
       } else if (!shipped.has(resolved)) {
         problems.push(`${path}: ${target} is not shipped (${resolved})`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Returns one message per relative link in `documents` whose target is not
+ * a tracked file in `tracked` and not a directory that holds a tracked file.
+ * Absolute URLs, protocol-relative targets, and same-file anchors pass.
+ * Matching is exact-case; a URL-encoded path is decoded first.
+ */
+function findMissingLinkTargets(documents, tracked) {
+  const existing = new Set([...tracked].map((path) => toPosix(normalize(path))));
+  const directories = new Set();
+  if (existing.size > 0) directories.add(".");
+  for (const file of existing) {
+    const parts = file.split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      directories.add(parts.slice(0, index).join("/"));
+    }
+  }
+  const problems = [];
+  for (const { path, text } of documents) {
+    for (const target of linkTargets(text)) {
+      if (
+        /^[a-z][a-z0-9+.-]*:/i.test(target) ||
+        target.startsWith("//") ||
+        target.startsWith("#")
+      ) {
+        continue;
+      }
+      const pathOnly = target.split("#")[0].split("?")[0];
+      if (!pathOnly) continue;
+      let decoded = pathOnly;
+      try {
+        decoded = decodeURIComponent(pathOnly);
+      } catch {
+        decoded = pathOnly;
+      }
+      const resolved = resolveLinkPath(path, decoded).replace(/\/+$/, "") || ".";
+      if (!existing.has(resolved) && !directories.has(resolved)) {
+        problems.push(`${path}: ${target} does not exist (${resolved})`);
       }
     }
   }
@@ -960,5 +1025,71 @@ test("the anchor check ends a block quote fence when the quote ends", () => {
   ];
   expect(findUnshippedLinks(shippedDocuments, new Set(["docs/a.md"]))).toEqual([
     "docs/a.md: ../after.md is not shipped (after.md)",
+  ]);
+});
+
+// Requirement: a relative link in a tracked Markdown file names a tracked file or a directory that holds one.
+// Usefulness: verifies every relative link in every tracked Markdown file, so a renamed or removed
+// target cannot leave a silent broken link. No other check reads the links of unshipped Markdown files.
+test("every relative link in a tracked Markdown file names an existing target", async () => {
+  const { stdout } = await execa("git", ["ls-files", "-z"], { cwd: root });
+  const paths = stdout.split("\0").filter(Boolean);
+  expect(paths.length).toBeGreaterThan(0);
+  const markdownPaths = paths.filter((path) => path.endsWith(".md"));
+  expect(markdownPaths.length).toBeGreaterThan(0);
+  const documents = await Promise.all(
+    markdownPaths.map(async (path) => ({ path, text: await readFile(join(root, path), "utf8") })),
+  );
+  const problems = findMissingLinkTargets(documents, new Set(paths));
+  expect(
+    problems,
+    `Missing link targets in tracked Markdown files:\n${problems.join("\n")}`,
+  ).toEqual([]);
+});
+
+// Requirement: a relative link to a missing target fails the tracked-link check.
+// Usefulness: covers the detector itself on known-bad documents, so a broken matcher cannot make
+// the real-file test pass. Existing files and directories, a URL-encoded path, a query and anchor
+// suffix, a URL scheme, a protocol-relative target, an anchor-only target, and links inside a
+// fence or an inline code span must pass; a plain missing target, an exact-case mismatch, a code
+// span label, and a missing reference definition must fail.
+test("the tracked-link check flags a relative target that does not exist", () => {
+  const tracked = new Set([
+    "docs/a.md",
+    "docs/b.md",
+    "docs/my file.md",
+    "README.md",
+    "adr/0001-x.md",
+  ]);
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "[exists](b.md)",
+        "[dir](../adr)",
+        "[dirSlash](../adr/)",
+        "[root](..)",
+        "[encoded](my%20file.md)",
+        "[query](b.md?x=1#part)",
+        "[anchorOnly](#section)",
+        "[site](https://example.com/missing.md)",
+        "[proto](//example.com/missing.md)",
+        "[missing](c.md)",
+        "[case](B.md)",
+        "[`code`](missing-label.md)",
+        "[defmissing]: missing-def.md",
+        "```md",
+        "[fenced](missing-fenced.md)",
+        "```",
+        "`[inline](missing-inline.md)`",
+      ].join("\n"),
+    },
+    { path: "README.md", text: "[adr](adr/0001-x.md#top)" },
+  ];
+  expect(findMissingLinkTargets(documents, tracked)).toEqual([
+    "docs/a.md: c.md does not exist (docs/c.md)",
+    "docs/a.md: B.md does not exist (docs/B.md)",
+    "docs/a.md: missing-label.md does not exist (docs/missing-label.md)",
+    "docs/a.md: missing-def.md does not exist (docs/missing-def.md)",
   ]);
 });
