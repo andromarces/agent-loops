@@ -1546,26 +1546,40 @@ test("instructions and out-of-tree rule skip the dependency setup and restore it
   }
 });
 
-// Usefulness: verifies the remote bound, the killed-turn trigger, the ownership proof, and the
-// read condition in both files (#2411). No other test reads these sentences.
+// Usefulness: verifies the three read conditions of the remote-host rules, the remote bound, the
+// killed-turn cleanup dispatch, and its ownership proof in both files (#2411).
 test("out-of-tree rule bounds a remote command and proves ownership after a killed turn", async () => {
-  const outOfTree = await readSectionText("out-of-tree-change.md");
+  const outOfTreeRaw = await readFile(join(referenceSectionsDir, "out-of-tree-change.md"), "utf8");
+  const outOfTree = outOfTreeRaw.replace(/\s+/g, " ");
   const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
-  const rules = [
-    "Give each remote command that can be long its own bound on the remote host, for example `timeout <seconds>`, that ends before the turn timeout.",
-    "After a worker or reviewer turn of such a task that timed out or was canceled, and before the next dispatch, dispatch a worker turn that looks on that host for processes and scratch files of the run.",
-    "End or delete only what all of this proof covers: the run-specific scratch path or command line, the remote user, and a start time inside the killed turn.",
+  const lead = outOfTreeRaw.split("\n\n")[1].replace(/\s+/g, " ");
+  const entryStart = core.indexOf("- [A change outside the work tree]");
+  const entry = core.slice(entryStart, core.indexOf(" - [", entryStart + 1));
+  const conditions = [
+    "before init when the task changes state outside the work tree or uses a remote host",
+    "after a turn of a remote-host task that timed out or was canceled",
+    "before you write a reviewer prompt for a task that changes state outside the work tree",
   ];
-  for (const rule of rules) {
-    expect(outOfTree, "out-of-tree-change.md").toContain(rule);
-  }
   for (const [name, text] of [
-    ["instructions", core],
-    ["out-of-tree-change.md", outOfTree],
+    ["instructions", entry],
+    ["out-of-tree-change.md", lead],
   ]) {
-    expect(text, name).toContain("uses a remote host");
-    expect(text, name).toContain("after a turn of such a task that timed out or was canceled");
+    for (const condition of conditions) expect(text, name).toContain(condition);
   }
+  const remote = outOfTree.slice(outOfTree.indexOf("## Remote host"));
+  const rules = [
+    "For a task that changes or uses a remote host, put these rules in the worker prompt, with a run-specific name that you choose:",
+    "Give each remote command that can be long its own bound on the remote host, for example `timeout <seconds>`, that ends before the turn timeout.",
+    "make the next dispatch a worker turn that looks on that host for processes and scratch files of the run",
+    "Run no remote command yourself.",
+    "Put these items in the prompt of that worker turn:",
+    "The ownership proof, all parts required: the run-specific name in the scratch path, the working directory, or the command line, the remote user, and a process start time or a file creation time inside the killed turn. A change time is no proof.",
+    "End or delete only what the whole proof covers. Leave anything else, and name it in the report.",
+    "Report each entry that the worker left under `open` in the finish summary.",
+    "An interrupted run still needs the maintainer decision of [Blockers and terminal states](blockers-and-terminal-states.md) before that dispatch.",
+    "When the run permits no worker dispatch, for example in mode `review-only` or with no step left, dispatch none for this check, and report the unchecked host under `open` or in the abort reason.",
+  ];
+  for (const rule of rules) expect(remote, "## Remote host").toContain(rule);
 });
 
 // Usefulness: verifies the instructions state the non-Node coverage and the rerun action, so a
