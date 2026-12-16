@@ -17,8 +17,11 @@ import { within } from "./wait-helpers.mjs";
 // - Windows: probed on Windows 11 build 26220 with Node 26.8.1. All 383 live ids from `Get-Process` and `Get-CimInstance Win32_Process`,
 //   387 from `tasklist`, and 300 ids of spawned Node children were multiples of 4. Not a guarantee: Microsoft calls it an implementation
 //   detail, "don't write code that relies on it" (https://devblogs.microsoft.com/oldnewthing/20080228-00/). `2 ** 31 - 1` is not a multiple of 4.
-// - Linux: source only, not probed. `PID_MAX_LIMIT` is 4 * 1024 * 1024 (2^22) when `sizeof(long) > 4`, in `include/linux/threads.h`
-//   (https://github.com/torvalds/linux/blob/master/include/linux/threads.h). The `/proc/sys/kernel/pid_max` read on a Linux runner is not done.
+// - Linux: probed on 2026-12-16 on a GitHub `ubuntu-latest` runner (Ubuntu 26.04.1 LTS, runner image `ubuntu26` version
+//   `20261129.15.1`, Node v24.22.3, probe commit `5166374f5f00a9c39d5454a7faa83bd1ad8b4eba`): `cat /proc/sys/kernel/pid_max`
+//   printed `4194304` (https://github.com/andromarces/agent-loops/actions/runs/49746439352). The header limit `PID_MAX_LIMIT` is
+//   4 * 1024 * 1024 (2^22) when `sizeof(long) > 4`, in `include/linux/threads.h`
+//   (https://github.com/torvalds/linux/blob/master/include/linux/threads.h).
 // - macOS: `PID_MAX` is 99999 in `bsd/sys/proc_internal.h` of XNU (https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_internal.h).
 //   Probed on macOS 27.2 (Darwin 27.2.0, arm64) with Node 26.11.1 on 2026-10-10: 25214 sequential `spawnSync` children of `/usr/bin/true`.
 //   The probe started above pid 74248. The highest id was 99998, and the next id was 100. No id reached 100000. One host, one build.
