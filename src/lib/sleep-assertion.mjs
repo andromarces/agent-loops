@@ -18,8 +18,8 @@ const processAssertion = { attempted: false };
 /**
  * The helper that holds a sleep assertion for `pid`, or null on a platform with no helper.
  * The macOS helper is `caffeinate -i -w <pid>`. The Linux helper is `systemd-inhibit` around a
- * shell loop that exits when `pid` ends. The Windows helper sets `SetThreadExecutionState` and
- * exits when the process ends.
+ * shell loop that exits when `pid` ends. The Windows helper sets `SetThreadExecutionState`
+ * through a P/Invoke defined in memory with reflection emit, and exits when the process ends.
  */
 export function sleepAssertionCommand(platform, pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
@@ -45,8 +45,11 @@ export function sleepAssertionCommand(platform, pid) {
     const script = [
       "$ErrorActionPreference = 'Stop'",
       "try {",
-      "  Add-Type -Namespace AgentLoop -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);'",
-      "  $result = [AgentLoop.Power]::SetThreadExecutionState([uint32]2147483649)",
+      "  $type = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'AgentLoop'), 'Run').DefineDynamicModule('AgentLoop').DefineType('Power', 'Public,Class')",
+      "  $method = $type.DefinePInvokeMethod('SetThreadExecutionState', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [uint32], [Type[]]@([uint32]), 'Winapi', 'Auto')",
+      "  $method.SetImplementationFlags('PreserveSig')",
+      "  $power = $type.CreateType()",
+      "  $result = $power::SetThreadExecutionState([uint32]2147483649)",
       "  if ($result -eq [uint32]0) { exit 1 }",
       "} catch {",
       "  exit 1",

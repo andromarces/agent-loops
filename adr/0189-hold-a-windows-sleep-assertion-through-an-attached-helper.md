@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the superseded part is decision 1's sentence that the helper command and argument list are unchanged. The Windows helper script defines its `SetThreadExecutionState` P/Invoke in memory with reflection emit, so the argument list changes and the helper writes no compiler file. The command stays `powershell.exe`, and the spawn form, decisions 2 to 5, and every consequence stay in force.
 
 ## Supersedes
 
@@ -40,7 +42,7 @@ The spawn source for Node v27.0.0-alpha.0.2.0 and its bundled libuv 1.52.1 shows
 
 ## Decision
 
-1. **Windows spawn form.** The Windows helper spawns with `detached: false`, `stdio: "ignore"`, and `windowsHide: true`, and stays unref'd. With those options libuv adds `CREATE_NO_WINDOW` (see Context). The helper command and argument list are unchanged.
+1. **Windows spawn form.** The Windows helper spawns with `detached: false`, `stdio: "ignore"`, and `windowsHide: true`, and stays unref'd. With those options libuv adds `CREATE_NO_WINDOW` (see Context). The helper command and argument list are unchanged. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the Windows helper script defines the P/Invoke in memory with reflection emit, so the argument list changes and no compiler file is written.
 2. **Other platforms.** The macOS and Linux helper spawn with `detached: true` and the same stdio, window, and unref settings as before.
 3. **Windows test.** One Windows-only test starts a stand-in parent, calls `holdSleepAssertion` with the real spawn and a fresh `state`, and checks that the helper is alive after a 1500 ms bound. It ends the stand-in parent and requires the helper to close with code 0 within a 5000 ms bound; any other code, a signal, or an error fails. Teardown kills each child that is still running, awaits both closes or errors inside one 3000 ms bound, and fails when either does not settle. Every await after a trigger sits inside one bound. It is the one end-to-end run of this entry point and runs one test case, one stand-in parent, and one helper.
 4. **One warning.** A spawn error or a helper exit while the run is active still logs exactly one warning, and nothing throws. The Windows helper exit after the parent ends is not observed by the parent.

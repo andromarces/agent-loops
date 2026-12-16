@@ -46,18 +46,19 @@ import { readStdin, refuseUnreadableGate, releaseWorkTreeLock, requireState } fr
 
 // Every operation of `agent-loop role`, in default-first usage order. `runEnding` marks an
 // operation that ends, extends, changes the PR or a model, or refreshes the local state of a run.
-// A child process of that run never runs one.
+// A child process of that run never runs one. `holdsSleep` marks an operation that starts the
+// sleep assertion helper at the CLI entry point.
 const ROLE_OPERATIONS = [
-  { name: "dispatch", runEnding: false, run: dispatch },
-  { name: "finish", runEnding: true, run: finish },
-  { name: "abort", runEnding: true, run: abort },
-  { name: "extend", runEnding: true, run: extend },
-  { name: "declare-pr", runEnding: true, run: declarePr },
-  { name: "refresh-local", runEnding: true, run: refreshLocal },
-  { name: "set-model", runEnding: true, run: setModel },
-  { name: "wait-checks", runEnding: false, run: waitChecksOperation },
-  { name: "overlap", runEnding: false, run: overlap },
-  { name: "remove-state", runEnding: true, run: removeState },
+  { name: "dispatch", runEnding: false, holdsSleep: true, run: dispatch },
+  { name: "finish", runEnding: true, holdsSleep: false, run: finish },
+  { name: "abort", runEnding: true, holdsSleep: false, run: abort },
+  { name: "extend", runEnding: true, holdsSleep: false, run: extend },
+  { name: "declare-pr", runEnding: true, holdsSleep: false, run: declarePr },
+  { name: "refresh-local", runEnding: true, holdsSleep: false, run: refreshLocal },
+  { name: "set-model", runEnding: true, holdsSleep: false, run: setModel },
+  { name: "wait-checks", runEnding: false, holdsSleep: true, run: waitChecksOperation },
+  { name: "overlap", runEnding: false, holdsSleep: false, run: overlap },
+  { name: "remove-state", runEnding: true, holdsSleep: false, run: removeState },
 ];
 
 const OPERATION_NAMES = ROLE_OPERATIONS.map((operation) => operation.name);
@@ -89,6 +90,24 @@ const ROLE_USAGE = [
  */
 export function parseRoleArgs(argv) {
   return parseRoleArgsWithOperations(argv, ROLE_OPERATIONS);
+}
+
+/**
+ * True when a `role` command starts the sleep assertion helper. Only `dispatch` (also the
+ * default operation with no name) and `wait-checks` start it; `--help` and an invalid command
+ * start none. Reads the operation table, so each operation states the rule.
+ */
+export function roleOperationHoldsSleep(argv) {
+  let args;
+  try {
+    args = parseRoleArgs(argv);
+  } catch {
+    return false;
+  }
+  if (args.help) return false;
+  return (
+    ROLE_OPERATIONS.find((operation) => operation.name === args.operation)?.holdsSleep === true
+  );
 }
 
 /**

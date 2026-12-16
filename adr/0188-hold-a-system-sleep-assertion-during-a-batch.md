@@ -11,7 +11,9 @@ Partially superseded by [ADR 0189: Hold a Windows sleep assertion through an att
 - The consequence that Windows runs as before, with one warning and an unknown asleep figure. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
 - Decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md): every `agent-loop role` subcommand takes the assertion too. The once-per-process rule and the rule that the helper ends with the process stay in force.
 
-Decision 1's Windows helper command, decision 2's one-warning rule, decisions 3 and 4, and every other consequence stay in force.
+Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decision 1's Windows helper P/Invoke definition. ADR 0273 defines the P/Invoke in memory with reflection emit, so the helper writes no compiler file, and keeps the call, flag value, exit code, and parent wait.
+
+Decision 2's one-warning rule, decisions 3 and 4, the parts of decision 1 outside that Windows helper definition, and every other consequence stay in force.
 
 ## Date
 
@@ -29,7 +31,7 @@ A live `batch start` on 1 Dec 2026 ran on macOS on battery with the default 3600
 
 - macOS: `caffeinate -i -w <pid>`.
 - Linux: `systemd-inhibit --what=idle:sleep --mode=block` around a shell loop that exits when `<pid>` ends.
-- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a blocking `WaitForExit` on `<pid>`. It passes `[uint32]2147483649` for `ES_CONTINUOUS | ES_SYSTEM_REQUIRED` and exits 1 on a zero return.
+- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a blocking `WaitForExit` on `<pid>`. It passes `[uint32]2147483649` for `ES_CONTINUOUS | ES_SYSTEM_REQUIRED` and exits 1 on a zero return. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the helper defines the P/Invoke in memory with reflection emit, so it writes no compiler file.
 
 The Linux helper checks the parent each second, the accepted bound without a portable parent-death primitive. A host without `systemd-inhibit` logs the warning in decision 2. The batch child is a headless run, so it holds its own assertion in its own process.
 

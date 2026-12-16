@@ -404,11 +404,11 @@ export async function main(
   };
 
   if (argv[0] === "role") {
-    startHoldSleep();
-    const [{ main: runRoleMain }, { runGh }] = await Promise.all([
+    const [{ main: runRoleMain, roleOperationHoldsSleep }, { runGh }] = await Promise.all([
       import("./role/index.mjs"),
       import("./lib/checks/gh-api.mjs"),
     ]);
+    if (roleOperationHoldsSleep(argv.slice(1))) startHoldSleep();
     await runRoleMain(argv.slice(1), { agents, gh: gh ?? runGh });
     return;
   }

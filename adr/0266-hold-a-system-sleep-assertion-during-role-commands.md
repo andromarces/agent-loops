@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decisions 1 and 3 and the consequence that `role wait-checks` and `role finish` both hold the assertion. The superseded parts are decision 1's rule that every `agent-loop role` subcommand takes the assertion and decision 3's rule that the hold covers every role subcommand. ADR 0273 starts the helper only for `role dispatch` (also the default operation with no name) and `role wait-checks`; the other role operations and `--help` start none. The entry-point guard, the in-process rule of decision 2, the once-per-process rule, and the other consequences stay in force.
 
 ## Supersedes
 
@@ -20,14 +22,14 @@ A role run drives each turn from a parent harness. A worker or reviewer turn run
 
 ## Decision
 
-1. **Every `role` subcommand takes the assertion at the entry point.** `src/cli.mjs` starts the existing `startHoldSleep` guard before `runRoleMain` when `argv[0]` is `role`. The guard uses `holdSleepAssertion()` and the shared once-per-process state.
+1. **Every `role` subcommand takes the assertion at the entry point.** Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): only `dispatch` (also the default operation) and `wait-checks` start the helper, and the other role operations and `--help` start none. `src/cli.mjs` starts the existing `startHoldSleep` guard before `runRoleMain` when `argv[0]` is `role`. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the guard starts only when the parsed operation takes the assertion and the command is not `--help`. The guard uses `holdSleepAssertion()` and the shared once-per-process state.
 2. **The default in-process call starts no helper.** `holdSleep` defaults to `runsAsEntryPoint`, so an imported `main` call with `holdSleep` false takes no hold. The entry-point `role dispatch` test spawns one CLI child process and uses fake `caffeinate` and `systemd-inhibit` helpers on `PATH`. The fake records each start and its arguments, and it polls the PID from `-w` or the final argument until that process ends. The test holds the fake worker at a bounded barrier, then checks that one helper is alive and names the CLI child PID. It releases the worker and checks that the helper ends after the CLI exits.
-3. **The hold covers every role subcommand.** `role dispatch`, `role finish`, and `role wait-checks` share the same path. `docs/reference/usage.md`, `docs/reference/batch.md`, and `docs/reference/role.md` name every role subcommand in the host sleep rule.
+3. **The hold covers every role subcommand.** Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the hold covers `dispatch` and `wait-checks` only. `role dispatch`, `role finish`, and `role wait-checks` share the same path. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): `role finish` starts no helper, and only `role dispatch` and `role wait-checks` take the hold. `docs/reference/usage.md`, `docs/reference/batch.md`, and `docs/reference/role.md` name every role subcommand in the host sleep rule. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the docs name `dispatch` and `wait-checks` and state that the other role operations start no helper.
 
 ## Consequences
 
 - A role dispatch holds the host awake for the whole turn, including on battery, until the CLI process ends.
-- `role wait-checks` and `role finish` hold the same assertion through the same entry-point path.
+- `role wait-checks` and `role finish` hold the same assertion through the same entry-point path. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): `role wait-checks` holds it, and `role finish` starts no helper.
 - An in-process `main` call with `holdSleep` false takes no hold and starts no helper.
 - The helper ends with the CLI process on every platform, through the helper forms of ADR 0188 and ADR 0189.
 

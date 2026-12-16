@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   asleepLogLine,
@@ -7,6 +10,8 @@ import {
   readAsleepMs,
   sleepAssertionCommand,
 } from "../../src/lib/sleep-assertion.mjs";
+import { removePath } from "../fs-helpers.mjs";
+import { within } from "../wait-helpers.mjs";
 
 // Real lines from `pmset -g log` on macOS, 1 Dec 2026, with the same columns as the source.
 // The 09:00 Wake line is synthetic, so a window before the first real Sleep has a known state.
@@ -38,12 +43,23 @@ test("the Linux helper uses systemd-inhibit with a parent liveness wait", () => 
   expect(helper.args.at(-1)).toBe("4242");
 });
 
-// Usefulness: checks the Windows helper sets the execution state and exits with the parent.
+// Usefulness: checks the Windows helper sets the execution state in memory without Add-Type and
+// exits with the parent.
 test("the Windows helper keeps the system awake until the parent ends", () => {
   const helper = sleepAssertionCommand("win32", 4242);
   expect(helper.command).toBe("powershell.exe");
   const script = helper.args.at(-1);
-  expect(script).toContain("SetThreadExecutionState");
+  expect(script).not.toContain("Add-Type");
+  expect(script).toContain(
+    "[AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'AgentLoop'), 'Run')",
+  );
+  expect(script).toContain(".DefineDynamicModule('AgentLoop')");
+  expect(script).toContain(".DefineType('Power', 'Public,Class')");
+  expect(script).toContain(
+    ".DefinePInvokeMethod('SetThreadExecutionState', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [uint32], [Type[]]@([uint32]), 'Winapi', 'Auto')",
+  );
+  expect(script).toContain(".SetImplementationFlags('PreserveSig')");
+  expect(script).toContain(".CreateType()");
   expect(script).toContain("$ErrorActionPreference = 'Stop'");
   expect(script).toContain("[uint32]2147483649");
   expect(script).toContain("if ($result -eq [uint32]0) { exit 1 }");
@@ -170,7 +186,7 @@ test.skipIf(process.platform !== "win32")(
           ")",
       ).toBe("spawn");
       // The real helper gives no ready signal, and its start (powershell.exe start and the
-      // Add-Type compile) takes unbounded wall time under load. The test spawn starts the
+      // reflection emit setup) takes unbounded wall time under load. The test spawn starts the
       // real command with the real script changed in two ways only: stdout is a pipe, and
       // one line directly before the WaitForExit line reads $parent.Handle (so the helper
       // holds the process handle it then waits on) and writes a ready marker to stdout.
@@ -279,6 +295,48 @@ test.skipIf(process.platform !== "win32")(
         "teardown did not end within 3000 ms and by the 14500 ms teardown deadline from case start; " +
           failureData(),
       ).toBe(false);
+    }
+  },
+);
+
+// Usefulness: checks the Windows helper leaves no file in an isolated temporary directory when it
+// ends while starting or early, so no compiler file stays behind.
+// Process: one Windows-only case starts three helpers in sequence and ends each early. The test
+// process is the parent, so no stand-in parent runs and the count stays low for this entry point.
+test.skipIf(process.platform !== "win32")(
+  "the Windows helper leaves no file when ended early in an isolated temporary directory",
+  async () => {
+    const isolated = await mkdtemp(join(tmpdir(), "sleep-helper-tmp-"));
+    const helper = sleepAssertionCommand("win32", process.pid);
+    try {
+      for (const delayMs of [0, 150, 300]) {
+        const child = spawn(helper.command, helper.args, {
+          stdio: "ignore",
+          windowsHide: true,
+          detached: false,
+          env: { ...process.env, TEMP: isolated, TMP: isolated, TMPDIR: isolated },
+        });
+        const closed = new Promise((resolve) => {
+          child.once("close", (code, signal) => resolve({ code, signal }));
+        });
+        const spawned = await within(
+          new Promise((resolve, reject) => {
+            child.once("spawn", () => resolve(true));
+            child.once("error", reject);
+          }),
+          5000,
+          "The Windows helper spawn",
+        );
+        expect(spawned).toBe(true);
+        if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await within(closed, 5000, "The early-ended Windows helper exit");
+        expect(await readdir(isolated, { recursive: true }), "delay " + delayMs + " ms").toEqual(
+          [],
+        );
+      }
+    } finally {
+      await removePath(isolated);
     }
   },
 );
