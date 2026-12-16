@@ -346,6 +346,7 @@ test(
   withWin32(async () => {
     expect(pidAlive(process.ppid)).toBe(true);
     answer = { err: null, out: `${fallbackEpoch()}\n` };
+    await expect(processStartTime(process.ppid)).resolves.toBe("win32-creation:1600000000");
     const run = await writeTerminalRun("win32-creation:1599900000");
     try {
       const result = await executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", run.cwd]));
@@ -366,6 +367,7 @@ test(
   withWin32(async () => {
     expect(pidAlive(process.ppid)).toBe(true);
     answer = { err: null, out: `${fallbackEpoch()}\n` };
+    await expect(processStartTime(process.ppid)).resolves.toBe("win32-creation:1600000000");
     const run = await writeTerminalRun("win32-creation:1600000000");
     try {
       const result = await executeRoleCommand(parseRoleArgs(["remove-state", "--cwd", run.cwd]));
