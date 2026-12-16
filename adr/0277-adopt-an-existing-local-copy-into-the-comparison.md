@@ -70,6 +70,7 @@ Andro Marces
 ## Links
 
 - [Issue #2409: Report local files that an earlier run left in the work tree apart from skipped files](https://github.com/andromarces/agent-loops/issues/2409)
+- [Pull request #2416: Report existing local copies and adopt them into the comparison](https://github.com/andromarces/agent-loops/pull/2416)
 - [ADR 0018: Copy untracked local files into a linked run work tree](0018-copy-local-files-into-a-linked-run-work-tree.md)
 - [ADR 0074: Report the side that changed in localFilesDiffer](0074-report-the-side-that-changed-in-local-files-differ.md)
 - [ADR 0078: Record a hand refresh of a copied local file](0078-record-a-hand-refresh-of-a-copied-local-file.md)
