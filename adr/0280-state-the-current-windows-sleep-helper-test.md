@@ -12,7 +12,7 @@ The replaced rule is decision 3's description of the Windows helper test: the fi
 
 The contract stays in force: the helper is alive while the parent runs, and it closes with code 0 within 5000 ms after the parent ends. It stays one end-to-end case with one stand-in parent and one helper.
 
-Every other decision and consequence of ADR 0189 stays in force.
+Every other decision and consequence of ADR 0189 stays in force as already limited by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
 
 ## Date
 
@@ -22,7 +22,7 @@ Every other decision and consequence of ADR 0189 stays in force.
 
 ADR 0189 decision 3 described the earlier Windows helper test. It called `holdSleepAssertion` with the real spawn, waited a fixed 1500 ms, ended the stand-in parent, and then required the helper to close with code 0 within 5000 ms. Each wait had its own bound.
 
-Issue #1544 section 29 records two CI recurrences: the helper was still alive 5000 ms after the wait began, and the case took about 6600 ms. The likely cause is an inference, not a proven one: the fixed dwell could end while `powershell.exe` was still starting, so the 5000 ms post-kill wait had to cover the rest of the helper start as well as the exit. Helper start time under load must not sit inside the post-kill exit wait.
+Issue #1544 section 29 records two CI recurrences in which the helper had not exited 5000 ms after the wait began; the first case took 6619 ms. The likely cause is an inference, not a proven one: the fixed dwell could end while `powershell.exe` was still starting, so the 5000 ms post-kill wait had to cover the rest of the helper start as well as the exit. Helper start time under load must not sit inside the post-kill exit wait.
 
 [PR #2395](https://github.com/andromarces/agent-loops/pull/2395) changed the test to wait for a marker from the helper before it ends the parent. [PR #2407](https://github.com/andromarces/agent-loops/pull/2407) changed the Windows helper to start through `cmd.exe`, and [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md) left the text of decision 3 to issue #2399. The test now observes the `cmd.exe` child and the `powershell.exe` grandchild.
 
@@ -38,20 +38,19 @@ Issue #1544 section 29 records two CI recurrences: the helper was still alive 50
 
 5. **Deadlines are absolute from the start of the case.** They are 6500 ms for the parent spawn and the marker, 11500 ms for the helper exit, and 14500 ms for teardown. The exit wait is also capped at 5000 ms after the test ends the parent, and the final teardown wait is also capped at 3000 ms. A wait with less than 1 ms left starts no wait.
 
-6. **Teardown ends every process it started.** Teardown ends the PowerShell process, the `cmd.exe` child, and the parent when they still run. When no marker arrived, one process-table read capped at 2000 ms finds the descendants of the child. Teardown fails when a child does not settle or a known PowerShell process stays alive.
+6. **Teardown ends every known process it started.** Teardown ends the PowerShell process, the `cmd.exe` child, and the parent when they still run. When no marker arrived, one process-table read capped at 2000 ms finds the descendants of the child; a failed read is tolerated, and teardown still ends the known processes. Teardown fails when a child does not settle or a known PowerShell process stays alive.
 
 ## Consequences
 
 - The helper start time no longer sits inside the post-kill exit wait, because the parent ends only after the marker arrives.
-- The case takes no larger allowance. The 6500 ms ready deadline equals the earlier 1500 ms dwell plus the 5000 ms exit wait.
-- A helper that does not start, or a script that loses its single-line `WaitForExit` text, fails before the parent ends, with the case data.
+- The ready deadline is not a larger allowance: 6500 ms equals the earlier 1500 ms dwell plus the 5000 ms exit wait. The case's last deadline is 14500 ms for teardown.
+- A script that loses its single-line `WaitForExit` text fails before the parent ends, on an assertion that carries no case data. A helper that does not start fails the null-helper assertion, which carries none either. A marker or exit wait failure carries the case data.
 - The case starts one stand-in parent and one helper, and reads the process table at most once, in teardown.
 
 ## Alternatives
 
-1. **Keep the fixed dwell and raise the exit bound.** Rejected. It does not separate the helper start from the exit wait, and it spends more time on every run.
+1. **Keep the fixed dwell and raise the exit bound.** Rejected. It does not separate the helper start from the exit wait.
 2. **Wait only for the child close.** Rejected. The child is `cmd.exe`, so its close does not show that PowerShell is ready, and the marker names the PowerShell process.
-3. **Assert on the success path that PowerShell has ended before teardown.** Rejected. Teardown already ends and checks it, so a second check duplicates that work.
 
 ## Links
 
