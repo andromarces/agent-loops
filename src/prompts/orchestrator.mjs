@@ -240,7 +240,7 @@ function reportFormatBlock(mode) {
     mode === "review-only"
       ? "A reviewer result with `report: null` gets one run_reviewer turn"
       : "A worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn";
-  return `${REPORT_INTRO}\n\n${lead} of the same role that asks only for the report record of the previous turn, with the keys in order, and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\n${REPORT_EXACT_RULE}`;
+  return `${REPORT_INTRO}\n\n${lead} of the same role. That turn asks only for the previous turn's report record, with keys in order and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\n${REPORT_EXACT_RULE}`;
 }
 
 // The follow-up rule of outside-block pointers and copied init task values, worded for the run
@@ -623,7 +623,7 @@ function compareHeadBlock(
  */
 function reviewerSandboxBlock(reviewerSandbox) {
   const reviewerFileRule =
-    "The reviewer still must not change a tracked file or an untracked file that Git does not ignore, including a cache file, and must not change Git state or write to a remote. A test run is allowed when every write goes to an ignored path or to a temporary file outside the repository.";
+    "The reviewer still must not change a tracked file or an unignored untracked file, including a cache file. The reviewer must not change Git state or write to a remote. A test run is allowed when every write goes to an ignored path or to a temporary file outside the repository.";
   const sharedLines = [
     `- ${SHELL_EXCEPTION}`,
     `- Your own turns stay read-only. ${reviewerFileRule} The runtime compares the work tree around every reviewer turn. A change halts the run with no revert.`,
@@ -714,7 +714,7 @@ const REMOTE_WRITE_RULE = `You must NOT write to GitHub or any remote. ${REMOTE_
  */
 function planModeBlock(orchestratorKind) {
   if (orchestratorKind !== "claude") return "";
-  return `\nThis turn runs in plan mode as a write guard only, and plan mode is never a reason to abort: you act by returning your JSON decision, and the runtime carries out that action. Do not write a plan file.`;
+  return `\nThis turn runs in plan mode as a write guard only. Plan mode is never a reason to abort. You act by returning your JSON decision. The runtime carries out that action. Do not write a plan file.`;
 }
 
 /**
@@ -772,7 +772,7 @@ function initialActionFormats(mode) {
       "",
       "2. Finish when the work is complete and verified, or to record an unresolved PR-head compare:",
       `${INITIAL_FORMATS.finish}`,
-      "For an unresolved PR-head compare, add the marker inside the same action object:",
+      "For an unresolved compare, set the marker there:",
       `${INITIAL_FORMATS.finishUnresolved}`,
       "",
       "3. Abort if the task cannot proceed:",
@@ -788,7 +788,7 @@ function initialActionFormats(mode) {
     "",
     "3. Finish when the work is complete and verified, or to record an unresolved PR-head compare:",
     `${INITIAL_FORMATS.finish}`,
-    "For an unresolved PR-head compare, add the marker inside the same action object:",
+    "For an unresolved compare, set the marker there:",
     `${INITIAL_FORMATS.finishUnresolved}`,
     "",
     "4. Abort if the task cannot proceed:",
@@ -837,7 +837,7 @@ You must NOT edit files, and you must NOT run agent CLIs or background processes
 ${REMOTE_WRITE_RULE}
 
 You have ${reviewOnly ? "one child role" : "two child roles"}:
-${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state; writes only to ignored paths or temporary files outside the repository are allowed.
+${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state. Writes only to ignored paths or temporary files outside the repository are allowed.
 
 You have a maximum step budget of ${maxSteps} steps.
 A step is consumed only when you dispatch a child role (${reviewOnly ? "run_reviewer" : "run_worker or run_reviewer"}).
@@ -856,7 +856,7 @@ A finish that holds any other key in either object is refused. The refusal names
 
 ${mode === "review-only" ? "The run_reviewer action allows only action and prompt." : "The run_worker and run_reviewer actions allow only action and prompt."} The abort action allows only action and reason. An action that holds any other key is refused, and the refusal names each unknown key. A refused action dispatches no child and charges no step. Resend it with only the allowed keys.
 
-When you dispatch the reviewer, name the guards and contracts that the change puts at risk, so the reviewer can trace each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.
+When you dispatch the reviewer, name the guards and contracts that the change puts at risk. The reviewer then traces each changed input through them. Do not restate the spec as the pass condition: a restated spec asks the reviewer to confirm it, not to test it. After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use.
 
 When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
@@ -890,9 +890,9 @@ ${closingBullet}
 ${missingBullet}${droppedParentRules}
 - Treat an accept without a non-empty checks value as not accepted.
 - When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved compare under notDone and open in the finish summary.
-- When you record an unresolved PR-head compare in a finish instead of aborting, add "unresolvedCompare": true to the finish action. The runtime records an unresolved-compare event and the headless run exits 4 instead of 0, so the recorded finish stays machine-distinct from a verified one. That marker is the only machine-readable record of the compare, and nothing else in the run distinguishes an omitted marker from a verified finish, so always set it.
+- When you record an unresolved PR-head compare in a finish instead of aborting, add "unresolvedCompare": true to the finish action. The runtime records an unresolved-compare event and the headless run exits 4 instead of 0, so the recorded finish stays machine-distinct from a verified one. That marker is the only machine-readable record of the compare. Nothing else in the run distinguishes an omitted marker from a verified finish. So always set it for an unresolved compare.
 
-A task whose change is outside the work tree, such as a service configuration ${reviewOnly ? "on a remote host" : "that a worker applies on a remote host"}, leaves reviewed.head at the unchanged base commit, and the runtime identity fields and finish gates cover the work tree only. For such a task:
+A change outside the work tree, such as a service configuration ${reviewOnly ? "on a remote host" : "that a worker applies on a remote host"}, leaves reviewed.head at the base commit. The runtime identity fields and finish gates cover the work tree only. For a task with such a change:
 - An accept is the reviewer report on the out-of-tree state at the time of that turn, not an identity that the runtime checks.
 - Name the out-of-tree system and its read-only limits in the reviewer prompt, for example no service restart and no file write on the host. The runtime mutation check does not see a write to that system.
 - State in verified that reviewed identifies no change, and name what the reviewer checked on the out-of-tree system.
