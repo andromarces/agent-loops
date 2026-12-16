@@ -111,7 +111,7 @@ Example reviewer envelope:
     `raw` as the report, and never read a verdict from it. Key the rule on
     `report: null`, never on the child CLI. See
     [Closing block list rules](orchestrator/closing-block.md).
-  - A worker or reviewer report that points at text outside the report record adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the report record. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-block).
+  - A worker or reviewer report that points at text outside the report record adds `reportOutsideBlockLabels`, which names each such label and holds no response text. Dispatch one turn of the same role that asks for the named result inside the report record. See [Closing block list rules](orchestrator/closing-block.md#report-text-outside-the-record).
   - A worker or reviewer report whose value equals an init task record value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the report record. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
 - `report.checks` names the commands that ran in that child turn and their
   results, for a worker turn and for a reviewer turn alike. It is reported

@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execa } from "execa";
 import { expect, test } from "vite-plus/test";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -293,6 +294,148 @@ function linkTargets(text) {
   return targets;
 }
 
+/** Resolves a link path against its source file, as a repo-relative posix path. */
+function resolveLinkPath(path, pathOnly) {
+  return toPosix(normalize(join(dirname(path), pathOnly)));
+}
+
+/** Removes inline markup from a non-code heading chunk, keeping its text. */
+function stripInlineMarkup(chunk) {
+  return chunk
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+    .replace(/<[^>]*>/g, "")
+    .replace(/\\(.)/g, "$1")
+    .replace(/\*\*/g, "")
+    .replace(/\*/g, "")
+    .replace(/~~/g, "")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/(?<![\p{L}\p{N}_])_(.+?)_(?![\p{L}\p{N}_])/gu, "$1");
+}
+
+/** Returns the plain text of a heading, with inline markup removed and code spans kept literal. */
+function headingPlainText(raw) {
+  let text = "";
+  let chunk = "";
+  let index = 0;
+  const flush = () => {
+    text += stripInlineMarkup(chunk);
+    chunk = "";
+  };
+  while (index < raw.length) {
+    if (raw[index] === "\\" && index + 1 < raw.length) {
+      chunk += raw[index + 1];
+      index += 2;
+    } else if (raw[index] === "`") {
+      let end = index;
+      while (raw[end] === "`") end += 1;
+      const ticks = raw.slice(index, end);
+      const close = raw.indexOf(ticks, end);
+      if (close === -1) {
+        chunk += ticks;
+        index = end;
+      } else {
+        flush();
+        text += raw.slice(end, close).replace(/\n/g, " ");
+        index = close + ticks.length;
+      }
+    } else {
+      chunk += raw[index];
+      index += 1;
+    }
+  }
+  flush();
+  return text;
+}
+
+/** Returns the GitHub anchor of one heading text. */
+function headingAnchor(raw) {
+  return headingPlainText(raw)
+    .toLowerCase()
+    .replace(/\t/g, " ")
+    .replace(/[^\p{L}\p{N}_\- ]/gu, "")
+    .replace(/ /g, "-");
+}
+
+/** Returns the anchors of every heading in a Markdown text, ignoring fenced code blocks. */
+function headingAnchors(text) {
+  const anchors = new Set();
+  const counts = new Map();
+  const lines = text.split(/\r?\n/);
+  let fence;
+  let fenceIndent = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (fence) {
+      const line = stripQuotes(lines[index]);
+      if (fenceIndent > 0 && line.trim() !== "" && leadingSpaces(line) < fenceIndent) {
+        fence = undefined;
+        fenceIndent = 0;
+      } else {
+        if (closesFence(continuationLine(lines[index], fenceIndent), fence)) {
+          fence = undefined;
+          fenceIndent = 0;
+        }
+        continue;
+      }
+    }
+    const item = listItem(stripQuotes(lines[index]));
+    const opening = FENCE_OPEN.exec(item.text);
+    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) {
+      fence = opening[1];
+      fenceIndent = item.baseIndent;
+      continue;
+    }
+    const match = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/.exec(stripQuotes(lines[index]));
+    if (!match) continue;
+    const raw = (match[1] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim();
+    const base = headingAnchor(raw);
+    const count = counts.get(base) ?? 0;
+    counts.set(base, count + 1);
+    anchors.add(count === 0 ? base : `${base}-${count}`);
+  }
+  return anchors;
+}
+
+/**
+ * Returns one message per relative anchor link in `documents` whose target
+ * Markdown file holds no matching heading. Absolute URLs, non-Markdown
+ * targets, and targets outside the document set pass.
+ */
+function findStaleAnchors(documents) {
+  const anchorsByPath = new Map();
+  for (const { path, text } of documents) {
+    const resolvedPath = toPosix(normalize(path));
+    if (resolvedPath.toLowerCase().endsWith(".md")) {
+      anchorsByPath.set(resolvedPath, headingAnchors(text));
+    }
+  }
+  const problems = [];
+  for (const { path, text } of documents) {
+    for (const target of linkTargets(text)) {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) continue;
+      const hash = target.indexOf("#");
+      if (hash === -1) continue;
+      const anchor = target.slice(hash + 1);
+      if (!anchor) continue;
+      const pathOnly = target.slice(0, hash).split("?")[0];
+      const resolved = pathOnly ? resolveLinkPath(path, pathOnly) : toPosix(normalize(path));
+      const anchors = anchorsByPath.get(resolved);
+      if (!anchors) continue;
+      let decoded = anchor;
+      try {
+        decoded = decodeURIComponent(anchor);
+      } catch {
+        decoded = anchor;
+      }
+      if (!anchors.has(decoded)) {
+        problems.push(`${path}: ${target} does not match a heading in ${resolved}`);
+      }
+    }
+  }
+  return problems;
+}
+
 /**
  * Returns one message per relative link in `documents` whose target is not in
  * `shipped`. Absolute URLs and same-file anchors pass.
@@ -304,7 +447,7 @@ function findUnshippedLinks(documents, shipped) {
       if (target.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
       const pathOnly = target.split("#")[0].split("?")[0];
       if (!pathOnly) continue;
-      const resolved = toPosix(normalize(join(dirname(path), pathOnly)));
+      const resolved = resolveLinkPath(path, pathOnly);
       if (resolved === ".." || resolved.startsWith("../")) {
         problems.push(`${path}: ${target} leaves the package`);
       } else if (!shipped.has(resolved)) {
@@ -572,4 +715,100 @@ test("the link check ignores definitions inside fenced code and four-space inden
     },
   ];
   expect(findUnshippedLinks(documents, shipped)).toEqual([]);
+});
+
+// Requirement: a relative anchor link in a tracked Markdown file names a heading of its target file.
+// Usefulness: verifies every tracked Markdown anchor against the headings of its target, so a renamed
+// heading cannot leave a silent stale link. No other check reads anchors.
+test("every relative anchor in a tracked Markdown file matches a heading", async () => {
+  const { stdout } = await execa("git", ["ls-files", "-z", "--", "*.md"], { cwd: root });
+  const paths = stdout.split("\0").filter(Boolean);
+  expect(paths.length).toBeGreaterThan(0);
+  const documents = await Promise.all(
+    paths.map(async (path) => ({ path, text: await readFile(join(root, path), "utf8") })),
+  );
+  const problems = findStaleAnchors(documents);
+  expect(problems, `Stale anchors in tracked Markdown files:\n${problems.join("\n")}`).toEqual([]);
+});
+
+// Requirement: a stale cross-file anchor and a stale same-file anchor each fail the anchor check.
+// Usefulness: covers the detector itself on known-bad documents, so a broken matcher cannot make the
+// real-file test pass. Valid same-file and cross-file anchors in the same documents must pass.
+test("the anchor check flags a stale cross-file and same-file anchor", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "## Present",
+        "[bad](b.md#missing)",
+        "[badSame](#missing)",
+        "[goodSame](#present)",
+        "[good](b.md#present)",
+      ].join("\n"),
+    },
+    { path: "docs/b.md", text: "## Present" },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#missing does not match a heading in docs/b.md",
+    "docs/a.md: #missing does not match a heading in docs/a.md",
+  ]);
+});
+
+// Requirement: each valid relative anchor form passes the anchor check.
+// Usefulness: verifies cross-file and same-file anchors over headings with code spans, punctuation,
+// link and emphasis text, underscores, and a repeated heading, plus the skipped forms: an absolute
+// URL, a non-Markdown target, and a missing target file.
+test("the anchor check passes every valid anchor form", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "## Same heading",
+        "[cross](b.md#cross-file)",
+        "[same](#same-heading)",
+        "[code](b.md#the-prepare-guard)",
+        "[punct](b.md#option-1-one-command-headless)",
+        "[mixed](b.md#a-linked-and-emphasized-heading)",
+        "[snake](b.md#the-snake_case-field)",
+        "[repeat](b.md#repeated)",
+        "[repeat1](b.md#repeated-1)",
+        "[absolute](https://example.com/x.md#nope)",
+        "[nonmd](notes.txt#nope)",
+        "[missing](missing.md#nope)",
+      ].join("\n"),
+    },
+    {
+      path: "docs/b.md",
+      text: [
+        "## Cross file",
+        "## The `prepare` guard",
+        "## Option 1: one command (headless)",
+        "## A [linked](https://example.com) and *emphasized* heading",
+        "## The snake_case field",
+        "## Repeated",
+        "## Repeated",
+      ].join("\n"),
+    },
+    { path: "docs/notes.txt", text: "plain text" },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([]);
+});
+
+// Requirement: a heading that exists only inside a fenced code block does not satisfy an anchor.
+// Usefulness: verifies the heading reader skips fenced code, so a sample heading in a fence cannot
+// hide a stale link. The real heading after the fence must still satisfy its anchor.
+test("the anchor check ignores a heading inside a fenced code block", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: ["[fenced](b.md#fenced-only)", "[real](b.md#real-heading)"].join("\n"),
+    },
+    {
+      path: "docs/b.md",
+      text: ["```md", "## Fenced only", "```", "", "## Real heading"].join("\n"),
+    },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#fenced-only does not match a heading in docs/b.md",
+  ]);
 });
