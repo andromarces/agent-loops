@@ -57,6 +57,7 @@ Issue #1544 section 29 records two CI recurrences: the helper was still alive 50
 
 - [PR #2395: Bound the Windows sleep helper case by absolute deadlines from its start](https://github.com/andromarces/agent-loops/pull/2395)
 - [PR #2407: Limit the role sleep helper and leave no Windows helper file](https://github.com/andromarces/agent-loops/pull/2407)
+- [PR #2414: State the current Windows sleep helper test](https://github.com/andromarces/agent-loops/pull/2414)
 - [Issue #1544: Record the cause of one-off Windows and macOS CI test failures if they recur](https://github.com/andromarces/agent-loops/issues/1544)
 - [Issue #2399: ADR 0189 decision 3 describes the former Windows sleep helper test](https://github.com/andromarces/agent-loops/issues/2399)
 - [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md)
