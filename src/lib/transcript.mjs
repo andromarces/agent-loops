@@ -12,7 +12,7 @@ import {
 import { boundedWarnings } from "./run-warnings.mjs";
 import { SIGINT_MESSAGE } from "./sigint.mjs";
 import { workTreeRoot } from "./snapshot.mjs";
-import { redactAndClean, redactTokenUrlsInValue } from "./redact.mjs";
+import { redactAndClean, redactJsonReplacer } from "./redact.mjs";
 
 /**
  * Owns the transcript data and every write of it: the file, the force-exit write, and the
@@ -80,7 +80,7 @@ export function createTranscriptWriter({ options, roles, events, reviewerSandbox
           },
         }
       : base;
-    return JSON.stringify(redactTokenUrlsInValue(data), null, 2);
+    return JSON.stringify(data, redactJsonReplacer, 2);
   };
 
   // A transcript write supersedes the session record of the file, so it removes the record.

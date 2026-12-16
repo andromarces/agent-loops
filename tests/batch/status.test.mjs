@@ -370,3 +370,35 @@ test("a stored setup failure shows its cause", async () => {
   expect(status.loops[0].reason).toBe("setup-failed");
   expect(status.loops[0].report.error).toBe(error);
 });
+
+// Usefulness: verifies batch status redacts a saved older checkpoint report with a token URL, so
+// the printed loop entry names no token (issue #2403, ADR 0275).
+test("batch status redacts a saved checkpoint report with a token URL", async () => {
+  const syntheticUrl =
+    "https://raw.githubusercontent.com/owner/repo/ref/file?token=SYNTHETICTOKEN123&x=1";
+  const { gh } = statusGh();
+  const savedReport = {
+    state: "read",
+    summary: {
+      changed: `read ${syntheticUrl}`,
+      verified: "ok",
+      deferred: "",
+      notDone: "",
+      open: "",
+      notes: null,
+    },
+    error: null,
+    failedTurnTest: null,
+    warnings: [],
+    warningsOverflow: 0,
+    transcriptRead: { ok: true },
+  };
+  const { status, runsRoot } = await statusOf({ gh, loops: [loop({ report: savedReport })] });
+  try {
+    const printed = JSON.stringify(status);
+    expect(printed).not.toContain("SYNTHETICTOKEN123");
+    expect(status.loops[0].report.summary.changed).toContain("[redacted:token]");
+  } finally {
+    await removePath(runsRoot);
+  }
+});

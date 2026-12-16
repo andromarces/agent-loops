@@ -18,7 +18,7 @@ import { sha256 } from "./hash.mjs";
 import { rootPath } from "./root-pins.mjs";
 import { isJsonObject } from "./json.mjs";
 import { writeFileAtomic } from "./atomic-write.mjs";
-import { redactTokenUrlsInValue } from "./redact.mjs";
+import { redactJsonReplacer } from "./redact.mjs";
 import { logWarn } from "./log.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -260,7 +260,7 @@ export async function readClaudeSessions(stateDir) {
 }
 
 export async function writeState(stateFile, state) {
-  await writeFileAtomic(stateFile, `${JSON.stringify(redactTokenUrlsInValue(state), null, 2)}\n`);
+  await writeFileAtomic(stateFile, `${JSON.stringify(state, redactJsonReplacer, 2)}\n`);
 }
 
 /**

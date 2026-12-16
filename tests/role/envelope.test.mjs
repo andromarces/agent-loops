@@ -629,3 +629,42 @@ test("main keeps a non-string message redacted by its toJSON", async () => {
     process.exitCode = origExitCode;
   }
 });
+
+// Usefulness: verifies a token URL with doubled backslashes in the raw field of the printed role
+// envelope is redacted and the envelope stays valid JSON (issue #2403, ADR 0275).
+test("main redacts a token URL with doubled backslashes in the role envelope raw field", async () => {
+  const repo = await newRunRepo();
+  const logSpy = spyStdoutWrite();
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  const origExitCode = process.exitCode;
+  try {
+    const promptFile = join(repo, "main-prompt.txt");
+    await writeFile(promptFile, "work it", "utf8");
+    const b = "\\".repeat(2);
+    const response = `read https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo?token=SYNTHETICTOKEN123&x=1`;
+    await runRoleMain(
+      [
+        "dispatch",
+        "--role",
+        "worker",
+        "--cwd",
+        repo,
+        ...INIT_OVERRIDES,
+        "--prompt-file",
+        promptFile,
+      ],
+      {
+        agents: { fake1: recordingAdapter([response]), fake2: recordingAdapter([]) },
+      },
+    );
+    const printed = logSpy.mock.calls.map((call) => String(call[0])).join("");
+    const envelope = JSON.parse(printed);
+    expect(envelope.status).toBe("ok");
+    expect(envelope.raw).toContain("[redacted:token]");
+    expect(printed).not.toContain("SYNTHETICTOKEN123");
+  } finally {
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    process.exitCode = origExitCode;
+  }
+});

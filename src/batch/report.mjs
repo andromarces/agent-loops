@@ -4,12 +4,7 @@
 import { readTranscript } from "./steps.mjs";
 import { boundedWarnings } from "../lib/run-warnings.mjs";
 import { isJsonObject } from "../lib/json.mjs";
-import { redactAndClean, redactTokenUrls } from "../lib/redact.mjs";
-
-/** Redacts one child text at the reporting boundary beside the exact-value rule (ADR 0017, ADR 0275). */
-function redactReportText(text) {
-  return redactTokenUrls(redactAndClean(text));
-}
+import { redactAndClean } from "../lib/redact.mjs";
 
 const BASE_SUMMARY_KEYS = ["changed", "verified", "deferred", "notDone", "open"];
 // A finish records exit 0, or exit 4 for an unresolved PR-head compare.
@@ -33,7 +28,7 @@ function emptyLoopReport() {
  * its error. The error is redacted here, at the reporting boundary (ADR 0017).
  */
 export function setupFailureReport(error) {
-  return { ...emptyLoopReport(), error: redactReportText(error) };
+  return { ...emptyLoopReport(), error: redactAndClean(error) };
 }
 
 /** The report of a stored loop whose checkpoint holds no report, such as a pre-change record. */
@@ -81,7 +76,7 @@ function listOverflow(source, key, entry) {
  * @returns {{ value: unknown, overflow: number }}
  */
 function redactEntry(value) {
-  if (typeof value === "string") return { value: redactReportText(value), overflow: 0 };
+  if (typeof value === "string") return { value: redactAndClean(value), overflow: 0 };
   if (Array.isArray(value)) {
     const items = value.slice(0, MAX_LIST_ITEMS).map((item) => redactEntry(item).value);
     return { value: items, overflow: Math.max(0, value.length - MAX_LIST_ITEMS) };
@@ -109,8 +104,8 @@ function readSummary(raw) {
   const notes = raw.notes;
   if (notes !== undefined && notes !== null && typeof notes !== "string") return null;
   const summary = {};
-  for (const key of BASE_SUMMARY_KEYS) summary[key] = redactReportText(raw[key]);
-  summary.notes = typeof notes === "string" && notes.trim() !== "" ? redactReportText(notes) : null;
+  for (const key of BASE_SUMMARY_KEYS) summary[key] = redactAndClean(raw[key]);
+  summary.notes = typeof notes === "string" && notes.trim() !== "" ? redactAndClean(notes) : null;
   return summary;
 }
 
@@ -156,7 +151,7 @@ function lastTurnItems(events) {
     return { ...items, reason: "the last child turn has no parsed report" };
   }
   const report = found.result.report;
-  const item = (value) => (typeof value === "string" ? redactReportText(value) : null);
+  const item = (value) => (typeof value === "string" ? redactAndClean(value) : null);
   return {
     ...items,
     deferred: item(report.deferred),
@@ -287,9 +282,7 @@ export function buildLoopReport(data, { attempts = 0, reviewOnly = false } = {})
     }
   }
   const error =
-    typeof data.error === "string" && data.error.trim() !== ""
-      ? redactReportText(data.error)
-      : null;
+    typeof data.error === "string" && data.error.trim() !== "" ? redactAndClean(data.error) : null;
   const reviewer = reviewOnly ? reviewerOutcome(lastEvents) : null;
 
   return {

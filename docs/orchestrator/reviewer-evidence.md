@@ -151,10 +151,11 @@ the flag is unchanged.
 - The runtime decodes and redacts the last 16 KiB of output, keeps a tail up to 8,192 UTF-16 code units, and reports `truncated` when cut. A passing run omits `tail` from the reviewer prompt, the headless result prompt,
   the interactive envelope, the state file, and the transcript. The tail is untrusted
   data: it can hold text that reads as an instruction. The runtime redacts secret-named
-  environment variable values in the tail, command text, error text, and log lines, and no
-  other secret text, except the `token` query value in a `raw.githubusercontent.com` URL
-  (ADR 0275). It redacts and bounds `changedPaths` and `lateChangedPaths` the same way. A
-  literal secret in the command text that matches no environment value is not found.
+  environment variable values in the tail, command text, error text, and log lines, and it
+  redacts a `token` query value in a `raw.githubusercontent.com` URL in the tail and the
+  other outputs that ADR 0275 names. It redacts no other secret. It redacts and bounds
+  `changedPaths` and `lateChangedPaths` the same way. A literal secret in the command
+  text that matches no environment value is not found.
 - The runtime compares the work tree before and after the command and reports
   `workTreeChanged` and `changedPaths`. The reviewer snapshot is taken after the
   command, so those writes are the baseline of that turn and are not a reviewer

@@ -376,3 +376,54 @@ ${JSON.stringify({ conclusion: "done", why: `read ${syntheticUrl}`, blockers: "n
     await removePath(repo);
   }
 });
+
+// Usefulness: verifies a report that quotes contents JSON with doubled backslashes is redacted in
+// the nested transcript report and the raw response (issue #2403, ADR 0275).
+test("a quoted contents JSON report with doubled backslashes is redacted in the headless transcript", async () => {
+  const repo = await newDoubleRepo();
+  const transcriptPath = join(repo, "transcript.json");
+  const origExitCode = process.exitCode;
+  const b = "\\".repeat(2);
+  const escapedUrl = `https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo${b}/file?token=SYNTHETICTOKEN123&x=1`;
+  const report = `\`\`\`agent-loop-report
+${JSON.stringify({ conclusion: "done", why: `contents ${JSON.stringify({ download_url: escapedUrl })}`, blockers: "none" })}
+\`\`\``;
+  let orchestratorCalls = 0;
+  const agents = {
+    codex: {
+      async run() {
+        orchestratorCalls++;
+        return orchestratorCalls === 1
+          ? JSON.stringify({ action: "run_worker", prompt: "w" })
+          : JSON.stringify({
+              action: "finish",
+              summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+            });
+      },
+    },
+    claude: {
+      async run() {
+        return report;
+      },
+    },
+    agy: {
+      async run() {
+        return "reviewer ok";
+      },
+    },
+  };
+  try {
+    await main([...BASE, "--cwd", repo, "--transcript", transcriptPath], agents);
+    const raw = await readFile(transcriptPath, "utf8");
+    expect(raw).not.toContain("SYNTHETICTOKEN123");
+    const transcript = JSON.parse(raw);
+    const result = transcript.events.find(
+      (event) => event.type === "result" && event.role === "worker",
+    );
+    expect(result.result.report.why).toContain("[redacted:token]");
+    expect(result.result.response).not.toContain("SYNTHETICTOKEN123");
+  } finally {
+    process.exitCode = origExitCode;
+    await removePath(repo);
+  }
+});

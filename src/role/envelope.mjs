@@ -2,7 +2,7 @@
 import { writeSync } from "node:fs";
 import { errorMessage, redactedText, readProp, UNREADABLE_MESSAGE } from "../lib/error-message.mjs";
 import { SIGINT_MESSAGE } from "../lib/sigint.mjs";
-import { redactTokenUrlsInValue } from "../lib/redact.mjs";
+import { redactJsonReplacer } from "../lib/redact.mjs";
 
 // The refusal that `agent-loop role` reports as a one-line error envelope.
 export class RoleError extends Error {}
@@ -67,7 +67,7 @@ export function errorResult(err) {
 export async function printEnvelope(payload, exitCode) {
   let line;
   try {
-    line = JSON.stringify(redactTokenUrlsInValue(payload));
+    line = JSON.stringify(payload, redactJsonReplacer);
   } catch {
     line = JSON.stringify({ status: "error", error: "Unserializable envelope" });
     exitCode ||= 1;
