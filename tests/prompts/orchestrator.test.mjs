@@ -190,7 +190,8 @@ test("initialPrompt carries an unverified criterion into deferred", () => {
 // matching the interactive reviewer-prompt rule (issue #228, issue #328).
 test("initialPrompt states the reviewer-prompt guard and contract rule", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expectRule(prompt, /name[^.!?]{0,60}guards/i, /reviewer/i, /at risk/i, /trace/i);
+  expectRule(prompt, /name[^.!?]{0,60}guards/i, /reviewer/i, /at risk/i);
+  expectRule(prompt, /reviewer can trace/i, /changed input/i);
   // The negation stays with the action, so "restate" cannot stand in for "do not
   // restate".
   expectRule(prompt, /do not restate[^.!?]{0,40}spec/i, /pass condition/i);
@@ -220,14 +221,10 @@ test("a Claude orchestrator prompt states the plan-mode guard", () => {
     maxSteps: 10,
     orchestratorKind: "claude",
   });
-  expectRule(
-    prompt,
-    /runs in plan mode/i,
-    /write guard/i,
-    /never a reason to abort/i,
-    /return[^.!?]{0,40}JSON decision/i,
-    /runtime carries out/i,
-  );
+  expectRule(prompt, /runs in plan mode/i, /write guard/i);
+  expectRule(prompt, /never a reason to abort/i);
+  expectRule(prompt, /return[^.!?]{0,40}JSON decision/i);
+  expectRule(prompt, /runtime carries out/i);
   expectRule(prompt, /do not write a plan file/i);
 
   for (const orchestratorKind of ["codex", "agy", "opencode", "copilot", null]) {
@@ -316,7 +313,9 @@ test("initialPrompt names the unresolvedCompare marker", () => {
   // The marker is the only machine-readable record of the compare, so the prompt
   // must state that consequence and the instruction to set it, or the parent has
   // no reason to comply beyond the rule (#286).
-  expectRule(prompt, /machine-readable/i, /omitted/i, /verified/i, /always set/i);
+  expectRule(prompt, /marker/i, /machine-readable/i, /compare/i);
+  expectRule(prompt, /omitted/i, /verified finish/i);
+  expectRule(prompt, /always set/i);
 });
 
 // Usefulness: verifies the headless result payload carries the reviewer reviewed
@@ -495,15 +494,8 @@ test("the headless prompt re-ask sentence asks for the report record", () => {
 // run_reviewer turn for the closing block alone, keyed on the envelope field and not the CLI.
 test("the headless prompt asks for the closing block alone when report is null", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
-  expectRule(
-    prompt,
-    /report: null/,
-    /run_worker or run_reviewer/i,
-    /same role/i,
-    /report record/i,
-    /keys in order/i,
-    /no new work/i,
-  );
+  expectRule(prompt, /report: null/, /run_worker or run_reviewer/i, /same role/i);
+  expectRule(prompt, /report record/i, /keys in order/i, /no new work/i);
 
   expectRule(prompt, /never use .*response text/i, /report/i, /verdict/i);
   expectRule(prompt, /report: null/, /never on the child CLI/i);
@@ -1034,7 +1026,7 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     return block.join("\n");
   };
   const parentRules = (text) =>
-    between(text, "Apply these parent rules:", "A task whose change is outside");
+    between(text, "Apply these parent rules:", "A change outside the work tree leaves");
   const reviewOnly = render("review-only");
   const others = ["work-first", "review-first", null].map((mode) => render(mode));
 
@@ -1187,9 +1179,9 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
 
   // Out-of-tree lead: review-only drops the worker-applies wording and keeps the rest.
   const outOfTree = (text) =>
-    text.split("\n").find((line) => line.startsWith("A task whose change is outside"));
+    text.split("\n").find((line) => line.startsWith("A change outside the work tree leaves"));
   expect(outOfTree(reviewOnly)).not.toContain("that a worker applies");
-  expect(outOfTree(reviewOnly)).toContain("such as a service configuration on a remote host");
+  expect(outOfTree(reviewOnly)).toContain("changes a service configuration on a remote host");
   expect(reviewOnly).toContain("An accept is the reviewer report on the out-of-tree state");
   for (const prompt of others) expect(outOfTree(prompt)).toContain("that a worker applies");
 
@@ -2405,7 +2397,7 @@ test.each([
   // Usefulness: verifies the file-change scope reads the same in every mode (issue #837), so an
   // orchestrator never tells a reviewer to skip a test run that writes only ignored output.
   expect(prompt).toContain(
-    "The reviewer still must not change a tracked file or an untracked file that Git does not ignore, including a cache file, and must not change Git state or write to a remote.",
+    "The reviewer still must not change a tracked file or an unignored untracked file, including a cache file. The reviewer must not change Git state or write to a remote.",
   );
   expect(prompt).toContain(
     "A test run is allowed when every write goes to an ignored path or to a temporary file outside the repository.",
@@ -3062,7 +3054,7 @@ test("conditional field rules render only in a result prompt that carries the fi
 test("initialPrompt renders only the json report follow-up rules", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10 });
   expect(prompt).toContain(
-    "asks only for the report record of the previous turn, with the keys in order, and no new work",
+    "That turn asks only for the previous turn's report record, with keys in order and no new work",
   );
   expect(prompt).not.toContain("previous closing block");
   expect(prompt).not.toContain("closing block labels");
