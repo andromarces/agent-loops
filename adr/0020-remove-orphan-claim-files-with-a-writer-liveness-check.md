@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule, the stamp forms, the 2 s tolerance, and every other clause of decision 7.
+Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md); and decision 7's Windows source item, `Process.StartTime` as the only Windows source, replaced by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule, the stamp forms, the 5 s timeout, the 2 s tolerance, the Linux and macOS sources, and every other clause of decision 7.
 
 ## Date
 
@@ -105,7 +105,7 @@ running process. It also asks to check a reported PID-reuse window.
      - macOS, `darwin-lstart`: epoch seconds of `ps -o lstart=` under `TZ=UTC` and
        `LC_ALL=C`, with a 5 s timeout. The line must name a date that exists.
      - Windows, `win32-creation`: epoch seconds of the process creation time from
-       `powershell.exe`, with a 5 s timeout.
+       `powershell.exe`, with a 5 s timeout. ~~The source is `Process.StartTime`.~~ Superseded by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md): the source is `Process.StartTime`, and when it is empty or its read throws, the same call reads `Win32_Process.CreationDate` by CIM.
      - Any other platform has no source and records no stamp.
    - Clock behavior. `ps` on Linux derives `lstart` from the boot time, which moves
      with a wall-clock step, so Linux does not use it. The macOS and Windows kernels

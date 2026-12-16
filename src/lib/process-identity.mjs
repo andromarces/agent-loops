@@ -176,14 +176,16 @@ export async function processStartTime(pid, { timeoutMs = START_TIME_QUERY_MS } 
     }
     if (process.platform === "win32") {
       // The PowerShell `Process.StartTime` reads the creation FILETIME, which a clock step does
-      // not change (ADR 0020).
+      // not change (ADR 0020). It is empty for a process the caller cannot open, so the same
+      // call then reads `Win32_Process.CreationDate` (ADR 0272). A readable `StartTime` makes
+      // no CIM query; a failed read of either source prints nothing.
       const text = await queryOutput(
         "powershell.exe",
         [
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `[DateTimeOffset]::new([System.Diagnostics.Process]::GetProcessById(${pid}).StartTime).ToUnixTimeSeconds()`,
+          `$start = $null; try { $time = [System.Diagnostics.Process]::GetProcessById(${pid}).StartTime; if ($null -ne $time) { $start = [DateTimeOffset]::new($time).ToUnixTimeSeconds() } } catch {}; if ($null -ne $start) { $start } else { try { $created = (Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CreationDate; if ($null -ne $created) { [DateTimeOffset]::new($created).ToUnixTimeSeconds() } } catch {} }`,
         ],
         timeoutMs,
       );

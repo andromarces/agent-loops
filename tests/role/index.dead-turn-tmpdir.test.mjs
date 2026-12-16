@@ -1391,7 +1391,17 @@ test("a liveness read that reaches its bound waits for the read to settle", asyn
   });
 
   const startedAt = performance.now();
-  const outcome = await readLiveness(helper, startedAt + 10, "the helper read", startedAt + 1010);
+  // Only the first clock sample is fixed at `startedAt`, so the printed bound is exactly 10 ms.
+  // Later samples use the real clock, so the settlement wait derives from the one absolute deadline.
+  let samples = 0;
+  const now = () => (samples++ === 0 ? startedAt : performance.now());
+  const outcome = await readLiveness(
+    helper,
+    startedAt + 10,
+    "the helper read",
+    startedAt + 1010,
+    now,
+  );
 
   expect(outcome.error).toContain("did not finish within 10 ms");
   expect(settled).toBe(true);

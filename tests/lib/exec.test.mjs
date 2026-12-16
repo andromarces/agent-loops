@@ -165,77 +165,81 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0; no other case covers this disarm, and the case fails when the timeout trigger stays armed after the child ends.
+// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0 on either platform branch; no other case covers this disarm, and the POSIX row fails when the timeout trigger stays armed after the child ends.
 // Process: a controlled child ends through the execa capture while the in-process hook stays
 // pending, so the child end, the deadline, and the hook end are events of the test. The platform
-// is stubbed to a POSIX value, so the trigger branch runs on every host.
-test("a spawn hook past the timeout does not fail an exited child", async () => {
-  vi.useFakeTimers();
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: "linux" });
-  const childEnd = Promise.withResolvers();
-  const hookStarted = Promise.withResolvers();
-  const hookGate = Promise.withResolvers();
-  const hook = vi.fn(async () => {
-    hookStarted.resolve();
-    await hookGate.promise;
-  });
-  const subprocess = {
-    pid: 424242,
-    kill: vi.fn(() => true),
-    nodeChildProcess: new EventEmitter(),
-    // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
-    then: (...callbacks) => childEnd.promise.then(...callbacks),
-    catch: (...callbacks) => childEnd.promise.catch(...callbacks),
-    finally: (...callbacks) => childEnd.promise.finally(...callbacks),
-  };
-  let settled = false;
-  recordCapture.active = true;
-  recordCapture.calls = 0;
-  recordCapture.result = null;
-  execaCapture.active = true;
-  execaCapture.options = null;
-  execaCapture.child = subprocess;
-  const promise = exec(process.execPath, ["-e", ""], {
-    turnEnd: true,
-    timeout: 0.1,
-    onSpawn: hook,
-  });
-  // Both handlers set the flag, so a rejection while the hook is pending is never unhandled.
-  void promise.then(
-    () => {
-      settled = true;
-    },
-    () => {
-      settled = true;
-    },
-  );
-  try {
-    await hookStarted.promise;
-    expect(hook).toHaveBeenCalledTimes(1);
-    childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
-    // Flush the microtasks in which exec disarms the trigger, before the deadline passes.
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(settled).toBe(false);
-    hookGate.resolve();
-    const result = await promise;
-    expect(result.stdout).toBe("spawn-hook-out");
-    expect(hook).toHaveBeenCalledTimes(1);
-    expect(recordCapture.calls).toBe(0);
-  } finally {
-    childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
-    hookGate.resolve();
-    execaCapture.active = false;
-    execaCapture.child = null;
-    execaCapture.options = null;
-    recordCapture.active = false;
+// is stubbed to the row value on every host: the POSIX row runs the runtime-owned trigger branch,
+// and the Windows row runs the branch that passes the timeout to execa and owns no trigger timer.
+test.each(["linux", "win32"])(
+  "a spawn hook past the timeout does not fail an exited child on %s",
+  async (platformValue) => {
+    vi.useFakeTimers();
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: platformValue });
+    const childEnd = Promise.withResolvers();
+    const hookStarted = Promise.withResolvers();
+    const hookGate = Promise.withResolvers();
+    const hook = vi.fn(async () => {
+      hookStarted.resolve();
+      await hookGate.promise;
+    });
+    const subprocess = {
+      pid: 424242,
+      kill: vi.fn(() => true),
+      nodeChildProcess: new EventEmitter(),
+      // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+      then: (...callbacks) => childEnd.promise.then(...callbacks),
+      catch: (...callbacks) => childEnd.promise.catch(...callbacks),
+      finally: (...callbacks) => childEnd.promise.finally(...callbacks),
+    };
+    let settled = false;
+    recordCapture.active = true;
     recordCapture.calls = 0;
     recordCapture.result = null;
-    Object.defineProperty(process, "platform", platform);
-    vi.useRealTimers();
-  }
-});
+    execaCapture.active = true;
+    execaCapture.options = null;
+    execaCapture.child = subprocess;
+    const promise = exec(process.execPath, ["-e", ""], {
+      turnEnd: true,
+      timeout: 0.1,
+      onSpawn: hook,
+    });
+    // Both handlers set the flag, so a rejection while the hook is pending is never unhandled.
+    void promise.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    try {
+      await hookStarted.promise;
+      expect(hook).toHaveBeenCalledTimes(1);
+      childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
+      // Flush the microtasks in which exec disarms the trigger, before the deadline passes.
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(101);
+      expect(settled).toBe(false);
+      hookGate.resolve();
+      const result = await promise;
+      expect(result.stdout).toBe("spawn-hook-out");
+      expect(hook).toHaveBeenCalledTimes(1);
+      expect(recordCapture.calls).toBe(0);
+    } finally {
+      childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
+      hookGate.resolve();
+      execaCapture.active = false;
+      execaCapture.child = null;
+      execaCapture.options = null;
+      recordCapture.active = false;
+      recordCapture.calls = 0;
+      recordCapture.result = null;
+      Object.defineProperty(process, "platform", platform);
+      vi.useRealTimers();
+    }
+  },
+);
 
 // Usefulness: acceptance (#2286 review) — a fractional timeout is rejected with the execa message before any child starts.
 test("exec rejects a turnEnd timeout that execa rejects and starts no child", async () => {
