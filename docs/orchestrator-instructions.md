@@ -47,7 +47,9 @@ Collect these before the first dispatch:
 
 ## Resolving the CLI
 
-The command blocks call `agent-loop` directly; install and link are in [Install](reference/install.md#install) and [From a clone](reference/development.md#from-a-clone-development).
+The command blocks call `agent-loop` directly. Install and link steps are in
+the reference sections [Install](reference/install.md#install) and
+[From a clone](reference/development.md#from-a-clone-development).
 
 If `agent-loop` does not resolve on PATH, replace it with
 `node "<repo>/src/cli.mjs"` and quote the repository path. Or run
@@ -60,11 +62,11 @@ printf '%s' "<prompt>" | agent-loop role dispatch --role worker --cwd "<work tre
 printf '%s' "<prompt>" | agent-loop role dispatch --role reviewer --cwd "<work tree>"
 ```
 
-A run that set `--reviewer-sandbox` at init needs no flag on a later
-dispatch: the state file holds the mode. A run that set `--worker-no-shell` or
-`--worker-no-browser` at init needs no flag on a later dispatch: the state file
-holds each policy. A later dispatch that names another mode or a flag on a run
-that holds it off is refused.
+A run that set `--reviewer-sandbox`, `--worker-no-shell`, or `--worker-no-browser`
+at init needs no flag on a later dispatch. The state file holds the mode and
+each policy. A later dispatch that names another mode is refused. A later
+dispatch that names a policy flag on a run that holds that policy off is
+refused.
 
 Read the JSON envelope on stdout (one JSON line, with no indent), and select the
 last line that starts with `{`, parsing only that line. Never search for a multi-line block.
@@ -185,8 +187,7 @@ Apply these parent rules:
     - Dispatch a worker to restore the key only after the user approves.
     - Concurrent runs whose turns overlap the change all name it, so compare their overlapping
       turns before you name the run that made the change.
-  - A shared Git read that fails after the turn reports no field. A read that
-    passes its 10 second deadline after the turn reports none. The absent
+  - After the turn, a shared Git read that fails or passes its 10 second deadline reports no field. The absent
     field then does not prove that no change happened. The runtime logs a warning for
     such a read.
 - A worker envelope carries `mainWorkTreeChanged` only when the turn changed the main work tree of
@@ -208,7 +209,7 @@ Apply these parent rules:
     SHAs, and never content.
   - The field requires every dirty, untracked, or unignored entry before the turn to be present
     after it. Each such entry must keep the same status, content hash, staged blob, and owner
-    execute mode for the fast-forward. No such entry is a path touched by the fast-forward commit
+    execute mode. No such entry is a path touched by the fast-forward commit
     range. The range covers every commit and
     each merge against its first parent. An unavailable hash is comparable only for an
     accounted-for deletion. A dirty submodule and any other entry with no content hash keep
@@ -335,7 +336,7 @@ into the work tree. Never run an install in another checkout.
 The parent skips the dependency setup before the first dispatch only when the task changes
 no tracked file and no turn runs a test. A later worker envelope restores it when
 `workTree.head` differs from the base commit, when `workTree.clean` is false, or when the
-envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch; no condition is keyed on the
+envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch. No condition is keyed on the
 worker CLI.
 
 `dispatch` checks the work tree before it reads the run state, charges a step, or
@@ -359,7 +360,7 @@ copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer`
 
 For `source`, the main work tree changed after init. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
-`--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy, or for `both`: report a breach under `open`.
+`--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`.
 
 Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
 with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
@@ -399,8 +400,7 @@ agent-loop role abort --cwd "<work tree>" \
   --reason "<work tree>: --cwd must be inside a Git work tree"
 ```
 
-`abort` reads only the state file. It ends the run over a work tree that is
-gone. It also ends the run over a work tree that is not a Git work tree. It
+`abort` reads only the state file. It ends the run over a work tree that is gone or is not a Git work tree. It
 writes nothing inside that path. It needs a non-terminal run at that path. A
 path with no run state is refused with `No run state for <path>`. A terminal
 run is refused with `Run is already <lifecycle>.`. Neither is a command to
@@ -424,8 +424,8 @@ of this file.
   carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
   `mainWorkTreeFastForward`, or `lockfileChanged`. Read it when a reviewer or worker envelope
   carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
-  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for review or any reviewer dispatch
-  while another run's dependency setup has not finished.
+  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
+  review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
   write a reviewer prompt. Read it when a reviewer envelope carries `prChecks` or `testRun`,
   when the run sets `--test-cmd`, or when the reviewer could not run tests. Read it after any worker or
@@ -449,7 +449,7 @@ of this file.
   after compaction or restart. Read it when a stored `maxSteps` or sandbox mode is out of range or when a dispatch or extend
   envelope carries `stepsUsed` or `maxSteps`.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
-  blocked, interrupted, or halted. Read it when a step limit stops it, a CLI refuses a role model,
+  blocked, interrupted, or halted. Read it when a step limit stops a run, a CLI refuses a role model,
   or you run `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`,
   or `refusal`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
@@ -458,7 +458,7 @@ of this file.
   `localSourceChangedInTurn`.
 - [A target outside any Git repository](orchestrator/target-outside-git.md): read it before init when
   the task names a file outside Git. The directory of that file is not a Git work tree and must
-  never become one, and read it again before the copy-back after `finish`.
+  never become one. Read it again before the copy-back after `finish`.
 - [Removing a work tree](orchestrator/work-tree-removal.md): read it when you remove a terminal
   run's work tree, after the core rule on the terminal state is met.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before you
@@ -488,15 +488,14 @@ excludes issues with open pull requests or issues that a pull request closes.
 
 ## Several runs at once
 
-Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session. Read it before the last `finish` of concurrent runs in one repository and before removing a
-terminal run's work tree or run state among them.
+Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session. Read it before the last `finish` of concurrent runs in one repository. Read it before you remove the work tree or the run state of a terminal run among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
 - For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 
-Dispatch a remote-only worker edit before the final reviewer turn, and read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
+Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. Read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
 
 ## Completion
 
@@ -536,14 +535,15 @@ A finish that holds any other key in either object is refused. The refusal names
 
 A refused cleanup of a cache entry that existed before the turn is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into `open`. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output.
 
-Before reporting the runs complete, it cancels every wake-up and timer that it scheduled to drive them, then checks that none is still pending.
+Before the parent reports the runs complete, it cancels every wake-up and timer that it scheduled to drive them. It then checks that none is still pending.
 
 ## Blockers and terminal states
 
 Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
 `halted`. The parent-edit guard (Claude Code, Codex CLI, Copilot CLI,
 OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
-init requires `--parent-session`, and the unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
+init requires `--parent-session`.
+The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
 
 Read [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md)
 when a run is blocked, interrupted, or halted. Read it when a step limit stops it. Read it
