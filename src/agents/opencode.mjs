@@ -18,6 +18,7 @@ import {
   markConnectionFailure,
   markContextLimit,
   markModelRefusal,
+  markNoRouteFailure,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -270,7 +271,7 @@ export async function runOpenCode(state, prompt, options = {}) {
 
     const failure = err instanceof Error ? err : new Error(String(err));
     failure.message = failureMessage(err, events, timeout);
-    flagTerminalFailure(failure, events);
+    flagTerminalFailure(failure, events, state.model);
     throw failure;
   }
 
@@ -310,35 +311,91 @@ function firstSessionId(events) {
 }
 
 /**
- * Marks a failed turn whose terminal failure is a provider overload or a dropped provider
- * connection. The terminal failure is the last `error` event of the stream, so an earlier overload
- * or reset followed by another error is never marked. A truncated final line is dropped by the line
- * reader, so an earlier event stays decisive. A connection mark also needs exit code 1, the exit
- * code of the captured reset: OpenCode writes the same socket-closure text when it handles a
+ * Marks a failed turn by the class of its terminal failure: a context limit, a provider overload,
+ * a dropped provider connection, a go-active free-limit reply, a missing route, or a retired model.
+ * The terminal failure is the last `error` event of the stream, so an earlier mark followed by
+ * another error never applies. A truncated final line is dropped by the line reader, so an earlier
+ * event stays decisive. A connection, no-route, or retirement mark also needs exit code 1, the exit
+ * code of the captured failure: OpenCode writes the same socket-closure text when it handles a
  * shutdown signal and exits 130, and that turn is not a reset.
+ * A go-active reply is capacity when its retryAfterMs is bounded, and otherwise a refusal of the
+ * configured model, because the reply names no model.
  * @param {unknown} err the error the adapter throws
  * @param {object[]} events the parsed stream events, in order
+ * @param {string | null | undefined} configuredModel the model configured for the turn
  */
-function flagTerminalFailure(err, events) {
+function flagTerminalFailure(err, events, configuredModel) {
   const terminal = events.findLast((event) => event?.type === "error");
-  if (isContextLimitError(terminal?.error)) {
+  const error = terminal?.error;
+  if (isContextLimitError(error)) {
     markContextLimit(err);
-  } else if (isCapacityError(terminal?.error)) {
+  } else if (isCapacityError(error)) {
     markCapacityFailure(err);
-  } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
+  } else if (err?.exitCode === 1 && isConnectionReset(error)) {
     markConnectionFailure(err);
+  } else if (isGoActiveError(error)) {
+    if (isBoundedRetry(goActiveRetryAfterMs(error))) {
+      markCapacityFailure(err);
+    } else if (err?.exitCode === 1 && configuredModel) {
+      markModelRefusal(err, configuredModel);
+    }
   } else if (err?.exitCode === 1) {
-    const refusedModel = refusedModelFromError(terminal?.error);
-    if (refusedModel !== undefined) {
-      markModelRefusal(err, refusedModel);
+    if (isNoRouteError(error)) {
+      markNoRouteFailure(err);
+    } else {
+      const refusedModel = refusedModelFromError(error);
+      if (refusedModel !== undefined) {
+        markModelRefusal(err, refusedModel);
+      }
     }
   }
 }
 
-// OpenCode reports a model refusal in the terminal error event. A missing route names the full
-// provider/model in the message; a retirement names the deprecated model in an anchored message,
-// with ModelDeprecated in the message or in a structured code or type field.
-const NO_ROUTE_MESSAGE = /^Model unavailable: ([^\s/]+\/\S+)$/;
+// The free-limit reply names its wait in milliseconds. A wait up to five minutes is a capacity
+// failure that a retry can outlast; a longer or absent wait means the model is unusable now.
+const GO_ACTIVE_RETRY_LIMIT_MS = 300000;
+
+/** True when a terminal opencode error is the 429 free-limit reply. */
+function isGoActiveError(error) {
+  return (
+    isJsonObject(error) && error.type === "provider.go-active" && error.status === OVERLOAD_STATUS
+  );
+}
+
+/** True when a terminal opencode error reports that the provider has no route to the model. */
+function isNoRouteError(error) {
+  return isJsonObject(error) && error.type === "provider.no-route";
+}
+
+/**
+ * Reads retryAfterMs from the first container that holds it: the error object, its data, its
+ * nested data.error, the JSON response body, or the body's error. A present but invalid value
+ * decides too, so a later container is never a fallback.
+ * @param {Record<string, unknown>} error the `error` field of the terminal event
+ */
+function goActiveRetryAfterMs(error) {
+  const responseBody = error.response?.body;
+  const body = typeof responseBody === "string" ? tryParseJson(responseBody) : responseBody;
+  for (const container of [error, error.data, error.data?.error, body, body?.error]) {
+    if (isJsonObject(container) && Object.hasOwn(container, "retryAfterMs")) {
+      return container.retryAfterMs;
+    }
+  }
+  return undefined;
+}
+
+/** True when a retryAfterMs value is a finite wait from 0 through the five-minute bound. */
+function isBoundedRetry(value) {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= GO_ACTIVE_RETRY_LIMIT_MS
+  );
+}
+
+// A retirement names the deprecated model in an anchored message, with ModelDeprecated in the
+// message or in a structured code or type field.
 const MODEL_DEPRECATED_MESSAGE = /^Model (\S+) has been deprecated\. Use (\S+) instead\.$/;
 const MODEL_DEPRECATED_PREFIX = "ModelDeprecated: ";
 
@@ -347,12 +404,6 @@ function refusedModelFromError(error) {
     return undefined;
   }
   const message = typeof error.message === "string" ? error.message : "";
-  if (error.type === "provider.no-route") {
-    const match = NO_ROUTE_MESSAGE.exec(message);
-    if (match && isModelId(match[1])) {
-      return match[1];
-    }
-  }
   const prefixed = message.startsWith(MODEL_DEPRECATED_PREFIX);
   const named =
     prefixed ||
@@ -543,7 +594,7 @@ async function settleTurn(
 
   if (errorDetail || events.some((event) => event.type === "error")) {
     const failure = new Error(`opencode returned an error event: ${errorDetail || UNKNOWN_ERROR}`);
-    flagTerminalFailure(failure, events);
+    flagTerminalFailure(failure, events, state.model);
     throw failure;
   }
 

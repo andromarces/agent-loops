@@ -1947,9 +1947,9 @@ test("opencode matches every pinned non-overflow fixture", async () => {
   }
 });
 
-// Usefulness: verifies a terminal provider.no-route error names the unavailable model on the
-// error, so the runtime and parent can switch the worker model without reading the error text.
-test("opencode names the refused model on a provider.no-route failure", async () => {
+// Usefulness: verifies a terminal provider.no-route error is marked transient as no-route and
+// names no refused model, so a parent retries it and does not report a retired model.
+test("opencode marks a provider.no-route failure transient and names no refused model", async () => {
   const error = await rejectTurnWith({
     exitCode: 1,
     stdout: errorEvent({
@@ -1958,7 +1958,8 @@ test("opencode names the refused model on a provider.no-route failure", async ()
     }),
   });
 
-  expect(error.refusedModel).toBe("opencode-go/no-such-model-xyz");
+  expect(error.transient).toBe("no-route");
+  expect(error.refusedModel).toBeUndefined();
 });
 
 // Usefulness: verifies the retirement message names its refused model, with the ModelDeprecated
@@ -1997,13 +1998,15 @@ test("opencode names the refused model on a ModelDeprecated failure", async () =
 // Usefulness: verifies only the last error event decides the refused model, so an earlier
 // refusal that a later failure replaced sets no model.
 test("opencode reads the refused model from the last error event only", async () => {
+  const retirement = errorEvent({
+    type: "provider.unknown",
+    message:
+      "ModelDeprecated: Model opencode-go/old has been deprecated. Use opencode-go/new instead.",
+  });
   const replaced = await rejectTurnWith({
     exitCode: 1,
     stdout: [
-      errorEvent({
-        type: "provider.no-route",
-        message: "Model unavailable: opencode-go/old",
-      }),
+      retirement,
       errorEvent({ type: "provider.internal", message: "Internal server error", status: 500 }),
     ].join("\n"),
   });
@@ -2013,13 +2016,36 @@ test("opencode reads the refused model from the last error event only", async ()
     exitCode: 1,
     stdout: [
       errorEvent({ type: "provider.internal", message: "Internal server error", status: 500 }),
-      errorEvent({
-        type: "provider.no-route",
-        message: "Model unavailable: opencode-go/old",
-      }),
+      retirement,
     ].join("\n"),
   });
   expect(terminal.refusedModel).toBe("opencode-go/old");
+});
+
+// Usefulness: verifies only the last error event decides the no-route mark, so an earlier
+// no-route that a later failure replaced is not retried as a provider failure.
+test("opencode reads the no-route mark from the last error event only", async () => {
+  const noRoute = errorEvent({
+    type: "provider.no-route",
+    message: "Model unavailable: opencode-go/old",
+  });
+  const replaced = await rejectTurnWith({
+    exitCode: 1,
+    stdout: [
+      noRoute,
+      errorEvent({ type: "provider.internal", message: "Internal server error", status: 500 }),
+    ].join("\n"),
+  });
+  expect(replaced.transient).toBeUndefined();
+
+  const terminal = await rejectTurnWith({
+    exitCode: 1,
+    stdout: [
+      errorEvent({ type: "provider.internal", message: "Internal server error", status: 500 }),
+      noRoute,
+    ].join("\n"),
+  });
+  expect(terminal.transient).toBe("no-route");
 });
 
 // Usefulness: verifies a capacity failure, a dropped connection, a quota, a context limit, and a
@@ -2061,34 +2087,107 @@ test("opencode sets no refused model for a capacity, connection, quota, context,
   }
 });
 
-// Usefulness: verifies a no-route message without a provider names no model, and a stopped turn
-// that did not exit 1 sets no refusedModel.
-test("opencode requires a provider in a no-route refusal and exit code 1", async () => {
-  const noProvider = await rejectTurnWith({
+// Usefulness: verifies the no-route type alone decides the mark, whatever the message says, and
+// only a plain exit code 1 turn without timeout, cancel, or signal is marked.
+test("opencode marks no-route by type only on a plain exit code 1 turn", async () => {
+  const noRoute = () =>
+    errorEvent({ type: "provider.no-route", message: "Model unavailable: old" });
+  const byType = await rejectTurnWith({ exitCode: 1, stdout: noRoute() });
+  expect(byType.transient).toBe("no-route");
+  expect(byType.refusedModel).toBeUndefined();
+
+  for (const [name, fields] of [
+    ["timeout", { timedOut: true }],
+    ["cancel", { isCanceled: true }],
+    ["signal", { isTerminated: true }],
+    ["exit 130", { exitCode: 130 }],
+  ]) {
+    const error = await rejectTurnWith({ exitCode: 1, stdout: noRoute(), ...fields });
+    expect(error.transient, name).toBeUndefined();
+    expect(error.refusedModel, name).toBeUndefined();
+  }
+});
+
+// The go-active reply was seen once. Only its type, status, error name, and retryAfterMs are
+// recorded, so the tests place retryAfterMs at each container the adapter reads.
+const goActiveError = (fields = {}) => ({
+  type: "provider.go-active",
+  status: 429,
+  name: "FreeLimitGoActiveError",
+  message: "The free usage limit is reached",
+  ...fields,
+});
+const freeState = () => ({ ...ocState(), model: "opencode-go/free" });
+
+// Usefulness: verifies a go-active reply with a short retryAfterMs is a capacity failure, so the
+// parent waits and retries instead of switching the model.
+test("opencode marks a go-active reply with a bounded retryAfterMs as capacity", async () => {
+  for (const retryAfterMs of [0, 300000]) {
+    const error = await rejectTurnWith(
+      { exitCode: 1, stdout: errorEvent(goActiveError({ retryAfterMs })) },
+      {},
+      freeState(),
+    );
+    expect(error.transient, String(retryAfterMs)).toBe("capacity");
+    expect(error.refusedModel, String(retryAfterMs)).toBeUndefined();
+  }
+});
+
+// Usefulness: verifies a go-active reply with a longer, absent, or invalid retryAfterMs names the
+// configured model as refused, so the loop can continue with the paid model.
+test("opencode names the configured model for an unbounded go-active reply", async () => {
+  for (const [name, retryAfterMs] of [
+    ["over the bound", 300001],
+    ["negative", -1],
+    ["a string", "1000"],
+    ["absent", undefined],
+  ]) {
+    const error = await rejectTurnWith(
+      {
+        exitCode: 1,
+        stdout: errorEvent(goActiveError(retryAfterMs === undefined ? {} : { retryAfterMs })),
+      },
+      {},
+      freeState(),
+    );
+    expect(error.transient, name).toBeUndefined();
+    expect(error.refusedModel, name).toBe("opencode-go/free");
+  }
+});
+
+// Usefulness: verifies retryAfterMs is read from the response body and the nested containers, so
+// a structured field the adapter already reads is not missed.
+test("opencode reads go-active retryAfterMs from the response body and nested fields", async () => {
+  const inBody = await rejectTurnWith(
+    {
+      exitCode: 1,
+      stdout: errorEvent(
+        goActiveError({ response: { body: JSON.stringify({ error: { retryAfterMs: 1000 } }) } }),
+      ),
+    },
+    {},
+    freeState(),
+  );
+  expect(inBody.transient).toBe("capacity");
+
+  const inDataError = await rejectTurnWith(
+    {
+      exitCode: 1,
+      stdout: errorEvent(goActiveError({ data: { error: { retryAfterMs: 2000 } } })),
+    },
+    {},
+    freeState(),
+  );
+  expect(inDataError.transient).toBe("capacity");
+});
+
+// Usefulness: verifies a go-active reply with no configured model sets no field, so it names no
+// model that did not run.
+test("opencode sets no field for an unbounded go-active reply with no configured model", async () => {
+  const error = await rejectTurnWith({
     exitCode: 1,
-    stdout: errorEvent({
-      type: "provider.no-route",
-      message: "Model unavailable: old",
-    }),
+    stdout: errorEvent(goActiveError({ retryAfterMs: 300001 })),
   });
-  expect(noProvider.refusedModel).toBeUndefined();
-
-  const signalExit = await rejectTurnWith({
-    exitCode: 130,
-    stdout: errorEvent({
-      type: "provider.no-route",
-      message: "Model unavailable: opencode-go/old",
-    }),
-  });
-  expect(signalExit.refusedModel).toBeUndefined();
-
-  vi.mocked(exec).mockResolvedValueOnce({
-    stdout: errorEvent({
-      type: "provider.no-route",
-      message: "Model unavailable: opencode-go/old",
-    }),
-    stderr: "",
-  });
-  const exitZero = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
-  expect(exitZero.refusedModel).toBeUndefined();
+  expect(error.transient).toBeUndefined();
+  expect(error.refusedModel).toBeUndefined();
 });

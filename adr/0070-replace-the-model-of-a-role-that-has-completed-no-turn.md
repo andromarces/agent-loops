@@ -15,7 +15,7 @@ Partially superseded by [ADR 0180: Let the parent switch the reviewer model afte
 
 Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The superseded parts, each as it applies to the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn, are decision 3's no-`ok`-entry precondition, decision 5's rule that the stored session id stays, alternative 2's rejection of a model change for a role with an `ok` turn, and the consequence that a model a CLI rejects after an `ok` turn is not covered.
 
-Every other decision, consequence, and alternative stays in force: decisions 1, 2, 4, and 6, alternatives 1 and 3, and every consequence except the ones stated here.
+Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md). The same parts apply to the worker whose latest turn failed with `transient: "no-route"` after an earlier `ok` turn. Every other decision, consequence, and alternative stays in force: decisions 1, 2, 4, and 6, alternatives 1 and 3, and every consequence except the ones stated here.
 
 ## Date
 

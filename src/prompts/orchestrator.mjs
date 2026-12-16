@@ -233,6 +233,9 @@ const REFUSAL_RULE = [
 const MODEL_REFUSAL_RULE =
   "- A worker turn ended with a model refusal: do not send the turn again, abort with the model refusal in the reason.";
 
+const NO_ROUTE_RULE =
+  "- A worker turn ended with a no-route failure: send the same turn again at most two times, then abort and name the no-route failure in the reason.";
+
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
@@ -281,6 +284,7 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
   if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
+  if (result.role === "worker" && result.transient === "no-route") rules.push(NO_ROUTE_RULE);
   return rules;
 }
 

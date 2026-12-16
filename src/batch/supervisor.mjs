@@ -68,6 +68,7 @@ import {
   stepsFromRead,
   transcriptAbortFromData,
   transcriptExitFromData,
+  workerNoRouteFromData,
   workerRefusedModelFromData,
 } from "./steps.mjs";
 import { mapInBatches } from "../lib/map-in-batches.mjs";
@@ -488,6 +489,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (sameModel(workerKind, batchFallbackWorkerModel, refusedModel)) return null;
     if (isWorkerModelRefused(batchFallbackWorkerModel)) return null;
     return batchFallbackWorkerModel;
+  };
+  // A no-route worker turn can mean a retired model, but it proves none, so it records no refused
+  // model. Only the loop that saw it continues with the fallback, and a fresh item keeps the
+  // primary model. The shared helper keeps the live finish and the resumed path on one rule.
+  const workerNoRouteFallback = (data) => {
+    if (!workerNoRouteFromData(data)) return null;
+    return workerFallbackFor(configuredWorkerModelFromData(data));
   };
   const isFallbackWorkerModel = (model) =>
     batchFallbackWorkerModel !== null &&
@@ -1663,6 +1671,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await continueLoop(issue, loop, { fallbackReviewer: fallback });
         return;
       }
+      const noRouteFallback = workerNoRouteFallback(transcript.ok ? transcript.data : null);
+      if (noRouteFallback !== null) {
+        progress(
+          `issue ${issue}: worker no-route failure; continuing with the fallback worker model ${noRouteFallback}`,
+        );
+        await continueLoop(issue, loop);
+        return;
+      }
       const refusedWorkerModel = workerRefusedModelFromData(transcript.ok ? transcript.data : null);
       if (refusedWorkerModel !== null) {
         const configuredModel = configuredWorkerModelFromData(
@@ -2076,7 +2092,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
       const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
-      if (refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts) {
+      // The no-route fallback keeps the attempt-accounting guard of the hard-kill path. With no
+      // usable fallback the loop keeps its failed result through the aborted path below.
+      const noRouteFallback =
+        abort !== null && steps.ok && transcriptSegments === loop.attempts
+          ? workerNoRouteFallback(transcriptData)
+          : null;
+      if (noRouteFallback !== null) {
+        selectedWorkerFallback = true;
+        attemptWorkerFallback = noRouteFallback;
+      } else if (refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts) {
         const configuredModel = configuredWorkerModelFromData(transcriptData);
         await recordWorkerModelRefusal(configuredModel);
         const workerFallback = workerFallbackFor(configuredModel);

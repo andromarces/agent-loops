@@ -21,7 +21,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   needs `abort` or `dispatch --resume-interrupted`.
 - `declare-pr` sets the run PR once after init, as the section on declaring a PR
   run states. The caller must pass the stored `--parent-session` id, as for `extend`.
-- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run. On the first turn of that role it needs no `ok` turn. After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel`; it starts a new worker session with the init task and keeps the reviewer session, step count, turn history, and PR. Ask the user for the valid model.
+- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run. On the first turn of that role it needs no `ok` turn. After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel` or `transient: "no-route"`; it starts a new worker session with the init task and keeps the reviewer session, step count, turn history, and PR. Ask the user for the valid model.
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.
@@ -29,16 +29,20 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 ## Dispatch error replies
 
 - `status: "error"` carries `error`. Treat it as not accepted.
-- An error envelope can carry `"transient": "capacity"` or `"transient": "connection"`. It means
-  the last failure event of the turn was a provider capacity reply or a dropped provider
-  connection. It is a provider outage and not a reviewer fault. OpenCode marks `"connection"` only when
-  the last failure event is a provider connection reset and the OpenCode process exited with code 1.
-  A turn is not marked when its last failure event carries another cause.
+- An error envelope can carry `"transient": "capacity"`, `"transient": "connection"`, or
+  `"transient": "no-route"`. It means the last failure event of the turn was a provider capacity
+  reply, a dropped provider connection, or a provider report of no route to the model. It is a
+  provider outage and not a reviewer fault. OpenCode marks `"connection"` only when the last
+  failure event is a provider connection reset and the OpenCode process exited with code 1. A
+  `no-route` mark proves no retirement, because a provider can report it for a model that is still
+  available. A turn is not marked when its last failure event carries another cause.
   - Consecutive transient failures stay marked. The runtime ignores a malformed or truncated final line.
   - The turn charged its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
-    transient.
+    transient. For `no-route`, dispatch the same turn again at most two times, then abort and name
+    the no-route failure in the reason. After that limit the parent can change the worker model with
+    `set-model`, or abort.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](../reference/architecture.md#supported-agents).
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last

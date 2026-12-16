@@ -886,6 +886,132 @@ test("set-model accepts a worker refused model after an ok turn and restarts its
   expect(seen.at(-1).prompt).toContain("Init task:\nFix the flaky test.");
 });
 
+/** A failed turn that the adapter marks as a transient no-route failure (issue #2402). */
+const noRouteFailure = () =>
+  Object.assign(new Error("Model unavailable"), { transient: "no-route" });
+
+// Usefulness: verifies a worker whose latest turn failed with transient no-route after an earlier
+// ok turn takes a model change and restarts its session, so a model the provider cannot route to
+// does not end the run.
+test("set-model accepts a worker no-route failure after an ok turn and restarts its session", async () => {
+  const seen = [];
+  const worker = recordingAdapter([]);
+  worker.run = async (state, prompt) => {
+    seen.push({ model: state.model, incomingSessionId: state.sessionId, prompt });
+    if (seen.length === 1) {
+      state.sessionId = "worker-session";
+      return REPORT;
+    }
+    if (seen.length === 2) {
+      throw noRouteFailure();
+    }
+    state.sessionId ??= "worker-session-2";
+    return REPORT;
+  };
+  const reviewer = recordingAdapter([]);
+  reviewer.run = async (state) => {
+    state.sessionId ??= "reviewer-session";
+    return ACCEPT;
+  };
+  const agents = { fake1: worker, fake2: reviewer };
+  const { repo } = await startRun({
+    initFlags: ["--worker-model", "gpt-6.1", "--reviewer-model", "gpt-6.1"],
+    agents,
+  });
+  expect((await reviewerTurn(repo, agents)).exitCode).toBe(0);
+  const failed = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.payload).toMatchObject({ transient: "no-route" });
+  expect(failed.payload.refusedModel).toBeUndefined();
+  const before = await readRepoState(repo);
+  expect(before.turns.filter((turn) => turn.role === "worker").at(-1)).toMatchObject({
+    status: "error",
+    transient: "no-route",
+  });
+
+  const changed = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(changed.exitCode).toBe(0);
+  const after = await readRepoState(repo);
+  expect(after.roles.worker).toMatchObject({ model: "gpt-6.1-sol", sessionId: null });
+  expect(after.roles.reviewer).toEqual(before.roles.reviewer);
+  expect(
+    (
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      })
+    ).exitCode,
+  ).toBe(0);
+  expect(seen.at(-1)).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
+});
+
+// Usefulness: verifies a capacity or connection failure does not open the worker model-change
+// exception, so only no-route counts as a possible lost model.
+test("set-model refuses a worker model change after a capacity or connection failure", async () => {
+  for (const transient of ["capacity", "connection"]) {
+    const seen = [];
+    const worker = recordingAdapter([]);
+    worker.run = async (state) => {
+      seen.push(state.model);
+      if (seen.length === 1) {
+        state.sessionId = "worker-session";
+        return REPORT;
+      }
+      throw Object.assign(new Error("provider failed"), { transient });
+    };
+    const agents = { fake1: worker, fake2: recordingAdapter([]) };
+    const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+    for (let turn = 0; turn < 2; turn += 1) {
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      });
+    }
+    const before = await readRepoState(repo);
+    const refused = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+    expect(refused.exitCode, transient).toBe(1);
+    expect(refused.payload.error, transient).toContain("completed a turn");
+    expect(await readRepoState(repo)).toEqual(before);
+  }
+});
+
+// Usefulness: verifies a later worker turn without the no-route class closes the exception, so
+// only the latest worker turn decides.
+test("set-model refuses a worker model change when a later turn has no no-route class", async () => {
+  let call = 0;
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    call += 1;
+    if (call === 1) {
+      state.sessionId = "worker-session";
+      return REPORT;
+    }
+    if (call === 2) {
+      throw noRouteFailure();
+    }
+    throw new Error(REFUSED);
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  for (let turn = 0; turn < 3; turn += 1) {
+    await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+      agents,
+      stdin: stdinPrompt,
+    });
+  }
+  const before = await readRepoState(repo);
+  expect(before.turns.at(-1)).toMatchObject({ role: "worker", status: "error" });
+  expect(before.turns.at(-1).transient).toBeUndefined();
+
+  const refused = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("completed a turn");
+  expect(await readRepoState(repo)).toEqual(before);
+});
+
 // Usefulness: verifies a later worker turn without refusedModel closes the worker model-change
 // exception, so only the latest worker turn decides and an ordinary conversation is not split.
 test("set-model refuses a worker model change when a later turn has no refusedModel", async () => {

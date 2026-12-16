@@ -44,6 +44,21 @@ export function reviewerRefusalFromData(data) {
 }
 
 /**
+ * The result of the latest worker turn in the whole transcript, or null. A worker invocation with
+ * no later result is a later worker turn, such as a canceled turn, so it yields null too.
+ * @param {object[]} events the transcript events
+ */
+function latestWorkerResult(events) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (!isJsonObject(event)) continue;
+    if (event.type === "invocation" && event.role === "worker") return null;
+    if (event.type === "result" && event.role === "worker") return event.result ?? null;
+  }
+  return null;
+}
+
+/**
  * The refused model of the latest worker turn in the whole transcript, or null. This is the
  * manual continuation condition: the latest worker invocation must have a failed result with
  * `refusedModel`, regardless of how the run ended. A later worker invocation with no result, or
@@ -53,16 +68,37 @@ export function reviewerRefusalFromData(data) {
  */
 export function latestWorkerRefusedModelFromData(data) {
   if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
-  for (let index = data.events.length - 1; index >= 0; index -= 1) {
-    const event = data.events[index];
-    if (!isJsonObject(event)) continue;
-    // A worker invocation with no later result is a later worker turn, such as a canceled turn.
-    // It closes the exception even though an earlier worker result named a refused model.
-    if (event.type === "invocation" && event.role === "worker") return null;
-    if (event.type !== "result" || event.role !== "worker") continue;
-    const result = event.result;
-    if (result?.status !== "error" || typeof result.refusedModel !== "string") return null;
-    return result.refusedModel === "" ? null : result.refusedModel;
+  const result = latestWorkerResult(data.events);
+  if (result?.status !== "error" || typeof result.refusedModel !== "string") return null;
+  return result.refusedModel === "" ? null : result.refusedModel;
+}
+
+/**
+ * Whether the latest worker turn in the whole transcript failed with `transient: "no-route"`.
+ * It opens the same manual continuation exception as `refusedModel`, and a later worker
+ * invocation or result closes it.
+ * @param {unknown} data the parsed transcript
+ */
+export function latestWorkerNoRouteFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return false;
+  const result = latestWorkerResult(data.events);
+  return result?.status === "error" && result.transient === "no-route";
+}
+
+/** The index where the final attempt segment starts, after the last `continued` boundary. */
+function finalSegmentStart(events) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (isJsonObject(event) && event.type === "continued") return index + 1;
+  }
+  return 0;
+}
+
+/** The last result event of the segment that starts at `start`, or null. */
+function lastResultInSegment(events, start) {
+  for (let index = events.length - 1; index >= start; index -= 1) {
+    const event = events[index];
+    if (isJsonObject(event) && event.type === "result") return event;
   }
   return null;
 }
@@ -78,21 +114,25 @@ export function latestWorkerRefusedModelFromData(data) {
 export function workerRefusedModelFromData(data) {
   if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
   if (!finalRunAborted(data)) return null;
-  let start = 0;
-  for (let index = data.events.length - 1; index >= 0; index -= 1) {
-    const event = data.events[index];
-    if (isJsonObject(event) && event.type === "continued") {
-      start = index + 1;
-      break;
-    }
-  }
-  for (let index = data.events.length - 1; index >= start; index -= 1) {
-    const event = data.events[index];
-    if (!isJsonObject(event) || event.type !== "result") continue;
-    if (event.role !== "worker") return null;
-    const result = event.result;
-    if (result?.status !== "error" || typeof result.refusedModel !== "string") return null;
-    return result.refusedModel === "" ? null : result.refusedModel;
-  }
-  return null;
+  const event = lastResultInSegment(data.events, finalSegmentStart(data.events));
+  if (event?.role !== "worker") return null;
+  const result = event.result;
+  if (result?.status !== "error" || typeof result.refusedModel !== "string") return null;
+  return result.refusedModel === "" ? null : result.refusedModel;
+}
+
+/**
+ * Whether the last child turn in the final attempt segment is a worker turn that failed with
+ * `transient: "no-route"`. The segment and abort rule is the one of
+ * `workerRefusedModelFromData`. This class records no refused model, because it does not prove a
+ * retirement.
+ * @param {unknown} data the parsed transcript
+ */
+export function workerNoRouteFromData(data) {
+  if (!isJsonObject(data) || !Array.isArray(data.events)) return false;
+  if (!finalRunAborted(data)) return false;
+  const event = lastResultInSegment(data.events, finalSegmentStart(data.events));
+  if (event?.role !== "worker") return false;
+  const result = event.result;
+  return result?.status === "error" && result.transient === "no-route";
 }

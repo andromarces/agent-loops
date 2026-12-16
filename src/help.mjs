@@ -135,6 +135,9 @@ Subcommands:
                                 refusedModel records the configured transcript worker model as
                                 refused, with null for the CLI default, and continues with
                                 --fallback-worker-model on the same transcript and pull request.
+                                A final aborted attempt ending on a worker turn with transient
+                                no-route continues with the fallback too, but records no refused
+                                model, so each fresh item still starts with the primary model.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
                                 started loop changes only after its own refusal, and the setting
@@ -266,7 +269,8 @@ Role operations:
                                 ok turn, the model or CLI of the reviewer whose
                                 latest turn is a provider-safety refusal, or the
                                 model of the worker whose latest turn failed with
-                                refusedModel after an earlier ok turn, on an active
+                                refusedModel or transient no-route after an earlier ok turn, on
+                                an active
                                 run, with --worker-model or --reviewer-model
                                 (exactly one). --reviewer <cli> with --reviewer-model
                                 changes the reviewer CLI, and --reviewer-effort sets
@@ -275,7 +279,7 @@ Role operations:
                                 first turn that a recognized model refusal ends
                                 charges no step. A successful change on the reviewer
                                 path or the worker exception starts a new session with
-                                the init task; a later worker turn without refusedModel
+                                the init task; a later worker turn with neither class
                                 closes the worker exception, and a run with no ok
                                 worker turn keeps its present rule. Needs the stored
                                 --parent-session id. Refuses a role with an ok turn
@@ -462,8 +466,9 @@ Options:
                                 an omitted one. The reviewer CLI or model may change after a final
                                 aborted attempt ending with that provider-safety refusal, and the
                                 worker model may change when the transcript's latest worker turn
-                                was refused with refusedModel, even after a cancel or another
-                                ending, with the same worker CLI and effort; a later worker
+                                was refused with refusedModel or failed with transient no-route,
+                                even after a cancel or another ending, with the same worker CLI
+                                and effort; a later worker
                                 invocation without a result closes that exception. Each starts a
                                 new session, and any other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
