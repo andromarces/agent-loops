@@ -213,10 +213,19 @@ const REFUSAL_RULE = [
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
-const REPORT_FORMAT_BLOCKS = {
-  json: "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required; `checks`, `notes`, and `deferred` are optional, and the record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.\n\nA worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn of the same role that asks only for the report record of the previous turn, with the keys in order, and no new work. Never use the response text (the interactive envelope's `raw`) as the report or read a verdict from it. Key the rule on `report: null`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\nBoth the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.",
-};
-const REPORT_FORMAT_BLOCK = REPORT_FORMAT_BLOCKS.json;
+const REPORT_INTRO =
+  "Each child turn ends with one tagged JSON report record. In the record, `conclusion`, `why`, and `blockers` are required; `checks`, `notes`, and `deferred` are optional, and the record stays valid when the child omits them. The keys in order are `conclusion`, `why`, `blockers`, `checks`, `notes`, `deferred`, and `verdict` for a reviewer.";
+const REPORT_EXACT_RULE =
+  "Both the null-report reviewer turn and the follow-up result must carry `reviewed.exact: true`. They must also share the same `reviewed.head` and `reviewed.digest`. Otherwise, treat the restated verdict as void. This applies when an exact value is not true, a head or digest differs, or a reviewed state is absent. Dispatch a full run_reviewer turn on the current state.";
+
+// The json report block for one mode. A review-only run names only the reviewer in the null-report rule.
+function reportFormatBlock(mode) {
+  const lead =
+    mode === "review-only"
+      ? "A reviewer result with `report: null` gets one run_reviewer turn"
+      : "A worker or reviewer result with `report: null` gets one run_worker or run_reviewer turn";
+  return `${REPORT_INTRO}\n\n${lead} of the same role that asks only for the report record of the previous turn, with the keys in order, and no new work. Never use the response text (the interactive envelope's \`raw\`) as the report or read a verdict from it. Key the rule on \`report: null\`, never on the child CLI. For a reviewer follow-up, credit the restated verdict only on an exact snapshot.\n\n${REPORT_EXACT_RULE}`;
+}
 
 // The follow-up rule of outside-block pointers and copied init task values, worded for the run
 // report format (ADR 0190, ADR 0257).
@@ -635,10 +644,14 @@ const CONTINUED_LEAD =
  * changed. The budget is new, and no reviewer accept carries over unless the
  * runtime restored the earlier gate state. Empty for a fresh run, so that prompt stays byte for byte as before.
  */
-function continuedBlock(continued, gateRestored) {
+function continuedBlock(continued, gateRestored, mode = null) {
   if (!continued) return "";
   if (gateRestored) {
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.`;
+    const lastSentence =
+      mode === "review-only"
+        ? "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn."
+        : "If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.";
+    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
   }
   return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish. Under --require-accept the runtime refuses a finish until you do.`;
 }
@@ -783,6 +796,20 @@ export function initialPrompt({
   waitCommand = waitChecksCommand({ cwd }),
   bodyLock = bodyLockCommandForms(),
 }) {
+  const reviewOnly = mode === "review-only";
+  const closingBullet =
+    "- When a PR resolves its issue only in part, read the commit messages of the PR branch before finish. A closing keyword in one, such as `Closes #N`, closes the issue at merge, even after the PR body says `Refs`. " +
+    (reviewOnly ? "Record the finding under `open`." : "Dispatch a worker to remove it.");
+  const missingBullet =
+    "- For PR work that must close an issue, read `closingIssuesReferences` on the PR before finish. " +
+    (reviewOnly
+      ? "A missing issue goes under `open`."
+      : "A missing issue gets a worker turn before the final reviewer turn.") +
+    "\n  - When the PR base is not the default branch, skip that read. Record under `open` that the issue needs a manual close after the merge or a Development-panel link.";
+  const droppedParentRules = reviewOnly
+    ? ""
+    : "\n- A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.\n- When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under `open` in the finish summary.\n" +
+      sharedBodyEditBlock(bodyLock);
   return escapeLineSeparators(
     `
 You are the orchestrator in an automated multi-agent coding loop.
@@ -790,12 +817,11 @@ Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly. The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it.${planModeBlock(orchestratorKind)}
 ${REMOTE_WRITE_RULE}
 
-You have two child roles:
-- worker: Implements changes, runs checks and tests, and reports findings and progress.
-- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state; writes only to ignored paths or temporary files outside the repository are allowed.
+You have ${reviewOnly ? "one child role" : "two child roles"}:
+${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state; writes only to ignored paths or temporary files outside the repository are allowed.
 
 You have a maximum step budget of ${maxSteps} steps.
-A step is consumed only when you dispatch a child role (run_worker or run_reviewer).
+A step is consumed only when you dispatch a child role (${reviewOnly ? "run_reviewer" : "run_worker or run_reviewer"}).
 Actions that do NOT consume a step: finish, abort, repair turns, and the pull request check status read on a gated run.
 
 Respond with one JSON object and nothing else. A \`\`\`json fence is accepted.
@@ -816,8 +842,7 @@ When you dispatch the reviewer, name the guards and contracts that the change pu
 When you dispatch a reviewer turn, the prompt carries the tagged report record rule. The child ends with one record whose keys are \`conclusion\`, \`why\`, \`blockers\`, \`checks\`, \`notes\`, \`deferred\`, and \`verdict\` last.
 
 Completion:
-- Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns a record with verdict accept on that state.
-- When no worker turn has run, the task is review-only: finish after the reviewer report, whatever the verdict, and record the verdict in verified.
+- ${reviewOnly ? "Do not finish before a reviewer turn has run. Finish" : "Do not finish while the latest changed state lacks a reviewer accept. After any worker turn, call finish only once a later reviewer turn returns a record with verdict accept on that state.\n- When no worker turn has run, the task is review-only: finish"} after the reviewer report, whatever the verdict, and record the verdict in verified.
 ${
   mode === "review-only"
     ? `
@@ -832,27 +857,23 @@ ${
   - When the task requires a deferred or unverified item to be tracked elsewhere, dispatch one worker turn for that edit before the final reviewer turn. The rule also holds when the task names where a check that needs a live run or another OS is tracked. A worker's earlier judgment that no item is needed never overrides a later reviewer report of an unrun live or other-OS check. When the tracking edit is still undone at finish, record the missing edit under notDone and keep the unrun item itself under deferred.
 `
 }
-- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After a worker turn, that reviewer turn must return a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
-${REPORT_FORMAT_BLOCK}
+- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After a worker turn, that reviewer turn must return a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored, mode)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
+${reportFormatBlock(mode)}
 
-Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input, so a worker checks value is reported evidence and never an accept.
+Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input${reviewOnly ? "" : ", so a worker checks value is reported evidence and never an accept"}.
 
-A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request. For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning. The run supplies the PR number, and the head commit comes from that PR.
+A reviewer result carries the runtime-owned reviewed state: head, clean, exact, and digest. A task is PR work when its change is delivered on a pull request.${reviewOnly ? "" : " For PR work, name the PR branch in the worker prompt: the worker commits and pushes there, so the PR head equals the reviewed head. The worker prompt carries the named-refspec push rule and the matching push-default warning."} The run supplies the PR number, and the head commit comes from that PR.
 
-In a headless run, the task names the PR number. After each push, when the branch has an open PR, the worker updates the PR body in place so that it describes the pushed head. It updates the PR title in place so that it describes the same head. It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE} Apply these parent rules:
+In a headless run, the task names the PR number.${reviewOnly ? "" : ` After each push, when the branch has an open PR, the worker updates the PR body in place so that it describes the pushed head. It updates the PR title in place so that it describes the same head. It adds no revision log to the body or to a comment. ${PR_BODY_SCOPE}`} Apply these parent rules:
 - Compare reviewed.head with the PR head before finish; for PR work, resolve the PR head from the run's PR number.
 - Require reviewed.clean: true for PR work.
-- When a PR resolves its issue only in part, read the commit messages of the PR branch before finish. A closing keyword in one, such as \`Closes #N\`, closes the issue at merge, even after the PR body says \`Refs\`. Dispatch a worker to remove it.
-- For PR work that must close an issue, read \`closingIssuesReferences\` on the PR before finish. A missing issue gets a worker turn before the final reviewer turn.
-  - When the PR base is not the default branch, skip that read. Record under \`open\` that the issue needs a manual close after the merge or a Development-panel link.
-- A worker result carries workTree, the runtime-owned head and clean state read after the turn. A failed worker turn carries workTree too, because the turn can commit before it fails. For PR work, when workTree shows clean: false, dispatch a worker to commit or discard the leftover change, not a reviewer.
-- When a worker report says its edit landed in another checkout, stop the run, and leave that checkout to the user. Report the paths under \`open\` in the finish summary.
-${sharedBodyEditBlock(bodyLock)}
+${closingBullet}
+${missingBullet}${droppedParentRules}
 - Treat an accept without a non-empty checks value as not accepted.
 - When the PR head cannot be resolved, do not finish as verified. Abort, or record the unresolved compare under notDone and open in the finish summary.
 - When you record an unresolved PR-head compare in a finish instead of aborting, add "unresolvedCompare": true to the finish action. The runtime records an unresolved-compare event and the headless run exits 4 instead of 0, so the recorded finish stays machine-distinct from a verified one. That marker is the only machine-readable record of the compare, and nothing else in the run distinguishes an omitted marker from a verified finish, so always set it.
 
-A task whose change is outside the work tree, such as a service configuration that a worker applies on a remote host, leaves reviewed.head at the unchanged base commit, and the runtime identity fields and finish gates cover the work tree only. For such a task:
+A task whose change is outside the work tree, such as a service configuration ${reviewOnly ? "on a remote host" : "that a worker applies on a remote host"}, leaves reviewed.head at the unchanged base commit, and the runtime identity fields and finish gates cover the work tree only. For such a task:
 - An accept is the reviewer report on the out-of-tree state at the time of that turn, not an identity that the runtime checks.
 - Name the out-of-tree system and its read-only limits in the reviewer prompt, for example no service restart and no file write on the host. The runtime mutation check does not see a write to that system.
 - State in verified that reviewed identifies no change, and name what the reviewer checked on the out-of-tree system.
@@ -860,12 +881,12 @@ A task whose change is outside the work tree, such as a service configuration th
 
 Name a durable path for a kept artifact, such as the operator's scratch path or a task-named path. Never name a path under the directory that \`TMPDIR\`, \`TEMP\`, or \`TMP\` names.
 
-The work tree arrives with its dependencies installed. Before the first dispatch, the operator that created it ran the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example \`pnpm install --frozen-lockfile\`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file. No worker or reviewer installs them. Never tell a worker to link or junction the \`node_modules\` of another checkout into the work tree, or to run an install in another checkout.
+The work tree arrives with its dependencies installed. Before the first dispatch, the operator that created it ran the dependency setup that the repository documents for its tests. For a Node project, that is the lockfile install, for example \`pnpm install --frozen-lockfile\`. For another toolchain, it is the documented setup, for example a virtual environment built from a hashed requirements file.${reviewOnly ? " The reviewer installs none." : " No worker or reviewer installs them. Never tell a worker to link or junction the `node_modules` of another checkout into the work tree, or to run an install in another checkout."}
 
-A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, state the affected paths in the worker prompt, so the worker does not restore them.
+A linked work tree with \`extensions.worktreeConfig\` on can inherit the sparse checkout of the main work tree. The work tree then lacks every tracked file that the main work tree excludes. The operator disables it with \`git sparse-checkout disable\` in the work tree before the run. When the exclusion stays, ${reviewOnly ? "state the affected paths in the reviewer prompt, so the reviewer does not report them as deleted" : "state the affected paths in the worker prompt, so the worker does not restore them"}.
 
 Map the report fields into the finish summary:
-- Carry each Deferred item forward from every worker or reviewer turn. An item leaves the list when a later worker turn reports it done and a later reviewer accept covers that state; record it in changed. The items that remain at finish go into deferred.
+- Carry each Deferred item forward from every ${reviewOnly ? "reviewer turn." : "worker or reviewer turn. An item leaves the list when a later worker turn reports it done and a later reviewer accept covers that state; record it in changed."} The items that remain at finish go into deferred.
 - ${DEFERRED_NOT_NOT_DONE_RULE}
 - Report each envelope field that its result prompt places under \`open\` in \`open\` of the finish summary.
 - Report each envelope field that its result prompt places under \`notes\` in \`notes\` of the finish summary.
