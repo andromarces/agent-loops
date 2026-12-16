@@ -30,7 +30,7 @@ import {
 } from "../../src/prompts/orchestrator.mjs";
 import { runLoop } from "../../src/runtime.mjs";
 import { REQUIRED_SUMMARY_KEYS } from "../../src/contracts/orchestrator-action.mjs";
-import { bodyLockCommandForms } from "../../src/prompts/rules.mjs";
+import { bodyLockCommandForms, REMOTE_WRITE_ACTIONS } from "../../src/prompts/rules.mjs";
 import { workerPrompt } from "../../src/prompts/worker.mjs";
 import { scripted } from "../agent-doubles.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -1342,6 +1342,74 @@ test("follow-up prompt builders list only actions the run mode accepts", () => {
     for (const mode of ["work-first", "review-first", null]) {
       expect(offersWorker(build(mode)), name + " " + String(mode)).toBe(true);
     }
+  }
+});
+
+// Usefulness: verifies the remote-write rule in review-only keeps the full ban and every barred action in each of the five builders and drops the status-read sentence that run never permits, while the other modes keep that sentence, so reverting any one builder's mode pass fails (issue #2387).
+test("the remote-write rule drops the status-read sentence only in review-only, in every builder", () => {
+  const builders = [
+    ["initialPrompt", (mode) => initialPrompt({ task: "T", maxSteps: 10, mode })],
+    ["repairPrompt", (mode) => repairPrompt("bad action", mode)],
+    [
+      "resultPrompt",
+      (mode) =>
+        resultPrompt({
+          result: { role: "reviewer", status: "ok", response: "done" },
+          stepsUsed: 1,
+          maxSteps: 5,
+          mode,
+        }),
+    ],
+    ["refusalPrompt", (mode) => refusalPrompt("Finish refused: no reviewer turn.", mode)],
+    ["planModeRetryPrompt", (mode) => planModeRetryPrompt("plan mode", mode)],
+  ];
+  const ban = "You must NOT write to GitHub or any remote.";
+  const statusRead =
+    "A status read changes nothing, so it is not a write, and agent-loop role wait-checks stays allowed where the run permits it.";
+  const ruleLine = (text) => text.split("\n").find((line) => line.startsWith(ban)) ?? "";
+  for (const [name, build] of builders) {
+    const reviewOnly = ruleLine(build("review-only"));
+    expect(reviewOnly, name).toBe(ban + " " + REMOTE_WRITE_ACTIONS);
+    expect(reviewOnly, name).not.toContain("wait-checks");
+    expect(reviewOnly, name).not.toContain("A status read changes nothing");
+    for (const mode of ["work-first", "review-first", null]) {
+      expect(ruleLine(build(mode)), name + " " + String(mode)).toBe(
+        ban + " " + REMOTE_WRITE_ACTIONS + " " + statusRead,
+      );
+    }
+  }
+});
+
+// Usefulness: verifies the testRun rule in review-only keeps the slot and reviewer-turn facts and names no worker turn, while the other modes name worker and reviewer turns, so reverting the testRun mode gate fails (issue #2387).
+test("the testRun rule names reviewer turns only in review-only", () => {
+  const render = (mode) =>
+    resultPrompt({
+      result: {
+        role: "reviewer",
+        status: "ok",
+        response: "done",
+        testRun: { status: "fail", exitCode: 1, advisory: true },
+      },
+      stepsUsed: 1,
+      maxSteps: 5,
+      mode,
+    });
+  const ruleBlock = (text) => {
+    const at = text.indexOf("- This run has a test command");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const end = text.indexOf("\nYou must NOT write to GitHub", at);
+    return text.slice(at, end === -1 ? undefined : end);
+  };
+  const reviewOnly = ruleBlock(render("review-only"));
+  expect(reviewOnly).toContain(
+    "  - The command runs inside a test slot, and reviewer turns run a full suite only through the test slot wrapper.",
+  );
+  expect(reviewOnly).not.toContain("worker");
+  for (const mode of ["work-first", "review-first", null]) {
+    const other = ruleBlock(render(mode));
+    expect(other, String(mode)).toContain(
+      "  - The command runs inside a test slot, and worker and reviewer turns run a full suite only through the test slot wrapper.",
+    );
   }
 });
 

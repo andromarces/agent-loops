@@ -899,11 +899,11 @@ test("a review-only run refuses a finish with no reviewer report", async () => {
   }
 });
 
-// Usefulness: verifies every orchestrator turn prompt of a headless run carries the
-// no-remote-write rule and keeps the wait-checks status read allowed: the repair
-// turn, the finish refusal, and the result turn each stand alone, because a
-// resumed session can open a new conversation without the initial prompt, which
-// the agy fallback does (issue #422).
+// Usefulness: verifies every orchestrator turn prompt of a review-only headless
+// run carries the no-remote-write rule without the wait-checks status-read
+// sentence that run never permits: the repair turn, the finish refusal, and
+// the result turn each stand alone, because a resumed session can open a new
+// conversation without the initial prompt, which the agy fallback does (issue #422, #2387).
 test("every orchestrator turn prompt carries the remote-write rule", async () => {
   const repo = await cleanRepo();
   try {
@@ -943,8 +943,12 @@ test("every orchestrator turn prompt carries the remote-write rule", async () =>
     expect(prompts[2]).toContain("Finish refused");
     expect(prompts[3]).toContain("Role execution result");
     for (const prompt of prompts) {
-      expect(prompt).toContain("You must NOT write to GitHub or any remote");
-      expect(prompt).toContain("agent-loop role wait-checks stays allowed");
+      const rule = prompt
+        .split("\n")
+        .find((line) => line.startsWith("You must NOT write to GitHub"));
+      expect(rule).toContain("You must NOT write to GitHub or any remote");
+      expect(rule).not.toContain("agent-loop role wait-checks stays allowed");
+      expect(rule).not.toContain("A status read changes nothing");
     }
   } finally {
     await removePath(repo);
