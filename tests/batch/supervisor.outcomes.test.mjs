@@ -26,6 +26,7 @@ import {
   roots,
   valueAfter,
   waitForLaunch,
+  waitForRunningChild,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
 
@@ -669,6 +670,7 @@ test("a refused fallback worker model fails its loop and skips queued items", as
       deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
     });
     await waitForLaunch(fallbackRefused);
+    await waitForRunningChild(runsRoot, prepared.id, 1);
     expect(second.calls).toHaveLength(0);
     fallbackRefused.pending[0].resolve({ exitCode: 1 });
     const { exitCode, summary } = await run;

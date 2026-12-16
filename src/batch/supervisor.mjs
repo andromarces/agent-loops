@@ -1695,7 +1695,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // control for this one loop is applied instead of the normal finish, so the other loops keep
   // running. The interruption flag is read after the child settles, so a stop that arrives during
   // the wait is recorded.
-  const settleChild = async (issue, child, interruptedNow) => {
+  const settleChild = async (issue, child, interruptedNow, isCurrent = () => true) => {
     const { exitCode } = await child.done;
     child.close?.();
     children.delete(issue);
@@ -1793,12 +1793,13 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       await finishChild(issue, exitCode, { interrupted: interruptedNow() });
       // A fallback relaunch registers its own child, which keeps the loop lock until that child
       // settles. The settle promise of this child stays in `active` during its own finish.
-      if (!children.has(issue)) await releaseLoopLock(issue);
+      if (isCurrent() && !children.has(issue)) await releaseLoopLock(issue);
       await notifyOwnerMergeOnly();
     } finally {
       // A fallback relaunch keeps the loop's slot, so it never runs beside the next loop. Every
-      // other finish releases the slot after its reconciliation.
-      if (!children.has(issue)) slots.delete(issue);
+      // other finish releases the slot after its reconciliation. A newer settle chain owns the
+      // slot even when the fallback child already settled while this chain was finishing.
+      if (isCurrent() && !children.has(issue)) slots.delete(issue);
     }
   };
 

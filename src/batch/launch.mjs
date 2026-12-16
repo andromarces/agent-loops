@@ -87,6 +87,8 @@ export function createLoopLauncher({
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
+  // Each settle chain owns its issue's slot and lock until a fallback relaunch replaces it.
+  const currentSettle = new Map();
   const refreshOpenPr = async () => {
     try {
       const closures = await readOpenPrClosures({
@@ -624,8 +626,15 @@ export function createLoopLauncher({
     if (isStopped()) child.kill?.("SIGINT");
     await changeLoop(issue, { pid: child.pid ?? null, startTime: child.startTime ?? null });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
+    const settleToken = Symbol("settle");
+    currentSettle.set(issue, settleToken);
     const promise = (async () => {
-      await settleChild(issue, child, () => isStopped());
+      await settleChild(
+        issue,
+        child,
+        () => isStopped(),
+        () => currentSettle.get(issue) === settleToken,
+      );
     })();
     active.set(issue, promise);
     // Both handlers keep the settle chain handled, and a failed checkpoint write is logged. A
