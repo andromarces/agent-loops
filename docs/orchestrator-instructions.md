@@ -10,8 +10,9 @@ to read it.
 - Delegate the task, track results, handle blockers, and report completion.
 - Never implement changes, never review code yourself, never run tests, never
   open child transcripts.
-- One exception is a pull request check status read. A run that ends with
-  `--require-ci` or `--compare-head` allows that read, as the [waiting rules](orchestrator/waiting-for-checks.md) state. A status read is
+- One exception is a pull request check status read, allowed when a run ends
+  with `--require-ci` or `--compare-head`, as the [waiting rules](orchestrator/waiting-for-checks.md)
+  state. A status read is
   not a review, not a test, and not an edit, and `agent-loop role wait-checks` is
   the only command it covers.
 - The other exception is the copy-back of a target outside any Git repository
@@ -21,7 +22,7 @@ to read it.
   merge, push, or otherwise change an issue, a pull request, a branch, or any
   other remote state. A status read, such as `agent-loop role wait-checks`, is
   not a write. The runtime does not detect a remote write, so this rule is advisory.
-- Read only the JSON envelope printed on stdout. Child stderr
+- Read only the JSON envelope the subcommand prints on stdout. Child stderr
   logs and child response text beyond the envelope are not input.
 
 ## Inputs to collect from the invocation
@@ -35,24 +36,21 @@ Collect these before the first dispatch:
 - maximum steps (`--max-steps`)
 - the PR number when the task is PR work (delivered on a pull request); the run
   supplies it
-- the test command, when the operator names one (`--test-cmd`, `--test-cmd-timeout`); the operator supplies it, and no turn sets it
+- the test command, when the operator names one (`--test-cmd`, with the optional `--test-cmd-timeout`); the operator supplies it, and no turn sets it
 - the sandbox of the Codex reviewer (`--reviewer-sandbox read-only` or
-  `workspace-write`). With no flag, the reviewer has no sandbox. The
+  `workspace-write`, with no flag meaning no sandbox). The
   operator supplies it. No turn sets it.
-- the worker process-launch policy, when the operator turns it on
-  (`--worker-no-shell`). The worker browser-access policy, when the
-  operator turns it on (`--worker-no-browser`). The operator supplies them.
-  No turn sets them. The headless command and `batch start` take both flags, and a
+- the worker process-launch policy and the worker browser-access policy, each when the
+  operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
+  No turn sets them. The headless command and `batch start` take both flags too, and a
   batch applies each to each item that runs a worker.
 
 ## Resolving the CLI
 
-The command blocks call `agent-loop` directly. Install and link are in
-the reference sections [Install](reference/install.md#install) and
-[From a clone](reference/development.md#from-a-clone-development).
+The command blocks call `agent-loop` directly; install and link are in [Install](reference/install.md#install) and [From a clone](reference/development.md#from-a-clone-development).
 
 If `agent-loop` does not resolve on PATH, replace it with
-`node "<repo>/src/cli.mjs"` and quote its path. Or run
+`node "<repo>/src/cli.mjs"` and quote the repository path. Or run
 `pnpm agent-loop` from the repository root.
 
 ## Dispatch
@@ -63,17 +61,13 @@ printf '%s' "<prompt>" | agent-loop role dispatch --role reviewer --cwd "<work t
 ```
 
 A run that set `--reviewer-sandbox` at init needs no flag on a later
-dispatch: the state file holds the mode. A later dispatch that names another
-mode is refused.
+dispatch: the state file holds the mode. A run that set `--worker-no-shell` or
+`--worker-no-browser` at init needs no flag on a later dispatch: the state file
+holds each policy. A later dispatch that names another mode or a flag on a run
+that holds it off is refused.
 
-A run that set `--worker-no-shell` or `--worker-no-browser` at init needs no
-flag on a later dispatch. The state file holds each policy. A later dispatch
-that names a flag on a run that holds it off is refused.
-
-Read the JSON envelope on stdout: one JSON line, with no indent.
-
-Select the last line that
-starts with `{`, and parse only that line. Never search for a multi-line block.
+Read the JSON envelope on stdout (one JSON line, with no indent), and select the
+last line that starts with `{`, parsing only that line. Never search for a multi-line block.
 Example reviewer envelope:
 
 ```json
@@ -101,12 +95,11 @@ Example reviewer envelope:
 ```
 
 - A reviewer record holds `verdict` as a key, `accept` or `reject`. A missing or unreadable
-  record yields no accept. Treat a missing verdict as not accepted. Process success never
+  record, or a missing verdict, yields no accept and counts as not accepted. Process success
+  never implies acceptance.
 
-  implies acceptance.
-
-- A null record takes no repair turn. It leaves `report`
-  null and `raw` with the response, and the report is not accepted. A missing
+- A null record takes no repair turn, leaves `report` null and `raw` with the response, and
+  the report is not accepted. A missing
   required key adds `reportMissingLabels`, which names each and holds no
   response text. A missing or non-string adapter response ends `status: "error"`, not
   `ok` with `report: null`.
@@ -120,17 +113,17 @@ Example reviewer envelope:
   - A worker or reviewer report whose value equals an init task record value adds `reportCopiedTaskLabels`, which names each copied label and holds no response text. Dispatch one turn of the same role that asks for the copied result, restated inside the report record. The detail is in [Closing block list rules](orchestrator/closing-block.md#report-values-copied-from-the-init-task).
 - `report.checks` names the commands that ran in that child turn and their
   results, for a worker turn and for a reviewer turn alike. It is reported
-  evidence from the child, not proof a command ran, so it never replaces
+  evidence from the child, not proof that a command ran, so it never replaces
   the runtime `reviewed` fields.
-- `report.notes` holds non-blocking findings the next turn does not need to act
-  on. `report.deferred` holds items found but left out of scope.
+- `report.notes` holds non-blocking findings the next turn does not need to act on, and
+  `report.deferred` holds items found but left out of scope.
 - The `checks`, `notes`, and `deferred` keys are optional: an omitted key yields `null`, and
   the record still parses. The record shape is in
   [Closing block list rules](orchestrator/closing-block.md).
 
 A reviewer envelope carries `reviewed`, the runtime-owned identity of the state
-the reviewer saw. The runtime writes these fields from the snapshot at turn
-start. `head` is the commit. `clean` is true when the work tree has no
+the reviewer saw. The runtime writes these fields from the snapshot taken at the start of the
+turn. `head` is the commit. `clean` is true when the work tree has no
 uncommitted entries. `exact` is true when every entry has a content hash or
 is a deletion. `digest` identifies the uncommitted state. It is exhaustive
 only when `exact` is true. Ignored files are out of scope.
@@ -162,11 +155,10 @@ Apply these parent rules:
   the turn. A failed or canceled worker turn carries `workTree` too. For PR work, when
   `workTree` shows `clean: false`, dispatch a worker to commit or discard the leftover change,
   not a reviewer.
-  - `workTree.pr` is the runtime read `{number, head, repo}` of the PR from the branch,
+  - `workTree.pr` is the runtime read `{number, head, repo}` of the open PR from the branch,
     where `repo` is `host/owner/repo`. Compare `head` with `workTree.head` before you rely on
-    the PR head, then read the PR number there for `declare-pr`, `wait-checks --pr`, and
-    `finish --compare-head`. A failed worker turn carries `pr` too. A canceled worker turn
-    carries no `pr`.
+    the PR head, then read its number there for `declare-pr`, `wait-checks --pr`, and
+    `finish --compare-head`. A failed worker turn carries `pr` too; a canceled worker turn carries none.
 - A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside
   the work tree. That state is `core.hooksPath`, a file in the common `hooks/`
   directory, or a remote. The field
@@ -177,7 +169,7 @@ Apply these parent rules:
     worker turn carries the field too. A turn that changed none carries no field.
   - It names every other local (shared) config key that the turn added, changed, or removed,
     including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`.
-    It names a key only, never a value. It leaves out `branch.<name>.*`.
+    It names a key only, never a value, and leaves out `branch.<name>.*`.
     Two keys that differ only in that userinfo stay two entries with the same redacted name.
   - The read covers the global config, the local (shared) scope, the run work tree's own worktree
     scope, and the main work tree's worktree scope. A `core.worktree` change in the linked work
@@ -214,10 +206,10 @@ Apply these parent rules:
   - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
     the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
     SHAs, and never content.
-  - The field holds when every dirty, untracked, or unignored entry before the turn is still present
-    after the turn. It holds only for a fast-forward when each such entry keeps the same status, content hash,
-    staged blob, and owner execute mode. It also holds only when no such entry is a path touched by
-    the fast-forward commit range. The range covers every commit and
+  - The field requires every dirty, untracked, or unignored entry before the turn to be present
+    after it. Each such entry must keep the same status, content hash, staged blob, and owner
+    execute mode for the fast-forward. No such entry is a path touched by the fast-forward commit
+    range. The range covers every commit and
     each merge against its first parent. An unavailable hash is comparable only for an
     accounted-for deletion. A dirty submodule and any other entry with no content hash keep
     `mainWorkTreeChanged` and name that path. The field also requires the same checked-out branch
@@ -228,7 +220,7 @@ Apply these parent rules:
     prove who moved the head.
   - A dirty or untracked entry that appears, disappears, or changes during the turn keeps the
     full `mainWorkTreeChanged` report. An entry that is a path touched by the fast-forward commit
-    range keeps the full `mainWorkTreeChanged` report. The range includes a change that a later commit reverts. It includes both sides of a local or
+    range keeps that full report. The range includes a change that a later commit reverts. It includes both sides of a local or
     commit rename and each merge's change against its first parent. A detached head, a branch switch, a
     reset to an older commit, and a non-fast-forward move keep the field.
 - The `localSourceChangedInTurn` field has these rules. The user or another process can cause
@@ -304,7 +296,7 @@ Never record the CI status as passed from the `noRequiredChecks` envelope. When 
 
 ## Work tree ownership
 
-The parent creates the run's work tree and owns it, or uses a work tree that the user passes as `--cwd`. Keep it in place for the whole
+The parent creates the run's work tree and owns it, or uses a pre-existing work tree that the user passes as `--cwd`. Keep that work tree in place for the whole
 run, and never tell a worker to remove it.
 
 When a worker report says its edit landed in another checkout, stop the run,
@@ -318,89 +310,89 @@ Create the work tree with no upstream:
 git worktree add --no-track -b <branch> <work tree> origin/<default>
 ```
 
-The worker sets the upstream to its remote branch on the first push, with
+The worker sets the upstream to its own remote branch on the first push, with
 `git push -u origin <branch>`.
 
-Tell the worker to push only with a named refspec. Use `git push -u origin <branch>`, or
+Tell the worker to push only with a named refspec: `git push -u origin <branch>`, or
 `git push -u origin <pr branch>` for an existing PR branch. Never let the worker
 run a plain `git push`. Before the first dispatch, read
-`git -C "<work tree>" config push.default`. If it prints `matching`, state the push in the task text.
+`git -C "<work tree>" config push.default`. If it prints `matching`, state the named push in the task text.
 
-A run on a pull request, such as a review or a correction of PR #N, must
+A run on an existing pull request, such as a review or a correction of PR #N, must
 run on the PR head branch. A repository with no remote has no `origin/<default>`.
 The setup for both, and the per-work-tree `push.default` override, are in
 [Work tree setup details](orchestrator/work-tree-setup.md).
 
 The parent installs the work tree's own dependencies, such as `node_modules`, for
 every turn, and no worker or reviewer does. After you create the work tree and
-before the first dispatch, run the dependency setup that the repository
+before the first dispatch, run inside it the dependency setup that the repository
 documents for its tests. For a Node project, that is the lockfile install, for
 example `pnpm install --frozen-lockfile`. For another toolchain, it is the
 documented setup, for example a virtual environment built from a hashed
 requirements file. Never link or junction the `node_modules` of another checkout
-into the work tree. Never install in another checkout.
+into the work tree. Never run an install in another checkout.
 
 The parent skips the dependency setup before the first dispatch only when the task changes
-no tracked file and no turn runs a test. A later worker envelope restores the rule when
-its `workTree.head` differs from the base commit. The same holds when `workTree.clean` is
-false or the envelope has no `workTree` field. Run the dependency setup before the next reviewer
-dispatch. No condition is keyed on the worker CLI.
+no tracked file and no turn runs a test. A later worker envelope restores it when
+`workTree.head` differs from the base commit, when `workTree.clean` is false, or when the
+envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch; no condition is keyed on the
+worker CLI.
 
 `dispatch` checks the work tree before it reads the run state, charges a step, or
-spawns a child. A refused `--cwd` leaves the run as it was. The init call
-writes no state file. A later dispatch charges no step, changes no lifecycle,
-and spawns no child. The envelope carries `status: "error"` with
+spawns a child. A refused `--cwd` leaves the run as it was. A refused init writes
+no state file. A refused dispatch charges no step, changes no lifecycle, and
+spawns no child. The envelope carries `status: "error"` with
 `--cwd must be inside a Git work tree: <path>`.
 
 A failed first turn keeps the session id its output printed, so the next dispatch
-resumes that session and the edits the turn left. When a resume fails
-because the CLI has no such session, the runtime clears the id. It reruns
+resumes that session and the edits the failed turn left. When a resume fails
+because the CLI has no such session, the runtime clears the id. It then reruns
 the turn once as a first turn. A worker rerun carries the worker preamble and
 the `Init task:` block. A reviewer rerun gets the
-`Init task:` block too. That rerun is part of the step the dispatch charged: it charges no second step and adds no `turns` entry.
+`Init task:` block too. That rerun is part of the step the dispatch already charged: it charges no second step and adds no `turns` entry.
 
-When `--cwd` is a linked work tree, the init call copies the untracked files of the
+When `--cwd` is a linked work tree, the init call copies the untracked local files of the
 main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove it when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
+instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 
 For `source`, the main work tree changed after init. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
-`--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn
-changed the copy: report a breach under `open`. For `both`, report a breach under `open`.
+`--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy, or for `both`: report a breach under `open`.
 
 Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
 with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
 `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its
 lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation
-or snapshot error) prints no `lifecycle`, as does a child error that leaves the run
+or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run
 `active`.
 
 Read the state file ([Recovery](#recovery-after-compaction-or-restart)):
-remove the work tree after it reads `halted`. Run the removal as a separate command
-after you read the result. Never chain it after `finish` or `abort` in one command.
+remove the work tree after it reads `halted`. Run the removal as a separate command after you read the result, and never chain it after
+`finish` or `abort` in one command.
 
-The parent removes only the work tree it created for this run. Any other work tree stays. A linked work tree that a user passes
+The parent removes only the work tree that it created for this run. A work tree
+that it did not create for this run stays. A linked work tree that a user passes
 as `--cwd` is an example. So does one that holds uncommitted or unpushed work that
-the run did not create. Keep that work tree until the work is committed or the user
-decides. Report it under `open` in the finish summary. The local files init copied into a kept work tree stay until the work tree is removed.
+the run did not create. Keep that work tree until the work is committed or the user decides, and report it under
+`open` in the finish summary. The local files that init copied into a kept work tree stay until the work tree is removed.
 
 Remove the work tree as [Removing a work tree](orchestrator/work-tree-removal.md) states.
 Never delete it with a recursive delete that follows junctions.
 
 A refused `--cwd` is not the parent's to repair. End the run, name the path and
 the refusal in the reason, and leave the work tree to a maintainer. The maintainer
-decides whether to recreate it and start a new run.
+decides whether to recreate the work tree and start a new run.
 
 Abort only when a non-terminal run exists at the refused `--cwd`. With no run
 state there, from a refused init or a path that was never this run's, report the
-refusal and do not abort. A terminal run needs no abort.
+refusal and do not abort. A run that is already terminal needs no abort.
 
-One rule covers every refused `--cwd`. A path that no longer exists reports
-`--cwd must be inside a Git work tree: <path>`. A path that is not inside a Git work
-tree reports the same message. So does a work tree path whose Git metadata
-is lost. The reason names that path and that message.
+One rule covers every refused `--cwd`. A path that no longer exists and a path that is not
+inside a Git work tree both report `--cwd must be inside a Git work tree: <path>`. So does an
+existing work tree path whose Git metadata is lost. The reason names that path and that
+message.
 
 ```bash
 agent-loop role abort --cwd "<work tree>" \
@@ -418,8 +410,9 @@ tree, not the work in it.
 
 ## Reference sections
 
-The files below hold rules most turns do not need. Read a file in full when its
-condition holds, before you act. Each path is relative to this file's directory.
+The files below hold the rules that most turns do not need. Read a file in full when its
+condition holds, before you act on that condition. Each path is relative to the directory
+of this file.
 
 - [Init task delivery](orchestrator/task-delivery.md): read it when a turn reports a replacement
   conversation, a missing session, a cancel, or a task-only turn.
@@ -431,11 +424,11 @@ condition holds, before you act. Each path is relative to this file's directory.
   carries `sharedGitChanged`, `mainWorkTreeChanged`, `mainWorkTreeChangedInTurn`,
   `mainWorkTreeFastForward`, or `lockfileChanged`. Read it when a reviewer or worker envelope
   carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker
-  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for
-  review. Read it before any reviewer dispatch while another run's dependency setup has not finished.
+  envelope carries `hookOutsideSlot`. Read it before you prepare a new run while another waits for review or any reviewer dispatch
+  while another run's dependency setup has not finished.
 - [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md): read it before you
-  write a reviewer prompt. Read it when a reviewer envelope carries `prChecks` or `testRun`.
-  Read it when the run sets `--test-cmd` or when the reviewer could not run tests. Read it after any worker or
+  write a reviewer prompt. Read it when a reviewer envelope carries `prChecks` or `testRun`,
+  when the run sets `--test-cmd`, or when the reviewer could not run tests. Read it after any worker or
   reviewer envelope that carries `shellDenied`, before the next dispatch.
 - [A change outside the work tree](orchestrator/out-of-tree-change.md): read it before init when the
   task changes state outside the work tree. Read it before you write a reviewer prompt for such
@@ -443,42 +436,40 @@ condition holds, before you act. Each path is relative to this file's directory.
 - [Codex reviewer sandbox mode](orchestrator/reviewer-sandbox.md): read it when the run uses a
   Codex reviewer, sets `--reviewer-sandbox`, or halts on a reviewer mutation.
 - [Waiting for required checks](orchestrator/waiting-for-checks.md): read it before a run that ends
-  with `--require-ci` or `--compare-head` waits for checks. Read it when a reviewer reports a pending required check.
-  Read it when a required check fails on a known flaky test. Read it when `wait-checks` returns an
+  with `--require-ci` or `--compare-head` waits for checks. Read it when a reviewer reports a pending required check or when a required check fails on a
+  known flaky test. Read it when `wait-checks` returns an
   error, `noRequiredChecks`, or `noCheckSource`, or when the run runs `wait-checks --all`.
-- [Declaring a PR run](orchestrator/pr-declaration.md): read it before you pass `--pr`. Read it
-  when a declared run refuses a finish or when the PR does not exist at init.
-- [Finish output](orchestrator/finish-output.md): read it before you call `finish`. Read it
-  before you write a worker prompt for a kept artifact. Read it when you need the exact summary
+- [Declaring a PR run](orchestrator/pr-declaration.md): read it before passing `--pr`, when a
+  declared run refuses a finish, or when the PR does not exist at init.
+- [Finish output](orchestrator/finish-output.md): read it before you call `finish` or write a worker prompt for a kept artifact. Read it when you need the exact summary
   shape or the `unresolvedCompare` marker, or when a `finish` is refused.
 - [Finish gates](orchestrator/finish-gates.md): read it when a `finish` is refused, and before you
   end a run with `--require-accept` or `--require-ci`.
 - [Turn history and the step budget](orchestrator/run-history.md): read it when you rebuild a run
-  after compaction or restart. Read it when a stored `maxSteps` or sandbox mode is out of range.
-  Read it when a dispatch or extend envelope carries `stepsUsed` or `maxSteps`.
+  after compaction or restart. Read it when a stored `maxSteps` or sandbox mode is out of range or when a dispatch or extend
+  envelope carries `stepsUsed` or `maxSteps`.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
   blocked, interrupted, or halted. Read it when a step limit stops it, a CLI refuses a role model,
   or you run `declare-pr`. Read it when a dispatch envelope carries `status: "error"`, `transient`,
   or `refusal`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
-  when `--cwd` is a linked work tree. Read it when the task needs ignored reference data of the
-  main work tree or when an envelope carries `localFilesDiffer` or
+  when `--cwd` is a linked work tree. Read it before init when the task needs ignored reference
+  data of the main work tree. Read it when an envelope carries `localFilesDiffer` or
   `localSourceChangedInTurn`.
 - [A target outside any Git repository](orchestrator/target-outside-git.md): read it before init when
-  the task names a file in a directory outside any Git work tree. Read it also when that
-  directory must never become a Git work tree. Read
-  it again before the copy-back after `finish`.
-- [Removing a work tree](orchestrator/work-tree-removal.md): read it when you remove the work tree
-  of a terminal run. Read it after the core rule on the terminal state is met.
+  the task names a file outside Git. The directory of that file is not a Git work tree and must
+  never become one, and read it again before the copy-back after `finish`.
+- [Removing a work tree](orchestrator/work-tree-removal.md): read it when you remove a terminal
+  run's work tree, after the core rule on the terminal state is met.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before you
-  dispatch several runs in one repository. Read it before concurrent runs can edit one issue
-  body. Read it when a run can create a shared tracking issue or take a
-  sequential identifier such as an ADR number. Put its body-lock rule in each worker prompt.
+  dispatch several runs in one repository or before concurrent runs can edit one issue body.
+  Read it when a run can create a shared tracking issue or take a sequential identifier such as
+  an ADR number. In each of these cases, put its body-lock rule in each worker prompt.
 - [Batch runs](orchestrator/batch-runs.md): read it when the user asks for a batch of several
   items, or when a run reports an audit or batch decision.
-- [Work tree setup details](orchestrator/work-tree-setup.md): read it before you create the work
-  tree when the repository has no remote. Read it before you create the work tree when the run
-  is on an existing pull request. Read it when `extensions.worktreeConfig` is on.
+- [Work tree setup details](orchestrator/work-tree-setup.md): read it before creating the work
+  tree when the repository has no remote or the run is on a pull request. Read it before you
+  create the work tree when `extensions.worktreeConfig` is on.
 - [Finish with --compare-head](orchestrator/finish-compare-head.md): read it before you finish with
   `--compare-head <pr>`, and when a finish with it is refused.
 - [Init with a task file](orchestrator/task-file-init.md): read it before you stage a task file.
@@ -492,19 +483,20 @@ condition holds, before you act. Each path is relative to this file's directory.
 
 ## Selecting issues for a batch
 
-Read [Batch runs](orchestrator/batch-runs.md#selecting-issues-for-a-batch) before a batch
-excludes issues that have open pull requests, or excludes an issue that a pull request closes.
+Read [Batch runs](orchestrator/batch-runs.md#selecting-issues-for-a-batch) before a batch task
+excludes issues with open pull requests or issues that a pull request closes.
 
 ## Several runs at once
 
-Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs. Read it before the last `finish` of concurrent runs in one repository. Read it before you remove the work tree or run state of a terminal run among them.
+Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session. Read it before the last `finish` of concurrent runs in one repository and before removing a
+terminal run's work tree or run state among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
 - For an edit that is not append-only, the worker restores any item that the first read held and the re-read lacks. The worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 
-Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. Read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
+Dispatch a remote-only worker edit before the final reviewer turn, and read [Loop policy](orchestrator/loop-policy.md) before you name a mode at init.
 
 ## Completion
 
@@ -544,15 +536,14 @@ A finish that holds any other key in either object is refused. The refusal names
 
 A refused cleanup of a cache entry that existed before the turn is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into `open`. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output.
 
-Before the parent reports the runs complete, it cancels every wake-up and timer it scheduled. It then checks that none is pending.
+Before reporting the runs complete, it cancels every wake-up and timer that it scheduled to drive them, then checks that none is still pending.
 
 ## Blockers and terminal states
 
-Every run ends in one terminal lifecycle: `finished`, `aborted`, or
+Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
 `halted`. The parent-edit guard (Claude Code, Codex CLI, Copilot CLI,
 OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
-init requires `--parent-session`.
-The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
+init requires `--parent-session`, and the unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
 
 Read [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md)
 when a run is blocked, interrupted, or halted. Read it when a step limit stops it. Read it
@@ -560,9 +551,9 @@ when a CLI refuses a role model or when you run `declare-pr`.
 
 ## Repeated rejects of one finding class
 
-After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use. The fixed review scope carries that bar, as [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
+After two rejects in a row for the same finding class, restate the blocker bar in the next reviewer prompt, or ask the maintainer. The bar: a failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. Never narrow the bar for a weakened existing guard or a regression on an input in normal use. The fixed review scope carries the same bar, as [Reviewer prompts and runtime evidence](orchestrator/reviewer-evidence.md) states.
 
 ## Recovery after compaction or restart
 
 Read the state file as [Turn history and the step budget](orchestrator/run-history.md#recovery-after-compaction-or-restart)
-states. That read is the one exception to the stdout-envelope rule.
+states. That state-file read is the one exception to the stdout-envelope rule.

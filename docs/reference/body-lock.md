@@ -1,6 +1,6 @@
 # Body lock
 
-`agent-loop body-lock` runs one command only while it holds the machine-wide exclusive lock of one issue or pull request body (ADR 0208). Workers of concurrent loops on one machine edit the same body under one lock. So one write cannot drop lines that another loop added.
+`agent-loop body-lock` runs a command only while it holds the machine-wide exclusive lock of an issue or pull request body (ADR 0208). When workers of concurrent loops on one machine edit the same body, they take the same lock. So one write cannot drop the lines that another loop added.
 
 ```bash
 agent-loop body-lock --repo owner/repo --number 707 --wait 120 -- node edit-body.mjs
