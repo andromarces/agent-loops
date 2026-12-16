@@ -694,7 +694,7 @@ function expectAppendRule(text) {
   expectRule(text, /restores? only a missing line/i, /valid re-read/i);
   expect(text).toContain("--append <line>");
   expect(text).toContain(
-    "pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+    "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
   );
 }
 
@@ -759,7 +759,7 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
       pr: 42,
     }).replace(/\s+/g, " ");
     expect(prompt).toContain(
-      "pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+      "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
     );
     expectRule(prompt, /scratch script outside the repository/i);
     const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 }));
@@ -804,10 +804,7 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     { pr: 42 },
   ).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "Run the body edit as a read-write-read. Read the body to a file right before the write.",
-  );
-  expect(prompt).toContain(
-    "Re-read it. Then restore any item that the first read held and the re-read lacks.",
+    "Run the body edit as a read-write-read. Read the body to a file right before the write. Compare the edited file with the first read. Write it. Re-read it. Then restore any item that the first read held and the re-read lacks.",
   );
   expectRule(
     prompt,

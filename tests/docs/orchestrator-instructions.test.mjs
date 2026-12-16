@@ -320,24 +320,14 @@ const SHARED_PARENT_RULES = [
       /never under `open`/i,
     ),
   // Issue #1978: every other unattributed entry goes nowhere, so `open` stays `none`.
-  (text) => {
-    expectRule(text, /every other unattributed entry/i, /adds no `open` item/i, /no `notes` item/i);
-    if (text.includes("goes nowhere in the finish summary and adds")) {
-      expect(text.replace(/\s+/g, " ")).toContain(
-        "Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item.",
-      );
-    }
-  },
+  (text) =>
+    expectRule(text, /every other unattributed entry/i, /adds no `open` item/i, /no `notes` item/i),
   (text) => expectRule(text, /`open` stays `none`/),
   // Issue #1616: a runtime cleanup warning reaches the operator, not the parent.
   (text) => {
-    expectRule(text, /cleanup failure/i, /only in the runtime warning/i);
-    expectRule(text, /adds no/i, /item for it/i);
-    if (text.includes("The warning goes to the operator, and the parent adds")) {
-      expect(text.replace(/\s+/g, " ")).toContain(
-        "The warning goes to the operator, and the parent adds no `open` item for it.",
-      );
-    }
+    expect(text.replace(/\s+/g, " ")).toMatch(
+      /A runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand\. The warning goes to the operator, and the parent adds no `open` item for it\.|A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it\./,
+    );
   },
   // Issue #1529: the parent never deletes an entry that `inheritedTmpdirEntries` names.
   (text) =>
@@ -498,11 +488,16 @@ test("the runtime advisory docs name the hook field limits", async () => {
 // it (ADR 0108, ADR 0175). Each copy is read alone, so a copy that loses the rule fails here. The
 // existing `notes` rule for other names stays covered by the shared parent rules above.
 test("each parent copy treats the OpenCode pty folder as an expected literal-tmp entry", async () => {
-  const rules = [
-    [/literal-tmp\/opencode-pty-<uid>/i, /numeric user id/i],
-    [/expected tool entry/i, /any turn/i],
-    [/no `notes` item/i, /no `open` item/i],
-  ];
+  const spans = {
+    "docs/orchestrator-instructions.md":
+      "The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
+    "docs/orchestrator/runtime-advisory-fields.md":
+      "A `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id, is the OpenCode pty daemon's runtime folder, an expected tool entry on any turn: the parent adds no `notes` item and no `open` item for it.",
+    "docs/reference/role.md":
+      "A `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id, is the OpenCode pty daemon's runtime folder, an expected tool entry on any turn, and the parent adds no `notes` item and no `open` item for it.",
+    "src/prompts/orchestrator.mjs":
+      "A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item.",
+  };
   const copies = [
     ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     [
@@ -513,14 +508,7 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
     ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
   for (const [name, text] of copies) {
-    if (name === "docs/orchestrator-instructions.md") {
-      for (const group of rules) expectRuleInCopy(name, text, ...group);
-      expect(text, name).toContain(
-        "is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
-      );
-    } else {
-      expectRuleInCopy(name, text, ...rules.flat());
-    }
+    expect(text.replace(/\s+/g, " "), name).toContain(spans[name]);
   }
 });
 

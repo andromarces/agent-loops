@@ -1442,9 +1442,9 @@ test("the headless wait names the timedOut outcome as a pending check", () => {
   }).replace(/\s+/g, " ");
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
-  expectRule(prompt, /Run the same command once with --all added/);
-  expectRule(prompt, /Run the same --all command once, as for noRequiredChecks/);
-  expectRule(prompt, /Run the --all command once/);
+  expect(prompt).toContain("Run the same command once with --all added");
+  expect(prompt).toContain("Run the same --all command once, as for noRequiredChecks");
+  expect(prompt).toContain("Run the --all command once.");
   expect(prompt).not.toContain("Run the same command again for up to");
 });
 
