@@ -665,7 +665,9 @@ test("a resume stops for the owner when setup restores a same-size change at the
   const deps = { ...depsWith(prepared.workTree), runTurn: turns.runTurn, execBounded: setup };
 
   const first = await runAuditCaptured({ prepared, runsRoot, gh: gh.gh, deps });
-  expect(first.summary.pauseReason).toBe("setup-failed");
+  expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+    "setup-failed",
+  );
 
   const second = await runAuditCaptured({
     prepared: { ...prepared, mode: "resume" },

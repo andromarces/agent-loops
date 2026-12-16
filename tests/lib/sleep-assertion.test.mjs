@@ -7,6 +7,8 @@ import {
   readAsleepMs,
   sleepAssertionCommand,
 } from "../../src/lib/sleep-assertion.mjs";
+import { execBounded } from "../../src/lib/exec.mjs";
+import { pollUntil } from "../wait-helpers.mjs";
 
 // Real lines from `pmset -g log` on macOS, 1 Dec 2026, with the same columns as the source.
 // The 09:00 Wake line is synthetic, so a window before the first real Sleep has a known state.
@@ -117,7 +119,57 @@ test.skipIf(process.platform !== "win32")(
       });
       expect(helper).not.toBeNull();
       observe(helper);
-      expect((await settle(helper, 1500)).outcome).toBe("alive");
+      // The real helper gives no ready signal, and its start (powershell.exe start and the
+      // Add-Type compile) takes unbounded wall time under load. Killing the parent during
+      // that start puts the remaining start time inside the post-kill bound below: a local
+      // probe at kill delays 0 to 3000 ms always closed about 430 ms after the helper spawn,
+      // with the post-kill wait shrinking as the delay grew. The helper script has no wait
+      // before WaitForExit, so its CPU time stops rising only once it blocks there. Poll
+      // that CPU time until three consecutive readings match; a matching reading also
+      // proves the helper is alive while the parent runs. This is an inference from the
+      // script shape: a helper starved of CPU during start could also read flat, and then
+      // the post-kill bound still has to cover the rest of its start.
+      const readyDeadline = performance.now() + 5000;
+      let lastCpu = null;
+      let flatReadings = 0;
+      const ready = await pollUntil(
+        async () => {
+          if (helper.exitCode !== null || helper.signalCode !== null) return { exited: true };
+          let result = null;
+          try {
+            result = await execBounded(
+              "powershell.exe",
+              [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                `$p = Get-Process -Id ${helper.pid} -ErrorAction SilentlyContinue; if ($null -ne $p) { $p.TotalProcessorTime.TotalMilliseconds }`,
+              ],
+              {
+                timeoutMs: Math.max(1, Math.ceil(readyDeadline - performance.now())),
+                windowsHide: true,
+              },
+            );
+          } catch {
+            return undefined;
+          }
+          if (result.exitCode !== 0 || result.timedOut) return undefined;
+          const cpu = Number(result.stdout);
+          if (!Number.isFinite(cpu)) return undefined;
+          if (cpu === lastCpu) {
+            flatReadings += 1;
+            return flatReadings >= 2 ? { cpu } : undefined;
+          }
+          lastCpu = cpu;
+          flatReadings = 0;
+          return undefined;
+        },
+        5000,
+        "the Windows helper CPU time to stop rising",
+      );
+      expect(ready.exited).toBeUndefined();
+      expect(helper.exitCode).toBeNull();
+      expect(helper.signalCode).toBeNull();
       parent.kill();
       expect(await settle(helper, 5000)).toEqual({ outcome: "close", code: 0, signal: null });
     } finally {
