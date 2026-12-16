@@ -44,10 +44,10 @@ export function reviewerRefusalFromData(data) {
 }
 
 /**
- * The refused model of the latest worker result event in the whole transcript, or null. This is
- * the manual continuation condition: the latest worker turn must be a failed result with
- * `refusedModel`, regardless of how the run ended. A later worker turn without the field closes
- * the exception.
+ * The refused model of the latest worker turn in the whole transcript, or null. This is the
+ * manual continuation condition: the latest worker invocation must have a failed result with
+ * `refusedModel`, regardless of how the run ended. A later worker invocation with no result, or
+ * a later worker result without the field, closes the exception.
  * @param {unknown} data the parsed transcript
  * @returns {string | null} the refused model, or null
  */
@@ -55,7 +55,11 @@ export function latestWorkerRefusedModelFromData(data) {
   if (!isJsonObject(data) || !Array.isArray(data.events)) return null;
   for (let index = data.events.length - 1; index >= 0; index -= 1) {
     const event = data.events[index];
-    if (!isJsonObject(event) || event.type !== "result" || event.role !== "worker") continue;
+    if (!isJsonObject(event)) continue;
+    // A worker invocation with no later result is a later worker turn, such as a canceled turn.
+    // It closes the exception even though an earlier worker result named a refused model.
+    if (event.type === "invocation" && event.role === "worker") return null;
+    if (event.type !== "result" || event.role !== "worker") continue;
     const result = event.result;
     if (result?.status !== "error" || typeof result.refusedModel !== "string") return null;
     return result.refusedModel === "" ? null : result.refusedModel;

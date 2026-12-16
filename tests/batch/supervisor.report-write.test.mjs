@@ -481,3 +481,52 @@ test("a stop in the final control poll leaves the stopped checkpoint without a r
     await removePath(workTreeRoot);
   }
 });
+
+// Usefulness: a stop request written while the selection checkpoint is stored is read before the
+// spawn, so the child starts nothing and the checkpoint keeps the stopped state with its prior
+// attempt count.
+test("a stop request written during the selection checkpoint prevents the spawn", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  const runsRoot = join(workTreeRoot, "runs");
+  const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+  const child = childDouble({ exitCode: 0 });
+  let created = false;
+  hooks.beforeWrite = async (file, text) => {
+    if (created || file !== loopFile) return;
+    const parsed = JSON.parse(text);
+    if (parsed.status !== "running" || parsed.attemptReviewer == null) return;
+    created = true;
+    const result = await createControlRequest({
+      paths: batchPaths(runsRoot),
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: "stop during selection",
+        keepClaim: false,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    expect(result.created).toBe(true);
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+  } finally {
+    hooks.beforeWrite = null;
+  }
+  expect(created).toBe(true);
+  expect(child.calls).toHaveLength(0);
+  const stopped = await readLoop(runsRoot, prepared.id, 1);
+  expect(stopped).toMatchObject({ status: "stopped", attempts: 0 });
+});

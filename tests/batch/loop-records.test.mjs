@@ -56,16 +56,26 @@ test("a deferred item alone does not mark a delivered loop not-done", () => {
   expect(gap.partialReasons).toContain("not-done");
 });
 
-// Usefulness: verifies an already recorded refusal and active fallback return the same manifest
-// value, so the store skips the write on an all-unchanged update.
+// Usefulness: verifies an already recorded refusal returns the same manifest value, so the
+// store skips the write on an all-unchanged update.
 test("an unchanged refused worker model returns the same manifest value", () => {
-  const value = {
-    refusedWorkerModels: ["p/m1"],
-    fallbackWorkerActive: true,
-  };
-  expect(applyWorkerModelRefusal(value, "p/m1", "p/m2")).toBe(value);
-  expect(applyWorkerModelRefusal(value, "p/m2", "p/m2")).toEqual({
+  const value = { refusedWorkerModels: ["p/m1"] };
+  expect(applyWorkerModelRefusal(value, "p/m1", "opencode")).toBe(value);
+  expect(applyWorkerModelRefusal(value, "p/m2", "opencode")).toEqual({
     refusedWorkerModels: ["p/m1", "p/m2"],
-    fallbackWorkerActive: true,
+  });
+});
+
+// Usefulness: verifies the CLI default model is recorded as a null refused entry and matches only
+// the null entry, so another configured model is not treated as refused.
+test("the CLI default worker model is stored as its own refused entry", () => {
+  const empty = {};
+  expect(applyWorkerModelRefusal(empty, null, "opencode")).toEqual({
+    refusedWorkerModels: [null],
+  });
+  const withNull = { refusedWorkerModels: [null] };
+  expect(applyWorkerModelRefusal(withNull, null, "opencode")).toBe(withNull);
+  expect(applyWorkerModelRefusal(withNull, "p/m1", "opencode")).toEqual({
+    refusedWorkerModels: [null, "p/m1"],
   });
 });

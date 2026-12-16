@@ -132,40 +132,24 @@ function partialReasons(loop) {
   return reasons;
 }
 
+/** The label of one configured worker model in a refusal reason. */
+export function workerModelLabel(model) {
+  return model === null ? "the CLI default (null)" : model;
+}
+
 /**
- * Applies one refused worker model to a batch manifest. The launched model, when known, is
- * recorded before the model the message names and duplicates use the shared model comparison.
- * Returns the same manifest value when the refusal and active fallback are already recorded, so
- * the store write is skipped.
+ * Applies one configured refused worker model to a batch manifest. Null is a valid entry for the
+ * CLI default model. Returns the same manifest value when the refusal is already recorded, so the
+ * store write is skipped.
  * @param {object} value the manifest
- * @param {string} refusedModel the model the provider refused
- * @param {string | null} fallbackModel the configured fallback model
- * @param {string | null} [launchedModel] the worker model the loop was launched with
+ * @param {string | null | undefined} refusedModel the configured worker model that was refused
  * @param {string | null} [kind] the worker CLI kind
  */
-export function applyWorkerModelRefusal(
-  value,
-  refusedModel,
-  fallbackModel,
-  launchedModel = null,
-  kind = null,
-) {
-  const models = Array.isArray(value.refusedWorkerModels) ? [...value.refusedWorkerModels] : [];
-  let recordsModel = false;
-  for (const candidate of [launchedModel, refusedModel]) {
-    if (typeof candidate !== "string" || candidate === "") continue;
-    if (models.some((entry) => sameModel(kind, entry, candidate))) continue;
-    models.push(candidate);
-    recordsModel = true;
-  }
-  const activatesFallback =
-    typeof fallbackModel === "string" && value.fallbackWorkerActive !== true;
-  if (!recordsModel && !activatesFallback) return value;
-  return {
-    ...value,
-    ...(recordsModel ? { refusedWorkerModels: models } : {}),
-    ...(activatesFallback ? { fallbackWorkerActive: true } : {}),
-  };
+export function applyWorkerModelRefusal(value, refusedModel, kind = null) {
+  const model = refusedModel === undefined ? null : refusedModel;
+  const models = Array.isArray(value.refusedWorkerModels) ? value.refusedWorkerModels : [];
+  if (models.some((entry) => sameModel(kind, entry, model))) return value;
+  return { ...value, refusedWorkerModels: [...models, model] };
 }
 
 export function loopEntry(loop) {

@@ -39,6 +39,7 @@ import {
   loopEntry,
   progress,
   queuedLoop,
+  workerModelLabel,
 } from "./loop-records.mjs";
 import { overlapReportOf } from "./overlap.mjs";
 import {
@@ -57,7 +58,6 @@ import {
   pathIdentity,
   planPrWorkTree,
   readWorkTreeGitState,
-  removeWorkTree,
 } from "./git.mjs";
 import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
@@ -74,8 +74,10 @@ import { mapInBatches } from "../lib/map-in-batches.mjs";
 import {
   batchPaths,
   createBatchStore,
+  parseObject,
   readLoop,
   readManifest,
+  readStoreText,
   releaseClaim,
   updateLoop,
   updateManifest,
@@ -213,6 +215,22 @@ function exitCodeOf(manifest, loops) {
 
 function isLive(loop) {
   return loop.pid != null;
+}
+
+/** The configured worker model of one transcript, or null for the CLI default or an old record. */
+function configuredWorkerModelFromData(data) {
+  const model = data?.roles?.worker?.model;
+  return typeof model === "string" ? model : null;
+}
+
+/** The number of attempt segments of one parsed transcript. */
+function transcriptSegmentCount(data) {
+  if (data === null || typeof data !== "object" || !Array.isArray(data.events)) return null;
+  let segments = 1;
+  for (const event of data.events) {
+    if (event?.type === "continued") segments += 1;
+  }
+  return segments;
 }
 
 async function ownerStillLive(loop, cache) {
@@ -431,9 +449,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const controlIntent = new Map();
   const launching = new Set();
   const fallbackLaunched = new Set();
-  const fallbackWorkerLaunched = new Set();
-  // The primary and fallback worker models of the batch. A refusal records the refused model and
-  // activates the fallback for queued items; both facts live in the manifest so resume keeps them.
+  // The primary and fallback worker models of the batch. Refused entries name the configured
+  // worker model of a transcript, with null for the CLI default; the manifest keeps the set so
+  // resume keeps it.
   const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
   const workerKind = prepared.roles?.worker?.kind ?? null;
   const batchFallbackWorkerModel =
@@ -441,53 +459,41 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const refusedWorkerModels = () =>
     Array.isArray(manifest?.refusedWorkerModels) ? manifest.refusedWorkerModels : [];
   const isWorkerModelRefused = (model) =>
-    typeof model === "string" &&
     refusedWorkerModels().some((entry) => sameModel(workerKind, entry, model));
-  const activeWorkerModel = () =>
-    manifest?.fallbackWorkerActive === true && batchFallbackWorkerModel !== null
-      ? batchFallbackWorkerModel
-      : primaryWorkerModel;
-  const unavailableWorkerModel = () => {
-    const active = activeWorkerModel();
-    if (active !== null) return isWorkerModelRefused(active) ? active : null;
-    if (manifest?.fallbackWorkerActive === true) return null;
-    const recorded = refusedWorkerModels();
-    return recorded.length === 0 ? null : recorded.at(-1);
+  const freshWorkerModel = () => {
+    if (isWorkerModelRefused(primaryWorkerModel) && batchFallbackWorkerModel !== null) {
+      return batchFallbackWorkerModel;
+    }
+    return primaryWorkerModel;
   };
-  const recordWorkerModelRefusal = async (refusedModel, launchedModel = null) => {
+  const refreshRefusedWorkerModels = async () => {
+    const file = batchPaths(runsRoot).manifest(id);
+    const stored = parseObject(await readStoreText(file), file);
+    if (stored === null) return;
+    manifest = {
+      ...manifest,
+      refusedWorkerModels: Array.isArray(stored.refusedWorkerModels)
+        ? stored.refusedWorkerModels
+        : [],
+    };
+  };
+  const recordWorkerModelRefusal = async (refusedModel) => {
     const updated = await updateManifestReturning(runsRoot, id, (value) =>
-      applyWorkerModelRefusal(
-        value,
-        refusedModel,
-        batchFallbackWorkerModel,
-        launchedModel,
-        workerKind,
-      ),
+      applyWorkerModelRefusal(value, refusedModel, workerKind),
     );
     manifest = updated.manifest;
   };
-  const workerFallbackFor = (loop, refusedModel) => {
+  const workerFallbackFor = (refusedModel) => {
     if (batchFallbackWorkerModel === null) return null;
     if (sameModel(workerKind, batchFallbackWorkerModel, refusedModel)) return null;
     if (isWorkerModelRefused(batchFallbackWorkerModel)) return null;
-    if (loop.fallbackWorkerUsed === true) return null;
     return batchFallbackWorkerModel;
   };
-  const workerModelRefusedReason = (model) => `worker-model-refused: ${model}`;
-  const launchedWorkerModelOf = (loop) =>
-    typeof loop.attemptWorkerModel === "string"
-      ? loop.attemptWorkerModel
-      : typeof loop.workerModel === "string"
-        ? loop.workerModel
-        : null;
-  const cleanupSkippedWorkTree = async (loop) => {
-    const tree = loop.workTree;
-    if (!tree?.path) return { removed: false, reason: "the recorded work tree is missing" };
-    return (deps.removeWorkTree ?? removeWorkTree)(prepared.repo, tree.path, {
-      dev: tree.dev,
-      ino: tree.ino,
-    });
-  };
+  const isFallbackWorkerModel = (model) =>
+    batchFallbackWorkerModel !== null &&
+    !sameModel(workerKind, primaryWorkerModel, batchFallbackWorkerModel) &&
+    sameModel(workerKind, model, batchFallbackWorkerModel);
+  const workerModelRefusedReason = (model) => `worker-model-refused: ${workerModelLabel(model)}`;
   const controlApplied = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
@@ -1654,19 +1660,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const refusedWorkerModel = workerRefusedModelFromData(transcript.ok ? transcript.data : null);
       if (refusedWorkerModel !== null) {
-        await recordWorkerModelRefusal(refusedWorkerModel, launchedWorkerModelOf(loop));
-        const workerFallback = fallbackWorkerLaunched.has(issue)
-          ? null
-          : workerFallbackFor(loop, refusedWorkerModel);
+        const configuredModel = configuredWorkerModelFromData(
+          transcript.ok ? transcript.data : null,
+        );
+        await recordWorkerModelRefusal(configuredModel);
+        const workerFallback = workerFallbackFor(configuredModel);
         if (workerFallback !== null) {
-          fallbackWorkerLaunched.add(issue);
           progress(
             `issue ${issue}: worker model refusal; continuing with the fallback worker model ${workerFallback}`,
           );
           await continueLoop(issue, loop);
           return;
         }
-        const reason = workerModelRefusedReason(refusedWorkerModel);
+        const reason = workerModelRefusedReason(configuredModel);
         await finishFailure(issue, loop, reason, {
           stepsUsed,
           remainingSteps,
@@ -1983,6 +1989,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   const continueLoop = async (issue, initial, { fallbackReviewer = null } = {}) => {
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
+    const transcriptData = transcript.ok ? transcript.data : null;
+    // A crash after the fallback launch checkpoint and before the fallback child wrote its
+    // transcript segment leaves a provisional attempt. Roll it back so the transcript accounts
+    // for the loop again and the own refusal can grant the fallback relaunch.
+    if (
+      loop.status === "running" &&
+      loop.pid == null &&
+      loop.attempts > 0 &&
+      workerRefusedModelFromData(transcriptData) !== null &&
+      transcriptSegmentCount(transcriptData) === loop.attempts - 1
+    ) {
+      await changeLoop(issue, { attempts: loop.attempts - 1 });
+      loop = { ...loop, attempts: loop.attempts - 1 };
+    }
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       const extra = { prUndeclared: loop.prUndeclared ?? null };
       // Only a running checkpoint ends an attempt here. Any other checkpoint keeps its stored
@@ -2051,7 +2071,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     let attemptWorkerFallback = null;
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
-      const transcriptData = transcript.ok ? transcript.data : null;
       const abort =
         recordedExit.exitCode === 1
           ? transcriptAbortFromData(transcriptData, recordedExit.exitCode)
@@ -2065,10 +2084,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
       if (refusedWorkerModel !== null) {
-        await recordWorkerModelRefusal(refusedWorkerModel, launchedWorkerModelOf(loop));
-        const workerFallback = workerFallbackFor(loop, refusedWorkerModel);
+        const configuredModel = configuredWorkerModelFromData(transcriptData);
+        await recordWorkerModelRefusal(configuredModel);
+        const workerFallback = workerFallbackFor(configuredModel);
         if (workerFallback === null) {
-          const reason = workerModelRefusedReason(refusedWorkerModel);
+          const reason = workerModelRefusedReason(configuredModel);
           await finishFailure(issue, loop, reason, {
             stepsUsed,
             remainingSteps,
@@ -2180,13 +2200,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // resume never returns the prompt to the reviewer that refused.
     const attemptReviewer =
       fallbackReviewer ?? (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
+    const workerModel = attemptWorkerFallback ?? configuredWorkerModelFromData(transcriptData);
     await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
         ...(decision.uncommitted === true ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE } : {}),
+        workerModel,
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
-        ...(attemptWorkerFallback === null ? {} : { workerModel: attemptWorkerFallback }),
       },
     });
   };
@@ -2289,11 +2310,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       pausedReason = reason;
     },
     onRetryClaim: markSetupRetry,
-    activeWorkerModel,
-    unavailableWorkerModel,
+    freshWorkerModel,
+    refreshRefusedWorkerModels,
     isWorkerModelRefused,
-    workerFallbackFor,
-    cleanupSkippedWorkTree,
+    isFallbackWorkerModel,
+    cleanupSkippedWorkTree: (loop) => cleanupWorkTree({ manifest, loop, runsRoot, gh }),
   });
 
   const recover = async (issue, initial) => {

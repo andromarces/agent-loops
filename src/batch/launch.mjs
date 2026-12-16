@@ -7,7 +7,7 @@ import { logError, logWarn } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
-import { progress } from "./loop-records.mjs";
+import { progress, workerModelLabel } from "./loop-records.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
 import {
@@ -82,10 +82,10 @@ export function createLoopLauncher({
   flushControl,
   setPausedReason,
   onRetryClaim,
-  activeWorkerModel = () => prepared.roles?.worker?.model ?? null,
-  unavailableWorkerModel = () => null,
+  freshWorkerModel = () => prepared.roles?.worker?.model ?? null,
+  refreshRefusedWorkerModels = async () => {},
   isWorkerModelRefused = () => false,
-  workerFallbackFor = () => null,
+  isFallbackWorkerModel = () => false,
   cleanupSkippedWorkTree = null,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
@@ -118,25 +118,28 @@ export function createLoopLauncher({
     progress(`issue ${issue}: skipped (${detail ?? `${skipReason}: ${reason}`})`);
   };
 
-  // Ends a launch whose selected worker model was refused before its child started. It releases
-  // the claim, slot, and newly created work tree, then records the skipped checkpoint.
+  // Ends a fresh launch whose selected worker model was refused before its child started. It
+  // clears the provisional attempt, removes the new work tree only through the normal cleanup
+  // checks, keeps the reference when cleanup keeps the tree, then records the skipped checkpoint.
   const skipLateWorkerRefusal = async (issue, loop, model, previousAttempts) => {
+    let cleanup = { removed: false, reason: "the recorded work tree is missing" };
     if (loop.workTree != null && cleanupSkippedWorkTree !== null) {
       try {
-        const cleanup = await cleanupSkippedWorkTree(loop);
+        cleanup = await cleanupSkippedWorkTree({ ...loop, status: "succeeded" });
         if (!cleanup.removed) {
           logWarn(`issue ${issue}: skipped work tree kept: ${cleanup.reason ?? "not removed"}`);
         }
       } catch (err) {
-        logWarn(`issue ${issue}: skipped work tree cleanup failed: ${err?.message ?? err}`);
+        cleanup = { removed: false, reason: err?.message ?? String(err) };
+        logWarn(`issue ${issue}: skipped work tree cleanup failed: ${cleanup.reason}`);
       }
     }
-    const reason = `worker model ${model} was refused by the provider`;
+    const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
     await changeLoop(issue, {
       status: "skipped",
       skipReason: "worker-model-unavailable",
       reason,
-      workTree: null,
+      workTree: cleanup.removed ? null : (loop.workTree ?? null),
       attempts: previousAttempts,
       pid: null,
       startTime: null,
@@ -144,8 +147,6 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       attemptReviewer: null,
-      attemptWorkerModel: null,
-      workerModel: null,
       fallbackUsed: false,
       fallbackReviewer: null,
       fallbackWorkerUsed: false,
@@ -153,7 +154,7 @@ export function createLoopLauncher({
     });
     await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
     slots.delete(issue);
-    progress(`issue ${issue}: skipped (worker-model-unavailable: ${model})`);
+    progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
   };
 
   // The eligibility step reads the open pull requests and the item state, and it ends the launch
@@ -516,13 +517,17 @@ export function createLoopLauncher({
       headRefName: loop.headRefName ?? null,
       foreign: loop.foreign === true,
     };
-    if ((recovery === null || loop.status === "queued") && item.mode !== "review-only") {
-      const unavailable = unavailableWorkerModel();
-      if (unavailable !== null) {
+    if (
+      loop.attempts === 0 &&
+      (recovery === null || loop.status === "queued") &&
+      item.mode !== "review-only"
+    ) {
+      const selected = freshWorkerModel();
+      if (isWorkerModelRefused(selected)) {
         await skipLoop(issue, {
           skipReason: "worker-model-unavailable",
-          reason: `worker model ${unavailable} was refused by the provider`,
-          detail: `worker-model-unavailable: ${unavailable}`,
+          reason: `worker model ${workerModelLabel(selected)} was refused by the provider`,
+          detail: `worker-model-unavailable: ${workerModelLabel(selected)}`,
           extra: { remainingSteps: loop.remainingSteps },
           release: true,
         });
@@ -567,18 +572,9 @@ export function createLoopLauncher({
     }
     if (await flushControl(issue)) return false;
     const previousAttempts = loop.attempts;
-    const previousReport = loop.report ?? null;
     const attempt = previousAttempts + 1;
-    await changeLoop(issue, { attempts: attempt });
-    // A stop here restores the attempt count and the report to their values before this write, then
-    // returns before any child starts.
-    if (isStopped()) {
-      await changeLoop(issue, { attempts: previousAttempts, report: previousReport });
-      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-      return false;
-    }
-    loop = loops.get(issue);
-    const restorePreLaunch = () => ({
+    const previousReport = loop.report ?? null;
+    const preLaunch = {
       status: loop.status,
       skipReason: loop.skipReason ?? null,
       reason: loop.reason ?? null,
@@ -590,15 +586,29 @@ export function createLoopLauncher({
       taskReplacementStopped: loop.taskReplacementStopped === true,
       attempts: previousAttempts,
       attemptReviewer: loop.attemptReviewer ?? null,
-      attemptWorkerModel: loop.attemptWorkerModel ?? null,
-      workerModel: loop.workerModel ?? null,
       fallbackUsed: loop.fallbackUsed === true,
       fallbackReviewer: loop.fallbackReviewer ?? null,
       fallbackWorkerUsed: loop.fallbackWorkerUsed === true,
       fallbackWorkerModel: loop.fallbackWorkerModel ?? null,
-    });
+    };
+    const restorePreLaunch = () => ({ ...preLaunch });
+    await changeLoop(issue, { attempts: attempt });
+    // A stop here restores the attempt count and the report to their values before this write,
+    // then returns before any child starts.
+    if (isStopped()) {
+      await changeLoop(issue, { attempts: previousAttempts, report: previousReport });
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return false;
+    }
     const logPath = paths.log(batchId, issue, attempt);
     const cancelFile = paths.cancel(batchId, issue, attempt);
+    const reviewOnly = (loop.mode ?? "work-first") === "review-only";
+    const selectedReviewer =
+      resume.reviewer ??
+      (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
+      prepared.roles.reviewer;
+    // The selection checkpoint records the running state and selected reviewer before the final
+    // store reads. A stop, refusal, or cancel after this write restores these fields.
     await changeLoop(issue, {
       status: "running",
       skipReason: null,
@@ -608,16 +618,28 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
       taskReplacementStopped: false,
+      attemptReviewer: selectedReviewer,
+      ...(resume.reviewer !== undefined || loop.fallbackUsed === true
+        ? { fallbackUsed: true, fallbackReviewer: selectedReviewer }
+        : {}),
     });
-    // A stop here starts no child, so every field returns to its pre-checkpoint value.
     if (isStopped()) {
       await changeLoop(issue, restorePreLaunch());
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
     }
-    // A control that arrived during the status writes ends this launch before the child starts.
-    // A control that already settled the checkpoint keeps its own status and report field.
-    // The rollback writes the attempt count only, so the shared transition clears any report the
+    // The last store reads before admission: refused worker models stored by another supervisor,
+    // then pending stop and control requests. The decision and spawn have no await between them.
+    // Accepted limit: a refusal or stop request that another supervisor writes after these reads
+    // is not seen before this child starts.
+    await refreshRefusedWorkerModels();
+    if (isStopped()) {
+      await changeLoop(issue, restorePreLaunch());
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return false;
+    }
+    // A control that already settled the checkpoint keeps its own status and report field. The
+    // rollback writes the attempt count only, so the shared transition clears any report the
     // control left. A cancel with no control applied restores status, count, and report in one
     // write.
     if (await flushControl(issue)) {
@@ -625,53 +647,27 @@ export function createLoopLauncher({
       await changeLoop(issue, settled ? { attempts: previousAttempts } : restorePreLaunch());
       return false;
     }
-    const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
-    const reviewOnly = (loop.mode ?? "work-first") === "review-only";
-    const selectedReviewer =
-      resume.reviewer ??
-      (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
-      prepared.roles.reviewer;
-    let workerOverride = typeof resume.workerModel === "string" ? resume.workerModel : null;
-    let lateWorkerFallback = null;
-    let workerModel = null;
-    for (;;) {
-      workerModel =
-        workerOverride ??
-        (typeof loop.workerModel === "string"
-          ? loop.workerModel
-          : previousAttempts === 0
-            ? activeWorkerModel()
-            : primaryWorkerModel);
-      if (!reviewOnly && isWorkerModelRefused(workerModel)) {
-        const fallback = workerFallbackFor(loop, workerModel);
-        if (fallback === null) {
-          await skipLateWorkerRefusal(issue, loop, workerModel, previousAttempts);
-          return false;
-        }
-        workerOverride = fallback;
-        lateWorkerFallback = fallback;
-        workerModel = fallback;
-      }
-      const fallbackWorker =
-        resume.workerModel !== undefined ||
-        loop.fallbackWorkerUsed === true ||
-        lateWorkerFallback !== null;
-      await changeLoop(issue, {
-        attemptReviewer: selectedReviewer,
-        attemptWorkerModel: workerModel,
-        ...(workerModel !== primaryWorkerModel ? { workerModel } : {}),
-        ...(resume.reviewer !== undefined || loop.fallbackUsed === true
-          ? { fallbackUsed: true, fallbackReviewer: selectedReviewer }
-          : {}),
-        ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
-      });
-      if (isStopped()) {
-        await changeLoop(issue, restorePreLaunch());
-        if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
-        return false;
-      }
-      if (reviewOnly || !isWorkerModelRefused(workerModel)) break;
+    if (isStopped()) {
+      await changeLoop(issue, restorePreLaunch());
+      if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
+      return false;
     }
+    const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
+    let workerModel;
+    if (resume.workerModel !== undefined) {
+      workerModel = resume.workerModel;
+    } else if (previousAttempts === 0) {
+      workerModel = freshWorkerModel();
+    } else {
+      // A loop with an earlier attempt keeps the model of its own transcript and is not changed
+      // by another loop's refusal. continueLoop supplies that transcript model in resume.
+      workerModel = primaryWorkerModel;
+    }
+    if (!reviewOnly && previousAttempts === 0 && isWorkerModelRefused(workerModel)) {
+      await skipLateWorkerRefusal(issue, loops.get(issue) ?? loop, workerModel, previousAttempts);
+      return false;
+    }
+    const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
     const args = childArguments({
       prepared,
       loop,
@@ -699,8 +695,6 @@ export function createLoopLauncher({
         status: "failed",
         reason: `child-error: ${text}`,
         attemptReviewer: restored.attemptReviewer,
-        attemptWorkerModel: restored.attemptWorkerModel,
-        workerModel: restored.workerModel,
         fallbackUsed: restored.fallbackUsed,
         fallbackReviewer: restored.fallbackReviewer,
         fallbackWorkerUsed: restored.fallbackWorkerUsed,
@@ -717,7 +711,11 @@ export function createLoopLauncher({
     slots.add(issue);
     await flushControl(issue, { controlsOnly: true });
     if (isStopped()) child.kill?.("SIGINT");
-    await changeLoop(issue, { pid: child.pid ?? null, startTime: child.startTime ?? null });
+    await changeLoop(issue, {
+      pid: child.pid ?? null,
+      startTime: child.startTime ?? null,
+      ...(fallbackWorker ? { fallbackWorkerUsed: true, fallbackWorkerModel: workerModel } : {}),
+    });
     progress(`issue ${issue}: attempt ${attempt} started (pid ${child.pid ?? "unknown"})`);
     const settleToken = Symbol("settle");
     currentSettle.set(issue, settleToken);

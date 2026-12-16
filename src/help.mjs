@@ -132,13 +132,16 @@ Subcommands:
                                 fallback reviewer, through the normal reconcile and resume path. A
                                 second refusal, another abort, or no fallback keeps the failed loop.
                                 A final aborted attempt ending on a worker turn with refusedModel
-                                continues once with --fallback-worker-model on the same transcript
-                                and pull request; after the first such refusal, queued items start
-                                with the fallback model, and the setting and refused models survive
-                                batch resume. When no fallback is set or the fallback is refused
-                                too, the failed loop names the refused model and queued items that
-                                run a worker end skipped naming the unavailable model; review-only
-                                items still launch.
+                                records the configured transcript worker model as refused, with
+                                null for the CLI default, and continues with --fallback-worker-model
+                                on the same transcript and pull request. After that refusal, fresh
+                                queued items with no earlier attempt start with the fallback model
+                                or skip when the selected model is refused; a loop with an earlier
+                                attempt keeps its own transcript model, and the setting and refused
+                                models survive batch resume. When no fallback is set or the fallback
+                                is refused too, the failed loop names the refused model and fresh
+                                queued items that run a worker end skipped naming the unavailable
+                                model; review-only items still launch.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort, and after a final aborted worker
@@ -458,10 +461,12 @@ Options:
                                 refused before any turn. An omitted model or effort matches only
                                 an omitted one. The reviewer CLI or model may change after a final
                                 aborted attempt ending with that provider-safety refusal, and the
-                                worker model may change when the transcript's latest worker turn
-                                failed with refusedModel, even after a cancel or another ending,
-                                with the same worker CLI and effort; each starts a new session, and
-                                any other worker change stays refused. For claude, copilot, and opencode, which report the
+                                worker model may change when the transcript's latest worker
+                                invocation has a result with refusedModel, with no final-abort
+                                condition, even after a cancel or another ending, with the same
+                                worker CLI and effort; a later worker invocation without a result
+                                closes that exception. Each starts a new session, and any other
+                                worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
                                 with one read-only turn before any turn of the run, under the
                                 mutation check and SIGINT cancel of a child turn. A changed

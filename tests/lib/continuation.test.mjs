@@ -1324,3 +1324,21 @@ test("restoreSessions allows a worker model change after a canceled run with a r
     { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
   ]);
 });
+
+// Usefulness: verifies a later worker invocation that has no result closes the manual
+// continuation exception, so a canceled worker turn after a refusal refuses the model change.
+test("restoreSessions refuses a worker model change after a canceled worker turn follows a refusal", () => {
+  const earlier = workerRefusalTranscript();
+  earlier.exitCode = 130;
+  earlier.events = earlier.events.filter(
+    (event) => !(event.type === "action" && event.action?.action === "abort"),
+  );
+  const gate = earlier.events.pop();
+  earlier.events.push({ type: "invocation", role: "worker", status: "error" }, gate);
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'worker model was "p/m1" in the earlier run, not "p/m2"',
+  );
+});

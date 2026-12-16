@@ -317,7 +317,7 @@ export const fakeGitDeps = {
 export function childDouble({
   exitCode = 0,
   steps = 0,
-  roles = {},
+  roles = null,
   hold = false,
   pr = null,
   undeclared = null,
@@ -406,10 +406,22 @@ export function childDouble({
       );
     }
     if (beforeWrite) await beforeWrite();
+    const transcriptRoles =
+      roles ??
+      Object.fromEntries(
+        ["orchestrator", "worker", "reviewer"].map((role) => [
+          role,
+          {
+            kind: valueAfter(args, `--${role}`),
+            model: valueAfter(args, `--${role}-model`),
+            effort: valueAfter(args, `--${role}-effort`),
+          },
+        ]),
+      );
     await writeFile(
       transcript,
       JSON.stringify({
-        roles,
+        roles: transcriptRoles,
         events: [
           ...earlier.events,
           ...(args.includes("--continue-from") ? [{ type: "continued", exitCode: 130 }] : []),

@@ -44,7 +44,7 @@ export function childArguments({
   maxSteps,
   resume,
   compareHead = null,
-  workerModel = null,
+  workerModel = undefined,
   reviewerSelection = null,
 }) {
   const kind = loop.kind ?? "issue";
@@ -58,7 +58,8 @@ export function childArguments({
     prepared.roles.reviewer;
   const reviewerReplaced =
     reviewerSelection !== null || resume.reviewer !== undefined || loop.fallbackUsed === true;
-  const effectiveWorkerModel = workerModel ?? prepared.roles.worker.model;
+  const effectiveWorkerModel =
+    workerModel === undefined ? prepared.roles.worker.model : workerModel;
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,

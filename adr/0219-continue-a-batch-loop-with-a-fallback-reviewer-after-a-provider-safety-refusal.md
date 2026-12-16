@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 4's rule that a worker-turn refusal keeps the failed loop, and decision 6's rule that the worker role stays exact on a continuation, each for a final attempt that aborted on a worker turn with `refusedModel`. Every other decision, consequence, and alternative stays in force.
+Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 4's rule that a worker-turn refusal keeps the failed loop, and decision 6's rule that the worker role stays exact on a continuation. For manual `--continue-from`, the decision 6 worker exception follows the latest-worker-invocation rule with no final-abort condition; a later worker invocation without a result, or a result without `refusedModel`, closes it. Only the batch selection in decision 4 requires the final attempt to have aborted on a worker turn with `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -63,7 +63,7 @@ can therefore continue the same head on another reviewer without a fresh role ru
    field of the last reviewer result in the transcript or state. It never reads error text or child
    response text. A worker-turn refusal, a capacity error, any other abort, a second refusal after
    the fallback, and a run with no fallback set all keep the existing behavior: the loop fails with
-   the existing reason. Superseded in part for a worker-turn refusal with a fallback worker model by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues once with the fallback worker model, and queued items skip when the active worker model is unavailable.
+   the existing reason. Superseded in part for a worker-turn refusal with a fallback worker model by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues with the fallback worker model, and fresh queued items start with the fallback or skip when the selected worker model is unavailable.
 5. **The headless run keeps its abort.** ADR 0180 and ADR 0183 still own a headless run's abort on a
    provider-safety refusal. Only the batch relaunches, and only once.
 6. **A continuation may change the reviewer after the refusal.** On `--continue-from`, the exact role
@@ -73,7 +73,7 @@ can therefore continue the same head on another reviewer without a fresh role ru
    would receive the same prompt. A changed reviewer clears its `sessionId`, `sessionUnconfirmed`,
    and `conversationReplaced` marks, starts a new session with the init task, and records the change
    in the same `cliChanges` and `modelChanges` records that `role set-model` writes. The
-   orchestrator and worker roles and the cwd check keep the exact equality rule, except that the worker model may change with the same CLI and effort after a final aborted attempt whose last child turn is a worker turn with `refusedModel` (superseded for that worker case by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)).
+   orchestrator and worker roles and the cwd check keep the exact equality rule, except that for manual `--continue-from` the worker model may change with the same CLI and effort when the transcript's latest worker invocation has a result with `refusedModel`, with no final-abort condition; a later worker invocation without a result, or a result without `refusedModel`, closes the exception. The batch selection keeps its final-abort rule (superseded for that worker case by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)).
    [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) owns
    this continuation rule.
 7. **Apply the sandbox rule on every allowed reviewer switch.** A stored `read-only` or
