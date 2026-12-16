@@ -692,7 +692,10 @@ function expectAppendRule(text) {
   expectRule(text, /appends? only the lines/i, /lacks/i);
   expectRule(text, /writes? with --body-file/i, /re-reads?/i);
   expectRule(text, /restores? only a missing line/i, /valid re-read/i);
-  expect(text).toContain("--append <line>");
+  expect(text).toContain("--append-file <path>");
+  expect(text).not.toContain("--append <line>");
+  expectRule(text, /UTF-8 lines/i, /one per row/i, /to <path> outside the repository/i);
+  expectRule(text, /shell can expand an argument/i);
   expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
 }
 
@@ -734,7 +737,23 @@ test("the resumed worker prompt omits the body-lock append form", () => {
   const resumed = workerPrompt("do the task", false, null, options, null, { pr: 42 });
   expect(resumed).not.toContain("Run the whole edit of a shared issue");
   expect(resumed).not.toContain("--append <line>");
+  expect(resumed).not.toContain("--append-file <path>");
   expect(resumed).toContain("The first-turn rules still hold.");
+});
+
+// Usefulness: issue #2367 — the resumed delta that carries the pending body-edit rules holds the
+// append-file form and the write-to-a-file rule, so a gate that opens mid-session keeps the safe form.
+test("the carrying resumed delta holds the append-file form", () => {
+  const options = {
+    execPath: "/opt/node/bin/node",
+    cliPath: "/opt/agent-loop/src/cli.mjs",
+    platform: "linux",
+  };
+  const carried = workerPrompt("do the task", false, null, options, null, {
+    pr: 42,
+    bodyEditRulesPending: true,
+  });
+  expectAppendRule(bodyRuleSlice(carried));
 });
 
 // Usefulness: acceptance #2280 — a path that cannot be quoted still names the append-only edit and

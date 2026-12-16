@@ -2407,7 +2407,8 @@ test("the body-lock reference names the append mode", async () => {
     /\s+/g,
     " ",
   );
-  expectRule(text, /append mode/i, /--append <line>/i);
+  expectRule(text, /append mode/i, /--append <line>/i, /--append-file <path>/i);
+  expectRule(text, /holds shell characters/i, /backticks or a dollar sign/i);
   expectRule(text, /appends? only the lines/i, /does not already hold/i);
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
@@ -2432,8 +2433,10 @@ test("the shared-artifact rule names the append form", async () => {
     (heading) => heading.index > target.index && heading.level <= target.level,
   );
   const section = lines.slice(target.index, next?.index).join(" ").replace(/\s+/g, " ");
-  expectRule(section, /append-only edit/i, /--append <line>/i, /--kind issue\|pr/i);
-  expectRule(section, /appends? only the missing lines/i, /does not already hold/i);
+  expectRule(section, /append-only edit/i, /--append-file <path>/i, /--kind issue\|pr/i);
+  expectRule(section, /shell can expand a line/i, /keeps shell characters unchanged/i);
+  expectRule(section, /Write UTF-8 lines/i, /one line per row/i);
+  expectRule(section, /appends? only missing lines/i, /does not already hold/i);
   expectRule(section, /restores? a missing line/i, /CLI/i);
   expectRule(section, /not append-only/i, /restore/i);
 });
@@ -2447,7 +2450,7 @@ test("the shared tracking reference names the append form for a body edit", asyn
   expect(start, "the shared tracking file has no body edit section").toBeGreaterThanOrEqual(0);
   const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expectRule(rule, /append-only edit/i, /append form/i);
-  expectRule(rule, /appends? only the missing lines/i, /restores? a missing line/i, /CLI/i);
+  expectRule(rule, /appends? only missing lines/i, /restores? a missing line/i, /CLI/i);
   const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
   const coreStart = core.indexOf("When two worker prompts of concurrent runs");
   expect(coreStart, "the core has no concurrent body edit rule").toBeGreaterThanOrEqual(0);

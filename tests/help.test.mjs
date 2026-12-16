@@ -192,6 +192,9 @@ test("the top-level help mentions the body-lock append mode", () => {
   const help = render(printHelp).replace(/\s+/g, " ");
   expect(help).toMatch(/agent-loop body-lock/);
   expect(help).toMatch(/--append <line>/);
+  expect(help).toMatch(/--append-file <path>/);
+  expect(help).toMatch(/line with shell characters/i);
+  expect(help).toMatch(/is the safe input/i);
   expect(help).toMatch(/append mode/i);
 });
 

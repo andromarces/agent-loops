@@ -336,6 +336,17 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
   }
 });
 
+// The append passage of one body-lock rule: from its shell-labelled commands to the next
+// sentence. Each shell form stays whole, so a form that is a substring of another still binds.
+function appendFormsOf(rule) {
+  const lead = "For an append-only edit: ";
+  const start = rule.indexOf(lead);
+  expect(start, "the rule renders no append passage").toBeGreaterThanOrEqual(0);
+  const end = rule.indexOf(". Write UTF-8 lines,", start);
+  expect(end, "the append passage has no end").toBeGreaterThan(start);
+  return rule.slice(start + lead.length, end).split(" ; ");
+}
+
 // Usefulness: acceptance #2301 — the shared body-lock renderer resolves the Windows runner temp
 // folder as an 8.3 short name and the macOS /private/var form, so the worker and parent commands
 // name a path that runs on each runner.
@@ -348,7 +359,13 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(win).toContain(
     'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock',
   );
-  expect(win).toContain("--append <line>");
+  expect(win).toContain("--append-file <path>");
+  expect(win).not.toContain("--append <line>");
+  expect(win).toMatch(/Write UTF-8 lines, one per row, to <path> outside the repository/);
+  expect(appendFormsOf(win)).toEqual([
+    'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
+    'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
+  ]);
   const mac = bodyLockRule({
     execPath: "/private/var/folders/x/node",
     cliPath: "/private/var/folders/x/agent-loops/src/cli.mjs",
@@ -357,7 +374,12 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   expect(mac).toContain(
     'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock',
   );
-  expect(mac).toContain("--append <line>");
+  expect(mac).toContain("--append-file <path>");
+  expect(mac).not.toContain("--append <line>");
+  expect(mac).toMatch(/Write UTF-8 lines, one per row, to <path> outside the repository/);
+  expect(appendFormsOf(mac)).toEqual([
+    'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
+  ]);
 });
 
 // Usefulness: verifies the checkpoint names its real trigger with short sentences on both platforms.
