@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced part is decision 7’s closing-block-template clause ("the closing block template"). Decision 7’s lead-sentence rule and its json tagged-record clause stay in force, and every other decision stays in force.
 
+Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) in part: decision 2's delta content rule, as far as it leaves out the body-edit rules on a resumed worker turn that carries them while the mark is set and the gate is open, the Consequences bullet that the delta drops the body-lock rules, and the resumed-turn clauses of the Supersedes entries for ADR 0237 and ADR 0238 below. Decision 2's other content stays in force: the turn prompt, the worker note, the temporary-directory rule, the first-turn rules line, and the report-record restatement. Every other decision stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes the ADRs listed below for resumed worker and reviewer turns. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
@@ -19,8 +21,8 @@ This ADR partially supersedes the ADRs listed below for resumed worker and revie
 - [ADR 0166](0166-restate-the-full-suite-rule-beside-the-worker-task-text.md): decision 1's later-turn placement of the full-suite rule. The resumed delta omits that rule.
 - [ADR 0193](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md): decisions 1 and 2's rendering of a resumed reviewer prompt as the full prompt plus one paragraph. The re-read paragraph stays on every resumed turn.
 - [ADR 0223](0223-restate-the-targeted-run-rule-beside-the-worker-task-text.md): decision 1's later-turn placement of the targeted-run rule. The resumed delta omits that rule.
-- [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md): decision 4's rule that the resumed worker prompt states the body restore rule. Full turns and the rule copies keep it.
-- [ADR 0238](0238-add-an-append-mode-to-body-lock.md): decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it.
+- [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md): decision 4's rule that the resumed worker prompt states the body restore rule. Full turns and the rule copies keep it. _The resumed-turn omission is superseded for a carrying resumed turn (mark set, gate open) by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)._
+- [ADR 0238](0238-add-an-append-mode-to-body-lock.md): decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it. _The resumed-turn omission is superseded for a carrying resumed turn (mark set, gate open) by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)._
 
 ## Date
 
@@ -37,7 +39,7 @@ ADR 0199 keeps the closing block restatement on a resumed worker turn. ADR 0193 
 ## Decision
 
 1. **Send the full rule set on a full turn.** A first turn, a replaced conversation, and a missing session get the full rule set. A role model or CLI change that starts a new session counts as a first turn.
-2. **Send a delta on a resumed worker turn.** The delta holds the turn prompt, the worker note, the temporary-directory rule, and one line that the first-turn rules still hold. The delta also holds the ADR 0199 closing-block restatement.
+2. **Send a delta on a resumed worker turn.** The delta holds the turn prompt, the worker note, the temporary-directory rule, and one line that the first-turn rules still hold. The delta also holds the ADR 0199 closing-block restatement. _As far as this rule leaves out the body-edit rules on a resumed turn that carries them while the mark is set and the gate is open, it is superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md); those rules then ride in the delta on each carrying turn until one ends `ok`. Every other part of this decision stays in force._
 3. **Send a delta on a resumed reviewer turn.** The delta holds the turn prompt, the re-read rule, the closing block restatement, and one line that the first-turn rules still hold. The delta keeps the ADR 0197 tracking gate on every review, and keeps the required-check rule with both supplied-status lines inside its group. When a PR is in scope, the delta also keeps the ADR 0185 body and title check. The delta carries every per-turn evidence field: `prChecks`, `testRun`, the scratch folder, the sandbox mode, the named PR, and the required-check-unreadable state. The init task stays when pending.
 4. **Keep the re-read rule on every resumed turn.** `RESUMED_SESSION_RULE` stays on every resumed reviewer turn. A full turn that resumes a stored session keeps it too. A missing-session rerun clears the session id and carries no re-read rule.
 5. **Keep one runtime-owned pending full-rules state on the role.** An adapter write to `conversationReplaced` only sets it, and every full-rule dispatch sets it before the adapter call. A saved-prompt signal clears it, as does a successful full turn or worker preamble without a new replacement. Repair, helper, and failed or canceled turns keep it, except after the saved-prompt branch, and a replaced reviewer keeps it until a full review turn. Failed full turns keep the init task pending, unless a saved-prompt signal or cancel counts it delivered.
@@ -49,7 +51,7 @@ ADR 0199 keeps the closing block restatement on a resumed worker turn. ADR 0193 
 
 ## Consequences
 
-- A resumed turn sends a smaller prompt. The delta drops the repeated test-slot, temporary-path, process, and body-lock rules.
+- A resumed turn sends a smaller prompt. The delta drops the repeated test-slot, temporary-path, process, and body-lock rules. _The body-lock part is superseded for a carrying resumed turn (mark set, gate open) by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)._
 - A CLI compaction that keeps the stored session id can lose the first-turn rules. The runtime sees no replacement or missing session in that case.
 - A replaced reviewer conversation gets the full rule set on its next review turn. The task-only turn still delivers the init task first.
 - The ADR 0040 and ADR 0044 safety rules stay in force through the first-turn rules line and the conversation history.
@@ -69,6 +71,7 @@ Andro Marces
 - [Issue #2334: Send a delta, not the full rule set, on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/issues/2334)
 - [Pull request #2344: Send a delta on resumed worker and reviewer turns](https://github.com/andromarces/agent-loops/pull/2344)
 - [Pull request #2355](https://github.com/andromarces/agent-loops/pull/2355)
+- [Pull request #2363](https://github.com/andromarces/agent-loops/pull/2363)
 - [ADR 0193: Re-read each assessed file on a resumed reviewer turn](0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)
 - [ADR 0185: Give the undeclared pull request to the reviewer prompt](0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)
 - [ADR 0197: Gate a not-verified live check on the task tracking issue](0197-gate-a-not-verified-live-check-on-the-task-tracking-issue.md)

@@ -1851,3 +1851,36 @@ test("a different transcript carries restored reports for a later continuation",
     expect(seen[1].prompt).toContain('"lastReport":{"conclusion":"worker later"');
   });
 });
+
+// Usefulness: a continued run whose earlier record holds the body-edit mark and a worker session id sends the rules in its first resumed worker delta when the gate is open.
+test("--continue-from resumed worker delta carries the pending body-edit rules", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const base = CONTINUE_BASE.map((value) => (value === "long task" ? "Fix issue #1234" : value));
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const firstSeen = { codex: [], claude: [], agy: [] };
+    await main(
+      [...base, "--cwd", repo, "--transcript", transcriptPath],
+      sessionAgents([work, FINISH], firstSeen),
+    );
+    expect(firstSeen.claude[0].prompt).toContain("Run the whole edit of a shared issue");
+    const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(transcript.roles.worker.sessionId).toBe("claude-session");
+    transcript.roles.worker.bodyEditRulesPending = true;
+    await writeFile(transcriptPath, JSON.stringify(transcript));
+
+    const seen = { codex: [], claude: [], agy: [] };
+    await main(
+      [...base, "--cwd", repo, "--continue-from", transcriptPath, "--transcript", transcriptPath],
+      sessionAgents([work, FINISH], seen),
+    );
+    expect(process.exitCode).toBe(0);
+    expect(seen.claude[0].sessionId).toBe("claude-session");
+    const prompt = seen.claude[0].prompt;
+    const start = prompt.indexOf("The temporary directory that");
+    const end = prompt.indexOf("The first-turn rules still hold.");
+    expect(prompt.slice(start, end)).toContain("Run the whole edit of a shared issue");
+    expect(prompt.slice(start, end)).toContain("body-diff");
+    const continued = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(continued.roles.worker.bodyEditRulesPending).toBeUndefined();
+  });
+});

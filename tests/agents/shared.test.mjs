@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import {
   boundedDetail,
+  clearRoleSession,
   closingText,
   lastClosingMessage,
   reportText,
@@ -149,4 +150,20 @@ test("closingText keeps an indented json tag out of the record", () => {
 test("reportText keeps leading whitespace and trims the end", () => {
   expect(reportText("   ```agent-loop-report\n{}\n```")).toBe("   ```agent-loop-report\n{}\n```");
   expect(reportText("  text  ")).toBe("  text");
+});
+
+// Usefulness: clearing a role session drops the body-edit pending mark with the id, so the next full turn decides the mark again for the new session.
+test("clearRoleSession clears the session and the body-edit pending mark", () => {
+  const state = {
+    sessionId: "sess-1",
+    sessionUnconfirmed: true,
+    conversationReplaced: true,
+    bodyEditRulesPending: true,
+    taskSentTo: "sess-1",
+    sessionPromptBytes: 42,
+  };
+  clearRoleSession(state);
+  expect(state.sessionId).toBeNull();
+  expect(state.bodyEditRulesPending).toBeUndefined();
+  expect(state.sessionPromptBytes).toBe(0);
 });
