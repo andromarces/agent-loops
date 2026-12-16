@@ -773,6 +773,65 @@ test("a refusedModel fallback that another loop refuses does not start", async (
   }
 });
 
+// Usefulness: verifies a pending stop request keeps its stopped outcome when the selected
+// fallback is also refused, and no child starts.
+test("a pending stop wins over a fallback that another loop refuses", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerNoRoute: true,
+    abort: "no route to the worker model",
+    pr: 42,
+  });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => {
+          await updateManifest(runsRoot, prepared.id, (value) => ({
+            ...value,
+            refusedWorkerModels: ["p/m2"],
+          }));
+          await createControlRequest({
+            paths,
+            batchId: prepared.id,
+            record: {
+              kind: "stop",
+              batchId: prepared.id,
+              item: 1,
+              reason: "probe",
+              keepClaim: true,
+              createdAt: new Date().toISOString(),
+            },
+          });
+          return { status: "resume", reason: null, pr: 42 };
+        },
+        notifier: noNotify,
+        spawn: failed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(failed.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "stopped" });
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("stopped");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: verifies a no-route abort without a usable fallback keeps its failed result with the
 // abort reason and still launches a queued item with the primary model.
 test("a no-route abort without a fallback keeps the failed loop and launches a queued item", async () => {

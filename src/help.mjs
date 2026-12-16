@@ -151,9 +151,10 @@ Subcommands:
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort. A manual --continue-from takes a
                                 new worker model when the latest worker turn was refused or failed
-                                with transient no-route, with the same worker CLI and effort. Each starts a new session; an
-                                effort-only change stays refused. The change is recorded in modelChanges and a reviewer CLI
-                                change in cliChanges.
+                                with transient no-route, with the same worker CLI and effort. Each
+                                starts a new session; an effort-only change stays refused. The
+                                change is recorded in modelChanges and a reviewer CLI change in
+                                cliChanges.
                                 A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
@@ -273,9 +274,10 @@ Role operations:
                                 model of the worker whose latest turn failed with
                                 refusedModel after an earlier ok turn, or transient
                                 no-route with or without one, on an active run, with
-                                --worker-model or --reviewer-model (exactly one). --reviewer <cli> with --reviewer-model
-                                changes the reviewer CLI, and --reviewer-effort sets
-                                its effort; an omitted effort clears it. The new CLI
+                                --worker-model or --reviewer-model (exactly one).
+                                --reviewer <cli> with --reviewer-model changes the
+                                reviewer CLI, and --reviewer-effort sets its effort; an
+                                omitted effort clears it. The new CLI
                                 must be supported, and its model and effort valid. A
                                 first turn that a recognized model refusal ends
                                 charges no step. A successful change on the reviewer
@@ -283,8 +285,8 @@ Role operations:
                                 the init task; a later worker turn with neither class
                                 closes the worker exception, and a run with no ok
                                 worker turn keeps its present rule for refusedModel.
-                                Needs the stored --parent-session id. Refuses a role with an ok turn
-                                otherwise.
+                                Needs the stored --parent-session id. Refuses a role with an
+                                ok turn otherwise.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry
