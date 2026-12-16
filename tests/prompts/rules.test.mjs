@@ -341,9 +341,9 @@ test("the headless parent copy matches the locked and no-lock body rules", () =>
 function appendFormsOf(rule) {
   const lead = "For an append-only edit: ";
   const start = rule.indexOf(lead);
-  expect(start).toBeGreaterThanOrEqual(0);
+  expect(start, "the rule renders no append passage").toBeGreaterThanOrEqual(0);
   const end = rule.indexOf(". Write UTF-8 lines,", start);
-  expect(end).toBeGreaterThan(start);
+  expect(end, "the append passage has no end").toBeGreaterThan(start);
   return rule.slice(start + lead.length, end).split(" ; ");
 }
 

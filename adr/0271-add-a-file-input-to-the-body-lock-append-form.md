@@ -20,10 +20,10 @@ ADR 0238 considered a file input as Alternative 2 and rejected it. At that time 
 
 ## Decision
 
-1. **File input, same append form.** `--append-file <path>` selects the append form and feeds the unchanged append path. It is accepted once, and it combines with `--append`. The `--append` lines come first, whatever the argument order. `--append <line>` keeps its exact behavior, and `--append-file=<path>` works as the other inline forms do.
+1. **File input, same append form.** `--append-file <path>` selects the append form and feeds the unchanged append path. It is accepted once, and it combines with `--append`. The `--append` lines come first, whatever the argument order. `--append <line>` stays supported, and `--append-file=<path>` works as the other inline forms do.
 2. **File contract.** The file is UTF-8 text with one line per row. Rows end with LF or CRLF, and the line ending is not part of the line. One final line ending adds no row, and a leading UTF-8 byte order mark is dropped. Every row is literal text, even a row such as `--kind`.
-3. **Refusals before the lock.** A missing, unreadable, or empty file is a usage error (exit 64). Invalid UTF-8, an empty row anywhere, a bare carriage return, and a repeated `--append-file` are usage errors too. Each refusal happens after the argv is parsed and before the lock is taken and before any `gh` call. An error message may name the path and the row number. It never prints the text of a row.
-4. **Worker rule.** The worker rule renders `--append-file <path>` in place of `--append <line>`. It says the worker writes the lines, one per row, to a file outside the repository. The file-edit tool or a quoted heredoc writes that file, because a shell can expand a line in an argument. No second append form renders. Every other clause of the rule stays in force.
+3. **Refusals before the lock.** A repeated `--append-file`, and a missing or empty path value, is a usage error during parsing. No file is read for that call. A file failure is a usage error after parsing: a missing, unreadable, or empty file, invalid UTF-8, an empty row, or a bare carriage return. Both cases exit 64 before the lock is taken and before any `gh` call. An error message may name the path and the row number. It never prints the text of a row.
+4. **Worker rule.** The worker rule renders `--append-file <path>` in place of `--append <line>`. It says the worker writes UTF-8 lines, one per row, to a file outside the repository. The file-edit tool or a quoted heredoc writes that file, because a shell can expand an argument. No second append form renders. Every other clause of the rule stays in force.
 5. **Help and reference.** `body-lock --help`, the top-level help, and the body-lock reference state the same contract. They name `--append-file` as the safe way to pass a line with shell characters.
 
 ## Consequences
@@ -31,7 +31,7 @@ ADR 0238 considered a file input as Alternative 2 and rejected it. At that time 
 - A line with backticks, `$`, and both quote characters reaches the body unchanged on POSIX and on Windows.
 - A worker writes one scratch file for an append-only edit. A shell argument no longer carries the line.
 - A bad file fails with exit 64 before the lock, so it holds no lock and calls no `gh`.
-- The `--append` form stays supported with its exact behavior.
+- The `--append` form stays supported.
 
 ## Alternatives
 

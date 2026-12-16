@@ -1835,10 +1835,10 @@ test("the worker prompt carries the body-lock commands and body edit steps", () 
   );
   const worker = rawWorker.replace(/\s+/g, " ");
   const sliceStart = rawWorker.indexOf("Run the whole edit of a shared issue");
-  expect(sliceStart).toBeGreaterThanOrEqual(0);
-  const ruleSlice = rawWorker
-    .slice(sliceStart, rawWorker.indexOf("Read a PR or issue body to a file", sliceStart))
-    .replace(/\s+/g, " ");
+  expect(sliceStart, "the worker prompt renders no body-lock rule slice").toBeGreaterThanOrEqual(0);
+  const sliceEnd = rawWorker.indexOf("Read a PR or issue body to a file", sliceStart);
+  expect(sliceEnd, "the body-lock rule slice has no end").toBeGreaterThan(sliceStart);
+  const ruleSlice = rawWorker.slice(sliceStart, sliceEnd).replace(/\s+/g, " ");
   expect(worker).toContain('"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo');
   expect(ruleSlice).toContain("--append-file <path>");
   expect(ruleSlice).not.toContain("--append <line>");
