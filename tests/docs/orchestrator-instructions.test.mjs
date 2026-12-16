@@ -2106,7 +2106,7 @@ test("the core names every reference section and when to read it", async () => {
     const entry = entries.find((part) => part.includes(`(orchestrator/${name})`));
     expect(entry, `${name} is not named in the Reference sections list`).toBeDefined();
     expect(entry.replace(/\s+/g, " "), `${name} has no condition`).toMatch(
-      /read (?:it )?.*\b(when|before)\b/,
+      /read it .*\b(when|before)\b/,
     );
   }
   const runtimeEntry = entries
@@ -2118,7 +2118,7 @@ test("the core names every reference section and when to read it", async () => {
     .find((part) => part.includes("(orchestrator/target-outside-git.md)"))
     .replace(/\s+/g, " ");
   expect(targetEntry).toMatch(
-    /read before init when the task names a file in a directory that is and must stay outside Git\./,
+    /read it before init when the task names a file in a directory that must stay outside Git\. Read it again before the copy-back after `finish`\./,
   );
   for (const [, target] of core.matchAll(/\]\((orchestrator\/[^)#]+)\)/g)) {
     await expect(readFile(join(dirname(instructionsPath), target), "utf8")).resolves.toBeTruthy();

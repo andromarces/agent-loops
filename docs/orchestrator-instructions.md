@@ -456,8 +456,8 @@ of this file.
   when `--cwd` is a linked work tree. Read it before init when the task needs ignored reference
   data of the main work tree. Read it when an envelope carries `localFilesDiffer` or
   `localSourceChangedInTurn`.
-- [A target outside any Git repository](orchestrator/target-outside-git.md): read before init when
-  the task names a file in a directory that is and must stay outside Git. Read it again before the
+- [A target outside any Git repository](orchestrator/target-outside-git.md): read it before init when
+  the task names a file in a directory that must stay outside Git. Read it again before the
   copy-back after `finish`.
 - [Removing a work tree](orchestrator/work-tree-removal.md): read it when you remove a terminal
   run's work tree, after the core rule on the terminal state is met.
