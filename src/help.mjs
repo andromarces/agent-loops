@@ -136,8 +136,10 @@ Subcommands:
                                 refused, with null for the CLI default, and continues with
                                 --fallback-worker-model on the same transcript and pull request.
                                 A final aborted attempt ending on a worker turn with transient
-                                no-route continues with the fallback too, but records no refused
-                                model, so each fresh item still starts with the primary model.
+                                no-route continues with the fallback too, unless a main work
+                                tree change is reported or the fallback is refused at the
+                                final read; it records no refused model, so each fresh item
+                                still starts with the primary model.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
                                 started loop changes only after its own refusal, and the setting
@@ -148,8 +150,8 @@ Subcommands:
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort. A manual --continue-from takes a
-                                new worker model when the latest worker turn was refused, with the
-                                same worker CLI and effort. Each starts a new session; an
+                                new worker model when the latest worker turn was refused or failed
+                                with transient no-route, with the same worker CLI and effort. Each starts a new session; an
                                 effort-only change stays refused. The change is recorded in modelChanges and a reviewer CLI
                                 change in cliChanges.
                                 A linked --repo, two
@@ -269,9 +271,9 @@ Role operations:
                                 ok turn, the model or CLI of the reviewer whose
                                 latest turn is a provider-safety refusal, or the
                                 model of the worker whose latest turn failed with
-                                refusedModel or transient no-route after an earlier ok
-                                turn, on an active run, with --worker-model or
-                                --reviewer-model (exactly one). --reviewer <cli> with --reviewer-model
+                                refusedModel after an earlier ok turn, or transient
+                                no-route with or without one, on an active run, with
+                                --worker-model or --reviewer-model (exactly one). --reviewer <cli> with --reviewer-model
                                 changes the reviewer CLI, and --reviewer-effort sets
                                 its effort; an omitted effort clears it. The new CLI
                                 must be supported, and its model and effort valid. A
@@ -280,8 +282,8 @@ Role operations:
                                 path or the worker exception starts a new session with
                                 the init task; a later worker turn with neither class
                                 closes the worker exception, and a run with no ok
-                                worker turn keeps its present rule. Needs the stored
-                                --parent-session id. Refuses a role with an ok turn
+                                worker turn keeps its present rule for refusedModel.
+                                Needs the stored --parent-session id. Refuses a role with an ok turn
                                 otherwise.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a

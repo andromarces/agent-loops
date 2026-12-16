@@ -2916,6 +2916,24 @@ test("the headless result prompt limits repeats of a worker no-route turn", () =
   expect(capacity).not.toContain("no-route failure in the reason");
 });
 
+// Usefulness: verifies a worker no-route result that also carries mainWorkTreeChanged keeps the
+// main work tree stop rule and gets no no-route line, because the stop comes first.
+test("a worker no-route result with a main work tree change keeps the stop rule only", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "error",
+      error: "opencode exited with code 1.",
+      transient: "no-route",
+      mainWorkTreeChanged: [".mcp.json"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain("stop the run");
+  expect(prompt).not.toContain("no-route failure in the reason");
+});
+
 // Usefulness: verifies a reviewer result prompt keeps its former text byte for byte when it also
 // carries refusedModel, so only a worker result gets the refusedModel field and refusal line.
 test("a reviewer result prompt omits refusedModel and keeps its former bytes", () => {

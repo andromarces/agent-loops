@@ -79,6 +79,7 @@ export function createLoopLauncher({
   reconcile,
   markNeedsOwner,
   finishSuccess,
+  finishFailure,
   continueLoop,
   settleChild,
   flushControl,
@@ -634,6 +635,19 @@ export function createLoopLauncher({
     // Accepted limit: a refusal or stop request that another supervisor writes after these reads
     // is not seen before this child starts.
     await refreshRefusedWorkerModels();
+    // A worker fallback that continueLoop selected can become refused while it reconciles. This
+    // launch then keeps the failed outcome of a loop with no usable fallback and starts nothing.
+    const fallbackSelection = resume.workerFallbackSelection;
+    if (fallbackSelection && isWorkerModelRefused(fallbackSelection.model)) {
+      await writeFormer();
+      await finishFailure(issue, loops.get(issue) ?? loop, fallbackSelection.reason, {
+        stepsUsed: fallbackSelection.stepsUsed,
+        remainingSteps: fallbackSelection.remainingSteps,
+        transcript: fallbackSelection.transcript,
+        detail: fallbackSelection.detail,
+      });
+      return false;
+    }
     if (isStopped()) {
       await writeFormer();
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });

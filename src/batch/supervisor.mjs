@@ -493,8 +493,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // A no-route worker turn can mean a retired model, but it proves none, so it records no refused
   // model. Only the loop that saw it continues with the fallback, and a fresh item keeps the
   // primary model. The shared helper keeps the live finish and the resumed path on one rule.
-  const workerNoRouteFallback = (data) => {
+  const workerNoRouteFallback = (data, exitCode) => {
     if (!workerNoRouteFromData(data)) return null;
+    // A changed main work tree is an owner decision first (ADR 0246), so it keeps its stop.
+    if (mainWorkTreeChangedFromData(data, exitCode) !== null) return null;
     return workerFallbackFor(configuredWorkerModelFromData(data));
   };
   const isFallbackWorkerModel = (model) =>
@@ -1671,7 +1673,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         await continueLoop(issue, loop, { fallbackReviewer: fallback });
         return;
       }
-      const noRouteFallback = workerNoRouteFallback(transcript.ok ? transcript.data : null);
+      const noRouteFallback = workerNoRouteFallback(
+        transcript.ok ? transcript.data : null,
+        exitCode ?? null,
+      );
       if (noRouteFallback !== null) {
         progress(
           `issue ${issue}: worker no-route failure; continuing with the fallback worker model ${noRouteFallback}`,
@@ -2078,6 +2083,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     let attemptWorkerFallback = null;
+    // The fallback this loop selected, kept in memory only, so a launch can stop when another
+    // loop refuses it before the final store read.
+    let workerFallbackSelection = null;
     if (recordedExit.ok && recordedExit.proven && [1, 2].includes(recordedExit.exitCode)) {
       const abort =
         recordedExit.exitCode === 1
@@ -2096,11 +2104,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // usable fallback the loop keeps its failed result through the aborted path below.
       const noRouteFallback =
         abort !== null && steps.ok && transcriptSegments === loop.attempts
-          ? workerNoRouteFallback(transcriptData)
+          ? workerNoRouteFallback(transcriptData, recordedExit.exitCode)
           : null;
       if (noRouteFallback !== null) {
         selectedWorkerFallback = true;
         attemptWorkerFallback = noRouteFallback;
+        workerFallbackSelection = {
+          model: noRouteFallback,
+          reason: "aborted",
+          detail: abortDetail(abort.reason),
+          stepsUsed,
+          remainingSteps,
+          transcript,
+        };
       } else if (refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts) {
         const configuredModel = configuredWorkerModelFromData(transcriptData);
         await recordWorkerModelRefusal(configuredModel);
@@ -2117,6 +2133,15 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         }
         selectedWorkerFallback = true;
         attemptWorkerFallback = workerFallback;
+        const reason = workerModelRefusedReason(configuredModel);
+        workerFallbackSelection = {
+          model: workerFallback,
+          reason,
+          detail: reason,
+          stepsUsed,
+          remainingSteps,
+          transcript,
+        };
       }
       const selectedFallback = selectedReviewerFallback || selectedWorkerFallback;
       const changed =
@@ -2228,6 +2253,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pr: decision.pr ?? loop.pr,
         ...(decision.uncommitted === true ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE } : {}),
         workerModel,
+        ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
@@ -2324,6 +2350,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     reconcile,
     markNeedsOwner,
     finishSuccess,
+    finishFailure,
     continueLoop,
     settleChild,
     flushControl,

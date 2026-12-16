@@ -2108,6 +2108,18 @@ test("opencode marks no-route by type only on a plain exit code 1 turn", async (
   }
 });
 
+// Usefulness: verifies an exit-0 turn with a terminal no-route error event sets neither mark, so
+// a stream error on a successful exit is not retried or reported as a retirement.
+test("opencode sets no no-route mark on an exit-0 error event", async () => {
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: errorEvent({ type: "provider.no-route", message: "Model unavailable: p/m" }),
+    stderr: "",
+  });
+  const error = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(error.transient).toBeUndefined();
+  expect(error.refusedModel).toBeUndefined();
+});
+
 // The go-active reply was seen once. Only its type, status, error name, and retryAfterMs are
 // recorded, so the tests place retryAfterMs at each container the adapter reads.
 const goActiveError = (fields = {}) => ({

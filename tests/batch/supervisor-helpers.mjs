@@ -330,6 +330,7 @@ export function childDouble({
   workerOkTurn = false,
   workerRefusalModel = null,
   workerNoRoute = false,
+  noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
   beforeWrite = null,
 } = {}) {
@@ -413,7 +414,14 @@ export function childDouble({
           type: "result",
           role: "worker",
           stepsUsed: Math.max(steps, workerOkTurn ? 2 : 1),
-          result: { role: "worker", status: "error", transient: "no-route" },
+          result: {
+            role: "worker",
+            status: "error",
+            transient: "no-route",
+            ...(noRouteMainWorkTreeChanged === null
+              ? {}
+              : { mainWorkTreeChanged: noRouteMainWorkTreeChanged }),
+          },
         },
       );
     }

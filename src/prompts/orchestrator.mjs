@@ -284,7 +284,12 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
   if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
-  if (result.role === "worker" && result.transient === "no-route") rules.push(NO_ROUTE_RULE);
+  if (
+    result.role === "worker" &&
+    result.transient === "no-route" &&
+    !carriesField(result.mainWorkTreeChanged)
+  )
+    rules.push(NO_ROUTE_RULE);
   return rules;
 }
 

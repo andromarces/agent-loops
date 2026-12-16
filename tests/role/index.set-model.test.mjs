@@ -948,6 +948,46 @@ test("set-model accepts a worker no-route failure after an ok turn and restarts 
   expect(seen.at(-1)).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
 });
 
+// Usefulness: verifies a first worker turn that failed with no-route and kept a session id takes
+// a model change that clears the session, so the next dispatch sends the init task to a new
+// session instead of resuming the failed one.
+test("set-model clears a no-route worker session with no earlier ok turn", async () => {
+  const seen = [];
+  const worker = recordingAdapter([]);
+  worker.run = async (state, prompt) => {
+    seen.push({ incomingSessionId: state.sessionId, prompt });
+    if (seen.length === 1) {
+      state.sessionId = "worker-session";
+      throw noRouteFailure();
+    }
+    state.sessionId ??= "worker-session-2";
+    return REPORT;
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  // The start dispatch runs the first worker turn, which fails with no-route and keeps its id.
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  const before = await readRepoState(repo);
+  expect(before.roles.worker.sessionId).toBe("worker-session");
+  expect(before.turns).toEqual([
+    expect.objectContaining({ role: "worker", status: "error", transient: "no-route" }),
+  ]);
+
+  const changed = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(changed.exitCode).toBe(0);
+  expect((await readRepoState(repo)).roles.worker).toMatchObject({
+    model: "gpt-6.1-sol",
+    sessionId: null,
+  });
+
+  const next = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(next.exitCode).toBe(0);
+  expect(seen.at(-1)).toMatchObject({ incomingSessionId: null });
+  expect(seen.at(-1).prompt).toContain("Init task:");
+});
+
 // Usefulness: verifies a capacity or connection failure does not open the worker model-change
 // exception, so only no-route counts as a possible lost model.
 test("set-model refuses a worker model change after a capacity or connection failure", async () => {

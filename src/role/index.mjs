@@ -403,7 +403,8 @@ async function setModel(args, { agents = {} } = {}) {
         latestTurn?.status === "error" &&
         latestTurn.refusal === "provider-safety";
       // A worker takes the change after a refused model, with or without an earlier `ok` turn.
-      // A run with no `ok` worker turn keeps its present rule, which keeps the stored session.
+      // The refusedModel rule for a run with no `ok` worker turn keeps the stored session. A
+      // no-route turn clears the session with or without an earlier `ok` turn.
       const workerHasOkTurn = roleTurns?.some((turn) => turn.status === "ok") ?? false;
       const afterWorkerModelRefusal =
         roleName === "worker" &&
@@ -412,10 +413,11 @@ async function setModel(args, { agents = {} } = {}) {
         typeof latestTurn.refusedModel === "string" &&
         latestTurn.refusedModel !== "";
       // A no-route failure can mean that the provider retired the model, so it opens the same
-      // worker exception. Other transient classes keep it closed.
+      // worker exception, with or without an earlier `ok` turn. A first failed turn can keep a
+      // session id, and that session must not resume on the new model. Other transient classes
+      // keep the exception closed.
       const afterWorkerNoRoute =
         roleName === "worker" &&
-        workerHasOkTurn &&
         latestTurn?.status === "error" &&
         latestTurn.transient === "no-route";
       const afterWorkerException = afterWorkerModelRefusal || afterWorkerNoRoute;

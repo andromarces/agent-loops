@@ -118,8 +118,9 @@ normal reconcile and resume path. A second refusal, another abort, or no fallbac
 loop. A final aborted attempt ending on a worker turn with refusedModel records the configured
 transcript worker model as refused, with null for the CLI default, and continues with
 --fallback-worker-model on the same transcript and pull request. A final aborted attempt ending on
-a worker turn with transient no-route continues with the fallback too, but records no refused
-model, so each fresh item still starts with the primary model. Only an item with no earlier
+a worker turn with transient no-route continues with the fallback too, unless a main work tree
+change is reported or the fallback is refused at the final read; it records no refused model, so
+each fresh item still starts with the primary model. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
 refused; a started loop changes only after its own refusal. The setting and refused models survive
 batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
