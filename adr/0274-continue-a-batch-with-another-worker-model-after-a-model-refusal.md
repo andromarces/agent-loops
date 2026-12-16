@@ -71,6 +71,7 @@ Andro Marces
 ## Links
 
 - [Issue #2402: Continue a batch with another worker model when the provider retires the model during the run](https://github.com/andromarces/agent-loops/issues/2402)
+- [PR #2408: Continue a batch with a fallback worker model after a model refusal](https://github.com/andromarces/agent-loops/pull/2408)
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md)
 - [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
 - [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
