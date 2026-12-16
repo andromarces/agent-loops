@@ -1033,6 +1033,12 @@ test("initialPrompt states the --require-accept gate when enabled", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, requireAccept: true });
   expect(prompt).toContain("--require-accept");
   expect(prompt).toContain("refuses a finish");
+  expect(prompt).toContain(
+    "the runtime refuses a finish until a reviewer turn reports on the state.",
+  );
+  expect(prompt).toContain(
+    "After a worker turn, that reviewer turn must return a record with verdict accept.",
+  );
 });
 
 // Usefulness: verifies the headless prompt names the PR gate and tells the parent
@@ -2007,7 +2013,9 @@ describe("continued run prompt", () => {
   // dispatch a reviewer the runtime no longer requires (#393).
   test("states the restore instead of the reset when the gate was restored", () => {
     const prompt = initialPrompt({ ...base, continued: true, gateRestored: true });
-    expect(prompt).toContain("restored that run's completion gate state");
+    expect(prompt).toContain(
+      "The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.",
+    );
     expect(prompt).not.toContain("carries over no reviewer accept");
   });
 });

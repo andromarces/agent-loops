@@ -507,10 +507,12 @@ function isFirstRoleTurn(state, roleName) {
 }
 
 /**
- * The open PR of the run branch that the last `ok` worker turn read. A state without `workerPr`
- * falls back to its last worker result and saves the recovered value to `workerPr`. The value
- * survives later worker and reviewer turns. It opens the worker body-edit gate, and it is prompt PR
- * work for a reviewer when the run declares none (ADR 0185).
+ * The open PR of the run branch that the last `ok` worker turn read, or null. A recorded value
+ * stays unchanged through reviewer turns and worker turns that do not end `ok`. A later `ok` worker
+ * turn replaces it, or clears it when that turn reads none. For a run that declares no PR, the next
+ * dispatch recovers a missing `workerPr` from `lastResult` when that is an `ok` worker result, and
+ * records null otherwise. It opens the worker body-edit gate, and it is prompt
+ * PR work for a reviewer when the run declares none (ADR 0185).
  */
 function recordedWorkerPr(state) {
   if (state.workerPr !== undefined) {
