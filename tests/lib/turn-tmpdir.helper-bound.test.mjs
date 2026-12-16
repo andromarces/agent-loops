@@ -217,8 +217,8 @@ test("a hanging removal helper ends at the bound and never fails the turn", asyn
   expect(result).toBe("turn result");
   expectStartedHelper(pidFile);
   expect(settledAt - hook.readyAt).toBeLessThan(MAX_WAIT_MS);
-  await expectChildEndedByDeadline();
   expect(processExists(hook.pid)).toBe(false);
+  await expectChildEndedByDeadline();
   expect(warned()).toBe(true);
 });
 
@@ -255,8 +255,8 @@ test("a failed turn does not wait past the bound for a hanging helper", async ()
   const settledAt = Date.now();
   expectStartedHelper(pidFile);
   expect(settledAt - hook.readyAt).toBeLessThan(MAX_WAIT_MS);
-  await expectChildEndedByDeadline();
   expect(processExists(hook.pid)).toBe(false);
+  await expectChildEndedByDeadline();
   expect(warned()).toBe(true);
 });
 
