@@ -5,12 +5,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { removePath } from "../../fs-helpers.mjs";
 
 // Every file system call is counted and one named path is delayed past the bound. A fake size lets
-// the aggregate-cap case use small empty files.
+// the aggregate-cap case use small empty files. The slowed step resolves `slowStartedPromise`,
+// created fresh in `beforeEach` for each case, so a case waits for the event itself.
 const calls = vi.hoisted(() => ({
   count: 0,
   slowPath: null,
   slowStarted: false,
   slowFinished: false,
+  slowStartedPromise: null,
+  slowStartedResolve: null,
   sizes: new Map(),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -18,6 +21,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const slow = async (path) => {
     if (path === calls.slowPath) {
       calls.slowStarted = true;
+      calls.slowStartedResolve?.();
       await new Promise((resolve) => setTimeout(resolve, 250));
       calls.slowFinished = true;
     }
@@ -52,6 +56,9 @@ beforeEach(async () => {
   calls.slowPath = null;
   calls.slowStarted = false;
   calls.slowFinished = false;
+  calls.slowStartedPromise = new Promise((resolve) => {
+    calls.slowStartedResolve = resolve;
+  });
   calls.sizes.clear();
   root = await mkdtemp(join(tmpdir(), "hook-evidence-deadline-"));
   trace2Dir = join(root, "trace2");
@@ -61,16 +68,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await removePath(root);
 });
-
-// Yields real event-loop turns until the slowed step starts. `setImmediate` stays real under the
-// fake timers the slow-step cases install, so real file system work can finish while the fake
-// clock is frozen. The turn count bounds the wait, so a read that never reaches the step fails
-// by the assertion on `slowStarted`, not at the test timeout.
-async function waitSlowStarted() {
-  for (let turn = 0; turn < 1000 && !calls.slowStarted; turn++) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
 
 // Yields real event-loop turns, so a read that settled on the deadline or the abort is observed
 // before its settled state is asserted. Each turn is one event-loop pass, not a wall-clock wait.
@@ -98,7 +95,9 @@ test("a slow fs step past the deadline omits the evidence", async () => {
       value = result;
       readSettled = true;
     });
-    await waitSlowStarted();
+    // Race the read itself: a read that ends before the slowed step starts returns from this
+    // wait at once and fails the `slowStarted` assertion below. No turn count or time bound.
+    await Promise.race([calls.slowStartedPromise, pending]);
     await vi.advanceTimersByTimeAsync(20);
     await flushTurns();
     expect(calls.slowStarted).toBe(true);
@@ -132,7 +131,8 @@ test("an abort during a slow fs step omits the evidence", async () => {
       value = result;
       readSettled = true;
     });
-    await waitSlowStarted();
+    // Race the read itself, as in the deadline case: no turn count or time bound on this wait.
+    await Promise.race([calls.slowStartedPromise, pending]);
     controller.abort(new Error("canceled"));
     await flushTurns();
     expect(calls.slowStarted).toBe(true);
