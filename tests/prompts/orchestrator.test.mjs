@@ -1224,7 +1224,7 @@ test.each([
     const own = lines[from];
     expect(own).toContain("keeps shell network");
     expect(own).toContain("refuses agent-loop role wait-checks");
-    expect(own).not.toMatch(/copilot, whose read-only turn cannot reach the network/);
+    expect(own).not.toMatch(/copilot\. Its read-only turn cannot reach the network/);
     // The reviewer rule keeps the instruction in the bullet. The gate rule moves it three bullets on.
     const instruction = reviewerKind === "claude" ? own : lines[from + 3];
     expect(instruction).toContain("Do not run gh pr checks");
@@ -1443,7 +1443,7 @@ test("the headless wait names the timedOut outcome as a pending check", () => {
   expect(prompt).toMatch(/"timedOut": true[^.]*pending/i);
   expect(prompt).toMatch(/do not wait again in the same turn/i);
   expect(prompt).toContain("Run the same command once with --all added");
-  expect(prompt).toContain("Run the same --all command once, as for noRequiredChecks");
+  expect(prompt).toContain("Run the same --all command once, as for noRequiredChecks.");
   expect(prompt).toContain("Run the --all command once.");
   expect(prompt).not.toContain("Run the same command again for up to");
 });
@@ -2217,7 +2217,7 @@ test("the reviewer-rule line fits a Codex reviewer with no sandbox", () => {
   expect(prompt).toContain(
     "The reviewer of this run is codex. Its turn runs with no sandbox and keeps shell network",
   );
-  expect(prompt).not.toContain("whose read-only turn keeps shell network");
+  expect(prompt).not.toContain("Its read-only turn keeps shell network");
 });
 
 const gated = (extra) => initialPrompt({ task: "t", maxSteps: 5, requireCi: 42, ...extra });

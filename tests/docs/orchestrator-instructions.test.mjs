@@ -741,12 +741,10 @@ test("the headless prompt states the no-required-check gate outcome", async () =
     requireCi: 42,
   });
   expect(prompt).toContain(
-    "has no check to wait for. Only then does the gate pass on the PR head, the clean reviewed tree, and the merge state, and the run records the absence.",
+    "A base branch whose required-check sources each state that it holds no required check has no check to wait for. Only then does the gate pass on the PR head, the clean reviewed tree, and the merge state, and the run records the absence.",
   );
-  expectRule(prompt, /required-check sources/i, /state/i, /holds no required check/i);
   // The rule names the condition the pass rests on, so an orchestrator whose
   // credential cannot read a source does not expect the gate to pass.
-  expectRule(prompt, /required-check sources/i, /state/i);
   expectRule(prompt, /cannot read/i, /refus/i);
   // The same rule on the interactive surface, so the two parent paths do not
   // diverge on it.
@@ -817,7 +815,7 @@ test("the parent surfaces name --expect for a check that registers late", async 
   });
   const instructions = await readInstructions();
   expect(prompt).toContain(
-    "registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect",
+    'A check that a third-party app registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command. Add it once per name.',
   );
   expectRule(instructions, /--expect/, /--all/, /late/i);
   for (const text of [prompt, instructions]) {
@@ -1722,10 +1720,10 @@ test("interactive instructions and headless prompt state the supplied-status rul
     expect(prompt, rule).toContain(rule);
   }
   expect(instructions, "compare").toContain(
-    "beside the reviewer result, so compare it with the reviewer checks value",
+    "The runtime reports the status it read beside the reviewer result, so compare it with the reviewer checks value.",
   );
   expect(prompt, "compare").toContain(
-    "beside the reviewer result. Compare it with the reviewer checks value",
+    "The runtime reports the status it read beside the reviewer result. Compare it with the reviewer checks value.",
   );
 });
 
@@ -2419,7 +2417,7 @@ test("the body-lock reference requires a valid re-read before a restore", async 
     " ",
   );
   expect(text).toContain(
-    "checks the re-read the same way as the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read.",
+    "The body edit checks the re-read the same way as the first read. A nonzero exit status or a 0-byte re-read file is a failed re-read.",
   );
   expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
   expect(text).toContain(

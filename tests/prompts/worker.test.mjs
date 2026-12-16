@@ -777,7 +777,7 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expect(prompt).toContain(
-      "only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
+      "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
     );
     expect(prompt).not.toMatch(/on PATH/);
   }
