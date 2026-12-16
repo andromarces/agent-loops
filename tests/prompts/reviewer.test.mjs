@@ -1122,10 +1122,10 @@ test.each([
 ])("reviewer prompt bars a dependency install and names the reason with %s", (_name, render) => {
   const prompt = render().replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "Run no dependency install, repair, or update in this turn, and start no command that installs, such as a package manager install, add, update, or repair command, or a test runner that installs when it finds no usable installed dependencies.",
+    "Run no dependency install, repair, or update in this turn. Start no command that installs. Examples are a package manager install, add, update, or repair command, and a test runner that installs when it finds no usable installed dependencies.",
   );
   expect(prompt).toContain(
-    "An install writes to the shared package store outside the repository and reaches every work tree that links it, and the runtime mutation check does not see those writes.",
+    "An install writes to the shared package store outside the repository. It reaches every work tree that links it. The runtime mutation check does not see those writes.",
   );
 });
 
@@ -1156,10 +1156,10 @@ test("fixed reviewer text excludes the test slot rule paths and still catches a 
 test("reviewer prompt bans the probe-copy link for every copy and states the link-safe removal", () => {
   const prompt = fixedReviewerText("win32");
   expect(prompt).toContain(
-    "A probe copy of the repository, of the current commit or another commit, never links or junctions a directory of any work tree or checkout (the work tree, the primary checkout, or another work tree) into it.",
+    "A probe copy of the repository can be of the current commit or another commit. It never links or junctions any work tree or checkout directory (the work tree, the primary checkout, or another work tree) into it.",
   );
   expect(prompt).toContain(
-    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
+    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
   );
   expect(prompt).not.toContain("git worktree add");
   expect(prompt).not.toContain("git worktree remove");
@@ -1173,7 +1173,7 @@ test("reviewer prompt bans the probe-copy link for every copy and states the lin
 test("reviewer prompt tells a probe copy to avoid the package manager dependency check install", () => {
   const prompt = fixedReviewerText();
   const rule =
-    "The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command, or report the probe as unresolved in Checks.";
+    "The runtime sets the environment of this turn. The dependency check of a package manager warns. It never installs before a run or exec command. In a probe copy, call the installed binary directly instead of a package manager run or exec command. Or report the probe as unresolved in Checks.";
   expect(prompt).toContain(rule);
   expect(prompt).not.toMatch(TOOL_NAME);
 });
@@ -1330,7 +1330,7 @@ test("reviewer prompt keeps every Windows form on win32", () => {
   const nullDeviceWindows =
     "Send a discarded output to the null device, never to a file such as `/tmp/null`. The null device is `/dev/null` in a POSIX shell or Git Bash, `$null` in PowerShell, and `NUL` in cmd. Write every probe, scratch, or redirect target file under the directory that TMPDIR, TEMP, or TMP names.";
   const probeRemovalWindows =
-    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
+    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.';
   for (const [name, prompt] of forms) {
     expect(prompt, name).toContain(SHORT_PATH_ITEMS[0]);
     expect(prompt, name).toContain(SHORT_PATH_ITEMS[1]);
