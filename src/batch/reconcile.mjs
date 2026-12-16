@@ -121,10 +121,14 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
     }
     return { status: "resume", reason: null, pr: null };
   }
-  const fetched = await git(["fetch", "origin", view.headRefName ?? loop.branch], repo);
+  const branch = view.headRefName ?? loop.branch;
+  const fetched = await git(
+    ["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    repo,
+  );
   if (fetched.exitCode !== 0) return owner("the remote branch could not be read");
   const remote = await git(
-    ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${view.headRefName ?? loop.branch}`],
+    ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
     repo,
   );
   if (remote.exitCode !== 0 || remote.stdout === "") {
@@ -192,7 +196,10 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     loop.attempts > 0 &&
     loop.pr == null &&
     loop.prUndeclared == null;
-  const fetched = await git(["fetch", "origin", workTree.branch], repo);
+  const fetched = await git(
+    ["fetch", "origin", `+refs/heads/${workTree.branch}:refs/remotes/origin/${workTree.branch}`],
+    repo,
+  );
   let remoteReadFailed = fetched.exitCode !== 0;
   let retryAbsent = false;
   let remoteHead = null;

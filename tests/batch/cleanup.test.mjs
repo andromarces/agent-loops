@@ -78,6 +78,20 @@ beforeAll(async () => {
   trees.replaced = await makeTree(shared, { name: "replaced" });
   trees.locked = await makeTree(shared, { name: "locked", lock: true });
 
+  // A clone whose fetch refspec covers only the base branch, as `git clone --single-branch`
+  // makes, so a pushed loop branch is never in the configured refspec.
+  const single = await mkdtemp(join(tmpdir(), "batch-single-"));
+  roots.push(single);
+  await execa("git", ["clone", "--single-branch", "--branch", shared.base, shared.remote, single]);
+  await execa("git", ["config", "user.name", "Tester"], { cwd: single });
+  await execa("git", ["config", "user.email", "test@example.com"], { cwd: single });
+  const singleRepo = { main: single, remote: shared.remote, base: shared.base };
+  trees.singlePushed = await makeTree(singleRepo, { name: "single-pushed" });
+  trees.singleLocalAhead = await makeTree(singleRepo, { name: "single-local-ahead" });
+  await execa("git", ["commit", "--allow-empty", "-m", "local work"], {
+    cwd: trees.singleLocalAhead.workTree,
+  });
+
   // Process-level exception: this case squash merges into the base branch and deletes a remote
   // branch, a state change that cannot be reset for another case. It uses its own repository. A
   // squash merge keeps the pull-request head on no base commit, so this case reaches prProof.
@@ -284,6 +298,26 @@ test("a local-ahead branch with a matching open pull request keeps the unpushed 
   const result = await fixture.cleanup({ gh: ghOpen(head) });
   expect(result.removed).toBe(false);
   expect(result.reason).toBe("pull request 5 is not merged (unpushed)");
+  expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
+});
+
+// Usefulness: a clone whose fetch refspec covers only the base branch removes a clean work tree
+// whose head is on the pushed remote branch and whose pull request is open.
+test("a single-branch clone removes a pushed work tree with an open pull request", async () => {
+  const fixture = await fixtureFor(trees.singlePushed, { pr: 5 });
+  const head = (await git(["rev-parse", "HEAD"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(head) });
+  expect(result).toEqual({ removed: true, reason: null });
+  await expect(stat(fixture.workTree)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+// Usefulness: an unpushed commit in the same clone is kept, so the fix never removes local work.
+test("a single-branch clone keeps a work tree with an unpushed commit", async () => {
+  const fixture = await fixtureFor(trees.singleLocalAhead, { pr: 6 });
+  const pushed = (await git(["rev-parse", "HEAD~1"], fixture.workTree)).stdout;
+  const result = await fixture.cleanup({ gh: ghOpen(pushed) });
+  expect(result.removed).toBe(false);
+  expect(result.reason).toContain("unpushed");
   expect((await stat(fixture.workTree)).isDirectory()).toBe(true);
 });
 
