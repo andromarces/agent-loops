@@ -49,6 +49,7 @@ On Windows, `processStartTime` reads `[System.Diagnostics.Process]::GetProcessBy
 ## Links
 
 - [Issue #2379](https://github.com/andromarces/agent-loops/issues/2379)
+- [PR #2381](https://github.com/andromarces/agent-loops/pull/2381)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md)
 - [ADR 0252: Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md)
