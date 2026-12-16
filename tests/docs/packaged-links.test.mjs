@@ -345,7 +345,11 @@ function headingPlainText(raw) {
   };
   let text = raw
     .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, (_match, char) => protect(char))
-    .replace(/(`+)([\s\S]*?)\1/g, (_match, _ticks, inner) => protect(inner.replace(/\n/g, " ")));
+    .replace(/(`+)([\s\S]*?)\1/g, (_match, _ticks, inner) => {
+      const content = inner.replace(/\n/g, " ");
+      const padded = content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "";
+      return protect(padded ? content.slice(1, -1) : content);
+    });
   text = stripInlineMarkup(text);
   while (/\uE000\d+\uE001/.test(text)) {
     text = text.replace(/\uE000(\d+)\uE001/g, (_match, at) => literals[Number(at)]);
@@ -364,19 +368,29 @@ function headingAnchor(raw) {
 
 /**
  * Returns the anchors of every heading in a Markdown text. Headings inside
- * fenced code blocks and inside a front matter block (a `---` line on line 1
- * through the next `---` line; no closing line means no front matter) give
- * no anchor.
+ * fenced code blocks and inside a front matter block give no anchor. A front
+ * matter block starts with a `---` line on line 1, ends at the next `---`
+ * line, and holds a YAML key line as its first line that is neither blank nor
+ * a `#` comment; with no closing line or no such key line, the leading `---`
+ * is a thematic break. The block is removed before the fence walk, so a fence
+ * marker inside a YAML value cannot hide the first heading after it.
  */
 function headingAnchors(text) {
   const anchors = new Set();
   const counts = new Map();
   const lines = text.split(/\r?\n/);
-  const frontMatterEnd = /^---[ \t]*$/.test(lines[0])
-    ? lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line))
-    : -1;
-  eachOutsideFence(lines, (line, index) => {
-    if (frontMatterEnd !== -1 && index <= frontMatterEnd) return undefined;
+  let body = lines;
+  if (/^---[ \t]*$/.test(lines[0])) {
+    const end = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
+    const firstContent =
+      end === -1
+        ? undefined
+        : lines.slice(1, end).find((line) => line.trim() !== "" && !/^\s*#/.test(line));
+    if (firstContent !== undefined && /^[A-Za-z_][\w-]*:(?:\s|$)/.test(firstContent)) {
+      body = lines.slice(end + 1);
+    }
+  }
+  eachOutsideFence(body, (line) => {
     const match = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/.exec(stripQuotes(line));
     if (!match) return undefined;
     const raw = (match[1] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim();
@@ -807,8 +821,10 @@ test("the anchor check ignores a heading inside a fenced code block", () => {
 
 // Requirement: a heading line inside a front matter block gives no anchor, and a file that starts
 // with --- and has no closing line has no front matter.
-// Usefulness: verifies a # comment in YAML front matter cannot satisfy a link, so a stale anchor to
-// such a comment is reported, while headings after the closing --- still pass.
+// Usefulness: verifies a # comment in YAML front matter cannot satisfy a link, a leading --- with no
+// YAML key line is a thematic break whose headings count, and a fence line inside a YAML value
+// cannot hide the first heading after the block, so a stale anchor to such a comment is reported,
+// while headings after the closing --- still pass.
 test("the anchor check ignores headings inside front matter", () => {
   const documents = [
     {
@@ -817,6 +833,8 @@ test("the anchor check ignores headings inside front matter", () => {
         "[sample](b.md#supplies-the-session-id)",
         "[real](b.md#real-heading)",
         "[unclosed](c.md#comment-heading)",
+        "[thematic](d.md#setup)",
+        "[afterFence](e.md#real-heading)",
       ].join("\n"),
     },
     {
@@ -828,6 +846,22 @@ test("the anchor check ignores headings inside front matter", () => {
     {
       path: "docs/c.md",
       text: ["---", "# Comment heading", "## Second heading"].join("\n"),
+    },
+    {
+      path: "docs/d.md",
+      text: ["---", "# Setup", "", "[setup](#setup)", "", "---"].join("\n"),
+    },
+    {
+      path: "docs/e.md",
+      text: [
+        "---",
+        "name: agent-loop",
+        "description: |",
+        "  ```md",
+        "  ## Sample heading",
+        "---",
+        "## Real heading",
+      ].join("\n"),
     },
   ];
   expect(findStaleAnchors(documents)).toEqual([
@@ -865,8 +899,8 @@ test("the anchor check reads inline links with single-quoted and parenthesized t
 
 // Requirement: escaped punctuation and code spans in a heading keep their literal text in the anchor.
 // Usefulness: verifies an escaped <id> keeps id, a code span inside a link label drops the link
-// destination, and escaped or code-span underscores stay, so valid links of each form pass and
-// stale forms are reported.
+// destination, escaped or code-span underscores stay, and one padding space is stripped from each
+// side of a code span, so each valid form passes and each stale form is reported.
 test("the anchor check handles escapes and code spans in headings", () => {
   const documents = [
     {
@@ -877,6 +911,7 @@ test("the anchor check handles escapes and code spans in headings", () => {
         "[escaped](b.md#the-_private_-field)",
         "[code](b.md#the-snake_case-field)",
         "[star](b.md#a-star-and-draft)",
+        "[type](b.md#type-code-now)",
         "[badConfig](b.md#configure)",
         "[badSee](b.md#see-bar)",
       ].join("\n"),
@@ -889,6 +924,7 @@ test("the anchor check handles escapes and code spans in headings", () => {
         "## The \\_private\\_ field",
         "## The `snake_case` field",
         "## A \\*star\\* and \\[draft\\]",
+        "## Type `` `code` `` now",
       ].join("\n"),
     },
   ];
