@@ -6,14 +6,14 @@ partially-superseded
 
 Partially superseded by [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md). The superseded parts are:
 
-- The Windows helper spawn form. The code spawned it with `detached: true`, and the helper exited at once. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper spawns with `detached: false`, ignored stdio, and the unref, and macOS and Linux keep `detached: true`.
+- The Windows helper spawn form. The code spawned it with `detached: true`, and the helper exited at once. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper spawns with `detached: false`, ignored stdio, and the unref, and macOS and Linux keep `detached: true`. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the Windows helper starts through `cmd.exe`, and those spawn options stay.
 - Decision 5's statements that unit tests inject the spawn function and that no test starts a real Windows helper. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper and checks that it outlives and then follows a stand-in parent.
 - The consequence that Windows runs as before, with one warning and an unknown asleep figure. Superseded by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
-- Decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md): every `agent-loop role` subcommand takes the assertion too. The once-per-process rule and the rule that the helper ends with the process stay in force.
+- Decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Superseded by [ADR 0266](0266-hold-a-system-sleep-assertion-during-role-commands.md): every `agent-loop role` subcommand takes the assertion too. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): only `role dispatch` (also the default operation) and `role wait-checks` take the assertion, and the other role operations and `--help` start none. The once-per-process rule stays in force. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): on Windows the helper exits shortly after the parent ends, after it removes its startup files.
 
-Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decision 1's Windows helper P/Invoke definition. ADR 0273 defines the P/Invoke in memory with reflection emit, so the helper writes no compiler file, and keeps the call, flag value, exit code, and parent wait.
+Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decision 1's Windows helper command, spawn form, and lifecycle. The Windows helper starts through `cmd.exe /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command <script>` as one single-line script with no double quote and no `cmd.exe` metacharacter. PowerShell leaves the parent job, defines the P/Invoke in memory with reflection emit so it writes no compiler file, exits 1 on a setup failure, exits 0 when a reused parent pid started after the helper or when a start time cannot be read, and otherwise exits shortly after the parent ends once it removes its startup policy files. The flag value, zero-return exit, and parent wait stay in force.
 
-Decision 2's one-warning rule, decisions 3 and 4, the parts of decision 1 outside that Windows helper definition, and every other consequence stay in force.
+Decision 2's one-warning rule, decisions 3 and 4, the parts of decision 1 outside the Windows helper command, spawn form, and lifecycle, and every other consequence stay in force.
 
 ## Date
 
@@ -27,11 +27,11 @@ A live `batch start` on 1 Dec 2026 ran on macOS on battery with the default 3600
 
 ### 1. One assertion covers each batch process and each headless loop
 
-`batch start`, `batch resume`, and a headless `agent-loop` run take one sleep assertion at the start. The assertion is taken once per process, and the helper ends when that process ends.
+`batch start`, `batch resume`, and a headless `agent-loop` run take one sleep assertion at the start. The assertion is taken once per process, and the helper ends when that process ends. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): on Windows the helper exits shortly after the parent ends while it removes its startup files, and exits 0 when the parent pid was reused by a process that started later or when a start time cannot be read.
 
 - macOS: `caffeinate -i -w <pid>`.
 - Linux: `systemd-inhibit --what=idle:sleep --mode=block` around a shell loop that exits when `<pid>` ends.
-- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a blocking `WaitForExit` on `<pid>`. It passes `[uint32]2147483649` for `ES_CONTINUOUS | ES_SYSTEM_REQUIRED` and exits 1 on a zero return. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the helper defines the P/Invoke in memory with reflection emit, so it writes no compiler file.
+- Windows: `powershell.exe` with a `SetThreadExecutionState` P/Invoke call and a blocking `WaitForExit` on `<pid>`. It passes `[uint32]2147483649` for `ES_CONTINUOUS | ES_SYSTEM_REQUIRED` and exits 1 on a zero return. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the helper starts through `cmd.exe /d /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command <script>` as one single-line script with no double quote and no `cmd.exe` metacharacter, defines the P/Invoke in memory with reflection emit so it writes no compiler file, exits 0 when a reused parent pid started later than the helper or when a start time cannot be read, and exits shortly after the parent ends once it removes its startup policy files.
 
 The Linux helper checks the parent each second, the accepted bound without a portable parent-death primitive. A host without `systemd-inhibit` logs the warning in decision 2. The batch child is a headless run, so it holds its own assertion in its own process.
 
@@ -60,12 +60,12 @@ The interval between those two real lines is 595 s, and the Sleep line names `59
 
 ### 5. Tests stub the spawn and the OS read
 
-Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. Superseded in part by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper, and it stays alive until its stand-in parent ends. The batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there. The one test that launches the CLI entry point puts stub helpers first on `PATH`.
+Unit tests inject the spawn function and the bounded read. No test starts a real `caffeinate`, `systemd-inhibit`, or Windows helper. Superseded in part by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): one Windows-only test starts the real helper, and it stays alive until its stand-in parent ends. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): a second Windows-only test starts a stand-in parent that calls the real helper with an isolated temporary directory, ends the parent during helper startup, and checks that no policy test file or helper process remains. The batch and headless tests import `main` and `runBatchMain`, so the entry-point guard takes no assertion there. The one test that launches the CLI entry point puts stub helpers first on `PATH`.
 
 ## Consequences
 
 - A batch or headless loop holds the host awake, including on battery, until the process ends.
-- The assertion helper ends with its parent process. A killed parent leaves no helper beyond the platform wait.
+- The assertion helper ends with its parent process. A killed parent leaves no helper beyond the platform wait. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): on Windows the helper can outlive the parent for a few seconds while it removes its startup files, then exits.
 - A macOS timeout line gives the asleep figure, so sleep reads apart from slow work.
 - Linux, Windows, and a host without a helper run as before, with one warning and an unknown asleep figure. Superseded for Windows by [ADR 0189](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md): the Windows helper holds the assertion while the parent process runs.
 

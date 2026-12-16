@@ -394,8 +394,8 @@ export async function main(
     return;
   }
 
-  // Starts the idle-sleep helper once per process when holdSleep is true. The helper ends with
-  // this process.
+  // Starts the idle-sleep helper once per process when holdSleep is true. The helper holds until
+  // this process ends; on Windows it exits shortly after while it removes its startup files.
   let sleepHeld = false;
   const startHoldSleep = () => {
     if (sleepHeld || !holdSleep) return;

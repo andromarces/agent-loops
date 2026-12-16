@@ -1,6 +1,7 @@
 // A system sleep assertion for a batch, headless, or role run, and the asleep part of a timed-out turn.
-// The assertion ends with this process on every platform. A host that cannot take one warns once
-// and the run continues (adr/0188-hold-a-system-sleep-assertion-during-a-batch.md).
+// The assertion ends when this process ends. On Windows the helper can outlive the parent for a few
+// seconds while it removes its startup files. A host that cannot take one warns once and the run
+// continues (adr/0188-hold-a-system-sleep-assertion-during-a-batch.md).
 import { spawn as nodeSpawn } from "node:child_process";
 import { errorLine, readProp } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
@@ -18,8 +19,10 @@ const processAssertion = { attempted: false };
 /**
  * The helper that holds a sleep assertion for `pid`, or null on a platform with no helper.
  * The macOS helper is `caffeinate -i -w <pid>`. The Linux helper is `systemd-inhibit` around a
- * shell loop that exits when `pid` ends. The Windows helper sets `SetThreadExecutionState`
- * through a P/Invoke defined in memory with reflection emit, and exits when the process ends.
+ * shell loop that exits when `pid` ends. The Windows helper runs through `cmd.exe` so PowerShell
+ * leaves the parent job, sets `SetThreadExecutionState` through a P/Invoke defined in memory with
+ * reflection emit, exits 1 on a setup failure, and exits 0 after the parent ends, when a reused
+ * parent pid started later than the helper, or when a start time cannot be read.
  */
 export function sleepAssertionCommand(platform, pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
@@ -42,25 +45,32 @@ export function sleepAssertionCommand(platform, pid) {
     };
   }
   if (platform === "win32") {
+    // cmd.exe receives one script line with no double quote and no cmd.exe metacharacter, so it
+    // passes the PowerShell script through unchanged. Only cmd.exe stays in the parent job, so
+    // PowerShell leaves it, removes its startup policy files, and exits shortly after the parent.
+    // A reused parent pid that started after the helper, or an unreadable start time, exits 0 so
+    // the helper never waits on an unrelated process without a bound.
     const script = [
       "$ErrorActionPreference = 'Stop'",
-      "try {",
-      "  $type = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'AgentLoop'), 'Run').DefineDynamicModule('AgentLoop').DefineType('Power', 'Public,Class')",
-      "  $method = $type.DefinePInvokeMethod('SetThreadExecutionState', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [uint32], [Type[]]@([uint32]), 'Winapi', 'Auto')",
-      "  $method.SetImplementationFlags('PreserveSig')",
-      "  $power = $type.CreateType()",
-      "  $result = $power::SetThreadExecutionState([uint32]2147483649)",
-      "  if ($result -eq [uint32]0) { exit 1 }",
-      "} catch {",
-      "  exit 1",
-      "}",
+      "try { $type = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'AgentLoop'), 'Run').DefineDynamicModule('AgentLoop').DefineType('Power', 'Public,Class'); $method = $type.DefinePInvokeMethod('SetThreadExecutionState', 'kernel32.dll', 'Public,Static,PinvokeImpl', 'Standard', [uint32], [Type[]]@([uint32]), 'Winapi', 'Auto'); $method.SetImplementationFlags('PreserveSig'); $power = $type.CreateType(); $result = $power::SetThreadExecutionState([uint32]2147483649); if ($result -eq [uint32]0) { exit 1 } } catch { exit 1 }",
       `$parent = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
       "if ($null -eq $parent) { exit 0 }",
+      "try { $parentStart = $parent.StartTime; $helperStart = (Get-Process -Id $PID).StartTime; if ($parentStart -gt $helperStart) { exit 0 } } catch { exit 0 }",
       "try { $parent.WaitForExit() } catch { exit 1 }",
-    ].join("\n");
+    ].join("; ");
     return {
-      command: "powershell.exe",
-      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+      command: "cmd.exe",
+      args: [
+        "/d",
+        "/c",
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+      ],
     };
   }
   return null;
@@ -69,7 +79,8 @@ export function sleepAssertionCommand(platform, pid) {
 /**
  * Holds one system sleep assertion for `pid` until that process ends. The macOS and Linux helper
  * runs in its own process group, so a Ctrl+C to the foreground group does not end it. The Windows
- * helper starts with `CREATE_NO_WINDOW`, so it does not share this process's console. Returns the
+ * helper runs through `cmd.exe` with `CREATE_NO_WINDOW`, so it does not share this process's
+ * console and PowerShell leaves the parent job and exits shortly after the parent ends. Returns the
  * helper child, or null when the host has no helper or the helper fails to start. Logs at most one
  * warning and never throws, so a failed assertion never fails a batch or a loop.
  * `state` defaults to the process-wide attempt, so a later call in one process does nothing.

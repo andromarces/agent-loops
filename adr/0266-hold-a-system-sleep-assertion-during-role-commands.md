@@ -4,11 +4,11 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decisions 1 and 3 and the consequence that `role wait-checks` and `role finish` both hold the assertion. The superseded parts are decision 1's rule that every `agent-loop role` subcommand takes the assertion and decision 3's rule that the hold covers every role subcommand. ADR 0273 starts the helper only for `role dispatch` (also the default operation with no name) and `role wait-checks`; the other role operations and `--help` start none. The entry-point guard, the in-process rule of decision 2, the once-per-process rule, and the other consequences stay in force.
+Partially superseded by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): decisions 1 and 3, the consequence that `role wait-checks` and `role finish` both hold the assertion, and the statements that the helper ends with the process. The superseded parts are decision 1's rule that every `agent-loop role` subcommand takes the assertion and decision 3's rule that the hold covers every role subcommand. ADR 0273 starts the helper only for `role dispatch` (also the default operation with no name) and `role wait-checks`; the other role operations and `--help` start none. On Windows the helper can outlive the CLI process briefly while it removes its startup files, then exits. The entry-point guard, the in-process rule of decision 2, the once-per-process rule, and the other consequences stay in force.
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md). The replaced part is decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Every `agent-loop role` subcommand takes the assertion too. The once-per-process rule and the rule that the helper ends with the process stay in force.
+This ADR partially supersedes [ADR 0188: Hold a system sleep assertion during a batch](0188-hold-a-system-sleep-assertion-during-a-batch.md). The replaced part is decision 1's list of commands that take the assertion, which names only `batch start`, `batch resume`, and a headless `agent-loop` run. Every `agent-loop role` subcommand takes the assertion too. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): only `role dispatch` (also the default operation) and `role wait-checks` take the assertion, and the other role operations and `--help` start none. The once-per-process rule stays in force. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): on Windows the helper can outlive the CLI process briefly while it removes its startup files, then exits.
 
 ## Date
 
@@ -31,11 +31,11 @@ A role run drives each turn from a parent harness. A worker or reviewer turn run
 - A role dispatch holds the host awake for the whole turn, including on battery, until the CLI process ends.
 - `role wait-checks` and `role finish` hold the same assertion through the same entry-point path. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): `role wait-checks` holds it, and `role finish` starts no helper.
 - An in-process `main` call with `holdSleep` false takes no hold and starts no helper.
-- The helper ends with the CLI process on every platform, through the helper forms of ADR 0188 and ADR 0189.
+- The helper ends with the CLI process on every platform, through the helper forms of ADR 0188 and ADR 0189. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): on Windows the helper starts through `cmd.exe` and can outlive the CLI process for a few seconds while it removes its startup files, then exits; it exits 0 when a reused parent pid started later than the helper or when a start time cannot be read.
 
 ## Alternatives
 
-1. **Hold the assertion only during `role dispatch`.** Rejected. The acceptance requires `role wait-checks` and `role finish` too, and one entry-point path covers every subcommand.
+1. **Hold the assertion only during `role dispatch`.** Rejected. The acceptance requires `role wait-checks` and `role finish` too, and one entry-point path covers every subcommand. Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md): the acceptance keeps `role wait-checks`, `role finish` starts no helper, and the entry-point guard starts the helper only for `dispatch` and `wait-checks`.
 2. **Call `holdSleepAssertion()` directly in `src/role/index.mjs`.** Rejected. The entry-point guard belongs in `src/cli.mjs`, so in-process tests start no helper.
 3. **Start a real `caffeinate` helper in the test.** Rejected. The test stubs the helper command on `PATH` and observes its PID and arguments.
 
