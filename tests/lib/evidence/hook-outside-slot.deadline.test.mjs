@@ -95,8 +95,8 @@ test("a slow fs step past the deadline omits the evidence", async () => {
       value = result;
       readSettled = true;
     });
-    // Race the read itself: a read that ends before the slowed step starts returns from this
-    // wait at once and fails the `slowStarted` assertion below. No turn count or time bound.
+    // Race the read itself, so a read that ends early returns from this wait at once and fails an
+    // assertion before the trigger. No turn count or time bound.
     await Promise.race([calls.slowStartedPromise, pending]);
     await flushTurns();
     expect(calls.slowStarted).toBe(true);
