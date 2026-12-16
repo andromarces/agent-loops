@@ -280,24 +280,24 @@ const SHELL_ONLY_LIMIT = `${SHELL_ONLY_LIMIT_SENTENCE} This run counts on none o
 
 // The lead of every line that says a Codex-style orchestrator turn cannot reach the network.
 const orchestratorNetworkLead = (kind) =>
-  `You orchestrate through ${kind ?? "an unnamed CLI"}, whose read-only turn cannot reach the network ${SHELL_NETWORK}`;
+  `You orchestrate through ${kind ?? "an unnamed CLI"}. Its read-only turn cannot reach the network ${SHELL_NETWORK}.`;
 
 // A `copilot` read-only turn keeps shell network, so the Codex sandbox wording above is false for
 // it. Its limit is a permission refusal of `role wait-checks` without approval,
 // not a network block. It gets the reviewer or gate rule and runs no check read itself. The role
 // rule excepts only the bounded `role wait-checks` command as a status read (ADR 0013).
 const COPILOT_LIMIT =
-  "whose read-only turn keeps shell network but refuses agent-loop role wait-checks without approval, so you cannot run the bounded wait, and the status-read exception does not apply to you";
+  "Its read-only turn keeps shell network but refuses agent-loop role wait-checks without approval. So you cannot run the bounded wait. The status-read exception does not apply to you.";
 
 // The conditions that the --require-ci gate, and a declared PR, hold a finish to.
 const GATE_CONDITIONS =
-  "the PR head is the reviewed commit, the reviewed tree is clean, the PR is not behind its base, has no merge conflicts, is not blocked, and every required check passed";
+  "the PR head is the reviewed commit, the reviewed tree is clean, and the PR is not behind its base. It refuses until the PR has no merge conflicts, is not blocked, and every required check passed";
 
 // Flaky required check: the parent cannot rerun a job, so one run_worker turn does every step.
 const FLAKY_CHECK_RULE = [
-  "- A required check can fail on a known flaky test that the diff does not reach. You write nothing to GitHub, so you cannot rerun a job, and you dispatch one run_worker turn for it.",
-  "  - That turn waits, with a bound, until the run completes, then reads the failure and decides whether the diff reaches it. It records a known flaky recurrence in the flaky-test record of the target repository, for example its open issue for that test, and reruns only the failed jobs when a section of that record matches the failure.",
-  "  - When the target repository has no such record, it records nothing and names the recurrence in its report. If the diff reaches the failure, that turn reruns nothing and reports the failure. If the target repository has no flaky-test record or no section of it matches the failure, it reruns nothing and reports the failure. If the run is still in progress at the bound, it reruns nothing and reports that. If this run bars the worker, rerun nothing and record the failure in open.",
+  "- A required check can fail on a known flaky test that the diff does not reach. You write nothing to GitHub. So you cannot rerun a job. You dispatch one run_worker turn for it.",
+  "  - That turn waits, with a bound, until the run completes, then reads the failure and decides whether the diff reaches it. It records a known flaky recurrence in the flaky-test record of the target repository, for example its open issue for that test. It reruns only the failed jobs when a section of that record matches the failure.",
+  "  - When the target repository has no record, it records nothing and names the recurrence in its report. If the diff reaches the failure, that turn reruns nothing and reports it. If the target repository has no flaky-test record or no section of it matches the failure, it reruns nothing and reports it. If the run is in progress at the bound, it reruns nothing and reports that. If this run bars the worker, rerun nothing and record the failure in open.",
 ].join("\n");
 
 // What a gated run does with a required check that is still pending at finish.
@@ -313,7 +313,7 @@ function prGateLines({
   timeout,
   waitCommand,
 }) {
-  const gate = `- This run enforces the PR gate (--require-ci ${requireCi}): the runtime resolves the PR head from the run's PR number and refuses a finish until ${GATE_CONDITIONS}.${NO_REQUIRED_CHECK_CLAUSE} You do not compare the PR head yourself, and a finish with "unresolvedCompare": true is refused: the gate resolves that compare.`;
+  const gate = `- This run enforces the PR gate (--require-ci ${requireCi}). The runtime resolves the PR head from the PR number. It refuses a finish until ${GATE_CONDITIONS}.${NO_REQUIRED_CHECK_CLAUSE} You do not compare the PR head. A finish with "unresolvedCompare": true is refused. The gate resolves the compare.`;
   const rule = requiredCheckWait({
     requireCi,
     orchestratorKind,
@@ -326,12 +326,6 @@ function prGateLines({
   const totalBound = waits === null ? null : waits * bound;
   const repeats = waits !== null && waits > 1;
   const allIntro = repeats ? "with --all added" : "once with --all added";
-  const allRepeat = repeats
-    ? ', and repeat that --all command on a "timedOut": true result under the wait rule below'
-    : "";
-  const allRefusalRepeat = repeats
-    ? ', and repeat it on a "timedOut": true result under the wait rule below'
-    : "";
   const allRefusalIntro = repeats
     ? "run the same --all command"
     : "run the same --all command once";
@@ -354,14 +348,14 @@ function prGateLines({
       return [
         gate,
         `- You cannot wait for the required checks in this run. ${why}. Do not run gh pr checks, and do not run agent-loop role wait-checks.`,
-        `- The --require-ci finish gate is the only check read you can rely on. The runtime applies it outside every read-only turn.${PENDING_CHECK_RULE}`,
+        `- The --require-ci finish gate is the only check read you can rely on. The runtime applies it outside read-only turns.${PENDING_CHECK_RULE}`,
       ];
     }
 
     const noRequiredChecksLine = repeats
       ? `  - "noRequiredChecks": true means the branch has no required check, so nothing is required to wait for, and it is no pass.
     - Run the same command with --all added:${allCommandItems}
-    - It waits on every check of the PR head inside the same bound.
+    - It waits on every check of the PR head inside the bound.
     - On "noRequiredChecks", run the wait-checks --all command, then dispatch the reviewer, and never record the CI status as passed from the noRequiredChecks envelope.
     - Repeat that --all command on a "timedOut": true result under the wait rule below.
     - An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source.
@@ -371,7 +365,7 @@ function prGateLines({
     - Then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal.
     - Any other error stays an unresolved read, with no --all run.
     - That includes a reply that "could not be parsed" and a failed read of the required check names.`
-      : `  - "noRequiredChecks": true means the branch has no required check, so there is nothing required to wait for and it is no pass: run the same command ${allIntro}, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}`).join(" or ")}, so it waits on every check of the PR head inside the same bound${allRepeat}, then dispatch the reviewer, which reads the CI status itself, and never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" whose error says that a required-check source settled nothing, could not be read, or did not state that it holds no required check, so the required checks are unresolved, as the 403 of a private repository on the GitHub Free plan does, is a refusal and not a read failure: ${allRefusalIntro}, as for noRequiredChecks${allRefusalRepeat}, then dispatch the reviewer, and never record the CI status as passed from the --all result or the refusal. Any other error, such as a reply that could not be parsed or a failed read of the required check names, stays an unresolved read with no --all run.`;
+      : `  - "noRequiredChecks": true means the branch has no required check. Nothing is required to wait for. It is no pass. Run the same command ${allIntro}, ${waitCommand.map(({ shell, command }) => `${shell}: ${command} --all --pr ${requireCi} --timeout ${bound}`).join(" or ")}. It waits on every check of the PR head inside the bound. Then dispatch the reviewer. It reads the CI status itself. Never record the CI status as passed from the noRequiredChecks envelope. An exit 1 with "status": "error" is a refusal when its error names one outcome of a required-check source. The outcomes are settled nothing, "could not be read", and did not state that it holds no required check. Those outcomes leave the required checks unresolved, as the 403 of a private repository on the GitHub Free plan does. That refusal is not a read failure. ${allRefusalIntro[0].toUpperCase()}${allRefusalIntro.slice(1)}, as for noRequiredChecks. Then dispatch the reviewer. Never record the CI status as passed from the --all result or the refusal. Any other error stays an unresolved read with no --all run. That includes a reply that could not be parsed. It includes a failed read of the required check names.`;
     const requiredWaitLine = repeats
       ? `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks.
     - When both sources settle nothing and no source names a check, the required wait refuses at once on the first poll with the unresolved-source error.
@@ -379,21 +373,21 @@ function prGateLines({
     - A readable source keeps the required wait running to its bound, whatever the other source returned.
     - A server error of a gh pr read or a source read is retried on the next poll.
     - A transport failure with no HTTP status is retried too.`
-      : `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks: when the rulesets and the classic protection both settle nothing and no source names a check, the required wait refuses at once on the first poll with the same unresolved-source error, so treat it as that refusal and ${requiredAllEnd} A readable source keeps the required wait running to its bound, whatever the other source returned. A server error of a gh pr read or a source read is retried on the next poll. A transport failure with no HTTP status is retried too.`;
+      : `  - On the required wait, the exact no-checks-yet reply keeps the wait running only while a readable source can state the required checks. When the rulesets and the classic protection settle nothing and no source names a check, the required wait refuses at once on the first poll. It refuses with the same unresolved-source error. Treat that reply as that refusal. ${requiredAllEnd[0].toUpperCase()}${requiredAllEnd.slice(1)} A readable source keeps the required wait running to its bound, whatever the other source returned. A server error of a gh pr read or a source read is retried on the next poll. A transport failure with no HTTP status is retried too.`;
 
     return [
       gate,
-      "- This run excepts one read from the role rule above: you may read the pull request check status yourself. A status read is not a review, not a test, not an edit, and not a remote write, and agent-loop role wait-checks is the only command it covers.",
+      "- This run excepts one read from the role rule above: you may read the pull request check status yourself. A status read is not a review, not a test, not an edit, and not a remote write. Agent-loop role wait-checks is the only command it covers.",
       FLAKY_CHECK_RULE,
       "  - After that turn, run the wait command again for the same head before you dispatch the reviewer. Never use it to wait for the rest of the run. It settles on the first failing check.",
       "- Wait for the required checks at two points:",
       "  - Before you dispatch the reviewer on a new PR head, wait for the required checks on that head to complete.",
-      "  - When a reviewer turn reports a pending required check, wait for that check to complete before you finish. A check still pending after a wait is not a finish condition: the gate refuses a finish while a required check is pending, and a finish summary cannot hold a pending check, so dispatch the reviewer again, or wait again on a later turn, or abort with the pending check named in the reason.",
-      `- Run each wait from any directory with the command for the shell that your shell tool runs, exactly as written. The command names the Node binary, the CLI script, and the work tree of this run. The runtime owns the bound, so the command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends. Do not watch the checks with gh directly. gh has no timeout for a watch.${waitCommand.map(({ shell, command }) => `\n  - ${shell}: ${command} --pr ${requireCi} --timeout ${bound}.`).join("")}`,
-      `- The command prints one JSON envelope with "timedOut" and the last "checks" it read. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
+      "  - When a reviewer turn reports a pending required check, wait for that check to complete before you finish. A check still pending after a wait is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Dispatch the reviewer again, wait again on a later turn, or abort with the pending check named in the reason.",
+      `- Run each wait from any directory with the command for the shell that your shell tool runs, exactly as written. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends. Do not watch the checks with gh directly. gh has no timeout for a watch.${waitCommand.map(({ shell, command }) => `\n  - ${shell}: ${command} --pr ${requireCi} --timeout ${bound}.`).join("")}`,
+      `- The command prints a JSON envelope with "timedOut" and the last "checks" it read. The status read changes nothing and spends no step. A step is charged only to run_worker and run_reviewer. This turn is bounded by the turn --timeout (${typeof timeout === "number" ? `${timeout} seconds` : `${DEFAULT_TIMEOUT} seconds by default`}). A turn that outlasts it ends the run on exit 1 before it returns an action.`,
       `- Read the wait result as follows. A failing required check is settled, so act on the failure.`,
       waits === 1
-        ? `  - "timedOut": true means the bound was reached with a required check still pending, or with no check state read: it is a completed read and not a pass, so the pending check is not a finish condition. Do not wait again in the same turn: dispatch the reviewer, or abort with the pending check named in the reason.`
+        ? `  - "timedOut": true means the bound was reached with a required check still pending, or with no check state read. It is a completed read and not a pass. The pending check is not a finish condition. Do not wait again in the same turn. Dispatch the reviewer, or abort with the pending check named in the reason.`
         : `  - "timedOut": true is a completed read that is never a pass, whatever its "checks" list holds.
     - Run the same command again for up to ${waits} waits and ${totalBound} seconds in total.
     - The count and the total bound cover every wait of the turn, the required wait and any --all wait.
@@ -402,18 +396,18 @@ function prGateLines({
     - Stop when a result names a non-null "head" that differs from the target head. The target head is the latest worker result head, or the reviewed head before any worker turn.
     - After the last allowed wait, name each still pending check, optional checks included, and each name in "awaiting" in notDone.
     - When the timeout holds with no pending check entry, name the timed-out wait in notDone.`,
-      `  - "conflicting": true means GitHub reports a merge conflict on either wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait again on the new head. With --head, a conflict settles the wait only when the reply head equals --head. A conflict on another commit keeps the wait, and the bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
+      `  - "conflicting": true means GitHub reports a merge conflict on either wait, so it stopped before the bound. That result is no pass: dispatch a worker to merge the base branch, then run the same wait on the new head. With --head, a conflict settles the wait when the reply head equals --head. A conflict on another commit keeps the wait. The bound then returns "timedOut": true. A merge state of UNKNOWN, a null mergeable value, and a merge field that the read cannot parse each keep the wait.`,
       noRequiredChecksLine,
-      `  - A check that a third-party app registers late is absent until it starts, so an --all pass can come before it: when you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command, once per name, and the wait does not pass until each named check has a check run on the head. A name matches the name of a check run exactly: it is trimmed, case-sensitive, and satisfied by a check run from any app. A commit status of that name never matches. A name that never registers ends the wait at the bound with "timedOut": true and the name in "awaiting", which is never a pass.`,
-      `  - The --all wait keeps the same rules: exit 8 is pending, a listed failing check is settled, the exact no-checks-yet reply keeps waiting and ends at the bound with "timedOut": true and an empty checks, never a pass, and any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.`,
+      `  - A check that a third-party app registers late is absent until it starts. So an --all pass can come before it. When you know such a check by name, such as a deployment check, add --expect "<check name>" to the --all command. Add it once per name. The wait does not pass until each named check has a check run on the head. A name matches the name of a check run exactly: it is trimmed, case-sensitive, and satisfied by a check run from any app. A commit status of that name never matches. A name that never registers ends the wait at the bound with "timedOut": true and the name in "awaiting", which is never a pass.`,
+      `  - The --all wait keeps the same rules. Exit 8 is pending. A listed failing check is settled. The exact no-checks-yet reply keeps waiting. It ends at the bound with "timedOut": true and an empty checks, never a pass. Any other exit 1 with no failing check listed is an unresolved read with "status": "error", never a pass. An exit 1 with "status": "error" is an unresolved read, so never record its checks as passed.`,
       requiredWaitLine,
-      `  - "noCheckSource": true on an --all result means the first read listed no check and the command found no source that can report one for the PR head, so it ended the wait at once: it is no pass, so dispatch the reviewer, which reads the CI status itself, record the CI status as not verified, and never record it as passed. The command reads the check runs and commit statuses of the base head and of the latest merged PR of that commit, tied PRs included, and the base head and one merged PR head are two commits, so a provider that skipped both stays unseen. The result's "head" names the commit that its checks describe, read by SHA, so record the checks for that commit only, and the PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR, not pinned to that commit: it settles the wait, it is never a state of "head", and it is no pass.`,
+      `  - "noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed. The command reads the check runs and commit statuses of the base head. It reads those of the latest merged PR of that commit, tied PRs included. The base head and one merged PR head are two commits. A provider that skipped both stays unseen. The result's "head" names the commit that its checks describe. It is read by SHA. Record the checks for that commit only. The PR can have moved on since. A "prFailures" field lists a failure that gh pr checks reported for the PR. That failure is not pinned to that commit. That field settles the wait. That field is never a state of "head". It is no pass.`,
       `- The --all wait holds a pass while a pull_request workflow of the base branch can run for the PR. It holds while a github-actions check suite on the head is not completed. It also holds while the head has no github-actions suite. A dependent job of that workflow then needs no --expect.`,
       `- The hold skips a workflow only when its text proves that no run starts for the PR. One proof is enough. The text names no pull_request trigger, or a paths list matches no PR file. A paths-ignore list can match every PR file, or a branches list can omit the base branch. A branches-ignore list can name the base branch.`,
       `- A types filter never skips. A trigger or filter form that the command cannot settle holds the pass. So does a workflow file that the PR changes. So does a read that fails or cannot be parsed. The hold ends at the bound with "timedOut": true, never a pass.`,
       `- A PR head or base branch that moves during the reads holds the pass. A failing check still settles the wait. The suite read is pinned to the head SHA, like the check-run and status reads. Only a github-actions suite holds the pass, so a suite of another app never holds it. --expect stays needed for a check of a third-party app.`,
       `- The hold covers no workflow that runs only on push. That workflow never holds the pass, whatever its branches or paths filters say. --expect stays needed for its check.`,
-      `- "childExitUnconfirmed": true appears only when the ${CEILING_WORD}-second window expired with the gh child still unaccounted for. The command does not claim an exit it did not observe, so a gh process from this wait may still run. Settle that process before you start another wait, and if you cannot, do not wait again.`,
+      `- "childExitUnconfirmed": true appears only when the ${CEILING_WORD}-second window expired with the gh child still unaccounted for. The command does not claim an exit it did not observe. A gh process from this wait may still run. Settle that process before you start another wait. If you cannot settle it, do not wait again.`,
     ];
   }
 
@@ -423,29 +417,31 @@ function prGateLines({
     return [
       gate,
       ...(copilot
-        ? [`- You orchestrate through copilot, ${COPILOT_LIMIT}. Do not run gh pr checks.`]
+        ? [`- You orchestrate through copilot. ${COPILOT_LIMIT} Do not run gh pr checks.`]
         : [
-            `- ${orchestratorNetworkLead(orchestratorKind)}, so you cannot read the required checks ${SHELL_READ} and the status-read exception does not apply to you. ${SHELL_ONLY_LIMIT}`,
+            `- ${orchestratorNetworkLead(orchestratorKind)} You cannot read the required checks ${SHELL_READ}, and the status-read exception does not apply to you.`,
             `- ${SHELL_EXCEPTION}`,
+            `- ${SHELL_ONLY_LIMIT}`,
             "- Do not run gh pr checks.",
           ]),
-      `- The reviewer of this run is ${reviewerKind}, whose ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network, so every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens: before you dispatch the reviewer on a new PR head, name the required checks in the reviewer prompt so that turn reads and reports them.`,
+      `- The reviewer of this run is ${reviewerKind}. Its ${reviewerSandbox === "none" ? "turn runs with no sandbox and keeps" : "read-only turn keeps"} shell network. Every reviewer turn reads the required checks, as the reviewer scope states. The reviewer turn is where the wait happens. Before you dispatch the reviewer on a new PR head, name the required checks in the reviewer prompt. That turn reads and reports them.`,
       FLAKY_CHECK_RULE,
       "  - After that turn, dispatch the reviewer on the same head, whose turn reads the required checks again.",
-      "- When a reviewer turn reports a pending required check, wait for it through another reviewer turn: dispatch the reviewer again until it reports the check complete, or abort with the pending check named in the reason. A required check still pending after a reviewer turn is not a finish condition: the gate refuses a finish while a required check is pending, and a finish summary cannot hold a pending check. Each of those reviewer dispatches costs a step, so the step budget has to cover them.",
+      "- When a reviewer turn reports a pending required check, wait for it through another reviewer turn. Dispatch the reviewer again until it reports the check complete, or abort with the pending check named in the reason. A required check still pending after a reviewer turn is not a finish condition. The gate refuses a finish while a required check is pending. A finish summary cannot hold a pending check. Each of those reviewer dispatches costs a step. The step budget has to cover them.",
     ];
   }
 
   // The runtime supplies the status for the declared PR, or for the gated PR when
   // none is declared. The reviewer's own read is only a fallback.
   const statusPr = pr ?? requireCi;
-  const enforcesLine = `- The --require-ci finish gate is the only check read in this run that enforces anything. The runtime applies it outside every read-only turn.${ADVISORY_QUALIFIER}${PENDING_CHECK_RULE}`;
+  const enforcesLine = `- The --require-ci finish gate is the only check read in this run that enforces anything. The runtime applies it outside read-only turns.${ADVISORY_QUALIFIER}${PENDING_CHECK_RULE}`;
 
   if (copilot) {
     return [
       gate,
-      `- You orchestrate through copilot, ${COPILOT_LIMIT}, and your reviewer ${reviewerKind ?? "an unnamed CLI"} cannot reach the network ${SHELL_NETWORK}, so no reviewer turn in this run can read the checks ${SHELL_READ}. ${SHELL_ONLY_LIMIT}`,
+      `- You orchestrate through copilot. ${COPILOT_LIMIT} Your reviewer ${reviewerKind ?? "an unnamed CLI"} cannot reach the network ${SHELL_NETWORK}. No reviewer turn in this run can read the checks ${SHELL_READ}.`,
       `- ${SHELL_EXCEPTION}`,
+      `- ${SHELL_ONLY_LIMIT}`,
       `- Do not run gh pr checks.${suppliedRead(statusPr)}`,
       enforcesLine,
     ];
@@ -453,8 +449,9 @@ function prGateLines({
 
   return [
     gate,
-    `- ${orchestratorNetworkLead(orchestratorKind)}, and your reviewer ${reviewerKind ?? "is an unnamed CLI whose read-only turn cannot either"}, so no turn in this run can reach the checks for itself ${SHELL_READ} and the headless loop cannot wait. ${SHELL_ONLY_LIMIT}`,
+    `- ${orchestratorNetworkLead(orchestratorKind)} Your reviewer ${reviewerKind ? `is ${reviewerKind}` : "is an unnamed CLI whose read-only turn cannot either"}. No turn in this run can reach the checks for itself ${SHELL_READ}, and the headless loop cannot wait.`,
     `- ${SHELL_EXCEPTION}`,
+    `- ${SHELL_ONLY_LIMIT}`,
     `- Do not run gh pr checks.${suppliedRead(statusPr)}`,
     enforcesLine,
   ];
@@ -481,7 +478,7 @@ const ADVISORY_QUALIFIER =
  * @returns {string}
  */
 function suppliedRead(pr) {
-  return ` This run names PR #${pr}, so the runtime reads the required-check status for that PR head and supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks: the reviewer reports it, keeps its own read as the fallback, and reads the checks itself when the supplied status is unresolved. ${REQUIRE_CI_GATE_SENTENCE} The runtime reports the status it read beside the reviewer result, so compare it with the reviewer checks value.`;
+  return ` This run names PR #${pr}. The runtime reads the required-check status for that PR head. It supplies it to every reviewer prompt. That status is advisory evidence, in place of the reviewer reading the checks. The reviewer reports it. It keeps its own read as the fallback. It reads the checks itself when the supplied status is unresolved. ${REQUIRE_CI_GATE_SENTENCE} The runtime reports the status it read beside the reviewer result. Compare it with the reviewer checks value.`;
 }
 
 /**
@@ -495,7 +492,7 @@ function suppliedRead(pr) {
 // The parent cannot read the base branch's configuration itself, so the clause is stated on every
 // gated run. It predicts no outcome: it names what the gate checks, not when the absence holds.
 const NO_REQUIRED_CHECK_CLAUSE =
-  " A base branch whose required-check sources each state that it holds no required check has no check to wait for, so the gate passes on the PR head, the clean reviewed tree, and the merge state, and the run records the absence. Only one exact reply per source states that outcome, so a source this credential cannot read, a reply the gate cannot read, and a merge state the gate cannot read all leave it refusing instead, with the refusal naming the source. A ruleset read of exactly one empty page is the class empty: a successful read that found no rule, which contributes no contexts, so the per-check pass runs on the other sources, and a classic-only repository still finishes, while a ruleset read of no page, several empty pages, or an empty page beside a page that holds rules is the class unknown and refuses.";
+  " A base branch whose required-check sources each state that it holds no required check has no check to wait for. Only then does the gate pass on the PR head, the clean reviewed tree, and the merge state, and the run records the absence. Only one exact reply per source states that outcome. These leave it refusing: a source this credential cannot read, a reply the gate cannot read, and a merge state it cannot read. Refusal names the source. A ruleset read of exactly one empty page is the class empty. It is a successful read that found no rule. It contributes no contexts. After such a read, the per-check pass runs on the other sources, so a classic-only repository still finishes. A ruleset read of no page, several empty pages, or an empty page beside a page holding rules is the class unknown and refuses.";
 
 // A PR that the runtime declared after a worker turn gets its read sentence from `declaredPrNote`.
 /**
@@ -506,7 +503,7 @@ const NO_REQUIRED_CHECK_CLAUSE =
  * that declares the PR. Both use this one text, so the copies cannot drift.
  */
 const DECLARED_PR_DELIVERED_RULE =
-  "When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the delivered state of the run. It does not go into notDone, and notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules: a pending or failing check still goes into notDone or blocks the finish, and an unresolved PR head compare still goes under notDone and open.";
+  "When the run's declared PR is open and unmerged, and only the maintainer's review and merge remain, that state is the run's delivered state. It does not go into notDone. notDone is none when nothing else is not done. This rule does not change the pending-check or unresolved-compare rules. A pending or failing check still goes into notDone or blocks the finish. An unresolved PR head compare still goes under notDone and open.";
 
 /**
  * The deferred-item rule of the finish summary. It is keyed only on the summary content, which both
@@ -583,7 +580,7 @@ function checkWaitRule({ pr, orchestratorKind = null, timeout = null, waitComman
         .join(" ; ")
     : "";
   return canWait
-    ? `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${requiredWait}.\n- When that wait refuses because no source can state the required checks, run the all-checks wait on the same head. Run it from any directory with this command for your shell, exactly as written: ${allWait}.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of this run. The runtime owns the bound, so the command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${repeatRule}`
+    ? `\n- Before you finish, run the required wait on the reviewed head first. Run it from any directory with this command for your shell, exactly as written: ${requiredWait}.\n- When that wait refuses because no source can state the required checks, run the all-checks wait on the same head. Run it from any directory with this command for your shell, exactly as written: ${allWait}.\n- A pending or failing check goes into notDone or blocks the finish. The command names the Node binary, the CLI script, and the work tree of the run. The runtime owns the bound. The command returns within ${bound} seconds plus ${CEILING_WORD}, before this turn ends.${repeatRule}`
     : "\n- Before you finish, require a full test suite through the test slot wrapper. Require a read of every check on the reviewed head instead. A pending or failing check goes into notDone or blocks the finish. This run cannot wait for the checks.";
 }
 
@@ -598,7 +595,7 @@ function compareHeadBlock(
   if (compareHead === null) return "";
   const waitRule = checkWaitRule({ pr: compareHead, orchestratorKind, timeout, waitCommand });
   return `
-- This run compares the PR head (--compare-head ${compareHead}): at finish, the runtime reads the PR head of PR #${compareHead} and refuses the finish until ${PR_HEAD_COMPARE}. ${NO_CHECK_CLAIM} You do not compare the PR head yourself, and a finish with "unresolvedCompare": true is refused: the compare resolves that head. A passing finish records a head-compare event and the run exits 0. The transcript records the flag, but a continuation does not restore it: each invocation selects --compare-head again, and omitting it on a continuation runs no runtime compare. Dispatch the reviewer on the current state before you finish.${waitRule}`;
+- This run compares the PR head (--compare-head ${compareHead}). At finish, the runtime reads the PR head of PR #${compareHead}. It refuses the finish until ${PR_HEAD_COMPARE}. ${NO_CHECK_CLAIM} You do not compare the PR head. A finish with "unresolvedCompare": true is refused. The compare resolves that head. A passing finish records a head-compare event and the run exits 0. The transcript records the flag. A continuation does not restore it. Each invocation selects --compare-head again. Omitting it on a continuation runs no runtime compare. Dispatch the reviewer on the current state before you finish.${waitRule}`;
 }
 
 /**
@@ -905,13 +902,13 @@ ${task}
  * The runtime gates the finish on that PR in that case, so the line states the finish rule.
  */
 function declaredPrNote(pr) {
-  return `The runtime declared PR #${pr} for this run. The worker turn opened it from this branch at this head. Before it declared the PR, the runtime read the required-check sources of PR #${pr}. It declared the PR when the read did not find the repository rulesets unreadable.
+  return `The runtime declared PR #${pr} for this run. The worker turn opened it from this branch at this head. Before it declared the PR, the runtime read the required-check sources of PR #${pr}. It declared the PR when the read did not find the rulesets unreadable.
 
-A server error (HTTP 500, 502, 503, 504), including the classic-protection reply that ends in \`(HTTP 500)\`, \`(HTTP 502)\`, \`(HTTP 503)\`, or \`(HTTP 504)\`, or a known transport failure of that read was retried inside its bound. The call returned at that bound plus the child-exit grace one read has; a retry child still exiting there settles in the background. A read that still failed at that bound, or failed for another reason, warned and still declared. The gate can still refuse at finish. You did not choose it, and no turn can change it. The runtime now supplies the required-check status for PR #${pr} to every reviewer prompt.
+A server error (HTTP 500, 502, 503, 504), including the classic-protection reply that ends in \`(HTTP 500)\`, \`(HTTP 502)\`, \`(HTTP 503)\`, or \`(HTTP 504)\` was retried inside its bound. A known transport failure of that read was retried inside its bound too. The call returned at that bound plus the child-exit grace one read has; a retry child still exiting there settles in the background. A read that still failed at that bound, or failed for another reason, warned and still declared. The gate can still refuse at finish. You did not choose it. No turn can change it. The runtime now supplies the required-check status for PR #${pr} to every reviewer prompt.
 
-The runtime also gates the finish on PR #${pr}, as --require-ci ${pr} does. It refuses a finish until the PR head is the reviewed commit. It requires a clean reviewed tree. The PR cannot be behind its base or hold a merge conflict. The PR cannot be blocked. Every required check must pass.
+The runtime gates the finish on PR #${pr}, as --require-ci ${pr} does. It refuses a finish until the PR head is the reviewed commit. It requires a clean reviewed tree. The PR cannot be behind its base or hold a merge conflict. The PR cannot be blocked. Every required check must pass.
 
-A finish with "unresolvedCompare": true is refused. The gate resolves that compare. Dispatch the reviewer on the current state before you finish, and wait for a pending required check through another reviewer turn.
+A finish with "unresolvedCompare": true is refused. The gate resolves the compare. Dispatch the reviewer on the current state before you finish. Wait for a pending required check through another reviewer turn.
 
 ${DECLARED_PR_DELIVERED_RULE}`;
 }

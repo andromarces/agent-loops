@@ -690,13 +690,15 @@ test("each restore sentence appears once in the body-lock rule and the gated fir
 function expectAppendRule(text) {
   expectRule(text, /append-only edit/i, /append form/i);
   expectRule(text, /appends? only the lines/i, /lacks/i);
-  expectRule(text, /writes? with --body-file/i, /re-reads?/i);
+  expect(text).toContain("It writes with --body-file. It re-reads.");
   expectRule(text, /restores? only a missing line/i, /valid re-read/i);
   expect(text).toContain("--append-file <path>");
   expect(text).not.toContain("--append <line>");
   expectRule(text, /UTF-8 lines/i, /one per row/i, /to <path> outside the repository/i);
   expectRule(text, /shell can expand an argument/i);
-  expectRule(text, /any other edit/i, /read to a file/i, /line compare/i, /re-read/i);
+  expect(text).toContain(
+    "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+  );
 }
 
 // The body-lock rule slice of one worker prompt. It ends before the body-read rule, so the slice
@@ -775,7 +777,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     const prompt = workerPrompt("do the task", true, null, options, null, {
       pr: 42,
     }).replace(/\s+/g, " ");
-    expectRule(prompt, /one .*body-lock.* call/i, /read to a file/i, /re-read/i);
+    expect(prompt).toContain(
+      "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
+    );
     expectRule(prompt, /scratch script outside the repository/i);
     const copy = bodyRuleSlice(workerPrompt("do the task", true, null, options, null, { pr: 42 }));
     expectRule(copy, /"\/opt\/node\/bin\/node" "\/opt\/agent-loop\/src\/cli\.mjs" body-lock/);
@@ -791,7 +795,9 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
       "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
     );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
-    expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
+    expect(prompt).toContain(
+      "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
+    );
     expect(prompt).not.toMatch(/on PATH/);
   }
   const resumed = workerPrompt("do the task", false, null, options, null, {
@@ -816,7 +822,9 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     null,
     { pr: 42 },
   ).replace(/\s+/g, " ");
-  expectRule(prompt, /read-write-read/i, /right before the write/i, /restore/i);
+  expect(prompt).toContain(
+    "Run the body edit as a read-write-read. Read the body to a file right before the write. Compare the edited file with the first read. Write it. Re-read it. Then restore any item that the first read held and the re-read lacks.",
+  );
   expectRule(
     prompt,
     /re-read the same way as the first read/i,
@@ -827,7 +835,9 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
   expect(prompt).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
-  expectRule(prompt, /no lock/i, /concurrent writer/i);
+  expect(prompt).toContain(
+    "So no lock is taken. An append-only edit takes the same read-write-read path. A concurrent writer can still drop a line.",
+  );
   expect(prompt).not.toContain("agent-loop body-lock");
   expect(prompt).not.toMatch(/on PATH/);
 });
@@ -1015,17 +1025,17 @@ test("first worker turn makes a probe copy a Git work tree and states the link-s
     " ",
   );
   expect(prompt).toContain(
-    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory, not an archive extraction, and it never links or junctions a directory of any work tree or checkout (the run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies of its own runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
+    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. It is not an archive extraction. It never links or junctions a directory of any work tree or checkout (run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies of its own runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
   );
   expect(prompt).toContain(
     'Remove the probe work tree with `git worktree remove --force "<probe copy>"` before any folder delete.',
   );
   expect(prompt).not.toContain("link the `node_modules` of the work tree into the copy");
   expect(prompt).toContain(
-    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links: `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
+    'When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
   );
   expect(prompt).toContain(
-    "A tool such as `vp` installs into the shared package store when it finds no usable `node_modules`. Every work tree that links the store sees that write.",
+    "A tool like `vp` installs into the shared package store when it finds no usable `node_modules`. Every work tree that links the store sees that write.",
   );
 });
 

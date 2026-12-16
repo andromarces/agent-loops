@@ -261,22 +261,22 @@ export function bodyDiffCommandForms(options) {
  */
 export function bodyLockRule(options) {
   const lead =
-    "Run the whole edit of a shared issue or pull request body inside one body-lock call for that repository and number, so no other loop on this machine writes the same body between your read and your write.";
+    "Run the whole edit of a shared issue or pull request body inside one body-lock call for that repository and number. So no other loop on this machine writes the same body between your read and your write.";
   const append =
-    "For an append-only edit, use the append form: it reads the body, appends only the lines that the body lacks, writes with --body-file, re-reads, verifies every line of the first read and every appended line, and restores only a missing line from a valid re-read. When every line is already present it writes nothing.";
+    "For an append-only edit, use the append form. It reads the body. It appends only the lines that the body lacks. It writes with --body-file. It re-reads. It verifies every line of the first read and each appended line. It restores only a missing line from a valid re-read. When every line is present it writes nothing.";
   const script =
-    "For any other edit, put the read to a file, the edit, the line compare, the write, and the re-read in a scratch script outside the repository and pass the script as the command of the one body-lock call.";
+    "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.";
   const limit =
-    "The lock covers only writers on this machine that take it: a human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.";
+    "The lock covers only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races. For an edit that is not append-only, restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.";
   const { append: appendForms, script: forms } = bodyLockCommandForms(options);
   if (appendForms === null || forms === null) {
-    return `Run the body edit as a read-write-read: read the body to a file right before the write, compare the edited file with the first read, write it, and re-read it, then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths, so no lock is taken, an append-only edit takes the same read-write-read path, and a concurrent writer can still drop a line.`;
+    return `Run the body edit as a read-write-read. Read the body to a file right before the write. Compare the edited file with the first read. Write it. Re-read it. Then restore any item that the first read held and the re-read lacks. Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks. This run cannot render the body-lock command for its paths. So no lock is taken. An append-only edit takes the same read-write-read path. A concurrent writer can still drop a line.`;
   }
   const appendCommands = appendForms
     .map(({ shell, command }) => `${shell}: ${command}`)
     .join(" ; ");
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of this run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of the run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command
@@ -420,7 +420,7 @@ const NO_DEPENDENCY_INSTALL = "dependency install, repair, or update";
 const SHARED_PACKAGE_STORE = "the shared package store";
 
 const PROBE_IS_GIT_WORK_TREE =
-  "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory, not an archive extraction, and it never links or junctions a directory of any work tree or checkout (the run work tree, the primary checkout, or another work tree) into it.";
+  "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. It is not an archive extraction. It never links or junctions a directory of any work tree or checkout (run work tree, the primary checkout, or another work tree) into it.";
 
 // The install ban covers a copy of the same commit as well as a copy of another commit.
 const PROBE_INSTALL_BAN = `Run no ${NO_DEPENDENCY_INSTALL} in any probe copy.`;
@@ -432,20 +432,22 @@ const PROBE_REMOVE_WORK_TREE =
 // worktree registry, which the read-only turn does not change. The ban covers a copy of the current
 // commit as well as a copy of another commit.
 const PROBE_REVIEWER_NO_LINK =
-  "A probe copy of the repository, of the current commit or another commit, never links or junctions a directory of any work tree or checkout (the work tree, the primary checkout, or another work tree) into it.";
+  "A probe copy of the repository can be of the current commit or another commit. It never links or junctions a directory of any work tree or checkout (work tree, the primary checkout, or another work tree) into it.";
 
 const PROBE_LINK_SAFE_REMOVAL_WINDOWS =
   '`cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or ';
 
 const PROBE_LINK_SAFE_REMOVAL = (platform) =>
-  `When a probe copy holds a link or junction, remove it without a recursive delete that follows links: ${platform === "win32" ? PROBE_LINK_SAFE_REMOVAL_WINDOWS : ""}\`rm -rf "<probe copy>"\` on POSIX.`;
+  platform === "win32"
+    ? `When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use ${PROBE_LINK_SAFE_REMOVAL_WINDOWS}\`rm -rf "<probe copy>"\` on POSIX.`
+    : `When a probe copy holds a link or junction, remove it without a recursive delete that follows links: \`rm -rf "<probe copy>"\` on POSIX.`;
 
 const probeCopyText = {
   "work tree": (platform) =>
     `${PROBE_IS_GIT_WORK_TREE} A probe copy with no dependencies of its own runs only commands that need none. ${PROBE_INSTALL_BAN} ${PROBE_REMOVE_WORK_TREE} ${PROBE_LINK_SAFE_REMOVAL(platform)}
-  - A tool such as \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write. Before \`pnpm run\` or \`pnpm exec\` in a probe copy, set \`PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn\` in the environment of that command, or ${INSTALLED_BINARY}. pnpm installs from its dependency check by default.`,
+  - A tool like \`vp\` installs into ${SHARED_PACKAGE_STORE} when it finds no usable \`node_modules\`. Every work tree that links the store sees that write. Before \`pnpm run\` or \`pnpm exec\` in a probe copy, set \`PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=warn\` in the environment of that command, or ${INSTALLED_BINARY}. pnpm installs from its dependency check by default.`,
   repository: (platform) =>
-    `Run no ${NO_DEPENDENCY_INSTALL} in this turn, and start no command that installs, such as a package manager install, add, update, or repair command, or a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository and reaches every work tree that links it, and the runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL(platform)} The runtime sets the environment of this turn so that the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, ${INSTALLED_BINARY} instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
+    `Run no ${NO_DEPENDENCY_INSTALL} in this turn. Start no command that installs. Examples are a package manager install, add, update, or repair command, and a test runner that installs when it finds no usable installed dependencies. An install writes to ${SHARED_PACKAGE_STORE} outside the repository. It reaches every work tree that links it. The runtime mutation check does not see those writes. ${PROBE_REVIEWER_NO_LINK} ${PROBE_LINK_SAFE_REMOVAL(platform)} The runtime sets the environment. In that environment, the dependency check of a package manager warns and never installs before a run or exec command. In a probe copy, call the installed binary instead of a package manager run or exec command, or ${PROBE_UNRESOLVED}`,
 };
 
 /**
