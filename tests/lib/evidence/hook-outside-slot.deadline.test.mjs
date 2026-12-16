@@ -98,9 +98,14 @@ test("a slow fs step past the deadline omits the evidence", async () => {
     // Race the read itself: a read that ends before the slowed step starts returns from this
     // wait at once and fails the `slowStarted` assertion below. No turn count or time bound.
     await Promise.race([calls.slowStartedPromise, pending]);
-    await vi.advanceTimersByTimeAsync(20);
     await flushTurns();
     expect(calls.slowStarted).toBe(true);
+    expect(readSettled).toBe(false);
+    await vi.advanceTimersByTimeAsync(19);
+    // Still pending just before the deadline: only the deadline ends this read.
+    expect(readSettled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushTurns();
     expect(readSettled).toBe(true);
     expect(value).toBeNull();
     expect(calls.slowFinished).toBe(false);
@@ -133,9 +138,11 @@ test("an abort during a slow fs step omits the evidence", async () => {
     });
     // Race the read itself, as in the deadline case: no turn count or time bound on this wait.
     await Promise.race([calls.slowStartedPromise, pending]);
-    controller.abort(new Error("canceled"));
     await flushTurns();
     expect(calls.slowStarted).toBe(true);
+    expect(readSettled).toBe(false);
+    controller.abort(new Error("canceled"));
+    await flushTurns();
     expect(readSettled).toBe(true);
     expect(value).toBeNull();
     expect(calls.slowFinished).toBe(false);
