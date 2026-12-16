@@ -14,6 +14,28 @@ import { logWarn } from "../lib/log.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { TAIL_CHARS } from "../lib/test-cmd.mjs";
 
+/**
+ * The worker model and any overridden reviewer selection configured in one transcript. A reviewer
+ * selection equal to the batch primary is omitted so the launch does not mark a fallback reviewer.
+ */
+export function selectionFromTranscriptData(data, prepared) {
+  const workerRole = data?.roles?.worker;
+  const workerModel = typeof workerRole?.model === "string" ? workerRole.model : null;
+  const reviewerRole = data?.roles?.reviewer;
+  if (typeof reviewerRole?.kind !== "string") return { workerModel };
+  const selection = {
+    kind: reviewerRole.kind,
+    model: typeof reviewerRole.model === "string" ? reviewerRole.model : null,
+    effort: typeof reviewerRole.effort === "string" ? reviewerRole.effort : null,
+  };
+  const primary = prepared.roles.reviewer;
+  const same =
+    normalizeAgent(primary.kind) === normalizeAgent(selection.kind) &&
+    (primary.model ?? null) === selection.model &&
+    (primary.effort ?? null) === selection.effort;
+  return same ? { workerModel } : { workerModel, reviewer: selection };
+}
+
 /** The PR that a child declares, or null. A resumed loop carries the PR that the batch recorded. */
 export function childPr({ loop, resume }) {
   const kind = loop.kind ?? "issue";
@@ -44,11 +66,22 @@ export function childArguments({
   maxSteps,
   resume,
   compareHead = null,
+  workerModel = undefined,
+  reviewerSelection = null,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
-  // A fallback relaunch replaces only the reviewer; the other roles stay as configured.
-  const reviewer = resume.reviewer ?? prepared.roles.reviewer;
+  // A fallback relaunch replaces only the reviewer or worker model; the other roles stay as
+  // configured.
+  const reviewer =
+    reviewerSelection ??
+    resume.reviewer ??
+    (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
+    prepared.roles.reviewer;
+  const reviewerReplaced =
+    reviewerSelection !== null || resume.reviewer !== undefined || loop.fallbackUsed === true;
+  const effectiveWorkerModel =
+    workerModel === undefined ? prepared.roles.worker.model : workerModel;
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,
@@ -68,7 +101,8 @@ export function childArguments({
   if (kind === "pr" || mode !== "work-first") args.push("--mode", mode);
   if (mode !== "review-only") args.push("--require-accept");
   for (const role of ["orchestrator", "worker"]) {
-    const { model, effort } = prepared.roles[role];
+    const { effort } = prepared.roles[role];
+    const model = role === "worker" ? effectiveWorkerModel : prepared.roles[role].model;
     if (model) args.push(`--${role}-model`, model);
     if (effort) args.push(`--${role}-effort`, effort);
   }
@@ -79,9 +113,7 @@ export function childArguments({
   args.push("--timeout", String(prepared.timeout ?? 0));
   // A stored Codex sandbox is not passed to a non-Codex fallback, which would refuse the flag.
   const sandboxForReviewer =
-    resume.reviewer !== undefined && normalizeAgent(reviewer.kind) !== "codex"
-      ? null
-      : prepared.reviewerSandbox;
+    reviewerReplaced && normalizeAgent(reviewer.kind) !== "codex" ? null : prepared.reviewerSandbox;
   if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   // A review-only item runs no worker turn, so its child receives no denial and the launch stays

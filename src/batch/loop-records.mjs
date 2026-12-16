@@ -1,6 +1,7 @@
 // The batch identity, the progress line, and the loop record shapes shared by the batch start,
 // the audit store, and the status read. These helpers keep no run state.
 import { randomUUID } from "node:crypto";
+import { sameModel } from "../lib/agent-kinds.mjs";
 import { redactEnvSecrets, redactTokenUrls } from "../lib/redact.mjs";
 import { defaultMode } from "./items.mjs";
 import { missingLoopReport } from "./report.mjs";
@@ -143,6 +144,26 @@ function redactStoredReport(value) {
   return value;
 }
 
+/** The label of one configured worker model in a refusal reason. */
+export function workerModelLabel(model) {
+  return model === null ? "the CLI default (null)" : model;
+}
+
+/**
+ * Applies one configured refused worker model to a batch manifest. Null is a valid entry for the
+ * CLI default model. Returns the same manifest value when the refusal is already recorded, so the
+ * store write is skipped.
+ * @param {object} value the manifest
+ * @param {string | null | undefined} refusedModel the configured worker model that was refused
+ * @param {string | null} [kind] the worker CLI kind
+ */
+export function applyWorkerModelRefusal(value, refusedModel, kind = null) {
+  const model = refusedModel === undefined ? null : refusedModel;
+  const models = Array.isArray(value.refusedWorkerModels) ? value.refusedWorkerModels : [];
+  if (models.some((entry) => sameModel(kind, entry, model))) return value;
+  return { ...value, refusedWorkerModels: [...models, model] };
+}
+
 export function loopEntry(loop) {
   const partial = partialReasons(loop);
   return {
@@ -174,6 +195,14 @@ export function loopEntry(loop) {
       ? {
           fallbackUsed: true,
           ...(loop.fallbackReviewer == null ? {} : { fallbackReviewer: loop.fallbackReviewer }),
+        }
+      : {}),
+    ...(loop.fallbackWorkerUsed === true
+      ? {
+          fallbackWorkerUsed: true,
+          ...(loop.fallbackWorkerModel == null
+            ? {}
+            : { fallbackWorkerModel: loop.fallbackWorkerModel }),
         }
       : {}),
     decision: loop.decision ?? null,

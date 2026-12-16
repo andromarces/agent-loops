@@ -100,20 +100,34 @@ review-first it delivers through a pull request with no closing keyword.
 Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
---worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags, and
+--worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags,
+--fallback-worker-model <model>, and
 --fallback-reviewer <cli> with
 an optional --fallback-reviewer-model and --fallback-reviewer-effort. A fallback model or effort needs
 --fallback-reviewer, and a fallback whose CLI and model equal the reviewer's is refused with exit 2
-before any state write. A stored --reviewer-sandbox of read-only or workspace-write with a
+before any state write. --fallback-worker-model keeps the worker CLI and effort, needs a worker CLI
+whose adapter reports refusedModel (codex or opencode), differs from the worker model, and is
+refused with exit 2 before any state write otherwise. A stored --reviewer-sandbox of read-only or
+workspace-write with a
 non-Codex fallback is also refused, and the refusal names --reviewer-sandbox. The same refusal
 applies to a continuation only after that stored refusal. A reviewer CLI or model change without
 that stored refusal is refused with exit 1. A none mode is cleared on the allowed switch. When the last child turn of a loop's final
 attempt is a reviewer turn with "refusal": "provider-safety", and a fallback is set, the batch
 relaunches that loop once on its own work tree and branch with the fallback reviewer, through the
 normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed
-loop. A continued run keeps the reviewer CLI, model, and effort exactly, except after that stored
-refusal, when the reviewer CLI or model may change with its effort and starts a new session; an
-effort-only change stays refused. The change is recorded in cliChanges and modelChanges.
+loop. A final aborted attempt ending on a worker turn with refusedModel records the configured
+transcript worker model as refused, with null for the CLI default, and continues with
+--fallback-worker-model on the same transcript and pull request. Only an item with no earlier
+attempt starts with the fallback after that refusal, or is skipped when the selected model is
+refused; a started loop changes only after its own refusal. The setting and refused models survive
+batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
+refused model and fresh queued items that run a worker end skipped naming the unavailable model;
+review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
+except after that stored reviewer refusal, when the reviewer CLI or model may change with its
+effort, and when the latest worker turn was refused, when the worker model may change with the
+same CLI and effort; a manual --continue-from takes a new worker model when the latest worker
+turn was refused. Each starts a new session; an effort-only change stays refused. The change is
+recorded in modelChanges and a reviewer CLI change in cliChanges.
 
 --worker-no-shell denies the process-launch tools of every worker turn of each item that runs a
 worker, through the worker CLI's own flag or config. It is accepted for --worker claude, copilot, and
@@ -518,6 +532,7 @@ export function storedBatchSettings(manifest) {
     reportFormat: settings.reportFormat ?? "json",
     workerNoShell: settings.workerNoShell === true,
     workerNoBrowser: settings.workerNoBrowser === true,
+    fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
   };
 }
 
@@ -565,6 +580,7 @@ async function preparedForResume(manifest) {
       fallbackReviewer: settings.fallbackReviewer?.kind ?? null,
       fallbackReviewerModel: settings.fallbackReviewer?.model ?? null,
       fallbackReviewerEffort: settings.fallbackReviewer?.effort ?? null,
+      fallbackWorkerModel: settings.fallbackWorkerModel ?? null,
     },
     { gh: runGh },
   );

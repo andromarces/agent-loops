@@ -230,6 +230,9 @@ const REFUSAL_RULE = [
   "- A provider safety refusal ended this turn: do not resend the same prompt, and abort with the provider-safety class in the reason.",
 ].join("\n");
 
+const MODEL_REFUSAL_RULE =
+  "- A worker turn ended with a model refusal: do not send the turn again, abort with the model refusal in the reason.";
+
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
@@ -277,6 +280,7 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule(mode));
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
+  if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
   return rules;
 }
 
@@ -1003,6 +1007,7 @@ export function resultPrompt({
     ...turnResultFields(result, [
       "transient",
       "refusal",
+      ...(result.role === "worker" ? ["refusedModel"] : []),
       "reviewed",
       "workTree",
       "prChecks",

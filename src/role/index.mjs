@@ -348,11 +348,13 @@ async function refreshLocal(args, { signal } = {}) {
  * `--<role>-model` flag the call carries, and exactly one is required. Only an `active` run takes
  * it: a `dispatched` or `interrupted` run can still have a child on the old model. A role with an
  * `ok` turn is refused, because its conversation already ran on the old model.
- * The reviewer is the one exception: when its latest turn is a `provider-safety` refusal, with or
+ * The reviewer is one exception: when its latest turn is a `provider-safety` refusal, with or
  * without an earlier `ok` turn, a changed model or CLI clears its session id, so the next reviewer
  * turn starts a new session with the init task again. A CLI change also requires
  * `--reviewer <cli>`, a CLI that an adapter supports, and a model and effort that the new CLI
- * accepts. The worker session, the step count, and the turn history stay.
+ * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after
+ * an earlier `ok` turn, a changed model clears its session id, so the next worker turn starts a
+ * new session with the init task. The reviewer session, the step count, and the turn history stay.
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
@@ -399,9 +401,20 @@ async function setModel(args, { agents = {} } = {}) {
         roleTurns !== null &&
         latestTurn?.status === "error" &&
         latestTurn.refusal === "provider-safety";
+      // A worker takes the change after a refused model, with or without an earlier `ok` turn.
+      // A run with no `ok` worker turn keeps its present rule, which keeps the stored session.
+      const workerHasOkTurn = roleTurns?.some((turn) => turn.status === "ok") ?? false;
+      const afterWorkerModelRefusal =
+        roleName === "worker" &&
+        workerHasOkTurn &&
+        latestTurn?.status === "error" &&
+        typeof latestTurn.refusedModel === "string" &&
+        latestTurn.refusedModel !== "";
       if (
         roleTurns === null ||
-        (!afterProviderSafetyRefusal && roleTurns.some((turn) => turn.status === "ok"))
+        (!afterProviderSafetyRefusal &&
+          !afterWorkerModelRefusal &&
+          roleTurns.some((turn) => turn.status === "ok"))
       ) {
         throw new RoleError(
           `set-model is refused: the ${roleName} completed a turn, or the run kept no turn history, so its conversation may hold the earlier model.`,
@@ -466,10 +479,10 @@ async function setModel(args, { agents = {} } = {}) {
         delete state.reviewerWorkspaceWrite;
       }
       // The role keeps its stored session id, which is `null` or unconfirmed after a refused first
-      // turn. A successful change on the provider-safety path starts a new session, so the old id,
-      // its unconfirmed mark, and a replaced-conversation mark go. A CLI change reaches this path
-      // only, so the new CLI never resumes the old CLI's session.
-      if (afterProviderSafetyRefusal) {
+      // turn. A successful change on the provider-safety path or the worker model-refusal path
+      // starts a new session, so the old id, its unconfirmed mark, and a replaced-conversation mark
+      // go. A CLI change reaches this path only, so the new CLI never resumes the old CLI's session.
+      if (afterProviderSafetyRefusal || afterWorkerModelRefusal) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;

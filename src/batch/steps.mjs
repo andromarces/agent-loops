@@ -100,7 +100,7 @@ export async function readTranscript(file, readText = (path) => readFile(path, "
   }
 }
 
-export { reviewerRefusalFromData } from "../lib/refusal.mjs";
+export { reviewerRefusalFromData, workerRefusedModelFromData } from "../lib/refusal.mjs";
 
 /**
  * Reads the orchestrator abort that ended a run. An `abort` action stops the loop at exit 1, and the

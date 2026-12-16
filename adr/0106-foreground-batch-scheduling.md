@@ -21,8 +21,8 @@ nonzero headless exit is `failed` are also partially superseded by
 [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md), for one aborted exit 1
 loop whose last worker turn reported a changed main work tree while its work tree is clean and its
 branch head is pushed: that loop stops `needs-owner` under reason `main-work-tree-changed`. Every
-other exit 1 and every exit 2 keeps those rules. Every other decision, consequence, and acceptance
-check stays in force.
+other exit 1 and every exit 2 keeps those rules. Decision 12's no-retry rule and alternative 6's rejection of automatic retry are also partially superseded by
+[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md), for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set: that loop continues once with the fallback worker model. The skip reasons of decision 10 gain `worker-model-unavailable` for a queued item when the active worker model is unavailable. Every other decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 
@@ -59,6 +59,8 @@ check stays in force.
 [adr/0200-resume-a-setup-failed-loop-with-no-attempt.md](0200-resume-a-setup-failed-loop-with-no-attempt.md) partially supersedes this ADR. The replaced parts are decision 4's setup-once rule and decision 12's sentence that a failed setup gets no retry, for a `setup-failed` loop with no attempt. They are also decision 12's sentence that a failed loop releases its claim because no work remains, for that loop. `batch resume` retries that one loop, takes its claim again, and reruns the setup in the kept work tree. Every other decision, consequence, and acceptance check stays in force.
 
 [adr/0204-stop-one-batch-loop-or-replace-its-task.md](0204-stop-one-batch-loop-or-replace-its-task.md) partially supersedes this ADR. The replaced parts are decision 1's exit-code sentence that the command exits 0 only when every selected issue ended `succeeded` or `skipped`, and decision 7's terminal-claim rule that a terminal loop releases its claim. A batch whose other loops succeed also exits 0 after an owner stops one loop, and a stopped loop keeps its claim by default with `--keep-claim` or releases it with `--release-claim`. The command family in decision 1 gains the `stop` and `set-task` subcommands. Every other decision, consequence, and acceptance check stays in force.
+
+[adr/0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) partially supersedes this ADR. The replaced parts are decision 12's rule that a loop ending on a nonzero headless exit gets no automatic retry, and alternative 6's rejection of automatic retry, for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set. That loop continues once with the fallback worker model. The skip reasons of decision 10 gain `worker-model-unavailable` for a queued item when the active worker model is unavailable. Every other failed loop keeps decision 12, and every other decision, consequence, and alternative stays in force.
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced parts are decision 12's rule that a loop which ends on a nonzero headless exit gets no automatic retry, and alternative 6's rejection of automatic retry, for one loop whose last reviewer turn ends with a provider-safety refusal, a fallback reviewer is set, and that loop has not used it yet. Every other failed loop keeps decision 12, and every other decision, consequence, and alternative stays in force.
 
@@ -457,7 +459,7 @@ and the slot release; milestone 1 deliberately stops rather than guess.
 
 A loop that ends on a nonzero headless exit, a failed setup, a refused finish, or a child
 error is `failed` with its reason. It gets no automatic retry, and its failure does not
-stop any other loop or the queue. The batch keeps launching eligible issues into the
+stop any other loop or the queue. Superseded in part for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues once with the fallback worker model. The batch keeps launching eligible issues into the
 remaining slots.
 
 A failed loop releases its claim, because it is terminal and no automatic work remains. It
@@ -663,7 +665,7 @@ be used alone.
    authorized and makes the configured limit meaningless across a resume.
 6. **Retry a failed loop automatically.** Rejected. A refused gate, an exhausted budget, and
    a failed child need the owner's decision; an automatic retry hides the reason and can
-   repeat a remote write.
+   repeat a remote write. Partially superseded by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) for one loop whose final attempt aborted on a worker turn with `refusedModel` and a fallback worker model is set.
 7. **Recreate a missing or replaced work tree.** Rejected. The recorded path and identity
    are necessary but not sufficient; a new work tree over the same branch can duplicate or
    lose the interrupted work. It is a `needs-owner` case.
@@ -707,6 +709,7 @@ Andro Marces
 - [PR #1727: Implement foreground batch scheduling](https://github.com/andromarces/agent-loops/pull/1727)
 - [Issue #1728: Report paused when another resume holds the lock of a needs-owner batch loop](https://github.com/andromarces/agent-loops/issues/1728)
 - [PR #1730: Report paused when a held lock skips a needs-owner loop](https://github.com/andromarces/agent-loops/pull/1730)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [Issue #1735: State the held-lock paused rule of batch resume in the ADR and link PR #1730](https://github.com/andromarces/agent-loops/issues/1735)
 - [Implementation: batch supervisor](../src/batch/supervisor.mjs)
 - [Implementation: headless worker](../src/batch/worker.mjs)

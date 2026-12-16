@@ -6,6 +6,8 @@ partially-superseded
 
 Superseded by [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md). The superseded part is decision 6's rule that `--reviewer` cannot change after init and that only the model moves, the consequence that names only another model, the consequence that names only the model switch in the orchestrator instructions, alternative 1's rejection of a CLI switch because `--reviewer` is an init field, alternative 5's rule that only a model change clears the session, and decision 5's no-write promise as it applies to a request that also changes the CLI. Each replaced part applies only to the reviewer whose latest turn is a `provider-safety` refusal. Every other part stays in force: the exception itself, the new-session rule, the recorded `modelChanges` entry, the guard list, and every other consequence and alternative.
 
+Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 1's rule that the reviewer is the only exception and that every other role and turn keeps ADR 0070's no-`ok` precondition, and the consequence that a provider refusal an adapter does not mark with `refusal: "provider-safety"` keeps the ADR 0070 rule for every role. Each replaced part applies only to the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn. Every other part stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes
@@ -48,7 +50,7 @@ The refusal therefore needs a new session on that path too, not only after an `o
 1. **One exception, for the reviewer only.** `role set-model --reviewer-model` accepts a reviewer
    whenever the latest entry for that role in `turns` is a failed turn whose `refusal` is
    `"provider-safety"`, with or without an earlier `ok` turn. Every other role and turn keeps
-   ADR 0070's no-`ok` precondition.
+   ADR 0070's no-`ok` precondition. Superseded in part by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn also takes a changed model, so the reviewer is no longer the only exception.
 2. **Persist the class in the turn entry.** A failed turn records its provider `refusal` class in
    its `turns` entry. The exception therefore reads stored state and never the error text. A state
    file written before the field exists refuses the exception, as it refuses a role with no turn
@@ -89,7 +91,7 @@ The refusal therefore needs a new session on that path too, not only after an `o
   refusal that a model change answers cannot continue that conversation.
 - A provider refusal that an adapter does not mark with `refusal: "provider-safety"` is not
   covered by this ADR, and the ADR 0070 rule applies: a role with an `ok` turn is refused, and a
-  role with no `ok` turn takes the change and keeps its session id.
+  role with no `ok` turn takes the change and keeps its session id. Superseded in part for the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that worker takes a changed model and starts a new session.
 - The turn history gains one optional field, so a state file without it stays valid and its failed
   turns carry no refusal class.
 - The interactive orchestrator instructions name the switch beside the provider-safety parent
@@ -129,6 +131,7 @@ Andro Marces
 - [Issue #2065: Let the parent switch the reviewer model after a provider-safety refusal](https://github.com/andromarces/agent-loops/issues/2065)
 - [PR #2074: Let the parent switch the reviewer model after a provider-safety refusal](https://github.com/andromarces/agent-loops/pull/2074)
 - [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
 - [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md)
 - [ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md)
