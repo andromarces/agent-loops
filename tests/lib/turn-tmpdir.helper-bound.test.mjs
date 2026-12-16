@@ -94,6 +94,8 @@ const BOUND_MS = 400;
 // block and every wait after the helper-started signal derive from this one value, so a slow
 // helper start cannot stretch the turn wait past the bound plus the forced end.
 const MAX_WAIT_MS = BOUND_MS + 1000 + 4000;
+// The teardown wait on a failed case starts at the case deadline and lasts at most this long.
+const TEARDOWN_LIMIT_MS = 1000;
 
 let dir;
 let warnings;
@@ -105,11 +107,14 @@ beforeEach(async () => {
 
 afterEach(async () => {
   if (hook.child && !hook.childDone) {
-    // Failure path only: in a passing case the real bound has already ended the child. The
-    // wait derives from the case deadline; a deadline already past does not hold teardown.
+    // Failure path only: in a passing case the real bound has already ended the child. End the
+    // helper the case started, then await its exit within the teardown limit that starts at
+    // the case deadline, before the directory removal below.
     hook.child.kill("SIGKILL");
-    const remaining = Math.max(0, (hook.deadline ?? Date.now()) - Date.now());
-    await within(hook.settled, remaining, "the hanging helper child").catch(() => {});
+    const limit = hook.deadline
+      ? Math.max(0, hook.deadline + TEARDOWN_LIMIT_MS - Date.now())
+      : TEARDOWN_LIMIT_MS;
+    await within(hook.settled, limit, "the hanging helper child").catch(() => {});
   }
   hook.helperArgs = null;
   hook.reject = false;
@@ -166,12 +171,48 @@ async function expectChildEndedByDeadline() {
   await within(hook.settled, remaining, "the hanging helper child");
 }
 
+// Awaits the turn itself, ending at the case deadline the mock sets at the helper-started signal:
+// ready time plus MAX_WAIT_MS, the same absolute deadline as every later wait. At the deadline
+// the case fails with the bound message instead of running into the case timeout. The observed
+// promise always carries handlers, so a turn promise the case stopped waiting for cannot raise
+// an unhandled rejection when it settles during teardown.
+async function awaitTurnByDeadline(turnPromise) {
+  const observed = turnPromise.then(
+    (value) => ({ ok: true, value }),
+    (error) => ({ ok: false, error }),
+  );
+  for (;;) {
+    const remaining = hook.deadline === null ? 25 : Math.max(0, hook.deadline - Date.now());
+    let timer;
+    const winner = await Promise.race([
+      observed,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), remaining);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (winner !== null) {
+      if (!winner.ok) throw winner.error;
+      return winner.value;
+    }
+    if (hook.startupError) throw new Error(hook.startupError);
+    if (hook.deadline !== null && Date.now() >= hook.deadline) {
+      throw new Error(
+        "the turn waited past the bound: it did not end within " +
+          MAX_WAIT_MS +
+          " ms of the helper starting",
+      );
+    }
+  }
+}
+
 // Usefulness: verifies a helper that ignores SIGTERM ends at the bound by force, the turn result
 // survives, and the turn waits no longer than the bound plus the forced end after the helper
 // started. The delayed start stands for a slow process start past a spawn-anchored bound.
 test("a hanging removal helper ends at the bound and never fails the turn", async () => {
   const pidFile = hangingHelper(600);
-  const result = await withTurnTmpdir(async () => "turn result", { removalBoundMs: BOUND_MS });
+  const result = await awaitTurnByDeadline(
+    withTurnTmpdir(async () => "turn result", { removalBoundMs: BOUND_MS }),
+  );
   const settledAt = Date.now();
   expect(result).toBe("turn result");
   expectStartedHelper(pidFile);
@@ -197,14 +238,20 @@ test("a delete-by-hand turn directory warning reaches the run warning list", asy
 test("a failed turn does not wait past the bound for a hanging helper", async () => {
   const pidFile = hangingHelper(600);
   const failure = Object.assign(new Error("canceled"), { isCanceled: true });
-  await expect(
-    withTurnTmpdir(
-      async () => {
-        throw failure;
-      },
-      { removalBoundMs: BOUND_MS },
-    ),
-  ).rejects.toBe(failure);
+  let caught = null;
+  try {
+    await awaitTurnByDeadline(
+      withTurnTmpdir(
+        async () => {
+          throw failure;
+        },
+        { removalBoundMs: BOUND_MS },
+      ),
+    );
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBe(failure);
   const settledAt = Date.now();
   expectStartedHelper(pidFile);
   expect(settledAt - hook.readyAt).toBeLessThan(MAX_WAIT_MS);
