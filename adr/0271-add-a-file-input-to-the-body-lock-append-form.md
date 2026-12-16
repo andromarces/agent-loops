@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md). The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. No consequence bullet of ADR 0238 states the only-line-input rule. Every other decision, consequence, and alternative of ADR 0238 stays in force except the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
+This ADR partially supersedes [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md). The replaced parts are Alternative 2 and decision 1's only-line-input rule. Decision 7's rule is replaced as far as it renders that form alone. No consequence bullet of ADR 0238 states the only-line-input rule. Every other decision, consequence, and alternative of ADR 0238 stays in force. The exception is the parts of decision 7 already superseded by ADR 0256 and ADR 0260.
 
 ## Date
 

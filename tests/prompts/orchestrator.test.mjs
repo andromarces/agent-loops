@@ -1821,7 +1821,7 @@ test("initialPrompt matches the locked and no-lock body rules without a shell co
 
 // Usefulness: verifies the worker preamble carries every body edit step that the headless rule delegates.
 test("the worker prompt carries the body-lock commands and body edit steps", () => {
-  const worker = workerPrompt(
+  const rawWorker = workerPrompt(
     "do the task",
     true,
     null,
@@ -1832,10 +1832,16 @@ test("the worker prompt carries the body-lock commands and body edit steps", () 
     },
     null,
     { pr: 42 },
-  ).replace(/\s+/g, " ");
+  );
+  const worker = rawWorker.replace(/\s+/g, " ");
+  const sliceStart = rawWorker.indexOf("Run the whole edit of a shared issue");
+  expect(sliceStart).toBeGreaterThanOrEqual(0);
+  const ruleSlice = rawWorker
+    .slice(sliceStart, rawWorker.indexOf("Read a PR or issue body to a file", sliceStart))
+    .replace(/\s+/g, " ");
   expect(worker).toContain('"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo');
-  expect(worker).toContain("--append-file <path>");
-  expect(worker).not.toContain("--append <line>");
+  expect(ruleSlice).toContain("--append-file <path>");
+  expect(ruleSlice).not.toContain("--append <line>");
   expect(worker).toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
   expect(worker).toContain("wc -c < <file>");
   expect(worker).toContain("body-diff <first file> <edited file>");

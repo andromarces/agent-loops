@@ -67,8 +67,10 @@ Options:
                          and every given line that the body already holds is
                          skipped.
   --append-file <path>   Read the lines to append from a UTF-8 file, one line per
-                         row. LF and CRLF row endings are accepted, and a leading
-                         byte order mark is dropped. Use it for a line that holds
+                         row. Every row is literal text, even a row such as
+                         --kind. One final line ending adds no row. LF and CRLF
+                         row endings are accepted, and a leading byte order mark
+                         is dropped. Use it for a line that holds
                          shell characters, such as backticks or a dollar sign. It
                          is accepted once, and it combines with --append; the
                          --append lines come first. A missing, unreadable, or
@@ -154,8 +156,8 @@ const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append-file|append|kind|hel
 /**
  * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
  * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
- * alone. Repeated `--append` values and one `--append-file` path select the append form,
- * returned as `append` plus `kind` and `appendFile` when given; the file is read after parsing.
+ * alone. Repeated `--append` values and one `--append-file` path select the append form.
+ * It returns `append` plus `kind` and `appendFile` when given; the file is read after parsing.
  * A flag wins over its environment value, which is read only when the flag is absent; an empty
  * environment value counts as unset. Throws an error with `usage: true` on an invalid value that
  * applies.
@@ -295,8 +297,8 @@ function splitBodyLines(body) {
 /**
  * Reads the `--append-file` rows: UTF-8 text, one line per row, with LF or CRLF endings and a
  * dropped leading byte order mark. Every row is literal text. Throws a usage error, before any
- * lock or `gh` call, for a missing or unreadable path, an empty file, invalid UTF-8, an empty
- * row, or a bare carriage return. A message names the path and the row number only.
+ * lock or `gh` call. It covers a missing or unreadable path, an empty file, invalid UTF-8,
+ * an empty row, or a bare carriage return. A message names the path and the row number only.
  */
 async function readAppendFileLines(path) {
   let bytes;

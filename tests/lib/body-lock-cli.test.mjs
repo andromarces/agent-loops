@@ -300,6 +300,9 @@ test("the body-lock help names the append form", async () => {
   expect(help).toContain("--append-file <path>");
   expect(help).toMatch(/holds shell characters/i);
   expect(help).toMatch(/write the lines to a file/i);
+  expect(help).toMatch(/every row is literal text/i);
+  expect(help).toMatch(/even a row such as --kind/i);
+  expect(help).toMatch(/one final line ending adds no row/i);
   expect(help).toContain("--kind issue|pr");
   expect(help).toMatch(/append form/i);
   expect(help).toMatch(/takes no command after --/i);
