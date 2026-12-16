@@ -10,7 +10,11 @@ import { MAX_ENTRIES, reportedPathNames } from "../lib/evidence/entry-report.mjs
 import { readableErrorMessage, redactedText, readProp } from "../lib/error-message.mjs";
 import { sha256 } from "../lib/hash.mjs";
 import { checkpointReport } from "../lib/checkpoint.mjs";
-import { findLocalFileChanges, hashCopiedLocalFiles } from "../lib/local-file-changes.mjs";
+import {
+  adoptExistingLocalFiles,
+  findLocalFileChanges,
+  hashCopiedLocalFiles,
+} from "../lib/local-file-changes.mjs";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
@@ -298,15 +302,18 @@ async function dispatchLocked(
 
   const prompt = await readPrompt(args, stdin);
 
-  const localFiles = init
-    ? await applyInitSideEffects(state, existing, args, {
-        paths,
-        signal,
-        onEvent,
-        readProcessCommands,
-      })
-    : null;
-  const localFilesDiffer = init ? [] : await differingLocalFiles(state, args.cwd, signal);
+  let localFiles = null;
+  let localFilesDiffer = [];
+  if (init) {
+    ({ localFiles, localFilesDiffer } = await applyInitSideEffects(state, existing, args, {
+      paths,
+      signal,
+      onEvent,
+      readProcessCommands,
+    }));
+  } else {
+    localFilesDiffer = await differingLocalFiles(state, args.cwd, signal);
+  }
   // Read after the init side effects, before the first child turn, and never change the setting.
   const sparseCheckout = init ? await readSparseCheckout(args.cwd) : null;
 
@@ -457,7 +464,10 @@ async function dispatchLocked(
     return {
       exitCode: canceled ? 130 : 1,
       payload: withBudget(
-        withSparseCheckout(withLocalFiles(payload, localFiles, localFilesDiffer), sparseCheckout),
+        withSparseCheckout(
+          withLocalFiles(payload, localFiles, localFilesDiffer, init ? null : MAX_ENTRIES),
+          sparseCheckout,
+        ),
         state,
       ),
     };
@@ -486,7 +496,12 @@ async function dispatchLocked(
     exitCode: result.status === "ok" ? 0 : 1,
     payload: withBudget(
       withSparseCheckout(
-        withLocalFiles(dispatchPayload(roleName, result), localFiles, localFilesDiffer),
+        withLocalFiles(
+          dispatchPayload(roleName, result),
+          localFiles,
+          localFilesDiffer,
+          init ? null : MAX_ENTRIES,
+        ),
         sparseCheckout,
       ),
       state,
@@ -705,7 +720,8 @@ async function committedFirstState(stateFile, parentSession) {
 /**
  * Runs the side effects of an init dispatch after every check and the prompt read passed. The steps
  * are the session holder check, the local file copy, the archive of the old state, and the first
- * state write. Returns the local file copy result, or null when none ran.
+ * state write. Returns `{ localFiles, localFilesDiffer }`: the copy result, or null when none ran,
+ * and the entries of an existing copy that the init adopted or could not adopt (ADR 0277).
  */
 async function applyInitSideEffects(
   state,
@@ -714,6 +730,7 @@ async function applyInitSideEffects(
   { paths, signal, onEvent, readProcessCommands },
 ) {
   let localFiles = null;
+  let localFilesDiffer = [];
   // A hard kill of an earlier run can leave its `claude` child alive and writing to this work
   // tree. A live holder of a session that the earlier states recorded refuses the init (ADR 0032).
   await refuseHeldIds(await readClaudeSessions(paths.stateDir), {
@@ -734,9 +751,9 @@ async function applyInitSideEffects(
     if (localFiles) {
       // Names only, so a later dispatch can compare each copy with its source. The stored hash of
       // each copy stays in the state file and never reaches an envelope or a log line.
-      state.localFilesCopied = localFiles.copied;
+      let copiedHashes = {};
       try {
-        state.localFilesCopiedSha256 = await hashCopiedLocalFiles(args.cwd, localFiles.copied, {
+        copiedHashes = await hashCopiedLocalFiles(args.cwd, localFiles.copied, {
           signal,
           located,
         });
@@ -745,9 +762,22 @@ async function applyInitSideEffects(
           throw err;
         }
         // A present but empty map fails closed for every later compare.
-        state.localFilesCopiedSha256 = {};
         logWarn(`local files: the stored hash could not be recorded (${err.code ?? "error"})`);
       }
+      // An existing copy is adopted from one guarded read per path, with no second code path for
+      // the later compare, the turn window, or refresh-local (ADR 0277). A failed read gives
+      // `unknown` for that path only and keeps the hashes of the copied files.
+      const adopted = await adoptExistingLocalFiles(
+        args.cwd,
+        localFiles.existing,
+        existing?.localFilesCopiedSha256,
+        { signal, located },
+      );
+      localFilesDiffer = adopted.differ;
+      state.localFilesCopied = [
+        ...new Set([...localFiles.copied, ...Object.keys(adopted.hashes)]),
+      ].sort();
+      state.localFilesCopiedSha256 = { ...copiedHashes, ...adopted.hashes };
       onEvent({ type: "local-files", ...localFiles });
     }
   }
@@ -791,7 +821,7 @@ async function applyInitSideEffects(
   // The state file now names an active run, so the work tree holds its lock from here on.
   await acquireWorkTreeLock(args.cwd, { signal });
   logInfo(`initialized run state (mode: ${state.mode}, maxSteps: ${state.maxSteps})`);
-  return localFiles;
+  return { localFiles, localFilesDiffer };
 }
 
 /** The unconfirmed mark that goes with `id`: only a non-null id the adapter marked carries it. */
@@ -872,24 +902,27 @@ async function differingLocalFiles(state, cwd, signal) {
   }
 }
 
-/** Redacts and caps the side-aware entries, the same as the other path fields. */
-function reportedLocalFileChanges(changes) {
-  return changes
+/**
+ * Redacts and sorts the side-aware entries. `cap` limits the count like the other path fields;
+ * null keeps every entry, for the init where an `unknown` entry appears once only.
+ */
+function reportedLocalFileChanges(changes, cap = MAX_ENTRIES) {
+  const reported = changes
     .map((entry) => ({ path: redactAndClean(String(entry.path)), changed: entry.changed }))
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-    .slice(0, MAX_ENTRIES);
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return cap === null ? reported : reported.slice(0, cap);
 }
 
 /**
- * Adds the copied and skipped path names of the init copy to the envelope. On a later dispatch it
- * adds the names and sides of copies that differ from the stored hash.
+ * Adds the copied, existing, and skipped path names of the init copy to the envelope. On a later
+ * dispatch it adds the names and sides of copies that differ from the stored hash.
  */
-function withLocalFiles(payload, localFiles, localFilesDiffer) {
+function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_ENTRIES) {
   return {
     ...payload,
     ...(localFiles ? { localFiles } : {}),
     ...(localFilesDiffer.length > 0
-      ? { localFilesDiffer: reportedLocalFileChanges(localFilesDiffer) }
+      ? { localFilesDiffer: reportedLocalFileChanges(localFilesDiffer, differCap) }
       : {}),
   };
 }

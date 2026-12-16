@@ -281,7 +281,7 @@ async function declarePr(args, { gh, signal } = {}) {
  * It replaces nothing and writes no state when the copy already holds the source bytes and the
  * stored hash matches.
  * The call needs the stored parent session id on a non-terminal run, and a child role cannot run it.
- * The path must be one that init copied, with a stored hash.
+ * The path must be one that init copied or adopted, with a stored hash.
  * The copy must still equal that hash, so a turn edit is refused and stays reported as a breach.
  * Other paths keep their stored hashes, and the envelope names the path only, never content or a hash.
  */
@@ -306,7 +306,7 @@ async function refreshLocal(args, { signal } = {}) {
       }
       if (!state.localFilesCopied.includes(rel)) {
         throw new RoleError(
-          `refresh-local --path ${JSON.stringify(rel)} is refused: init did not copy it.`,
+          `refresh-local --path ${JSON.stringify(rel)} is refused: init did not copy or adopt it.`,
         );
       }
       const hashes = state.localFilesCopiedSha256;
