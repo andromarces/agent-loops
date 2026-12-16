@@ -650,20 +650,18 @@ function expectRereadRule(text) {
     /failed re-read/i,
   );
   expectRule(text, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(
-    text,
-    /restore runs only after/i,
-    /re-read that passed the check/i,
-    /re-adds only the items/i,
+  expect(text).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
 }
 
-// The four re-read and restore sentences of the shared-body rule.
+// The five re-read and restore sentences of the shared-body rule.
 const RESTORE_SENTENCES = [
   "For an edit that is not append-only, restore any item that the first read held and the re-read lacks.",
   "Check the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read.",
   "On a failed re-read, restore nothing, write nothing more, and report the failure.",
-  "A restore runs only after a re-read that passed the check, and it re-adds only the items that the first read held and that valid re-read lacks.",
+  "A restore runs only after a re-read that passed the check.",
+  "It re-adds only the items that the first read held and that valid re-read lacks.",
 ];
 
 // Usefulness: issue #2335 — each restore sentence renders once in a gated first worker prompt, and the resumed delta omits it.
@@ -770,11 +768,8 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
       /0-byte re-read file/i,
     );
     expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-    expectRule(
-      prompt,
-      /restore runs only after/i,
-      /re-read that passed the check/i,
-      /re-adds only the items/i,
+    expect(prompt).toContain(
+      "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
     );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expectRule(prompt, /only writers on this machine/i, /human edit/i, /another machine/i);
@@ -810,11 +805,8 @@ test("the worker body-edit rule falls back to read-write-read when the lock comm
     /0-byte re-read file/i,
   );
   expectRule(prompt, /failed re-read/i, /restore nothing/i, /write nothing more/i, /report/i);
-  expectRule(
-    prompt,
-    /restore runs only after/i,
-    /re-read that passed the check/i,
-    /re-adds only the items/i,
+  expect(prompt).toContain(
+    "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
   expectRule(prompt, /no lock/i, /concurrent writer/i);
   expect(prompt).not.toContain("agent-loop body-lock");

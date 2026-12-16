@@ -10,6 +10,30 @@ export const REVIEW_ONLY_GATE_REFUSAL =
 // The review-only worker refusal, worded after the interactive `--role worker` guard it mirrors, so
 // a parent reads one rule on both paths.
 export const REVIEW_ONLY_WORKER_REFUSAL = "mode review-only rejects a run_worker action";
+export const REVIEW_ONLY_WORKER_NOTE_REFUSAL = "--worker-note is not accepted in review-only mode.";
+
+/**
+ * The first refusal a `review-only` run gives for a PR flag it takes none of, or null.
+ * Declaration, worker note, gate, then compare: that order is the parse-time precedence, and
+ * a continuation that restores the mode meets the same refusals in the same order.
+ * @param {{ mode?: string | null, pr?: number | null, workerNote?: string | null, requireAccept?: boolean, requireCi?: number | null, compareHead?: number | null }} options
+ * @returns {string | null}
+ */
+export function reviewOnlyFlagRefusal({
+  mode = null,
+  pr = null,
+  workerNote = null,
+  requireAccept = false,
+  requireCi = null,
+  compareHead = null,
+}) {
+  if (mode !== "review-only") return null;
+  if (pr !== null) return REVIEW_ONLY_PR_REFUSAL;
+  if (workerNote !== null) return REVIEW_ONLY_WORKER_NOTE_REFUSAL;
+  if (requireAccept || requireCi !== null) return REVIEW_ONLY_GATE_REFUSAL;
+  if (compareHead !== null) return REVIEW_ONLY_COMPARE_HEAD_REFUSAL;
+  return null;
+}
 // The `--require-accept` refusal for a worker turn that ran after the last review. It is shared so
 // the interactive and headless paths cannot drift.
 export const WORKER_AFTER_REVIEW_ACCEPT_REFUSAL =

@@ -638,7 +638,7 @@ const CONTINUED_LEAD =
 function continuedBlock(continued, gateRestored) {
   if (!continued) return "";
   if (gateRestored) {
-    return `\n- ${CONTINUED_LEAD} The work tree is the state that the earlier run last reviewed, so the runtime restored that run's completion gate state: a reviewer accept it recorded still counts, and a finish needs no new reviewer turn unless the state changes.`;
+    return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.`;
   }
   return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish. Under --require-accept the runtime refuses a finish until you do.`;
 }
@@ -832,7 +832,7 @@ ${
   - When the task requires a deferred or unverified item to be tracked elsewhere, dispatch one worker turn for that edit before the final reviewer turn. The rule also holds when the task names where a check that needs a live run or another OS is tracked. A worker's earlier judgment that no item is needed never overrides a later reviewer report of an unrun live or other-OS check. When the tracking edit is still undone at finish, record the missing edit under notDone and keep the unrun item itself under deferred.
 `
 }
-- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state, and after any worker turn that reviewer turn returns a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
+- This headless loop chooses its own action order and still applies the completion rule above.${modeBlock(mode)}${requireAccept ? "\n- This run enforces the completion rule (--require-accept): the runtime refuses a finish until a reviewer turn reports on the state. After a worker turn, that reviewer turn must return a record with verdict accept." : ""}${prDeclarationBlock(pr, startRead)}${declaredPrFinishBlock(declaredPrRule || pr !== null)}${compareHeadBlock(compareHead, { orchestratorKind, timeout, waitCommand })}${reviewerSandboxBlock(reviewerSandbox)}${continuedBlock(continued, gateRestored)}${prGateBlock({ pr, requireCi, orchestratorKind, reviewerKind, reviewerSandbox, timeout, waitCommand })}
 ${REPORT_FORMAT_BLOCK}
 
 Every child turn reports a checks value that names the commands that ran and their results; checks is null when the child omits it. Only the reviewer checks value is a gate input, so a worker checks value is reported evidence and never an accept.
@@ -871,8 +871,7 @@ Map the report fields into the finish summary:
 - Report each envelope field that its result prompt places under \`notes\` in \`notes\` of the finish summary.
 - A reviewer accept can leave a criterion unverified. The reviewer turn cannot run that check. Its checks value reports the criterion as unverified, and its deferred field lists it. Carry it into deferred, and name the unrun check in verified as not verified. Do not dispatch another turn to run that check, unless the task states that the check must pass in this run.
 - Reviewer Notes that no later turn addressed go into notes. A refused cleanup of a tool cache in its default location is not a finding. A cache entry that existed before the turn is not a finding either. Do not carry either into open. Output under a path that the reviewer chose, such as its temporary directory or the scratch folder, stays turn output. A refused cleanup of that output still goes into open.
-- Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.
-${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
+${mode === "review-only" ? "" : "- Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.\n"}${mode === "review-only" ? "- In review-only mode, Blockers go into open, Notes go into notes, and reviewer Deferred items go into deferred.\n" : ""}- deferred holds out-of-scope items in every mode. open holds unresolved in-scope findings.
 
 User Task:
 ${task}

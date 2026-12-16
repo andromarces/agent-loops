@@ -4,10 +4,12 @@ import { join, resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   carryEarlierEvents,
+  earlierMode,
   earlierReportFormat,
   earlierSessionPromptBytes,
   latestChildReportFromTranscript,
   readContinuation,
+  resolveMode,
   resolveReportFormat,
   resolveReviewerSandbox,
   resolveSessionPromptBytes,
@@ -109,6 +111,33 @@ test("restoreSessions keeps the replaced mark of a restored session id", () => {
   expect(next.worker.conversationReplaced).toBe(true);
   expect(next.reviewer.conversationReplaced).toBeUndefined();
   expect(next.orchestrator.conversationReplaced).toBeUndefined();
+});
+
+// Usefulness: the body-edit pending mark reaches the new worker role with its session id, so a continued run sends the rules on the next resumed turn. A worker with no id, and a reviewer with an id, restore none: the mark is worker-only and session-bound.
+test("restoreSessions keeps the body-edit pending mark only for a worker session id", () => {
+  const next = roles();
+  const earlier = transcript();
+  earlier.roles.worker.bodyEditRulesPending = true;
+  earlier.roles.reviewer.sessionId = "r-1";
+  earlier.roles.reviewer.bodyEditRulesPending = true;
+  restoreSessions(next, earlier, CWD);
+  expect(next.worker.bodyEditRulesPending).toBe(true);
+  expect(next.reviewer.bodyEditRulesPending).toBeUndefined();
+
+  const nextNoId = roles();
+  const earlierNoId = transcript();
+  earlierNoId.roles.worker.sessionId = null;
+  earlierNoId.roles.worker.bodyEditRulesPending = true;
+  restoreSessions(nextNoId, earlierNoId, CWD);
+  expect(nextNoId.worker.sessionId).toBeNull();
+  expect(nextNoId.worker.bodyEditRulesPending).toBeUndefined();
+});
+
+// Usefulness: a body-edit pending mark that is not a boolean is refused, so a crafted value cannot reach the prompt choice.
+test("readContinuation rejects a body-edit pending mark that is not a boolean", async () => {
+  const bad = transcript();
+  bad.roles.worker.bodyEditRulesPending = "yes";
+  await expect(readJson(bad)).rejects.toThrow("invalid worker role");
 });
 
 // Usefulness: a mark that is not a boolean is refused, so a crafted value cannot reach the prompt choice (#587).
@@ -1028,6 +1057,39 @@ test("the session prompt-byte option survives a continuation", () => {
     "--session-prompt-bytes cannot be changed by --continue-from (the earlier run held: 4096).",
   );
   expect(earlierSessionPromptBytes(transcript(), "run.json")).toBeNull();
+});
+
+// Usefulness: verifies the recorded mode survives a continuation and a changed flag is refused
+// naming both modes, so a continued run cannot silently change its loop policy.
+test("the recorded mode survives a continuation and rejects a change", () => {
+  const held = earlierMode(transcript({ options: { mode: "review-only" } }), "run.json");
+  expect(held).toBe("review-only");
+  expect(resolveMode(held, null)).toBe("review-only");
+  expect(resolveMode(held, "review-only")).toBe("review-only");
+  expect(() => resolveMode(held, "work-first")).toThrow(
+    "--mode work-first cannot be changed by --continue-from (the earlier run held: review-only).",
+  );
+});
+
+// Usefulness: verifies a transcript that recorded no mode continues with no mode, and any mode
+// flag on it is refused with the earlier mode shown as none.
+test("a transcript with no recorded mode takes no mode flag", () => {
+  expect(earlierMode(transcript(), "run.json")).toBeNull();
+  expect(earlierMode(transcript({ options: { mode: null } }), "run.json")).toBeNull();
+  expect(resolveMode(null, null)).toBeNull();
+  expect(() => resolveMode(null, "work-first")).toThrow(
+    "--mode work-first cannot be changed by --continue-from (the earlier run held: none).",
+  );
+});
+
+// Usefulness: verifies an invalid recorded mode is refused at the continuation boundary, so a
+// damaged transcript never starts a run under an unknown loop policy.
+test("an invalid recorded mode is refused", () => {
+  for (const mode of ["bogus", 42, true]) {
+    expect(() => earlierMode(transcript({ options: { mode } }), "run.json")).toThrow(
+      "--continue-from run.json has an invalid mode option: " + JSON.stringify(mode) + ".",
+    );
+  }
 });
 
 // Usefulness: verifies an older transcript restores the latest child report from its events.

@@ -987,6 +987,26 @@ test("each mode renders only its own dispatch and summary rules", () => {
   }
 });
 
+// Usefulness: verifies a review-only prompt carries no worker dispatch rule for an accepted
+// note, while every other mode keeps that rule, so a run with no worker turn is not told to use one.
+test("only non-review-only prompts carry the accepted-note worker rule", () => {
+  const noteRule =
+    "Do not send an accepted note to the worker automatically. To act on a note, dispatch the worker for that change, then obtain another reviewer accept on the new state before finish.";
+  const reviewOnly = initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" });
+  expect(reviewOnly).not.toContain("accepted note");
+  expect(reviewOnly).not.toContain("dispatch the worker for that change");
+  expect(reviewOnly).toContain("still goes into open.\n- In review-only mode");
+  for (const mode of ["work-first", "review-first", null]) {
+    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(noteRule);
+  }
+  const continuedReviewOnly = initialPrompt({
+    task: "T",
+    maxSteps: 10,
+    mode: "review-only",
+    continued: true,
+  });
+  expect(continuedReviewOnly).not.toContain("accepted note");
+});
 // Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
 test("follow-up prompt builders list only actions the run mode accepts", () => {
   const base = { task: "T", maxSteps: 5 };
@@ -1033,6 +1053,12 @@ test("initialPrompt states the --require-accept gate when enabled", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, requireAccept: true });
   expect(prompt).toContain("--require-accept");
   expect(prompt).toContain("refuses a finish");
+  expect(prompt).toContain(
+    "the runtime refuses a finish until a reviewer turn reports on the state.",
+  );
+  expect(prompt).toContain(
+    "After a worker turn, that reviewer turn must return a record with verdict accept.",
+  );
 });
 
 // Usefulness: verifies the headless prompt names the PR gate and tells the parent
@@ -1947,10 +1973,10 @@ const REVIEWER_RESULT_WITH_CHECKS = {
   reviewed: { head: "abc", clean: true, exact: true, digest: "d" },
   prChecks: {
     pr: 42,
-    head: "abc",
+    head: "def",
     status: "failing",
     checks: ["ci (macos-latest)"],
-    summary: "failing required checks on PR head abc: ci (macos-latest)",
+    summary: "failing required checks on PR head def: ci (macos-latest)",
     advisory: true,
   },
 };
@@ -1969,7 +1995,11 @@ test("the result prompt carries the runtime-read required-check status", () => {
   expect(prompt).toMatch(/"prChecks"/);
   expect(prompt).toMatch(/"failing"/);
   // The head the status describes, so a parent can tell which commit it covers.
-  expect(prompt).toMatch(/"head":"abc"/);
+  // Assert it inside the rendered prChecks object, because the reviewed head
+  // elsewhere in the prompt must not satisfy this assertion.
+  const prChecks = prompt.match(/"prChecks":(\{[^}]*\})/);
+  expect(prChecks).not.toBeNull();
+  expect(prChecks[1]).toMatch(/"head":"def"/);
 });
 
 // Usefulness: verifies a worker result carries no status field, because only a
@@ -2003,7 +2033,9 @@ describe("continued run prompt", () => {
   // dispatch a reviewer the runtime no longer requires (#393).
   test("states the restore instead of the reset when the gate was restored", () => {
     const prompt = initialPrompt({ ...base, continued: true, gateRestored: true });
-    expect(prompt).toContain("restored that run's completion gate state");
+    expect(prompt).toContain(
+      "The work tree is the state that run last reviewed, so the runtime restored its completion gate state. If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.",
+    );
     expect(prompt).not.toContain("carries over no reviewer accept");
   });
 });

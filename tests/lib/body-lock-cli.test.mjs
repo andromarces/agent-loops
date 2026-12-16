@@ -303,6 +303,18 @@ test("the body-lock help names the append form", async () => {
   expect(help).toMatch(/write that already ran can stay/i);
 });
 
+// Usefulness: #2357 — the help states that the command form accepts --kind and does not use
+// it, and shows the optional flag on both command usage lines, so a reader keeps the flag on a
+// script call. In process: the existing help tests do not cover this statement.
+test("the body-lock help states the command form accepts --kind", async () => {
+  const logs = [];
+  vi.spyOn(console, "log").mockImplementation((line) => logs.push(String(line)));
+  expect(await runBodyLock(["--help"])).toBe(0);
+  const help = logs.join(" ").replace(/\s+/g, " ");
+  expect(help).toMatch(/command form accepts the flag and does not use it/i);
+  expect(help.split("[--kind issue|pr]").length - 1).toBeGreaterThanOrEqual(3);
+});
+
 // A fake gh that keeps one body in memory and records every call. A view override replaces that
 // call's result; an edit override mutates the body that the body file wrote, so a test can model a
 // lost line or a concurrent writer without a process.
@@ -392,6 +404,85 @@ test("the parser takes the append lines and the body kind", () => {
   ).toMatchObject({ append: ["one"], kind: "pr" });
 });
 
+// Usefulness: #2357 — the script forms accept a valid --kind and ignore it, so a caller that
+// adds the flag to every body-lock call runs its command instead of a usage error. In process:
+// parsing starts no process, and no other test covers --kind on a script form.
+test("the script forms accept a valid --kind and ignore it", () => {
+  const shell = ["--repo", "owner/repo", "--number", "7", "--", "node edit.mjs"];
+  const vector = ["--repo", "owner/repo", "--number", "7", "--", "node", "edit.mjs"];
+  for (const [without, withKind] of [
+    [shell, ["--repo", "owner/repo", "--number", "7", "--kind", "issue", "--", "node edit.mjs"]],
+    [shell, ["--repo", "owner/repo", "--number", "7", "--kind=pr", "--", "node edit.mjs"]],
+    [vector, ["--repo", "owner/repo", "--number", "7", "--kind", "pr", "--", "node", "edit.mjs"]],
+    [vector, ["--repo", "owner/repo", "--number", "7", "--kind=issue", "--", "node", "edit.mjs"]],
+  ]) {
+    expect(parseBodyLockArgs(withKind, {})).toEqual(parseBodyLockArgs(without, {}));
+  }
+});
+
+// Usefulness: #2357 — an invalid --kind on the script form keeps the existing usage error and
+// exit 64 without running the command, and --kind with no command keeps the pass-the-command
+// error, so a bad value never runs under a guessed body kind.
+test("an invalid --kind on the script form is a usage error and runs no command", async () => {
+  const invalid = usageRefusal(() =>
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--kind", "issue-body", "--", "run"],
+      {},
+    ),
+  );
+  expect(invalid.usage).toBe(true);
+  expect(invalid.message).toBe('--kind must be issue or pr, got "issue-body".');
+  const noCommand = usageRefusal(() =>
+    parseBodyLockArgs(["--repo", "owner/repo", "--number", "7", "--kind", "pr"], {}),
+  );
+  expect(noCommand.usage).toBe(true);
+  expect(noCommand.message).toBe(
+    'Pass the command as one quoted argument, or as two or more arguments after "--" that run without a shell.',
+  );
+  const ctx = await setup();
+  const mark = join(ctx.cwd, "mark");
+  const errors = captureErrors();
+  const code = await runBodyLock([
+    "--repo",
+    "owner/repo",
+    "--number",
+    "7",
+    "--kind",
+    "issue-body",
+    "--",
+    process.execPath,
+    "-e",
+    "require('fs').writeFileSync(process.argv[1], 'x')",
+    mark,
+  ]);
+  expect(code).toBe(64);
+  expect(existsSync(mark)).toBe(false);
+  expect(errors.join(" ")).toContain('--kind must be issue or pr, got "issue-body".');
+});
+
+// Usefulness: #2357 — a real command runs through runBodyLock with --kind, creates its mark
+// file, and exits 0, so the ignored flag does not stop the wrapped work.
+// Process: one wrapped command process for the whole test.
+test("a command runs through runBodyLock with --kind", async () => {
+  const ctx = await setup();
+  const mark = join(ctx.cwd, "mark");
+  const code = await runBodyLock([
+    "--repo",
+    "owner/repo",
+    "--number",
+    "7",
+    "--kind",
+    "pr",
+    "--",
+    process.execPath,
+    "-e",
+    "require('fs').writeFileSync(process.argv[1], 'ran')",
+    mark,
+  ]);
+  expect(code).toBe(0);
+  expect(await readFile(mark, "utf8")).toBe("ran");
+}, 30_000);
+
 // Usefulness: acceptance #2280 — a missing append value, a known command flag in the value slot,
 // and an empty value are refused before any read, so `--append --help` cannot edit a body.
 test("an append value that is a flag or empty is a usage error", async () => {
@@ -463,7 +554,6 @@ test("a bad append argument is a usage error before any read", async () => {
     ["--repo", "owner/repo", "--number", "7", "--append"],
     ["--repo", "owner/repo", "--number", "7", "--append", "one", "--", "run"],
     ["--repo", "owner/repo", "--number", "7", "--append", "one", "--kind", "issue-body"],
-    ["--repo", "owner/repo", "--number", "7", "--kind", "pr"],
     ["--repo", "owner/repo", "--number", "7", "--append", "one\ntwo"],
     ["--repo", "owner/repo", "--number", "7", "--append", "one\rtwo"],
   ]) {

@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, appendFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, expect, vi } from "vite-plus/test";
 import { execa } from "execa";
 import { executeRoleCommand } from "../../src/role/index.mjs";
@@ -262,7 +263,7 @@ test("a legacy state recovers lastResult.workTree.pr for the worker gate", async
   const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
   delete state.workerPr;
   delete state.lastResult.workTree.pr.repo;
-  // A full turn applies the gate. A resumed turn sends the delta, which holds no body-edit rule.
+  // Clearing the session id forces a full turn, which applies the gate.
   state.roles.worker.sessionId = null;
   await writeFile(paths.stateFile, JSON.stringify(state));
   const worker = recordingAdapter([]);
@@ -287,7 +288,7 @@ test("a recorded worker-opened PR opens the worker body-edit gate", async () => 
     gh: prListGh({ entries }),
   });
   expect(first.recorded[0].prompt).not.toContain("Run the whole edit of a shared issue");
-  // A full turn applies the gate. A resumed turn sends the delta, which holds no body-edit rule.
+  // Clearing the session id forces a full turn, which applies the gate.
   const paths = statePaths({ cwd: repo });
   const state = JSON.parse(await readFile(paths.stateFile, "utf8"));
   state.roles.worker.sessionId = null;
@@ -419,4 +420,68 @@ test("a reviewer turn reads no PR", async () => {
   expect(result.exitCode).toBe(0);
   expect(reviewerGh).not.toHaveBeenCalled();
   expect(result.payload.workTree).toBeUndefined();
+});
+
+// Usefulness: issue #2358 — a worker-opened PR opens the gate inside one session, so the next resumed turn carries the rules and the turn after does not (that carrying turn ended ok), with no session reset.
+test("a worker-opened PR sends the rules on the next resumed turn in the same session", async () => {
+  const repo = await newRunRepo();
+  // The remote section goes into the config in process, so this case starts no git command itself.
+  await appendFile(
+    join(repo, ".git", "config"),
+    '[remote "origin"]\n\turl = https://github.com/owner/repo\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+  );
+  let opened = false;
+  const gh = async (args) => {
+    if (args[0] === "repo" && args[1] === "view")
+      return { status: 0, stdout: "owner/repo https://github.com/owner/repo\n", stderr: "" };
+    if (args[0] === "pr" && args[1] === "list") {
+      return {
+        status: 0,
+        stdout: opened
+          ? JSON.stringify([{ number: 1755, headRefOid: HEAD, isCrossRepository: false }])
+          : "[]",
+        stderr: "",
+      };
+    }
+    throw new Error("unexpected gh call: " + args.join(" "));
+  };
+  const worker = recordingAdapter([
+    () => {
+      opened = true;
+      return WORKER_REPLY;
+    },
+  ]);
+  const deps = () => ({
+    agents: { fake1: worker, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+    gh,
+  });
+  const blockOf = (prompt) => {
+    const start = prompt.indexOf("The temporary directory that");
+    const end = prompt.indexOf("The first-turn rules still hold.");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  };
+  const first = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), deps());
+  expect(first.exitCode).toBe(0);
+  expect(worker.recorded[0].prompt).not.toContain("Run the whole edit of a shared issue");
+  expect(worker.recorded[0].incomingSessionId).toBeNull();
+  const afterFirst = await readRepoState(repo);
+  expect(afterFirst.roles.worker.bodyEditRulesPending).toBe(true);
+  const sessionId = afterFirst.roles.worker.sessionId;
+  expect(sessionId).toBeTruthy();
+
+  const second = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), deps());
+  expect(second.exitCode).toBe(0);
+  expect(worker.recorded[1].incomingSessionId).toBe(sessionId);
+  expect(blockOf(worker.recorded[1].prompt)).toContain("Run the whole edit of a shared issue");
+  expect(blockOf(worker.recorded[1].prompt)).toContain("body-diff");
+  expect((await readRepoState(repo)).roles.worker.bodyEditRulesPending).toBeUndefined();
+
+  const third = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), deps());
+  expect(third.exitCode).toBe(0);
+  expect(worker.recorded[2].incomingSessionId).toBe(sessionId);
+  expect(blockOf(worker.recorded[2].prompt)).not.toContain("Run the whole edit of a shared issue");
+  expect(blockOf(worker.recorded[2].prompt)).not.toContain("body-diff");
 });

@@ -6,6 +6,7 @@ import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
 import {
+  MODES,
   REPORT_FORMATS,
   ROLE_KINDS,
   recordedReviewerSandbox,
@@ -52,6 +53,8 @@ export async function readContinuation(path) {
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
+      (earlier.bodyEditRulesPending !== undefined &&
+        typeof earlier.bodyEditRulesPending !== "boolean") ||
       (earlier.taskSentTo !== undefined && typeof earlier.taskSentTo !== "string") ||
       (earlier.sessionPromptBytes !== undefined &&
         (!Number.isSafeInteger(earlier.sessionPromptBytes) || earlier.sessionPromptBytes < 0)) ||
@@ -342,6 +345,39 @@ export function earlierSessionPromptBytes(transcript, path) {
 }
 
 /**
+ * The loop mode that the earlier run recorded in the transcript `options`. A transcript from
+ * a run that named no mode has none and reads as null.
+ * @param {{ options?: object }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {string | null}
+ */
+export function earlierMode(transcript, path) {
+  const held = transcript.options?.mode;
+  if (held === undefined || held === null) {
+    return null;
+  }
+  if (!MODES.has(held)) {
+    throw new Error(`--continue-from ${path} has an invalid mode option: ${JSON.stringify(held)}.`);
+  }
+  return held;
+}
+
+/**
+ * The loop mode of a continued run. An omitted flag keeps the recorded mode, and a flag that
+ * names another mode, or any mode when the earlier run recorded none, is refused naming both.
+ * @param {string | null} held the mode that the earlier run recorded
+ * @param {string | null} requested the mode that the new call named
+ * @returns {string | null}
+ */
+export function resolveMode(held, requested) {
+  if (requested !== null && requested !== held) {
+    throw new Error(
+      `--mode ${requested} cannot be changed by --continue-from (the earlier run held: ${held ?? "none"}).`,
+    );
+  }
+  return held;
+}
+/**
  * The session prompt-byte bound of a continued run. An omitted flag keeps the held value and a
  * changed explicit value is refused (ADR 0255).
  * @param {number | null} held the bound that the earlier run recorded
@@ -442,6 +478,7 @@ export function restoreSessions(roles, earlier, cwd) {
       delete roles[role].sessionUnconfirmed;
       delete roles[role].conversationReplaced;
       delete roles[role].pendingFullRules;
+      delete roles[role].bodyEditRulesPending;
       delete roles[role].taskSentTo;
       delete roles[role].resolvedModel;
       delete roles[role].resolvedModelSource;
@@ -463,6 +500,15 @@ export function restoreSessions(roles, earlier, cwd) {
     ) {
       roles[role].conversationReplaced = true;
       roles[role].pendingFullRules = true;
+    }
+    // The worker body-edit mark belongs to the session it names, so it carries over only with
+    // that session id. The reviewer and orchestrator never carry it.
+    if (
+      role === "worker" &&
+      earlier.roles[role].bodyEditRulesPending === true &&
+      roles[role].sessionId !== null
+    ) {
+      roles[role].bodyEditRulesPending = true;
     }
     // The task record names a conversation, so it carries over only with the session id it names.
     if (

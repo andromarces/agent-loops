@@ -278,8 +278,6 @@ const auditSandboxNotes = {
 const REVIEWER_READ_ONLY_RULE =
   "Do not change a tracked file or an untracked file that Git does not ignore, including a cache file, and do not change Git state. Review, assess, and verify only. Live probes and read-only queries are authorized.";
 
-// The reviewer variant of the probe-copy rule names its install ban and the runtime environment
-// The runtime does not detect a breach.
 /**
  * Builds a reviewer turn prompt from one options object with `pr`, `prChecks`, `testRun`,
  * `resumed`, `full`, `sandboxMode`, `task`, `scratchDir`,
@@ -288,11 +286,12 @@ const REVIEWER_READ_ONLY_RULE =
  * `prChecks` adds the runtime-read status, `testRun` adds the operator test-command result, and
  * `requiredCheckSourceUnreadable` states that no source is readable.
  * `resumed` sends the short delta with the re-read rule, and `full` sends the full rule set.
- * A full turn is the default without `resumed`, a resumed turn defaults to the delta, and a null
- * optional value omits its part.
+ * A full turn is the default without `resumed`, and a resumed turn defaults to the delta.
+ * A null `prChecks`, `testRun`, `sandboxMode`, `task`, or `checkpoint` omits its part.
  * `sandboxMode` adds its mode note, `task` adds the init task block, and `scratchDir` names the
  * turn scratch folder.
- * `platform`, `execPath`, and `cliPath` select the shell command paths and forms.
+ * `platform` selects the shell command forms and defaults to `process.platform` when omitted.
+ * An omitted `execPath` or `cliPath` uses the default.
  */
 export function reviewerPrompt({
   prompt,

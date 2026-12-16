@@ -282,17 +282,9 @@ test("--worker-note refuses a run without --continue-from", () => {
 
 // Usefulness: review-only dispatches no worker, so a worker note has no receiver.
 test("--worker-note refuses review-only mode", () => {
-  expect(() =>
-    parseArgs([
-      ...BASE,
-      "--mode",
-      "review-only",
-      "--continue-from",
-      "transcript.json",
-      "--worker-note",
-      "note",
-    ]),
-  ).toThrow("--worker-note is not accepted in review-only mode.");
+  expect(() => parseArgs([...BASE, "--mode", "review-only", "--worker-note", "note"])).toThrow(
+    "--worker-note is not accepted in review-only mode.",
+  );
 });
 
 // Usefulness: a blank worker note would reach the worker as an empty statement.
@@ -302,6 +294,25 @@ test("--worker-note refuses a blank value", () => {
   ).toThrow("--worker-note must not be blank.");
 });
 
+// Usefulness: verifies a review-only flag combination keeps the first refusal in its existing
+// order, so a shared check keeps every parse-time result unchanged. The --pr refusal comes from
+// init, the worker-note refusal before the gate refusal, and the gate refusal before the
+// compare-head refusal.
+test("review-only flag combinations keep their first refusal", () => {
+  const reviewOnly = ["--mode", "review-only"];
+  expect(() => parseArgs([...BASE, ...reviewOnly, "--pr", "42", "--worker-note", "note"])).toThrow(
+    "--pr declares PR work, which needs the --require-ci gate",
+  );
+  expect(() =>
+    parseArgs([...BASE, ...reviewOnly, "--worker-note", "note", "--require-accept"]),
+  ).toThrow("--worker-note is not accepted in review-only mode.");
+  expect(() =>
+    parseArgs([...BASE, ...reviewOnly, "--require-accept", "--compare-head", "42"]),
+  ).toThrow("--require-accept and --require-ci apply only to work-first and review-first");
+  expect(() =>
+    parseArgs([...BASE, ...reviewOnly, "--require-ci", "42", "--compare-head", "42"]),
+  ).toThrow("--require-accept and --require-ci apply only to work-first and review-first");
+});
 // Usefulness: verifies the headless loop takes --reviewer-sandbox with the two opt-in modes. The
 // mode is unset by default. Another value or a non-Codex reviewer is refused, so the flag never
 // silently does nothing while the prompt says it is on (ADR 0038).

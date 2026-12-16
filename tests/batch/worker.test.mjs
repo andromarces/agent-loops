@@ -110,6 +110,28 @@ test("a pull request review-first child gets its pr, require-ci, and mode", () =
   expect(args).toContain("--require-accept");
 });
 
+// Usefulness: verifies a batch loop passes the same --mode on its first launch and on a resume,
+// so a continuation never meets a changed-mode refusal, for every item kind and mode.
+test("a batch child passes the same mode on launch and resume", () => {
+  const modeOf = (args) => (args.includes("--mode") ? args[args.indexOf("--mode") + 1] : null);
+  for (const kind of ["issue", "pr", "task"]) {
+    for (const mode of ["work-first", "review-first", "review-only"]) {
+      const loop = {
+        kind,
+        issue: kind === "pr" ? "pr-7" : "1",
+        number: 7,
+        mode,
+        task: "Work",
+        pr: 7,
+      };
+      const launched = argsFor(loop, { continueFrom: null, pr: null });
+      const resumed = argsFor(loop, { continueFrom: "run.json", pr: null });
+      expect(modeOf(resumed), kind + " " + mode).toBe(modeOf(launched));
+      expect(() => parseArgs(resumed), kind + " " + mode).not.toThrow();
+      expect(parseArgs(resumed).mode, kind + " " + mode).toBe(modeOf(launched));
+    }
+  }
+});
 // Usefulness: the real headless child writes its output to the log file (the one end-to-end run of this entry point).
 test("the real headless child writes its output to the log file", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-spawn-"));
