@@ -1,6 +1,7 @@
 // The `agent-loop body-diff` command (ADR 0260). It compares two files as latin1 bytes with line
 // endings included, and prints each changed line as a JSON-quoted `-` or `+` line.
 import { readFileSync } from "node:fs";
+import { diff } from "node:util";
 import { logError } from "./log.mjs";
 
 const BODY_DIFF_USAGE_EXIT = 64;
@@ -15,9 +16,10 @@ function lines(text) {
 }
 
 /**
- * Compares the two files of the argument vector and prints each changed line. The output shows a
- * carriage return as `\r`, with removed lines first and added lines second. Returns 0 only for
- * equal files, 64 for a wrong argument count, and 1 when a file cannot be read or the files differ.
+ * Compares the two files of the argument vector and prints each changed line in file order, with
+ * removed lines before added lines within one change. The output shows a carriage return as
+ * `\r`. Returns 0 only for equal files, 64 for a wrong argument count, and 1 when a file cannot be
+ * read or the files differ.
  */
 export function runBodyDiff(argv) {
   if (argv.length !== 2) {
@@ -48,7 +50,9 @@ export function runBodyDiff(argv) {
   const removed = x.slice(i, x.length - j);
   const added = y.slice(i, y.length - j);
   if (removed.length === 0 && added.length === 0) return 0;
-  for (const line of removed) console.log(`-${JSON.stringify(line)}`);
-  for (const line of added) console.log(`+${JSON.stringify(line)}`);
+  for (const [code, line] of diff(removed, added)) {
+    if (code === 0) continue;
+    console.log((code === 1 ? "-" : "+") + JSON.stringify(line));
+  }
   return 1;
 }

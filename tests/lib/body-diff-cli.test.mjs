@@ -43,6 +43,32 @@ test("the body-diff subcommand prints changed lines and exits 1", async () => {
   expect(replaced).toEqual({ output: ['-"a\\n"', '+"b\\n"'], errors: [], code: 1 });
 });
 
+// Usefulness: issue #2397 — separate changes print only removed and added lines, in file order, with equal lines between them omitted.
+test("the body-diff subcommand prints only changed lines for separate changes", async () => {
+  const result = await runCase(
+    "title\nalpha\nkeep one\nkeep two\nbeta\nend\n",
+    "title\nALPHA\nkeep one\nkeep two\nBETA\ninserted\nend\n",
+  );
+  expect(result).toEqual({
+    output: ['-"alpha\\n"', '+"ALPHA\\n"', '-"beta\\n"', '+"BETA\\n"', '+"inserted\\n"'],
+    errors: [],
+    code: 1,
+  });
+});
+
+// Usefulness: issue #2397 — an unchanged repeated line near changes stays silent rather than printing as removed and added.
+test("the body-diff subcommand leaves an unchanged repeated line near changes out of the output", async () => {
+  const result = await runCase(
+    "top\nsame\nsame\nold\nbottom\nend\n",
+    "top\nnew\nsame\nsame\nchanged\nbottom\nend\n",
+  );
+  expect(result).toEqual({
+    output: ['+"new\\n"', '-"old\\n"', '+"changed\\n"'],
+    errors: [],
+    code: 1,
+  });
+});
+
 // Usefulness: the body-diff subcommand shows carriage returns as visible escape text and reports a CRLF-only change.
 test("the body-diff subcommand shows a CRLF change with visible escapes", async () => {
   const result = await runCase("a\r\nb\r\n", "a\nb\n");
