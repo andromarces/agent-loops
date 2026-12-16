@@ -244,6 +244,47 @@ function readDefinition(lines, index) {
 }
 
 /**
+ * Calls `visit(line, index)` for every line outside a fenced code block.
+ * A fence ends at its closing line, when a list fence is outdented, or when
+ * a fence that opened in a block quote reaches a line with no `>` marker;
+ * that line is then visited. A visit result is the last index to skip to.
+ */
+function eachOutsideFence(lines, visit) {
+  let fence;
+  let fenceIndent = 0;
+  let fenceQuoted = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (fence) {
+      const stripped = stripQuotes(lines[index]);
+      const outdented =
+        fenceIndent > 0 && stripped.trim() !== "" && leadingSpaces(stripped) < fenceIndent;
+      const quoteEnded = fenceQuoted && !/^ {0,3}>/.test(lines[index]);
+      if (!outdented && !quoteEnded) {
+        if (closesFence(continuationLine(lines[index], fenceIndent), fence)) {
+          fence = undefined;
+          fenceIndent = 0;
+          fenceQuoted = false;
+        }
+        continue;
+      }
+      fence = undefined;
+      fenceIndent = 0;
+      fenceQuoted = false;
+    }
+    const item = listItem(stripQuotes(lines[index]));
+    const opening = FENCE_OPEN.exec(item.text);
+    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) {
+      fence = opening[1];
+      fenceIndent = item.baseIndent;
+      fenceQuoted = /^ {0,3}>/.test(lines[index]);
+      continue;
+    }
+    const skipTo = visit(lines[index], index);
+    if (skipTo !== undefined) index = skipTo;
+  }
+}
+
+/**
  * Returns the targets of reference-style link definitions in a Markdown text.
  * A definition allows up to three leading spaces, then `[label]:`, then a bare
  * or angle-bracket destination. A destination or title can sit on the next
@@ -253,41 +294,19 @@ function readDefinition(lines, index) {
 function definitionTargets(text) {
   const targets = [];
   const lines = text.split(/\r?\n/);
-  let fence;
-  let fenceIndent = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (fence) {
-      const line = stripQuotes(lines[index]);
-      if (fenceIndent > 0 && line.trim() !== "" && leadingSpaces(line) < fenceIndent) {
-        fence = undefined;
-        fenceIndent = 0;
-      } else {
-        if (closesFence(continuationLine(lines[index], fenceIndent), fence)) {
-          fence = undefined;
-          fenceIndent = 0;
-        }
-        continue;
-      }
-    }
-    const item = listItem(stripQuotes(lines[index]));
-    const opening = FENCE_OPEN.exec(item.text);
-    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) {
-      fence = opening[1];
-      fenceIndent = item.baseIndent;
-      continue;
-    }
+  eachOutsideFence(lines, (_line, index) => {
     const definition = readDefinition(lines, index);
-    if (definition === undefined) continue;
+    if (definition === undefined) return undefined;
     targets.push(definition.target);
-    index = definition.endIndex;
-  }
+    return definition.endIndex;
+  });
   return targets;
 }
 
 /** Returns the inline link and reference definition targets of a Markdown text. */
 function linkTargets(text) {
   const targets = [];
-  const pattern = /!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)/g;
+  const pattern = /!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\)/g;
   let match;
   while ((match = pattern.exec(text))) targets.push(match[1].replace(/^<|>$/g, ""));
   targets.push(...definitionTargets(text));
@@ -299,14 +318,13 @@ function resolveLinkPath(path, pathOnly) {
   return toPosix(normalize(join(dirname(path), pathOnly)));
 }
 
-/** Removes inline markup from a non-code heading chunk, keeping its text. */
+/** Removes inline markup from a heading, keeping link and emphasis text. */
 function stripInlineMarkup(chunk) {
   return chunk
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
     .replace(/<[^>]*>/g, "")
-    .replace(/\\(.)/g, "$1")
     .replace(/\*\*/g, "")
     .replace(/\*/g, "")
     .replace(/~~/g, "")
@@ -314,38 +332,24 @@ function stripInlineMarkup(chunk) {
     .replace(/(?<![\p{L}\p{N}_])_(.+?)_(?![\p{L}\p{N}_])/gu, "$1");
 }
 
-/** Returns the plain text of a heading, with inline markup removed and code spans kept literal. */
+/**
+ * Returns the plain text of a heading. Escaped punctuation and code spans
+ * become placeholders first, so markup removal cannot touch their literal
+ * text; the placeholders are restored after links, emphasis, and tags go.
+ */
 function headingPlainText(raw) {
-  let text = "";
-  let chunk = "";
-  let index = 0;
-  const flush = () => {
-    text += stripInlineMarkup(chunk);
-    chunk = "";
+  const literals = [];
+  const protect = (literal) => {
+    literals.push(literal);
+    return `\uE000${literals.length - 1}\uE001`;
   };
-  while (index < raw.length) {
-    if (raw[index] === "\\" && index + 1 < raw.length) {
-      chunk += raw[index + 1];
-      index += 2;
-    } else if (raw[index] === "`") {
-      let end = index;
-      while (raw[end] === "`") end += 1;
-      const ticks = raw.slice(index, end);
-      const close = raw.indexOf(ticks, end);
-      if (close === -1) {
-        chunk += ticks;
-        index = end;
-      } else {
-        flush();
-        text += raw.slice(end, close).replace(/\n/g, " ");
-        index = close + ticks.length;
-      }
-    } else {
-      chunk += raw[index];
-      index += 1;
-    }
+  let text = raw
+    .replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, (_match, char) => protect(char))
+    .replace(/(`+)([\s\S]*?)\1/g, (_match, _ticks, inner) => protect(inner.replace(/\n/g, " ")));
+  text = stripInlineMarkup(text);
+  while (/\uE000\d+\uE001/.test(text)) {
+    text = text.replace(/\uE000(\d+)\uE001/g, (_match, at) => literals[Number(at)]);
   }
-  flush();
   return text;
 }
 
@@ -358,42 +362,30 @@ function headingAnchor(raw) {
     .replace(/ /g, "-");
 }
 
-/** Returns the anchors of every heading in a Markdown text, ignoring fenced code blocks. */
+/**
+ * Returns the anchors of every heading in a Markdown text. Headings inside
+ * fenced code blocks and inside a front matter block (a `---` line on line 1
+ * through the next `---` line; no closing line means no front matter) give
+ * no anchor.
+ */
 function headingAnchors(text) {
   const anchors = new Set();
   const counts = new Map();
   const lines = text.split(/\r?\n/);
-  let fence;
-  let fenceIndent = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (fence) {
-      const line = stripQuotes(lines[index]);
-      if (fenceIndent > 0 && line.trim() !== "" && leadingSpaces(line) < fenceIndent) {
-        fence = undefined;
-        fenceIndent = 0;
-      } else {
-        if (closesFence(continuationLine(lines[index], fenceIndent), fence)) {
-          fence = undefined;
-          fenceIndent = 0;
-        }
-        continue;
-      }
-    }
-    const item = listItem(stripQuotes(lines[index]));
-    const opening = FENCE_OPEN.exec(item.text);
-    if (opening && !(opening[1][0] === "`" && opening[2].includes("`"))) {
-      fence = opening[1];
-      fenceIndent = item.baseIndent;
-      continue;
-    }
-    const match = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/.exec(stripQuotes(lines[index]));
-    if (!match) continue;
+  const frontMatterEnd = /^---[ \t]*$/.test(lines[0])
+    ? lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line))
+    : -1;
+  eachOutsideFence(lines, (line, index) => {
+    if (frontMatterEnd !== -1 && index <= frontMatterEnd) return undefined;
+    const match = /^ {0,3}#{1,6}(?:[ \t]+(.*))?$/.exec(stripQuotes(line));
+    if (!match) return undefined;
     const raw = (match[1] ?? "").replace(/[ \t]+#+[ \t]*$/, "").trim();
     const base = headingAnchor(raw);
     const count = counts.get(base) ?? 0;
     counts.set(base, count + 1);
     anchors.add(count === 0 ? base : `${base}-${count}`);
-  }
+    return undefined;
+  });
   return anchors;
 }
 
@@ -810,5 +802,127 @@ test("the anchor check ignores a heading inside a fenced code block", () => {
   ];
   expect(findStaleAnchors(documents)).toEqual([
     "docs/a.md: b.md#fenced-only does not match a heading in docs/b.md",
+  ]);
+});
+
+// Requirement: a heading line inside a front matter block gives no anchor, and a file that starts
+// with --- and has no closing line has no front matter.
+// Usefulness: verifies a # comment in YAML front matter cannot satisfy a link, so a stale anchor to
+// such a comment is reported, while headings after the closing --- still pass.
+test("the anchor check ignores headings inside front matter", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "[sample](b.md#supplies-the-session-id)",
+        "[real](b.md#real-heading)",
+        "[unclosed](c.md#comment-heading)",
+      ].join("\n"),
+    },
+    {
+      path: "docs/b.md",
+      text: ["---", "name: agent-loop", "# supplies the session id", "---", "## Real heading"].join(
+        "\n",
+      ),
+    },
+    {
+      path: "docs/c.md",
+      text: ["---", "# Comment heading", "## Second heading"].join("\n"),
+    },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#supplies-the-session-id does not match a heading in docs/b.md",
+  ]);
+});
+
+// Requirement: an inline link with a single-quoted or parenthesized title still returns its target.
+// Usefulness: verifies a stale anchor in a titled inline link is reported, and a valid anchor in
+// each title form passes, so the reader cannot drop a target by its title form. The shipped-link
+// check must flag the same target reader output.
+test("the anchor check reads inline links with single-quoted and parenthesized titles", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "[badSingle](b.md#missing 'Title')",
+        "[badParen](b.md#missing (Title))",
+        "[goodSingle](b.md#present 'Title')",
+        "[goodParen](b.md#present (Title))",
+        '[goodDouble](b.md#present "Title")',
+        "[gone](c.md#part 'Title')",
+      ].join("\n"),
+    },
+    { path: "docs/b.md", text: "## Present" },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#missing does not match a heading in docs/b.md",
+    "docs/a.md: b.md#missing does not match a heading in docs/b.md",
+  ]);
+  expect(findUnshippedLinks(documents, new Set(["docs/a.md", "docs/b.md"]))).toEqual([
+    "docs/a.md: c.md#part is not shipped (docs/c.md)",
+  ]);
+});
+
+// Requirement: escaped punctuation and code spans in a heading keep their literal text in the anchor.
+// Usefulness: verifies an escaped <id> keeps id, a code span inside a link label drops the link
+// destination, and escaped or code-span underscores stay, so valid links of each form pass and
+// stale forms are reported.
+test("the anchor check handles escapes and code spans in headings", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: [
+        "[config](b.md#configure-id)",
+        "[see](b.md#see-foo)",
+        "[escaped](b.md#the-_private_-field)",
+        "[code](b.md#the-snake_case-field)",
+        "[star](b.md#a-star-and-draft)",
+        "[badConfig](b.md#configure)",
+        "[badSee](b.md#see-bar)",
+      ].join("\n"),
+    },
+    {
+      path: "docs/b.md",
+      text: [
+        "## Configure \\<id\\>",
+        "## See [`foo`](bar.md)",
+        "## The \\_private\\_ field",
+        "## The `snake_case` field",
+        "## A \\*star\\* and \\[draft\\]",
+      ].join("\n"),
+    },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#configure does not match a heading in docs/b.md",
+    "docs/a.md: b.md#see-bar does not match a heading in docs/b.md",
+  ]);
+});
+
+// Requirement: a fence that opens inside a block quote ends at the first line with no > marker.
+// Usefulness: verifies a heading after a quoted code example is read, so a valid link to it passes,
+// while a heading sample inside the quoted fence stays hidden and its anchor is reported. The same
+// end rule must expose a reference definition after the quoted fence.
+test("the anchor check ends a block quote fence when the quote ends", () => {
+  const documents = [
+    {
+      path: "docs/a.md",
+      text: ["[sample](b.md#quoted-sample)", "[after](b.md#after-quote)"].join("\n"),
+    },
+    {
+      path: "docs/b.md",
+      text: ["> ```md", "> ## Quoted sample", "## After quote"].join("\n"),
+    },
+  ];
+  expect(findStaleAnchors(documents)).toEqual([
+    "docs/a.md: b.md#quoted-sample does not match a heading in docs/b.md",
+  ]);
+  const shippedDocuments = [
+    {
+      path: "docs/a.md",
+      text: ["> ```md", "> [sample]: ../sample.md", "[after]: ../after.md"].join("\n"),
+    },
+  ];
+  expect(findUnshippedLinks(shippedDocuments, new Set(["docs/a.md"]))).toEqual([
+    "docs/a.md: ../after.md is not shipped (after.md)",
   ]);
 });
