@@ -223,6 +223,16 @@ function configuredWorkerModelFromData(data) {
   return typeof model === "string" ? model : null;
 }
 
+/** The number of attempt segments of one parsed transcript. */
+function transcriptSegmentCount(data) {
+  if (data === null || typeof data !== "object" || !Array.isArray(data.events)) return null;
+  let segments = 1;
+  for (const event of data.events) {
+    if (event?.type === "continued") segments += 1;
+  }
+  return segments;
+}
+
 async function ownerStillLive(loop, cache) {
   if (!isLive(loop)) return false;
   return ownerAlive({ pid: loop.pid, startTime: loop.startTime }, cache);
@@ -2065,7 +2075,8 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         reviewerRefusalFromData(transcriptData) === "provider-safety";
       let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
-      if (refusedWorkerModel !== null && steps.ok) {
+      const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
+      if (refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts) {
         const configuredModel = configuredWorkerModelFromData(transcriptData);
         await recordWorkerModelRefusal(configuredModel);
         const workerFallback = workerFallbackFor(configuredModel);

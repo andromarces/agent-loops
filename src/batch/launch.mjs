@@ -137,13 +137,17 @@ export function createLoopLauncher({
       }
     }
     const reason = `worker model ${workerModelLabel(model)} was refused by the provider`;
-    await changeLoop(issue, {
-      ...former,
-      status: "skipped",
-      skipReason: "worker-model-unavailable",
-      reason,
-      workTree: cleanup.removed ? null : (loop.workTree ?? null),
-    });
+    await changeLoop(
+      issue,
+      {
+        ...former,
+        status: "skipped",
+        skipReason: "worker-model-unavailable",
+        reason,
+        workTree: cleanup.removed ? null : (loop.workTree ?? null),
+      },
+      { skipReport: true },
+    );
     await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
     slots.delete(issue);
     progress(`issue ${issue}: skipped (worker-model-unavailable: ${workerModelLabel(model)})`);
@@ -585,8 +589,6 @@ export function createLoopLauncher({
       taskReplacementStopped: loop.taskReplacementStopped,
       attempts: loop.attempts,
       attemptReviewer: loop.attemptReviewer,
-      attemptWorkerModel: loop.attemptWorkerModel,
-      workerModel: loop.workerModel,
       fallbackUsed: loop.fallbackUsed,
       fallbackReviewer: loop.fallbackReviewer,
       fallbackWorkerUsed: loop.fallbackWorkerUsed,
@@ -608,8 +610,9 @@ export function createLoopLauncher({
       resume.reviewer ??
       (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
       prepared.roles.reviewer;
-    // The selection checkpoint records the running state and selected reviewer before the final
-    // store reads. A stop, refusal, or spawn error after this write restores the former checkpoint.
+    // The selection checkpoint records the running state and selected reviewer, not the worker
+    // model: the transcript is the only source of the worker model. A stop, refusal, or spawn error
+    // after this write restores the former checkpoint.
     await changeLoop(issue, {
       status: "running",
       skipReason: null,
