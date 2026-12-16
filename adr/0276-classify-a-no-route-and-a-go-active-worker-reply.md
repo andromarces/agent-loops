@@ -64,6 +64,7 @@ Andro Marces
 ## Links
 
 - [Issue #2402: Continue a batch with another worker model when the provider retires the model during the run](https://github.com/andromarces/agent-loops/issues/2402)
+- [Pull request #2417: Classify no-route as transient and go-active by retryAfterMs](https://github.com/andromarces/agent-loops/pull/2417)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0230: Mark a dropped OpenCode provider connection as a transient failure](0230-mark-a-dropped-opencode-provider-connection-as-transient.md)
 - Implementation: `src/agents/opencode.mjs`, `src/agents/shared.mjs`, `src/role/dispatch.mjs`, `src/role/index.mjs`, `src/lib/refusal.mjs`, `src/lib/continuation.mjs`, `src/prompts/orchestrator.mjs`, `src/batch/supervisor.mjs`
