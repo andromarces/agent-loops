@@ -323,12 +323,6 @@ const SHARED_PARENT_RULES = [
   (text) =>
     expectRule(text, /every other unattributed entry/i, /adds no `open` item/i, /no `notes` item/i),
   (text) => expectRule(text, /`open` stays `none`/),
-  // Issue #1616: a runtime cleanup warning reaches the operator, not the parent.
-  (text) => {
-    expect(text.replace(/\s+/g, " ")).toMatch(
-      /A runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand\. The warning goes to the operator, and the parent adds no `open` item for it\.|A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it\./,
-    );
-  },
   // Issue #1529: the parent never deletes an entry that `inheritedTmpdirEntries` names.
   (text) =>
     expectRule(
@@ -674,6 +668,22 @@ test("interactive instructions and headless prompt share the reviewed-state rule
   expectReviewerGateRule(prompt);
 });
 
+// Usefulness: verifies issue #1616: the document states that a runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand, the warning goes to the operator, and the parent adds no `open` item for it. The shorter headless wording alone fails here, so the document cannot fall back to it.
+test("the document states the runtime cleanup failure warning and the operator", async () => {
+  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+  expect(text).toContain(
+    "A runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand. The warning goes to the operator, and the parent adds no `open` item for it.",
+  );
+});
+
+// Usefulness: verifies issue #1616: the headless result prompt that carries `inheritedTmpdirEntries` states its own shorter cleanup-failure wording, only in the runtime warning with no `open` item for it. This check reads that prompt alone, so the document wording cannot satisfy it.
+test("the headless prompt states the runtime cleanup failure warning", () => {
+  const text = HEADLESS_INHERITED_TMPDIR_PROMPT.replace(/\s+/g, " ");
+  expect(text).toContain(
+    "A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it.",
+  );
+});
+
 // Usefulness: verifies acceptance #1924: selection reads a non-default-base PR body for closing keywords and excludes the issues it names. The rule lives in the batch-runs reference, which the core trigger names (issue #2198).
 test("the selection section excludes issues that a non-default-base PR body closes", async () => {
   const instructions = (
@@ -872,9 +882,9 @@ test("the --all surfaces state the same hold rule and limits", async () => {
   }
 });
 
-// Usefulness: verifies both parent surfaces tell the parent to act only on the `noCheckSource` field of
-// the `--all` envelope: dispatch the reviewer, record the CI status as not verified, never as passed
-// (issue #1054). A parent that reads the workflows itself leaves its role contract, and one that
+// Usefulness: verifies each surface that states the action tells the parent to act only on the `noCheckSource` field of
+// the `--all` envelope in one contiguous passage: the field, no pass, dispatch the reviewer, record the CI status as not verified, and never record it as passed
+// (issue #1054). A surface that detaches the reviewer action from the field tells the parent to act on another condition, and one that
 // records a pass from the field reports CI that no check backed.
 test("the parent surfaces state the action for a noCheckSource wait", async () => {
   const prompt = initialPrompt({
@@ -886,16 +896,25 @@ test("the parent surfaces state the action for a noCheckSource wait", async () =
     reviewerKind: "claude",
     waitCommand: [{ shell: "bash or cmd", command: "agent-loop role wait-checks --cwd work" }],
   });
-  const instructions = await readInstructions();
-  expect(prompt).toContain(
-    '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass.',
+  const waitDoc = await readFile(join(referenceSectionsDir, "waiting-for-checks.md"), "utf8");
+  expect(
+    wordsOf(prompt),
+    "the headless prompt states the noCheckSource action in one passage",
+  ).toContain(
+    wordsOf(
+      '"noCheckSource": true on --all means the first read listed no check and the command found no source that can report one for the PR head. It ended the wait at once. It is no pass. Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified. Never record it as passed.',
+    ),
   );
-  expect(prompt).toContain(
-    "Dispatch the reviewer. It reads the CI status itself. Record the CI status as not verified.",
+  expect(
+    wordsOf(waitDoc),
+    "waiting-for-checks.md states the noCheckSource action in one passage",
+  ).toContain(
+    wordsOf(
+      "`noCheckSource` is never a pass. On it, dispatch the reviewer at once, record in `verified` that the CI status is not verified, and never record the CI status as passed.",
+    ),
   );
-  expectRule(instructions, /noCheckSource/, /(?:no|never a) pass/i);
-  expectRule(instructions, /dispatch the reviewer/i, /not verified/i);
-  for (const text of [prompt, instructions]) {
+  // The never-record rule for other envelopes is not part of either passage above.
+  for (const text of [prompt, waitDoc]) {
     expectRule(text, /never record the CI status as passed/i);
   }
 });
