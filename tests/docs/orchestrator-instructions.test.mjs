@@ -322,7 +322,7 @@ const SHARED_PARENT_RULES = [
   // Issue #1978: every other unattributed entry goes nowhere, so `open` stays `none`.
   (text) => {
     expectRule(text, /every other unattributed entry/i, /adds no `open` item/i, /no `notes` item/i);
-    if (text.includes("goes nowhere in the finish summary and adds no")) {
+    if (text.includes("goes nowhere in the finish summary and adds")) {
       expect(text.replace(/\s+/g, " ")).toContain(
         "Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item.",
       );
@@ -332,10 +332,10 @@ const SHARED_PARENT_RULES = [
   // Issue #1616: a runtime cleanup warning reaches the operator, not the parent.
   (text) => {
     expectRule(text, /cleanup failure/i, /only in the runtime warning/i);
-    expectRule(text, /adds no/i, /item for (?:it|that failure)/i);
-    if (text.includes("for that failure")) {
+    expectRule(text, /adds no/i, /item for it/i);
+    if (text.includes("The warning goes to the operator, and the parent adds")) {
       expect(text.replace(/\s+/g, " ")).toContain(
-        "The warning goes to the operator, and the parent adds no `open` item for that failure.",
+        "The warning goes to the operator, and the parent adds no `open` item for it.",
       );
     }
   },
@@ -2592,7 +2592,7 @@ test("the headless prompt sends a flaky required-check failure to one worker tur
     );
     expectRule(prompt, /waits, with a bound, until the run completes/i, /reads the failure/i);
     expect(prompt).toContain(
-      "It records a known flaky recurrence in the flaky-test record of the target repository. The record can be its open issue for that test. It reruns only the failed jobs when a section of that record matches the failure.",
+      "It records a known flaky recurrence in the flaky-test record of the target repository, for example its open issue for that test. It reruns only the failed jobs when a section of that record matches the failure.",
     );
     // The record belongs to the target repository, so no agent-loops issue is a rule for every repository.
     expect(prompt, "the headless prompt names no agent-loops issue").not.toMatch(/#1067/);

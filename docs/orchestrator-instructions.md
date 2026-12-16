@@ -259,25 +259,25 @@ Apply these parent rules:
   them once after the turn, with no re-read and no wait. The field creates no `open` item by
   itself, and it never refuses a finish.
   - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item. Any other unattributed name with that prefix goes under `notes`.
-  - Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item. That covers a `registered/` name. It covers a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
+  - Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item. That covers a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
   - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
     the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
     only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
     literal root that resolves to the inherited directory while it reads that directory too. A
     new entry there is reported once as an inherited entry. A root that holds the inherited
-    directory is read, and a write directly in it is seen.
+    directory is read, and a write directly in it is still seen.
   - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
-    as `/tmp/x` on macOS. The prompt forbids that write, and the field names it after the turn. The
+    as `/tmp/x` on macOS. The prompt forbids that write, and the field names it afterwards. The
     entry is unattributed like every entry, and a turn that reports its leftover makes it
     actionable.
-  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name.
+  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name too.
   - A name with the prefix `registered/` is the turn directory of another agent-loop process,
-    a concurrent run. The prefix is a hint, not proof, and it needs no action by
+    most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by
     itself.
   - An entry that a turn explicitly reports as its own leftover stays actionable: report it under
     `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, which names the directory
     to delete by hand. The warning goes to the operator, and the parent adds no `open` item
-    for that failure.
+    for it.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer

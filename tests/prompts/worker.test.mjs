@@ -777,7 +777,7 @@ test("the first worker prompt runs a shared body edit inside one body lock call"
     );
     expectRule(prompt, /no other loop on this machine/i, /read and your write/i);
     expect(prompt).toContain(
-      "only writers on this machine that take it. A human edit or an edit from another machine takes no lock and races.",
+      "only writers on this machine that take it. A human edit or an edit from another machine takes no lock and still races.",
     );
     expect(prompt).not.toMatch(/on PATH/);
   }
@@ -1009,7 +1009,7 @@ test("first worker turn makes a probe copy a Git work tree and states the link-s
     " ",
   );
   expect(prompt).toContain(
-    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. The copy is not an archive extraction. It never links or junctions a directory of any work tree or checkout (run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
+    "When a probe of another commit needs a copy, the copy is a Git work tree made with `git worktree add` under the turn temporary directory. It is not an archive extraction. It never links or junctions a directory of any work tree or checkout (run work tree, the primary checkout, or another work tree) into it. A probe copy with no dependencies of its own runs only commands that need none. Run no dependency install, repair, or update in any probe copy.",
   );
   expect(prompt).toContain(
     'Remove the probe work tree with `git worktree remove --force "<probe copy>"` before any folder delete.',
@@ -1019,7 +1019,7 @@ test("first worker turn makes a probe copy a Git work tree and states the link-s
     'When a probe copy holds a link or junction, remove it without a recursive delete that follows links. Use `cmd.exe /c rmdir /s /q "<probe copy with backslashes>"` in cmd.exe or PowerShell, `MSYS_NO_PATHCONV=1 cmd.exe /c rmdir /s /q "$(cygpath -w "<probe copy>")"` in Git Bash, or `rm -rf "<probe copy>"` on POSIX.',
   );
   expect(prompt).toContain(
-    "A tool such as `vp` installs into the shared package store when it finds no usable `node_modules`. Every work tree that links the store sees that write.",
+    "A tool like `vp` installs into the shared package store when it finds no usable `node_modules`. Every work tree that links the store sees that write.",
   );
 });
 
