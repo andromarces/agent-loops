@@ -30,7 +30,7 @@ The detection read a verb before `above` as a pointer to text outside the block,
 1. **Name no label without outside text.** `outsideBlockReportLabels` in `src/lib/report.mjs` returns no label when the response text before the closing block is empty or whitespace only. The rule applies to every child role (issue #1918).
 2. **Keep the detection for a response with outside text.** A response with text before the block keeps the pattern list, the named-label rule, the worker exception, and the reviewer rule of ADR 0135.
 3. **Read one stored value.** `runChild` in `src/child-turn.mjs` computes the field once, and the dispatch envelope, the state file, and the headless result read that stored value. This decision keeps ADR 0135 decision 4.
-4. **State the parent rule.** The parent dispatches no restatement turn when the pointer names the content of another label of the same report that holds the result. The rule is in [Closing block list rules](../docs/orchestrator/closing-block.md#report-text-outside-the-block).
+4. **State the parent rule.** The parent dispatches no restatement turn when the pointer names the content of another label of the same report that holds the result. The rule is in [Closing block list rules](../docs/orchestrator/closing-block.md#report-text-outside-the-record).
 
 ## Consequences
 
