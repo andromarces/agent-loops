@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vite-plus/test";
-import { readDecision } from "../../src/batch/decisions.mjs";
+import { createControlRequest } from "../../src/batch/controls.mjs";
+import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
 import { loopEntry, queuedLoop } from "../../src/batch/loop-records.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
@@ -91,6 +92,83 @@ function recordedWorkTree(prepared, issue) {
     ino: "1",
     branch: `batch/${prepared.id}/${issue}`,
   };
+}
+
+async function seedFallbackLaunchCrash(prepared, runsRoot, pid) {
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const workTree = recordedWorkTree(prepared, 1);
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "running",
+    attempts: 2,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree,
+    task: "Work 1",
+    pid,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  return loop;
+}
+
+async function answerResumeAndLaunchFallback(prepared, runsRoot, loop, fallback) {
+  const stopped = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: fallback.spawn, installSignal: false },
+  });
+  expect(fallback.calls).toHaveLength(0);
+  const waiting = await readLoop(runsRoot, prepared.id, 1);
+  expect(waiting).toMatchObject({ status: "needs-owner" });
+  expect(stopped.summary.loops[0]).toMatchObject({ status: "needs-owner" });
+  const decision = await readDecision(runsRoot, prepared.id, waiting.decision);
+  expect(decision.ok).toBe(true);
+  expect(decision.decision.options.map((option) => option.key)).toContain("resume");
+  const answered = await answerDecision({
+    runsRoot,
+    batchId: prepared.id,
+    decisionId: waiting.decision,
+    option: "resume",
+  });
+  expect(answered.ok).toBe(true);
+  const resumed = await runBatch({
+    prepared: { ...prepared, resume: true },
+    runsRoot,
+    gh: fakeGh(),
+    deps: { ...fakeGitDeps, notifier: noNotify, spawn: fallback.spawn, installSignal: false },
+  });
+  expect(fallback.calls).toHaveLength(1);
+  expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
+  expect(valueAfter(fallback.calls[0].args, "--continue-from")).toBe(loop.transcript);
+  expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+  expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(2);
 }
 
 // Usefulness: a status read changes no checkpoint mtime and reports a dead owner as stale.
@@ -1160,9 +1238,9 @@ test("a refusal stored by another supervisor during launch preparation skips the
   }
 });
 
-// Usefulness: a restart after the fallback launch checkpoint but before the fallback spawn rolls
-// back the provisional attempt and continues with the fallback model, not a failed or stuck loop.
-test("a restart between the launch checkpoint and the fallback spawn continues with the fallback", async () => {
+// Usefulness: a resume from a running checkpoint with no pid after a fallback launch starts no
+// second child and ends as needs-owner; the owner resume answer then launches the fallback once.
+test("a resume from a running fallback checkpoint without a pid waits for the owner answer", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
@@ -1171,60 +1249,30 @@ test("a restart between the launch checkpoint and the fallback spawn continues w
     fallbackWorkerModel: "p/m2",
   });
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const paths = batchPaths(runsRoot);
-  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
-  const manifest = storedManifest(
-    prepared,
-    [1],
-    { fallbackWorkerModel: "p/m2" },
-    { refusedWorkerModels: ["p/m1"] },
-  );
-  const workTree = recordedWorkTree(prepared, 1);
-  const loop = {
-    ...queuedLoop(paths, prepared.id, item, 10),
-    status: "running",
-    attempts: 2,
-    stepsUsed: 1,
-    remainingSteps: 9,
-    workTree,
-    task: "Work 1",
-    workerModel: "p/m2",
-    attemptWorkerModel: "p/m2",
-    fallbackWorkerUsed: true,
-    fallbackWorkerModel: "p/m2",
-  };
-  await createBatchStore(runsRoot, manifest, [loop]);
-  await writeFile(
-    loop.transcript,
-    JSON.stringify({
-      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
-      events: [
-        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
-        {
-          type: "result",
-          role: "worker",
-          stepsUsed: 1,
-          result: { role: "worker", status: "error", refusedModel: "p/m1" },
-        },
-        { type: "action", action: { action: "abort", reason: "worker model refused" } },
-        { type: "gate" },
-      ],
-      exitCode: 1,
-    }),
-  );
+  const loop = await seedFallbackLaunchCrash(prepared, runsRoot, null);
   const fallback = childDouble({ exitCode: 0, steps: 1 });
   try {
-    const resumed = await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: { ...fakeGitDeps, notifier: noNotify, spawn: fallback.spawn, installSignal: false },
-    });
-    expect(fallback.calls).toHaveLength(1);
-    expect(valueAfter(fallback.calls[0].args, "--worker-model")).toBe("p/m2");
-    expect(valueAfter(fallback.calls[0].args, "--continue-from")).toBe(loop.transcript);
-    expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
-    expect((await readLoop(runsRoot, prepared.id, 1)).attempts).toBe(2);
+    await answerResumeAndLaunchFallback(prepared, runsRoot, loop, fallback);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a kill between the attempt count write and the running write gives a defined
+// needs-owner state, and the owner resume answer still reaches the fallback once.
+test("a kill between the launch checkpoint writes still reaches the fallback after the owner answer", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const loop = await seedFallbackLaunchCrash(prepared, runsRoot, 2 ** 30);
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    await answerResumeAndLaunchFallback(prepared, runsRoot, loop, fallback);
   } finally {
     await cleanupRepo();
   }
@@ -1425,6 +1473,118 @@ test("a resumed loop with uncommitted work is not touched by the refusal guard",
     expect(removedByGuard).toBe(false);
     expect(await readFile(join(workTree.path, "draft.txt"), "utf8")).toBe("uncommitted edit\n");
     expect(resumed.summary.loops[0]).toMatchObject({ status: "succeeded" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: batch set-task on a kept work tree after a fallback worker turn launches the next
+// attempt with the fallback worker model and selection taken from the loop transcript.
+test("batch set-task after a successful fallback worker turn launches with the fallback model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const refused = childDouble({
+    exitCode: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+  });
+  const fallbackTurn = childDouble({ hold: true, exitCode: 0, workerOkTurn: true });
+  const replaced = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) => {
+    if (refused.calls.length === 0) return refused.spawn(options);
+    if (fallbackTurn.calls.length === 0) return fallbackTurn.spawn(options);
+    return replaced.spawn(options);
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await waitForLaunch(fallbackTurn);
+    expect(valueAfter(fallbackTurn.calls[0].args, "--worker-model")).toBe("p/m2");
+    const created = await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "set-task",
+        batchId: prepared.id,
+        item: 1,
+        task: "Continue with the replacement task.",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+        createdAt: new Date().toISOString(),
+      },
+    });
+    expect(created.created).toBe(true);
+    const { summary } = await run;
+    expect(replaced.calls).toHaveLength(1);
+    expect(valueAfter(replaced.calls[0].args, "--worker-model")).toBe("p/m2");
+    expect(valueAfter(replaced.calls[0].args, "--continue-from")).toBe(
+      valueAfter(fallbackTurn.calls[0].args, "--transcript"),
+    );
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: batch set-task on a kept work tree after a fallback reviewer turn launches the next
+// attempt with the reviewer selection taken from the loop transcript.
+test("batch set-task after a fallback reviewer turn keeps the transcript reviewer selection", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackReviewer: "claude",
+    fallbackReviewerModel: "claude-sonnet-5-5",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const refused = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "review refused" });
+  const fallbackTurn = childDouble({ hold: true, exitCode: 0, workerOkTurn: true });
+  const replaced = childDouble({ exitCode: 0, steps: 1 });
+  const spawn = (options) => {
+    if (refused.calls.length === 0) return refused.spawn(options);
+    if (fallbackTurn.calls.length === 0) return fallbackTurn.spawn(options);
+    return replaced.spawn(options);
+  };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    await waitForLaunch(fallbackTurn);
+    expect(valueAfter(fallbackTurn.calls[0].args, "--reviewer")).toBe("claude");
+    const created = await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "set-task",
+        batchId: prepared.id,
+        item: 1,
+        task: "Continue with the replacement task.",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+        createdAt: new Date().toISOString(),
+      },
+    });
+    expect(created.created).toBe(true);
+    const { summary } = await run;
+    expect(replaced.calls).toHaveLength(1);
+    expect(valueAfter(replaced.calls[0].args, "--reviewer")).toBe("claude");
+    expect(valueAfter(replaced.calls[0].args, "--reviewer-model")).toBe("claude-sonnet-5-5");
+    expect(valueAfter(replaced.calls[0].args, "--worker-model")).toBe("p/m1");
+    expect(summary.loops[0]).toMatchObject({ status: "succeeded" });
   } finally {
     await cleanupRepo();
   }

@@ -84,7 +84,7 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
-import { TASK_REPLACEMENT_UNCOMMITTED_RULE } from "./worker.mjs";
+import { selectionFromTranscriptData, TASK_REPLACEMENT_UNCOMMITTED_RULE } from "./worker.mjs";
 import {
   applyStopControl,
   applyTaskControl,
@@ -1990,18 +1990,21 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     let loop = initial;
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
-    // A crash after the fallback launch checkpoint and before the fallback child wrote its
-    // transcript segment leaves a provisional attempt. Roll it back so the transcript accounts
-    // for the loop again and the own refusal can grant the fallback relaunch.
-    if (
-      loop.status === "running" &&
-      loop.pid == null &&
-      loop.attempts > 0 &&
-      workerRefusedModelFromData(transcriptData) !== null &&
-      transcriptSegmentCount(transcriptData) === loop.attempts - 1
-    ) {
-      await changeLoop(issue, { attempts: loop.attempts - 1 });
-      loop = { ...loop, attempts: loop.attempts - 1 };
+    const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
+    const provisionalLaunch =
+      transcriptSegments !== null &&
+      transcriptSegments < loop.attempts &&
+      (loop.status === "running" || loop.status === "queued");
+    if (provisionalLaunch && loop.decisionAnswer !== "resume") {
+      await markNeedsOwner(issue, "unverified-process-identity", {
+        evidence: "the launch checkpoint records no verifiable child for its extra attempt",
+        extra: { pid: null, startTime: null, prUndeclared: loop.prUndeclared ?? null },
+      });
+      return;
+    }
+    if (provisionalLaunch) {
+      await changeLoop(issue, { attempts: transcriptSegments });
+      loop = { ...loop, attempts: transcriptSegments };
     }
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       const extra = { prUndeclared: loop.prUndeclared ?? null };
@@ -2196,11 +2199,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       pid: null,
       startTime: null,
     });
+    const transcriptSelection = selectionFromTranscriptData(transcriptData, prepared);
     // A loop that already used its fallback keeps that reviewer on a later resumed attempt, so a
     // resume never returns the prompt to the reviewer that refused.
     const attemptReviewer =
-      fallbackReviewer ?? (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
-    const workerModel = attemptWorkerFallback ?? configuredWorkerModelFromData(transcriptData);
+      fallbackReviewer ??
+      transcriptSelection.reviewer ??
+      (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
+    const workerModel = attemptWorkerFallback ?? transcriptSelection.workerModel;
     await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,

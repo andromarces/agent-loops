@@ -25,6 +25,7 @@ vi.mock("../../src/lib/atomic-write.mjs", async (importActual) => {
 });
 
 const { batchPaths, readLoop } = await import("../../src/batch/store.mjs");
+const { readBatchStatus } = await import("../../src/batch/status.mjs");
 const { newBatchId, runBatch } = await import("../../src/batch/supervisor.mjs");
 const { removePath } = await import("../fs-helpers.mjs");
 const { childDouble, waitForLaunch } = await import("./supervisor-helpers.mjs");
@@ -529,4 +530,120 @@ test("a stop request written during the selection checkpoint prevents the spawn"
   expect(child.calls).toHaveLength(0);
   const stopped = await readLoop(runsRoot, prepared.id, 1);
   expect(stopped).toMatchObject({ status: "stopped", attempts: 0 });
+});
+
+function fallbackStopHarness(prepared, runsRoot) {
+  const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
+  const controller = new AbortController();
+  let armed = false;
+  let stopped = false;
+  let former = null;
+  let beforeStatus = null;
+  hooks.beforeWrite = async (file, text) => {
+    if (file !== loopFile) return;
+    const parsed = JSON.parse(text);
+    if (!armed && parsed.attempts === 2 && parsed.status === "running") {
+      former = JSON.parse(await readFile(file, "utf8"));
+      beforeStatus = (await readBatchStatus({ runsRoot, id: prepared.id })).loops[0];
+      armed = true;
+      return;
+    }
+    if (armed && !stopped && parsed.status === "running" && parsed.log !== former.log) {
+      stopped = true;
+      controller.abort();
+    }
+  };
+  return {
+    controller,
+    get stopped() {
+      return stopped;
+    },
+    get former() {
+      return former;
+    },
+    get beforeStatus() {
+      return beforeStatus;
+    },
+    reset() {
+      hooks.beforeWrite = null;
+    },
+  };
+}
+
+// Usefulness: a stop before a reviewer fallback child starts restores the whole former checkpoint
+// and leaves the batch status loop entry unchanged.
+test("a stop before a reviewer fallback starts restores the former checkpoint", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  prepared.fallbackReviewer = { kind: "claude", model: null, effort: null };
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({ exitCode: 1, reviewerRefusal: true, abort: "refused" });
+  const second = childDouble({ exitCode: 0 });
+  const harness = fallbackStopHarness(prepared, runsRoot);
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: (options) =>
+          first.calls.length === 0 ? first.spawn(options) : second.spawn(options),
+        installSignal: false,
+        signal: harness.controller.signal,
+      },
+    });
+    expect(harness.stopped).toBe(true);
+    expect(second.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(harness.former);
+    expect((await readBatchStatus({ runsRoot, id: prepared.id })).loops[0]).toEqual(
+      harness.beforeStatus,
+    );
+  } finally {
+    harness.reset();
+    await removePath(workTreeRoot);
+  }
+});
+
+// Usefulness: a stop before a worker fallback child starts restores the whole former checkpoint
+// and leaves the batch status loop entry unchanged.
+test("a stop before a worker fallback starts restores the former checkpoint", async () => {
+  const { prepared, workTreeRoot } = await preparedLoop();
+  prepared.roles = {
+    ...prepared.roles,
+    worker: { kind: "opencode", model: "p/m1", effort: null },
+  };
+  prepared.fallbackWorkerModel = "p/m2";
+  const runsRoot = join(workTreeRoot, "runs");
+  const first = childDouble({
+    exitCode: 1,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+  });
+  const second = childDouble({ exitCode: 0 });
+  const harness = fallbackStopHarness(prepared, runsRoot);
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...gitDeps,
+        notifier: async () => ({ spawned: false }),
+        spawn: (options) =>
+          first.calls.length === 0 ? first.spawn(options) : second.spawn(options),
+        installSignal: false,
+        signal: harness.controller.signal,
+      },
+    });
+    expect(harness.stopped).toBe(true);
+    expect(second.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toEqual(harness.former);
+    expect((await readBatchStatus({ runsRoot, id: prepared.id })).loops[0]).toEqual(
+      harness.beforeStatus,
+    );
+  } finally {
+    harness.reset();
+    await removePath(workTreeRoot);
+  }
 });

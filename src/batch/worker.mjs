@@ -14,6 +14,28 @@ import { logWarn } from "../lib/log.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import { TAIL_CHARS } from "../lib/test-cmd.mjs";
 
+/**
+ * The worker model and any overridden reviewer selection configured in one transcript. A reviewer
+ * selection equal to the batch primary is omitted so the launch does not mark a fallback reviewer.
+ */
+export function selectionFromTranscriptData(data, prepared) {
+  const workerRole = data?.roles?.worker;
+  const workerModel = typeof workerRole?.model === "string" ? workerRole.model : null;
+  const reviewerRole = data?.roles?.reviewer;
+  if (typeof reviewerRole?.kind !== "string") return { workerModel };
+  const selection = {
+    kind: reviewerRole.kind,
+    model: typeof reviewerRole.model === "string" ? reviewerRole.model : null,
+    effort: typeof reviewerRole.effort === "string" ? reviewerRole.effort : null,
+  };
+  const primary = prepared.roles.reviewer;
+  const same =
+    normalizeAgent(primary.kind) === normalizeAgent(selection.kind) &&
+    (primary.model ?? null) === selection.model &&
+    (primary.effort ?? null) === selection.effort;
+  return same ? { workerModel } : { workerModel, reviewer: selection };
+}
+
 /** The PR that a child declares, or null. A resumed loop carries the PR that the batch recorded. */
 export function childPr({ loop, resume }) {
   const kind = loop.kind ?? "issue";
