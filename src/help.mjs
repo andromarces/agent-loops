@@ -458,9 +458,10 @@ Options:
                                 refused before any turn. An omitted model or effort matches only
                                 an omitted one. The reviewer CLI or model may change after a final
                                 aborted attempt ending with that provider-safety refusal, and the
-                                worker model may change after a final aborted attempt ending on a
-                                worker turn with refusedModel, with the same worker CLI and effort;
-                                each starts a new session, and any other worker change stays refused. For claude, copilot, and opencode, which report the
+                                worker model may change when the transcript's latest worker turn
+                                failed with refusedModel, even after a cancel or another ending,
+                                with the same worker CLI and effort; each starts a new session, and
+                                any other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
                                 with one read-only turn before any turn of the run, under the
                                 mutation check and SIGINT cancel of a child turn. A changed

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
-import { reviewerRefusalFromData, workerRefusedModelFromData } from "./refusal.mjs";
+import { latestWorkerRefusedModelFromData, reviewerRefusalFromData } from "./refusal.mjs";
 import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
@@ -441,7 +441,7 @@ export function restoreSessions(roles, earlier, cwd) {
     );
   }
   const afterRefusal = reviewerRefusalFromData(earlier) === "provider-safety";
-  const afterWorkerRefusal = workerRefusedModelFromData(earlier) !== null;
+  const afterWorkerRefusal = latestWorkerRefusedModelFromData(earlier) !== null;
   const changes = {};
   const at = new Date().toISOString();
   const changedRoles = new Set();

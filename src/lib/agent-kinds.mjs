@@ -56,3 +56,25 @@ export function normalizeAgent(kind) {
 export function agentHas(kind, capability) {
   return Object.hasOwn(AGENT_KINDS, kind) && AGENT_KINDS[kind][capability];
 }
+
+/**
+ * Returns the comparison key of one model for a CLI kind. OpenCode drops the #variant suffix, so
+ * p/m#high and p/m name the same model; every other CLI compares the exact string.
+ * @param {string | null | undefined} kind the CLI kind or alias
+ * @param {string | null | undefined} model the model value
+ * @returns {string | null | undefined}
+ */
+export function modelComparisonKey(kind, model) {
+  if (typeof model !== "string" || normalizeAgent(kind) !== "opencode") return model;
+  const hash = model.indexOf("#");
+  return hash === -1 ? model : model.slice(0, hash);
+}
+
+/**
+ * Reports whether two model values name the same model for a CLI kind, using the shared comparison
+ * key. Non-string values compare by strict equality.
+ */
+export function sameModel(kind, left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return left === right;
+  return modelComparisonKey(kind, left) === modelComparisonKey(kind, right);
+}

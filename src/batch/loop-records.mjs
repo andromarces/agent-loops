@@ -1,6 +1,7 @@
 // The batch identity, the progress line, and the loop record shapes shared by the batch start,
 // the audit store, and the status read. These helpers keep no run state.
 import { randomUUID } from "node:crypto";
+import { sameModel } from "../lib/agent-kinds.mjs";
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import { defaultMode } from "./items.mjs";
 import { missingLoopReport } from "./report.mjs";
@@ -132,21 +133,37 @@ function partialReasons(loop) {
 }
 
 /**
- * Applies one refused worker model to a batch manifest. Returns the same manifest value when the
- * model and the active fallback are already recorded, so the store write is skipped.
+ * Applies one refused worker model to a batch manifest. The launched model, when known, is
+ * recorded before the model the message names and duplicates use the shared model comparison.
+ * Returns the same manifest value when the refusal and active fallback are already recorded, so
+ * the store write is skipped.
  * @param {object} value the manifest
  * @param {string} refusedModel the model the provider refused
  * @param {string | null} fallbackModel the configured fallback model
+ * @param {string | null} [launchedModel] the worker model the loop was launched with
+ * @param {string | null} [kind] the worker CLI kind
  */
-export function applyWorkerModelRefusal(value, refusedModel, fallbackModel) {
-  const models = Array.isArray(value.refusedWorkerModels) ? value.refusedWorkerModels : [];
-  const recordsModel = !models.includes(refusedModel);
+export function applyWorkerModelRefusal(
+  value,
+  refusedModel,
+  fallbackModel,
+  launchedModel = null,
+  kind = null,
+) {
+  const models = Array.isArray(value.refusedWorkerModels) ? [...value.refusedWorkerModels] : [];
+  let recordsModel = false;
+  for (const candidate of [launchedModel, refusedModel]) {
+    if (typeof candidate !== "string" || candidate === "") continue;
+    if (models.some((entry) => sameModel(kind, entry, candidate))) continue;
+    models.push(candidate);
+    recordsModel = true;
+  }
   const activatesFallback =
     typeof fallbackModel === "string" && value.fallbackWorkerActive !== true;
   if (!recordsModel && !activatesFallback) return value;
   return {
     ...value,
-    ...(recordsModel ? { refusedWorkerModels: [...models, refusedModel] } : {}),
+    ...(recordsModel ? { refusedWorkerModels: models } : {}),
     ...(activatesFallback ? { fallbackWorkerActive: true } : {}),
   };
 }

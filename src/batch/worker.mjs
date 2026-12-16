@@ -45,12 +45,19 @@ export function childArguments({
   resume,
   compareHead = null,
   workerModel = null,
+  reviewerSelection = null,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
   // A fallback relaunch replaces only the reviewer or worker model; the other roles stay as
   // configured.
-  const reviewer = resume.reviewer ?? prepared.roles.reviewer;
+  const reviewer =
+    reviewerSelection ??
+    resume.reviewer ??
+    (loop.fallbackUsed === true ? loop.fallbackReviewer : null) ??
+    prepared.roles.reviewer;
+  const reviewerReplaced =
+    reviewerSelection !== null || resume.reviewer !== undefined || loop.fallbackUsed === true;
   const effectiveWorkerModel = workerModel ?? prepared.roles.worker.model;
   const args = [
     "--orchestrator",
@@ -83,9 +90,7 @@ export function childArguments({
   args.push("--timeout", String(prepared.timeout ?? 0));
   // A stored Codex sandbox is not passed to a non-Codex fallback, which would refuse the flag.
   const sandboxForReviewer =
-    resume.reviewer !== undefined && normalizeAgent(reviewer.kind) !== "codex"
-      ? null
-      : prepared.reviewerSandbox;
+    reviewerReplaced && normalizeAgent(reviewer.kind) !== "codex" ? null : prepared.reviewerSandbox;
   if (sandboxForReviewer) args.push("--reviewer-sandbox", sandboxForReviewer);
   if (prepared.reportFormat) args.push("--report-format", prepared.reportFormat);
   // A review-only item runs no worker turn, so its child receives no denial and the launch stays

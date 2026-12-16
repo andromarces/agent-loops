@@ -1275,9 +1275,9 @@ test("restoreSessions refuses other worker changes after a refused worker model"
   expect(() => restoreSessions(modelAndEffort, earlier, CWD)).toThrow("worker");
 });
 
-// Usefulness: verifies the exception reads only the final attempt segment, so a refused worker
-// model followed by a later continuation with no worker turn refuses the model change.
-test("restoreSessions refuses a worker model change after a later non-worker abort", () => {
+// Usefulness: verifies the manual continuation condition uses the latest worker turn across the
+// transcript, so a later non-worker continuation abort does not close the exception.
+test("restoreSessions allows a worker model change after a later non-worker abort", () => {
   const earlier = workerRefusalTranscript();
   earlier.events.push(
     { type: "continued", exitCode: 130 },
@@ -1287,7 +1287,40 @@ test("restoreSessions refuses a worker model change after a later non-worker abo
   const next = roles({
     worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
   });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({ model: "p/m2", sessionId: null });
+  expect(changes.modelChanges).toEqual([
+    { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
+  ]);
+});
+
+// Usefulness: verifies a later worker turn without refusedModel closes the manual continuation
+// exception, so only the latest worker turn decides.
+test("restoreSessions refuses a worker model change after a later worker turn has no refusedModel", () => {
+  const earlier = workerRefusalTranscript();
+  earlier.events.push({ type: "result", role: "worker", result: { status: "error" } });
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
   expect(() => restoreSessions(next, earlier, CWD)).toThrow(
     'worker model was "p/m1" in the earlier run, not "p/m2"',
   );
+});
+
+// Usefulness: verifies a manual continuation accepts a changed worker model when the latest
+// worker turn failed with refusedModel even if the run was canceled without an orchestrator abort.
+test("restoreSessions allows a worker model change after a canceled run with a refused worker turn", () => {
+  const earlier = workerRefusalTranscript();
+  earlier.exitCode = 130;
+  earlier.events = earlier.events.filter(
+    (event) => !(event.type === "action" && event.action?.action === "abort"),
+  );
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({ model: "p/m2", sessionId: null });
+  expect(changes.modelChanges).toEqual([
+    { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
+  ]);
 });

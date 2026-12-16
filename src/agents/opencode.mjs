@@ -327,7 +327,7 @@ function flagTerminalFailure(err, events) {
     markCapacityFailure(err);
   } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
     markConnectionFailure(err);
-  } else {
+  } else if (err?.exitCode === 1) {
     const refusedModel = refusedModelFromError(terminal?.error);
     if (refusedModel !== undefined) {
       markModelRefusal(err, refusedModel);
@@ -338,7 +338,7 @@ function flagTerminalFailure(err, events) {
 // OpenCode reports a model refusal in the terminal error event. A missing route names the full
 // provider/model in the message; a retirement names the deprecated model in an anchored message,
 // with ModelDeprecated in the message or in a structured code or type field.
-const NO_ROUTE_MESSAGE = /^Model unavailable: (\S+)$/;
+const NO_ROUTE_MESSAGE = /^Model unavailable: ([^\s/]+\/\S+)$/;
 const MODEL_DEPRECATED_MESSAGE = /^Model (\S+) has been deprecated\. Use (\S+) instead\.$/;
 const MODEL_DEPRECATED_PREFIX = "ModelDeprecated: ";
 

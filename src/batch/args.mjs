@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
-import { agentHas, normalizeAgent } from "../lib/agent-kinds.mjs";
+import { agentHas, normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
@@ -227,7 +227,7 @@ function refuseUnusableFallbackWorker(options) {
       `--fallback-worker-model is not supported for --worker ${options.worker}: the ${kind} adapter reports no refused model.`,
     );
   }
-  if (options.fallbackWorkerModel === options.workerModel) {
+  if (sameModel(kind, options.fallbackWorkerModel, options.workerModel)) {
     throw usage("The fallback worker model must differ from the worker model.");
   }
   if (

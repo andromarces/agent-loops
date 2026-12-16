@@ -2060,3 +2060,35 @@ test("opencode sets no refused model for a capacity, connection, quota, context,
     expect(error.refusedModel, name).toBeUndefined();
   }
 });
+
+// Usefulness: verifies a no-route message without a provider names no model, and a stopped turn
+// that did not exit 1 sets no refusedModel.
+test("opencode requires a provider in a no-route refusal and exit code 1", async () => {
+  const noProvider = await rejectTurnWith({
+    exitCode: 1,
+    stdout: errorEvent({
+      type: "provider.no-route",
+      message: "Model unavailable: old",
+    }),
+  });
+  expect(noProvider.refusedModel).toBeUndefined();
+
+  const signalExit = await rejectTurnWith({
+    exitCode: 130,
+    stdout: errorEvent({
+      type: "provider.no-route",
+      message: "Model unavailable: opencode-go/old",
+    }),
+  });
+  expect(signalExit.refusedModel).toBeUndefined();
+
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: errorEvent({
+      type: "provider.no-route",
+      message: "Model unavailable: opencode-go/old",
+    }),
+    stderr: "",
+  });
+  const exitZero = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+  expect(exitZero.refusedModel).toBeUndefined();
+});

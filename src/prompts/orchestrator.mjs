@@ -1004,7 +1004,7 @@ export function resultPrompt({
     ...turnResultFields(result, [
       "transient",
       "refusal",
-      "refusedModel",
+      ...(result.role === "worker" ? ["refusedModel"] : []),
       "reviewed",
       "workTree",
       "prChecks",

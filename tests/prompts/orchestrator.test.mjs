@@ -2882,6 +2882,19 @@ test("the headless result prompt states the worker model refusal action", () => 
   expect(reviewer).not.toContain("worker turn ended with a model refusal");
 });
 
+// Usefulness: verifies a reviewer result prompt keeps its former text byte for byte when it also
+// carries refusedModel, so only a worker result gets the refusedModel field and refusal line.
+test("a reviewer result prompt omits refusedModel and keeps its former bytes", () => {
+  const result = { role: "reviewer", status: "error", error: "reviewer failed." };
+  const plain = resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
+  const withRefusal = resultPrompt({
+    result: { ...result, refusedModel: "p/m" },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(withRefusal).toBe(plain);
+});
+
 // Usefulness: verifies the compare-head prompt states the continuation rule, so the orchestrator
 // of a continued run knows the transcript records the flag but a continuation must pass it again
 // and that omitting it disables the runtime compare (issue #1104). A run without the flag states none.

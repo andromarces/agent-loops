@@ -3,6 +3,7 @@
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { sameModel } from "../lib/agent-kinds.mjs";
 import { canonicalPath, samePath } from "../lib/canonical-path.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
@@ -56,6 +57,7 @@ import {
   pathIdentity,
   planPrWorkTree,
   readWorkTreeGitState,
+  removeWorkTree,
 } from "./git.mjs";
 import { reconcileLoop } from "./reconcile.mjs";
 import { loopReportFromRead, readLoopReport } from "./report.mjs";
@@ -433,36 +435,59 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // The primary and fallback worker models of the batch. A refusal records the refused model and
   // activates the fallback for queued items; both facts live in the manifest so resume keeps them.
   const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
+  const workerKind = prepared.roles?.worker?.kind ?? null;
   const batchFallbackWorkerModel =
     typeof prepared.fallbackWorkerModel === "string" ? prepared.fallbackWorkerModel : null;
   const refusedWorkerModels = () =>
-    new Set(Array.isArray(manifest?.refusedWorkerModels) ? manifest.refusedWorkerModels : []);
+    Array.isArray(manifest?.refusedWorkerModels) ? manifest.refusedWorkerModels : [];
+  const isWorkerModelRefused = (model) =>
+    typeof model === "string" &&
+    refusedWorkerModels().some((entry) => sameModel(workerKind, entry, model));
   const activeWorkerModel = () =>
     manifest?.fallbackWorkerActive === true && batchFallbackWorkerModel !== null
       ? batchFallbackWorkerModel
       : primaryWorkerModel;
   const unavailableWorkerModel = () => {
-    const refused = refusedWorkerModels();
     const active = activeWorkerModel();
-    if (active !== null) return refused.has(active) ? active : null;
+    if (active !== null) return isWorkerModelRefused(active) ? active : null;
     if (manifest?.fallbackWorkerActive === true) return null;
-    const recorded = [...refused];
+    const recorded = refusedWorkerModels();
     return recorded.length === 0 ? null : recorded.at(-1);
   };
-  const recordWorkerModelRefusal = async (refusedModel) => {
+  const recordWorkerModelRefusal = async (refusedModel, launchedModel = null) => {
     const updated = await updateManifestReturning(runsRoot, id, (value) =>
-      applyWorkerModelRefusal(value, refusedModel, batchFallbackWorkerModel),
+      applyWorkerModelRefusal(
+        value,
+        refusedModel,
+        batchFallbackWorkerModel,
+        launchedModel,
+        workerKind,
+      ),
     );
     manifest = updated.manifest;
   };
   const workerFallbackFor = (loop, refusedModel) => {
     if (batchFallbackWorkerModel === null) return null;
-    if (batchFallbackWorkerModel === refusedModel) return null;
-    if (refusedWorkerModels().has(batchFallbackWorkerModel)) return null;
+    if (sameModel(workerKind, batchFallbackWorkerModel, refusedModel)) return null;
+    if (isWorkerModelRefused(batchFallbackWorkerModel)) return null;
     if (loop.fallbackWorkerUsed === true) return null;
     return batchFallbackWorkerModel;
   };
   const workerModelRefusedReason = (model) => `worker-model-refused: ${model}`;
+  const launchedWorkerModelOf = (loop) =>
+    typeof loop.attemptWorkerModel === "string"
+      ? loop.attemptWorkerModel
+      : typeof loop.workerModel === "string"
+        ? loop.workerModel
+        : null;
+  const cleanupSkippedWorkTree = async (loop) => {
+    const tree = loop.workTree;
+    if (!tree?.path) return { removed: false, reason: "the recorded work tree is missing" };
+    return (deps.removeWorkTree ?? removeWorkTree)(prepared.repo, tree.path, {
+      dev: tree.dev,
+      ino: tree.ino,
+    });
+  };
   const controlApplied = new Set();
   const loopLocks = new Map();
   const ownLoopLockNonces = new Set();
@@ -1629,7 +1654,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
       const refusedWorkerModel = workerRefusedModelFromData(transcript.ok ? transcript.data : null);
       if (refusedWorkerModel !== null) {
-        await recordWorkerModelRefusal(refusedWorkerModel);
+        await recordWorkerModelRefusal(refusedWorkerModel, launchedWorkerModelOf(loop));
         const workerFallback = fallbackWorkerLaunched.has(issue)
           ? null
           : workerFallbackFor(loop, refusedWorkerModel);
@@ -2040,7 +2065,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
       if (refusedWorkerModel !== null) {
-        await recordWorkerModelRefusal(refusedWorkerModel);
+        await recordWorkerModelRefusal(refusedWorkerModel, launchedWorkerModelOf(loop));
         const workerFallback = workerFallbackFor(loop, refusedWorkerModel);
         if (workerFallback === null) {
           const reason = workerModelRefusedReason(refusedWorkerModel);
@@ -2155,7 +2180,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     // resume never returns the prompt to the reviewer that refused.
     const attemptReviewer =
       fallbackReviewer ?? (loop.fallbackUsed === true ? (loop.fallbackReviewer ?? null) : null);
-    const started = await launcher.launchIssue(issue, {
+    await launcher.launchIssue(issue, {
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
@@ -2164,18 +2189,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(attemptWorkerFallback === null ? {} : { workerModel: attemptWorkerFallback }),
       },
     });
-    // Record the fallback only after its child started, so a step-exhausted or blocked
-    // reconciliation never reports a used fallback.
-    if (fallbackReviewer !== null && started === true) {
-      await changeLoop(issue, { fallbackUsed: true, fallbackReviewer });
-    }
-    if (attemptWorkerFallback !== null && started === true) {
-      await changeLoop(issue, {
-        fallbackWorkerUsed: true,
-        fallbackWorkerModel: attemptWorkerFallback,
-        workerModel: attemptWorkerFallback,
-      });
-    }
   };
 
   // Declared as a function so the resume preflight and the launcher both reach it before this
@@ -2278,6 +2291,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     onRetryClaim: markSetupRetry,
     activeWorkerModel,
     unavailableWorkerModel,
+    isWorkerModelRefused,
+    workerFallbackFor,
+    cleanupSkippedWorkTree,
   });
 
   const recover = async (issue, initial) => {

@@ -275,6 +275,25 @@ test("a fallback worker model is validated like the worker model", () => {
     "--fallback-worker-model is not supported for --worker claude",
   );
   expect(() =>
+    parseBatchArgs([
+      ...opencode,
+      "--worker-model",
+      "p/old#high",
+      "--fallback-worker-model",
+      "p/old#low",
+    ]),
+  ).toThrow("The fallback worker model must differ from the worker model.");
+  const codex = BASE.map((value) => (value === "claude" ? "codex" : value));
+  expect(
+    parseBatchArgs([
+      ...codex,
+      "--worker-model",
+      "gpt-old#high",
+      "--fallback-worker-model",
+      "gpt-old#low",
+    ]).fallbackWorkerModel,
+  ).toBe("gpt-old#low");
+  expect(() =>
     parseBatchArgs([...opencode, "--worker-model", "p/m1", "--fallback-worker-model", "p/m1"]),
   ).toThrow("The fallback worker model must differ from the worker model.");
   expect(() =>
