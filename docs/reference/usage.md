@@ -115,7 +115,7 @@ Before init, the interactive parent tells the operator that the reviewer turn ke
 - A headless run that takes only `--require-ci` supplies the status for the gated PR (issue #350).
 - A headless run renders the same status in the result prompt the orchestrator receives after a reviewer turn, as `prChecks` beside the response and the reviewed state, so the orchestrator holds the status and the reviewer checks value in one prompt.
 - A worker or reviewer turn on a CLI that refuses a tool call can carry `"shellDenied": true` in the headless result prompt.
-- A worker result whose turn ended with `refusedModel` carries that field in the headless result prompt and adds one line: do not send the turn again, abort with the model refusal in the reason. A worker result whose turn ended with `transient: "no-route"` adds one line: send the same turn again at most two times, then abort and name the no-route failure in the reason.
+- A worker result whose turn ended with `refusedModel` carries that field in the headless result prompt and adds one line: do not send the turn again, abort with the model refusal in the reason. A worker result whose turn ended with `transient: "no-route"` and no `mainWorkTreeChanged` adds one line: send the same turn again at most two times, then abort and name the no-route failure in the reason.
 - `testRun` also appears in the headless result prompt beside the reviewer response, and a reviewer turn that ends in an error carries it in the transcript.
 
 ## A headless task whose worker opens the PR

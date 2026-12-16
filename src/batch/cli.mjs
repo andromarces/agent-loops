@@ -122,8 +122,8 @@ a worker turn with transient no-route continues with the fallback too, unless a 
 change is reported or the fallback is refused at the final read; it records no refused model, so
 each fresh item still starts with the primary model. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal. The setting and refused models survive
-batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
+refused; a started loop changes only after its own refusal or no-route abort. The setting and
+refused models survive batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
 refused model and fresh queued items that run a worker end skipped naming the unavailable model;
 review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
 except after that stored reviewer refusal, when the reviewer CLI or model may change with its

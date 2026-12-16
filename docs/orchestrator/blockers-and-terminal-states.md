@@ -40,7 +40,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   - The turn charged its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
     budget with `extend` when no step is left. An error with no `transient` field is not known to be
-    transient. For `no-route`, dispatch the same turn again at most two times, then change the
+    transient. A worker envelope that also carries `mainWorkTreeChanged` is not sent again: its stop
+    rule applies. For `no-route`, dispatch the same turn again at most two times, then change the
     worker model with `set-model` (worker turn only, after the user names a valid model), or abort
     and name the no-route failure in the reason.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in

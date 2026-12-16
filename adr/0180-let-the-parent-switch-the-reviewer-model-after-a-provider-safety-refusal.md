@@ -91,7 +91,7 @@ The refusal therefore needs a new session on that path too, not only after an `o
   refusal that a model change answers cannot continue that conversation.
 - A provider refusal that an adapter does not mark with `refusal: "provider-safety"` is not
   covered by this ADR, and the ADR 0070 rule applies: a role with an `ok` turn is refused, and a
-  role with no `ok` turn takes the change and keeps its session id. Superseded in part for the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that worker takes a changed model and starts a new session.
+  role with no `ok` turn takes the change and keeps its session id. Superseded in part for the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that worker takes a changed model and starts a new session. The same parts apply to a latest no-route worker turn, with or without an earlier `ok` turn, by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
 - The turn history gains one optional field, so a state file without it stays valid and its failed
   turns carry no refusal class.
 - The interactive orchestrator instructions name the switch beside the provider-safety parent

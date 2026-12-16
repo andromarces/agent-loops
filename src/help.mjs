@@ -142,8 +142,8 @@ Subcommands:
                                 still starts with the primary model.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
-                                started loop changes only after its own refusal, and the setting
-                                and refused models survive batch resume. When no fallback is set or
+                                started loop changes only after its own refusal or no-route
+                                abort, and the setting and refused models survive batch resume. When no fallback is set or
                                 the fallback is refused too, the failed loop names the refused
                                 model and fresh queued items that run a worker end skipped naming
                                 the unavailable model; review-only items still launch.
