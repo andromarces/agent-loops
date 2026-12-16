@@ -1245,6 +1245,81 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(continuedBlockOf(continued)).toContain("until a worker turn or state change");
   }
 });
+
+// Usefulness: verifies a review-only first prompt drops the PR status-read exception, the status-read step line, and the --require-accept continued sentence, while the other modes keep each, so reverting any one gate fails.
+test("a review-only first prompt drops the status-read and require-accept sentences it cannot act on", () => {
+  const render = (mode, extra = {}) =>
+    initialPrompt({
+      task: "T",
+      maxSteps: 10,
+      mode,
+      cwd: "/tmp/work",
+      waitCommand: null,
+      bodyLock: null,
+      ...extra,
+    });
+  const firstBlock = (text) =>
+    text.slice(
+      text.indexOf("You are the orchestrator"),
+      text.indexOf("You must NOT write to GitHub"),
+    );
+  const continuedBlockOf = (text) =>
+    text.slice(
+      text.indexOf("This run continues an earlier run"),
+      text.indexOf("Each child turn ends"),
+    );
+  const ban =
+    "You must NOT edit files, and you must NOT run agent CLIs or background processes directly.";
+  const exception =
+    "The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it.";
+  const reviewOnly = render("review-only");
+  const others = ["work-first", "review-first", null].map((mode) => render(mode));
+  expect(firstBlock(reviewOnly)).toContain(ban);
+  expect(firstBlock(reviewOnly)).not.toContain(exception);
+  expect(firstBlock(reviewOnly).trimEnd().endsWith(ban)).toBe(true);
+  for (const prompt of others) {
+    expect(firstBlock(prompt)).toContain(ban);
+    expect(firstBlock(prompt)).toContain(exception);
+    expect(firstBlock(prompt).includes(ban + " " + exception)).toBe(true);
+  }
+  const claudeReviewOnly = render("review-only", { orchestratorKind: "claude" });
+  expect(firstBlock(claudeReviewOnly)).toContain(
+    ban + "\nThis turn runs in plan mode as a write guard only",
+  );
+  expect(firstBlock(claudeReviewOnly)).not.toContain(exception);
+  const stepLine = (text) =>
+    text.split("\n").find((line) => line.startsWith("Actions that do NOT consume a step:"));
+  expect(stepLine(reviewOnly)).toBe(
+    "Actions that do NOT consume a step: finish, abort, and repair turns.",
+  );
+  for (const prompt of others)
+    expect(stepLine(prompt)).toBe(
+      "Actions that do NOT consume a step: finish, abort, repair turns, and the pull request check status read on a gated run.",
+    );
+  const continuedReviewOnly = continuedBlockOf(render("review-only", { continued: true }));
+  expect(continuedBlockOf(continuedReviewOnly)).toContain(
+    "treat the current state as unreviewed, and dispatch the reviewer on it before you finish.",
+  );
+  expect(continuedBlockOf(continuedReviewOnly)).not.toContain(
+    "Under --require-accept the runtime refuses a finish until you do.",
+  );
+  for (const mode of ["work-first", "review-first", null]) {
+    const continued = continuedBlockOf(render(mode, { continued: true }));
+    expect(continued).toContain(
+      "Under --require-accept the runtime refuses a finish until you do.",
+    );
+  }
+  const restoredReviewOnly = continuedBlockOf(
+    render("review-only", { continued: true, gateRestored: true }),
+  );
+  expect(restoredReviewOnly).toContain(
+    "If its last reviewer turn returned a report, that report counts until a state change: a finish needs no new reviewer turn.",
+  );
+  expect(restoredReviewOnly).not.toContain(
+    "Under --require-accept the runtime refuses a finish until you do.",
+  );
+});
+
 // Usefulness: verifies every follow-up builder omits run_worker in review-only and keeps it elsewhere.
 test("follow-up prompt builders list only actions the run mode accepts", () => {
   const base = { task: "T", maxSteps: 5 };
@@ -3056,6 +3131,120 @@ test("conditional field rules render only in a result prompt that carries the fi
   });
   expect(undeclared).toMatch(/"undeclaredPr":\s*42/);
   expect(undeclared).toMatch(/A finish with "unresolvedCompare": true is refused/);
+});
+// Usefulness: verifies review-only result rules name a reviewer only and drop the worker tmpdir sentences, while the other modes keep the original wording, so reverting any one rule gate fails.
+test("review-only result rules drop worker wording and keep the reviewer sentences", () => {
+  const render = (mode, field, value) =>
+    resultPrompt({
+      result: { role: "reviewer", status: "ok", response: "done", [field]: value },
+      stepsUsed: 1,
+      maxSteps: 5,
+      mode,
+    });
+  const ruleBlock = (text, needle) => {
+    const at = text.indexOf(needle);
+    expect(at, needle).toBeGreaterThanOrEqual(0);
+    const start = text.lastIndexOf("\n- ", at);
+    const end = text.indexOf("\nYou must NOT write to GitHub", at);
+    return text.slice(start === -1 ? at : start, end === -1 ? undefined : end);
+  };
+  const others = ["work-first", "review-first", null];
+  {
+    const needle = "carries localSourceChangedInTurn when";
+    const ro = ruleBlock(
+      render("review-only", "localSourceChangedInTurn", ["src/local.txt"]),
+      needle,
+    );
+    expect(ro).toContain(
+      "A reviewer envelope carries localSourceChangedInTurn when a copied source changed inside that turn window.",
+    );
+    expect(ro).not.toContain("A worker or reviewer envelope");
+    expect(ro).toContain("Report it under open, and ask the user before refreshing the copy.");
+    for (const mode of others) {
+      const other = ruleBlock(render(mode, "localSourceChangedInTurn", ["src/local.txt"]), needle);
+      expect(other).toContain(
+        "A worker or reviewer envelope carries localSourceChangedInTurn when",
+      );
+    }
+  }
+  {
+    const needle = "points outside the report record adds";
+    const ro = ruleBlock(render("review-only", "reportOutsideBlockLabels", ["Why"]), needle);
+    expect(ro).toContain("A reviewer report whose value points outside the report record adds");
+    expect(ro).not.toContain("A worker or reviewer report");
+    expect(ro).toContain(
+      "Dispatch one turn of the same role that asks for the named result inside the report record.",
+    );
+    for (const mode of others) {
+      const other = ruleBlock(render(mode, "reportOutsideBlockLabels", ["Why"]), needle);
+      expect(other).toContain(
+        "A worker or reviewer report whose value points outside the report record adds",
+      );
+    }
+  }
+  {
+    const needle = "value equals an init task value adds";
+    const ro = ruleBlock(render("review-only", "reportCopiedTaskLabels", ["Conclusion"]), needle);
+    expect(ro).toContain("A reviewer report whose value equals an init task value adds");
+    expect(ro).not.toContain("A worker or reviewer report");
+    expect(ro).toContain(
+      "Dispatch one turn of the same role that asks for the copied result, restated inside the report record.",
+    );
+    for (const mode of others) {
+      const other = ruleBlock(render(mode, "reportCopiedTaskLabels", ["Conclusion"]), needle);
+      expect(other).toContain(
+        "A worker or reviewer report whose value equals an init task value adds",
+      );
+    }
+  }
+  {
+    const needle = "carries inheritedTmpdirEntries only when";
+    const dropped = [
+      "A worker turn reads the literal roots independently of the inherited directory.",
+      "A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.",
+      "The worker inherited read is bounded at 5 seconds.",
+      "A read that passes the bound drops only the inherited entries and logs a warning.",
+      "An absent inherited entry then proves nothing.",
+      "A worker turn fills the cap with its literal-root entries first, then adds inherited entries.",
+      "A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.",
+    ];
+    const ro = ruleBlock(render("review-only", "inheritedTmpdirEntries", ["x"]), needle);
+    expect(ro).toContain(
+      "A reviewer envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too.",
+    );
+    expect(ro).toContain(
+      "The field also covers a literal system temporary directory during the turn.",
+    );
+    expect(ro).not.toContain("A reviewer or worker envelope carries");
+    expect(ro).toContain(
+      "Every reviewer turn that read the directories before it started carries the field",
+    );
+    expect(ro).not.toContain("Every reviewer or worker turn that read the directories");
+    for (const sentence of dropped) expect(ro, sentence).not.toContain(sentence);
+    expect(ro.toLowerCase()).not.toContain("worker");
+    expect(ro).toContain(
+      "An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`.",
+    );
+    expect(ro).toContain(
+      "literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry",
+    );
+    expect(ro).toContain("That covers a registered/ name and an SQLite -shm or -wal sidecar.");
+    expect(ro).toContain(
+      "An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report.",
+    );
+    expect(ro).toContain("The parent never deletes an entry that inheritedTmpdirEntries names");
+    expect(ro).toContain("A reviewer Notes line never makes an entry safe to delete.");
+    for (const mode of others) {
+      const other = ruleBlock(render(mode, "inheritedTmpdirEntries", ["x"]), needle);
+      expect(other).toContain(
+        "A reviewer or worker envelope carries inheritedTmpdirEntries only when",
+      );
+      expect(other).toContain(
+        "Every reviewer or worker turn that read the directories before it started carries the field",
+      );
+      for (const sentence of dropped) expect(other, sentence).toContain(sentence);
+    }
+  }
 });
 
 // Usefulness: verifies the headless prompt renders only the json report follow-up rules.

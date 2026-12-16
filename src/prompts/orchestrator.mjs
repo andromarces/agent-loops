@@ -141,9 +141,12 @@ function sharedBodyEditBlock(bodyLock) {
 
 // Conditional field rules of the result prompt. Each rule renders only on a turn whose envelope
 // carries that field (ADR 0257).
-const LOCAL_SOURCE_RULE = [
-  "- A worker or reviewer envelope carries localSourceChangedInTurn when a copied source changed inside that turn window. The field names the paths only, at most 20, and never content. The user or another process can cause the change too. Report it under open, and ask the user before refreshing the copy.",
-].join("\n");
+function localSourceRule(mode) {
+  const who = mode === "review-only" ? "A reviewer envelope" : "A worker or reviewer envelope";
+  return [
+    `- ${who} carries localSourceChangedInTurn when a copied source changed inside that turn window. The field names the paths only, at most 20, and never content. The user or another process can cause the change too. Report it under open, and ask the user before refreshing the copy.`,
+  ].join("\n");
+}
 
 const SHARED_GIT_RULE = [
   "- A worker envelope carries sharedGitChanged for shared Git state changed outside the work tree, such as core.hooksPath, a hooks/ file, or a remote. The field names the items, such as core.hooksPath, hooks/pre-push, and remote.origin. It names a key only, never a value or a URL. A change there affects the main work tree and every other linked work tree. workTree does not show it. Report it in the finish summary under open.",
@@ -176,15 +179,28 @@ const LOCKFILE_RULE = [
   "- For a non-Node file, run only the setup that its toolchain documents for those tests in the work tree before the next reviewer dispatch. A changed dependency file that no test setup reads needs no action: record that judgment under open. Never install outside the work tree. A failed worker turn carries the field too. A turn that changed none carries no field. It redacts each path like the other path fields, names at most 20 paths, and keeps a fixed root lockfile name byte-identical.",
 ].join("\n");
 
-const INHERITED_TMPDIR_RULE = [
-  "- A reviewer or worker envelope carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too. The field also covers a literal system temporary directory during the turn. A worker turn reads the literal roots independently of the inherited directory. A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the inherited entries and logs a warning.",
-  "- An absent inherited entry then proves nothing. The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under `notes` in the finish summary, by name, and never under `open`.",
-  "- A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
-  "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX, and macOS adds the resolved getconf DARWIN_USER_TEMP_DIR root. A failed or empty read of that macOS root drops only that root and logs one warning. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
-  "- The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable. A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.",
-  "- An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it. Every reviewer or worker turn that read the directories before it started carries the field, a failed, halted, or canceled turn too. The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user.",
-  "- A reviewer Notes line never makes an entry safe to delete. Another process can hold a matching name.",
-].join("\n");
+function inheritedTmpdirRule(mode) {
+  const reviewOnly = mode === "review-only";
+  const who = reviewOnly ? "A reviewer envelope" : "A reviewer or worker envelope";
+  const workerRead =
+    " A worker turn reads the literal roots independently of the inherited directory. A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported. The worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the inherited entries and logs a warning.";
+  const absent = reviewOnly ? "" : "An absent inherited entry then proves nothing. ";
+  const capOrder = reviewOnly
+    ? ""
+    : " A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.";
+  const everyTurn = reviewOnly
+    ? "Every reviewer turn that read the directories"
+    : "Every reviewer or worker turn that read the directories";
+  return [
+    `- ${who} carries inheritedTmpdirEntries only when entries appeared directly in the inherited temporary directory, and such an entry is reported too. The field also covers a literal system temporary directory during the turn.${reviewOnly ? "" : workerRead}`,
+    `- ${absent}The field names the entries, redacted like the test command output, and never their content, at most 20. It is a diagnostic: the directories are shared with other processes. The runtime cannot attribute an entry to the turn, and it does not delete one. The field creates no open item by itself, and it never refuses a finish. An unattributed name with the literal-tmp/ prefix goes under \`notes\` in the finish summary, by name, and never under \`open\`.`,
+    "- A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item. Any other unattributed name with that prefix still goes under `notes`. Every other unattributed entry adds no `open` item and no `notes` item.",
+    "- That covers a registered/ name and an SQLite -shm or -wal sidecar. It goes nowhere in the finish summary. `open` stays `none` when nothing else is open. The literal system temporary directories are /tmp and /private/tmp on POSIX, and macOS adds the resolved getconf DARWIN_USER_TEMP_DIR root. A failed or empty read of that macOS root drops only that root and logs one warning. There are none on Windows, where a Git Bash /tmp resolves to the inherited directory. A name with the prefix literal-tmp/ is an entry of a literal system temporary directory, such as /tmp/x on macOS.",
+    `- The prompt forbids that write, and the field names it after the turn. The entry is unattributed like every other entry, and a turn that reports its own leftover makes it actionable. A name with the prefix registered/ is the turn directory of another agent-loop process, most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by itself.${capOrder}`,
+    `- An entry that a turn explicitly reports as its own leftover stays actionable: report it under open and name the turn report. A runtime cleanup failure appears only in the runtime warning, and the parent adds no open item for it. ${everyTurn} before it started carries the field, a failed, halted, or canceled turn too. The parent never deletes an entry that inheritedTmpdirEntries names, and it leaves removal to the user.`,
+    "- A reviewer Notes line never makes an entry safe to delete. Another process can hold a matching name.",
+  ].join("\n");
+}
 
 const PACKAGE_STORE_RULE = [
   "- A reviewer envelope carries packageStoreEntries only when entries changed in the pnpm package store. An install that wrote to the store is one cause. The field names the entries, relative to the store root, redacted like the test command output, and never their content, at most 20.",
@@ -229,31 +245,33 @@ function reportFormatBlock(mode) {
 
 // The follow-up rule of outside-block pointers and copied init task values, worded for the run
 // report format (ADR 0190, ADR 0257).
-function reportOutsideBlockLabelsRule() {
-  return "- A worker or reviewer report whose value points outside the report record adds `reportOutsideBlockLabels`. Dispatch one turn of the same role that asks for the named result inside the report record.";
+function reportOutsideBlockLabelsRule(mode) {
+  const who = mode === "review-only" ? "A reviewer report" : "A worker or reviewer report";
+  return `- ${who} whose value points outside the report record adds \`reportOutsideBlockLabels\`. Dispatch one turn of the same role that asks for the named result inside the report record.`;
 }
 
-function reportCopiedTaskLabelsRule() {
-  return "- A worker or reviewer report whose value equals an init task value adds `reportCopiedTaskLabels`. Dispatch one turn of the same role that asks for the copied result, restated inside the report record.";
+function reportCopiedTaskLabelsRule(mode) {
+  const who = mode === "review-only" ? "A reviewer report" : "A worker or reviewer report";
+  return `- ${who} whose value equals an init task value adds \`reportCopiedTaskLabels\`. Dispatch one turn of the same role that asks for the copied result, restated inside the report record.`;
 }
 
 const carriesField = (value) => (Array.isArray(value) ? value.length > 0 : Boolean(value));
 
 // The field rules of one result prompt, grouped by the result fields they handle.
-function resultFieldRules(result) {
+function resultFieldRules(result, mode) {
   const rules = [];
-  if (carriesField(result.localSourceChangedInTurn)) rules.push(LOCAL_SOURCE_RULE);
+  if (carriesField(result.localSourceChangedInTurn)) rules.push(localSourceRule(mode));
   if (carriesField(result.sharedGitChanged)) rules.push(SHARED_GIT_RULE);
   if (carriesField(result.mainWorkTreeChanged)) rules.push(MAIN_WORK_TREE_CHANGED_RULE);
   if (carriesField(result.mainWorkTreeFastForward)) rules.push(MAIN_WORK_TREE_FAST_FORWARD_RULE);
   if (carriesField(result.mainWorkTreeChangedInTurn)) rules.push(MAIN_WORK_TREE_IN_TURN_RULE);
   if (carriesField(result.lockfileChanged)) rules.push(LOCKFILE_RULE);
-  if (carriesField(result.inheritedTmpdirEntries)) rules.push(INHERITED_TMPDIR_RULE);
+  if (carriesField(result.inheritedTmpdirEntries)) rules.push(inheritedTmpdirRule(mode));
   if (carriesField(result.packageStoreEntries)) rules.push(PACKAGE_STORE_RULE);
   if (carriesField(result.hookOutsideSlot)) rules.push(HOOK_OUTSIDE_SLOT_RULE);
   if (carriesField(result.testRun)) rules.push(TEST_RUN_RULE);
-  if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule());
-  if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule());
+  if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule(mode));
+  if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
   return rules;
 }
@@ -650,7 +668,11 @@ function continuedBlock(continued, gateRestored, mode = null) {
         : "If its last reviewer turn accepted, that accept counts until a worker turn or state change: a finish needs no new reviewer turn.";
     return `\n- ${CONTINUED_LEAD} The work tree is the state that run last reviewed, so the runtime restored its completion gate state. ${lastSentence}`;
   }
-  return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish. Under --require-accept the runtime refuses a finish until you do.`;
+  const requireAcceptSentence =
+    mode === "review-only"
+      ? ""
+      : " Under --require-accept the runtime refuses a finish until you do.";
+  return `\n- ${CONTINUED_LEAD} The runtime carries over no reviewer accept: treat the current state as unreviewed, and dispatch the reviewer on it before you finish.${requireAcceptSentence}`;
 }
 
 /**
@@ -811,7 +833,7 @@ export function initialPrompt({
     `
 You are the orchestrator in an automated multi-agent coding loop.
 Your role is to direct the workflow to complete the user task.
-You must NOT edit files, and you must NOT run agent CLIs or background processes directly. The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it.${planModeBlock(orchestratorKind)}
+You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${REMOTE_WRITE_RULE}
 
 You have ${reviewOnly ? "one child role" : "two child roles"}:
@@ -819,7 +841,7 @@ ${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and re
 
 You have a maximum step budget of ${maxSteps} steps.
 A step is consumed only when you dispatch a child role (${reviewOnly ? "run_reviewer" : "run_worker or run_reviewer"}).
-Actions that do NOT consume a step: finish, abort, repair turns, and the pull request check status read on a gated run.
+Actions that do NOT consume a step: finish, abort, ${reviewOnly ? "and repair turns." : "repair turns, and the pull request check status read on a gated run."}
 
 Respond with one JSON object and nothing else. A \`\`\`json fence is accepted.
 Supported action formats:
@@ -944,7 +966,7 @@ export function resultPrompt({
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
-  const fieldRules = resultFieldRules(result);
+  const fieldRules = resultFieldRules(result, mode);
   const payload = {
     role: result.role,
     status: result.status,
