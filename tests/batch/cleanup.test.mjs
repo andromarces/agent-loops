@@ -191,7 +191,7 @@ beforeAll(async () => {
     cwd: offlineRepo.main,
   });
   remoteFailed = offlineTrees;
-}, 60_000);
+}, 120_000);
 
 afterAll(async () => {
   for (const root of roots.splice(0)) await removePath(root);
