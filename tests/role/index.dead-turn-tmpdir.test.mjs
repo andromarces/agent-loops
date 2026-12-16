@@ -1385,16 +1385,32 @@ test("the dead-turn wait starts a liveness read at the shared deadline", async (
 // In-process: the helper settles after the race bound; no process is started.
 test("a liveness read that reaches its bound waits for the read to settle", async () => {
   let settled = false;
-  const helper = delay(40).then(() => {
-    settled = true;
-    return { value: false };
+  // The helper starts its 40 ms settlement only when the second clock sample releases it.
+  // That sample is taken after the bound race times out, when the settlement timer starts,
+  // so the helper cannot settle before the bound however long the start is delayed.
+  // After the release it still settles later, so a read that does not wait for settlement
+  // leaves `settled` false.
+  let releaseHelper;
+  const helperGate = new Promise((resolve) => {
+    releaseHelper = resolve;
   });
+  const helper = helperGate
+    .then(() => delay(40))
+    .then(() => {
+      settled = true;
+      return { value: false };
+    });
 
   const startedAt = performance.now();
   // Only the first clock sample is fixed at `startedAt`, so the printed bound is exactly 10 ms.
   // Later samples use the real clock, so the settlement wait derives from the one absolute deadline.
+  // The second sample releases the helper.
   let samples = 0;
-  const now = () => (samples++ === 0 ? startedAt : performance.now());
+  const now = () => {
+    const sample = samples++;
+    if (sample === 1) releaseHelper();
+    return sample === 0 ? startedAt : performance.now();
+  };
   const outcome = await readLiveness(
     helper,
     startedAt + 10,
