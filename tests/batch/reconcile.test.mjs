@@ -13,11 +13,12 @@ const OTHER = "b".repeat(40);
 const BRANCH = "batch/1/7";
 
 // The fetch argument list of one branch, spelled out literally so the stubs stay an independent
-// check. `--refmap=` drops the configured mappings, and the explicit refspec names the
-// remote-tracking ref.
+// check. `--no-tags` follows no tag, `--refmap=` drops the configured mappings, and the explicit
+// refspec names the remote-tracking ref.
 const fetchKey = (branch) =>
   JSON.stringify([
     "fetch",
+    "--no-tags",
     "--refmap=",
     "origin",
     `+refs/heads/${branch}:refs/remotes/origin/${branch}`,

@@ -301,14 +301,20 @@ export async function isWorkTreeCleanAndPushed(workTree, repo, { runner = git } 
 }
 
 /**
- * The fetch arguments for one branch. The explicit refspec writes `refs/remotes/origin/<branch>`,
- * and `--refmap=` drops the configured mappings, so the fetch never depends on
- * `remote.origin.fetch`: a single-branch clone still updates the remote-tracking ref, and a
- * configured mapping into `refs/heads/*` never makes a branch checked out in another work tree a
- * fetch target.
+ * The fetch arguments for one branch. `--no-tags` follows no tag, and `--refmap=` drops the
+ * configured mappings, so the fetch never depends on `remote.origin.fetch`: the explicit
+ * refspec updates `refs/remotes/origin/<branch>` in a single-branch clone, a configured mapping
+ * into `refs/heads/*` never targets a branch checked out elsewhere, and a tag the clone holds
+ * never fails the fetch.
  */
 export function fetchBranchArgs(branch) {
-  return ["fetch", "--refmap=", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`];
+  return [
+    "fetch",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ];
 }
 
 /** Fetches one branch from `origin` into its remote-tracking ref and returns that head, or null. */
