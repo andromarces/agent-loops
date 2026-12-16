@@ -220,7 +220,7 @@ ${windowsBullets}  - One argument after -- keeps the shell-string form.
 // The two body-lock command forms. The worker prompt renders them through `bodyLockCommandForms`,
 // so both name the Node binary and CLI script of the run.
 export const BODY_LOCK_APPEND_COMMAND = () =>
-  "body-lock --repo <owner>/<repo> --number <n> --append <line> [--append <line>...] [--kind issue|pr]";
+  "body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]";
 export const BODY_LOCK_COMMAND = () => "body-lock --repo <owner>/<repo> --number <n> -- <command>";
 
 /**
@@ -276,7 +276,7 @@ export function bodyLockRule(options) {
     .map(({ shell, command }) => `${shell}: ${command}`)
     .join(" ; ");
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of this run. For an append-only edit: ${appendCommands}. Each --append takes one line, and --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of this run. For an append-only edit: ${appendCommands}. Write one line per row to a file outside the repository with your file-edit tool or a quoted heredoc. A shell can expand a line in an argument, and --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command

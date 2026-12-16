@@ -4,18 +4,27 @@
 
 partially-superseded
 
-Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it, and every other decision stays in force.
+Superseded by [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) in part: decision 7's rule that the resumed worker prompt states the append form. Full turns and the rule copies keep it, and every other decision stays in force except the parts superseded by ADR 0271.
 
 Decision 7's rule that every render path carries the body-edit rules is superseded by
 [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md). The body-edit rules now
 render only for a PR run or an issue task. The duplicate restore copy is removed. Every other
-decision, consequence, and alternative stays in force.
+decision, consequence, and alternative stays in force except the parts superseded by
+[ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md).
+
+Superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md) in part:
+Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule
+as far as it renders that form alone. No consequence bullet states the only-line-input rule, so
+every consequence stays in force as scoped here. Every other decision, consequence, and
+alternative stays in force.
 
 ## Superseded by
 
 [ADR 0256: Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) partially supersedes this ADR. The replaced part is decision 7's rule that the resumed worker prompt states the append form.
 
-[ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force.
+[ADR 0260: Deduplicate, move, and gate the worker body-edit rules](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) partially supersedes this ADR. The replaced part is decision 7's rule that every render path carries the body-edit rules. Every other decision, consequence, and alternative stays in force except the parts superseded by ADR 0271.
+
+[ADR 0271: Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) partially supersedes this ADR. The replaced parts are Alternative 2, decision 1's rule that `--append` is the only line input, and decision 7's rule as far as it renders that form alone. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -50,13 +59,13 @@ worker script holds the restore logic.
 
 ## Decision
 
-1. **Append form.** `agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]` selects the append form. Each `--append` takes one line, and a value with a line break, an empty value, or another body-lock option is refused. `--kind` defaults to `issue`; `pr` reads and writes a pull request body. The append form takes no command after `--`, and a bad or missing argument is refused before any read or write.
+1. **Append form.** `agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]` selects the append form. Each `--append` takes one line, and a value with a line break, an empty value, or another body-lock option is refused. `--kind` defaults to `issue`; `pr` reads and writes a pull request body. The append form takes no command after `--`, and a bad or missing argument is refused before any read or write. _The only-line-input part is superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md)._
 2. **Same lock.** The append form runs inside the same machine-wide lock of that repository and number as the command form, and covers an issue body and a pull request body.
 3. **JSON read.** The body is read as JSON with `gh issue view <n> --repo <owner>/<repo> --json body`, or `gh pr view` for a pull request, and `.body` is taken from the parsed reply. A truncated or failed first read makes no edit. A truncated or failed re-read follows the one append write that already ran and stops every further write.
 4. **Append only missing lines.** Only a line that the body does not already hold is appended, so a retry adds no duplicate. When every given line is present, the command writes nothing and makes no `gh ... edit` call. Lines are compared with the line ending removed. A body that uses CRLF keeps CRLF, and each appended line uses the body's own line ending.
 5. **Write, re-read, verify, restore.** The command writes with `--body-file` and re-reads the same way as the first read. A re-read that exits nonzero, is empty, or does not parse is a failed re-read: the one append write that already ran can stay, it restores nothing, writes nothing more, and reports the failure. After a valid re-read, the command verifies that every line of the first read and every appended line is present. It restores only the missing lines from that valid re-read, and it reports each missing line and the final outcome. A missing line of the first read is reported by its line number, so no body text beyond the caller's own line text reaches a log line.
 6. **Exit codes and logs.** The exit codes and messages follow the body-lock conventions. Start, success, failure, and each unexpected state are logged at the operational boundary with the existing logger levels. A cancel at any phase, including the body-file preparation, exits 130, starts no further call, and logs no success; a write that already ran can stay. No log line holds a token or a body byte beyond the line text that the caller passed.
-7. **Prompt and reference rule.** The worker rule points an append-only edit at the append form. An edit that is not append-only keeps the read-write-read rule with its restore. Every render path carries the rule: the first-turn and resumed worker prompts, both branches of `bodyLockRule`, the orchestrator prompt, and the body-lock reference.
+7. **Prompt and reference rule.** The worker rule points an append-only edit at the append form. An edit that is not append-only keeps the read-write-read rule with its restore. Every render path carries the rule: the first-turn and resumed worker prompts, both branches of `bodyLockRule`, the orchestrator prompt, and the body-lock reference. _As far as it renders the `--append <line>` form alone, superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md)._
 8. **The command form is unchanged.** The existing `body-lock -- <command>` form keeps its behavior. The append logic lives in the new form only.
 
 ## Consequences
@@ -71,7 +80,7 @@ worker script holds the restore logic.
 ## Alternatives
 
 1. **Keep the append steps in a worker script.** Not taken. It is the defect this ADR fixes: each worker writes the same restore logic, and one step can be wrong.
-2. **Read the appended lines from a file.** Not taken. One line per `--append` keeps the appended text explicit, and a file adds a second read and a path rule.
+2. **Read the appended lines from a file.** Not taken. One line per `--append` keeps the appended text explicit, and a file adds a second read and a path rule. _Superseded by [ADR 0271](0271-add-a-file-input-to-the-body-lock-append-form.md)._
 3. **Skip the verification and restore in the CLI.** Not taken. Another writer can still drop a line, and the CLI is the one place that already holds the lock and the re-read.
 
 ## Authors

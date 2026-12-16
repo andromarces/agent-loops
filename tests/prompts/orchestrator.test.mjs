@@ -1834,7 +1834,8 @@ test("the worker prompt carries the body-lock commands and body edit steps", () 
     { pr: 42 },
   ).replace(/\s+/g, " ");
   expect(worker).toContain('"/opt/node/bin/node" "/opt/agent-loop/src/cli.mjs" body-lock --repo');
-  expect(worker).toContain("--append <line>");
+  expect(worker).toContain("--append-file <path>");
+  expect(worker).not.toContain("--append <line>");
   expect(worker).toContain("gh pr view <pr> --repo <owner>/<repo> --json body");
   expect(worker).toContain("wc -c < <file>");
   expect(worker).toContain("body-diff <first file> <edited file>");

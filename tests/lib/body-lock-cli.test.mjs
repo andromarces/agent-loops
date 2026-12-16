@@ -296,6 +296,7 @@ test("the body-lock help names the append form", async () => {
   expect(await runBodyLock(["--help"])).toBe(0);
   const help = logs.join(" ").replace(/\s+/g, " ");
   expect(help).toContain("--append <line>");
+  expect(help).toContain("--append-file <path>");
   expect(help).toContain("--kind issue|pr");
   expect(help).toMatch(/append form/i);
   expect(help).toMatch(/takes no command after --/i);
@@ -493,6 +494,8 @@ test("an append value that is a flag or empty is a usage error", async () => {
     ["--repo", "owner/repo", "--number", "7", "--append", "--number"],
     ["--repo", "owner/repo", "--number", "7", "--append", "--wait"],
     ["--repo", "owner/repo", "--number", "7", "--append", "--kind"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "--append-file"],
+    ["--repo", "owner/repo", "--number", "7", "--append", "--append-file=x"],
     ["--repo", "owner/repo", "--number", "7", "--append", "--"],
     ["--repo", "owner/repo", "--number", "7", "--append", ""],
     ["--repo", "owner/repo", "--number", "7", "--append", "one", "--"],
@@ -883,3 +886,198 @@ test("a CRLF body keeps CRLF and appends with CRLF", async () => {
   expect(editCalls()).toHaveLength(1);
   expect(body()).toBe("kept\r\nsecond\r\nadded\r\n");
 });
+
+const appendFileArgv = (file, extra = []) => [
+  "--repo",
+  "owner/repo",
+  "--number",
+  "7",
+  ...extra,
+  "--append-file",
+  file,
+];
+
+// Usefulness: issue #2367 — the parser selects the append form from --append-file alone, in both
+// value forms, so a file-only call needs no --append line and keeps --kind and repo checks.
+test("the parser selects the append form from --append-file alone", () => {
+  expect(parseBodyLockArgs(appendFileArgv("lines.txt"), {})).toMatchObject({
+    appendFile: "lines.txt",
+    kind: "issue",
+  });
+  expect(
+    parseBodyLockArgs(
+      ["--repo", "owner/repo", "--number", "7", "--kind=pr", "--append-file=lines.txt"],
+      {},
+    ),
+  ).toMatchObject({ appendFile: "lines.txt", kind: "pr" });
+  expect(
+    parseBodyLockArgs(["--repo", "owner/repo", "--number", "7", "--append", "one"], {}),
+  ).toMatchObject({ append: ["one"] });
+});
+
+// Usefulness: issue #2367 — a second --append-file, a missing value, and an empty value are
+// usage errors at parse time, so no file is read for a call that already fails.
+test("a repeated, missing, or empty --append-file value is a usage error", () => {
+  for (const argv of [
+    ["--repo", "owner/repo", "--number", "7", "--append-file", "a.txt", "--append-file", "b.txt"],
+    ["--repo", "owner/repo", "--number", "7", "--append-file"],
+    ["--repo", "owner/repo", "--number", "7", "--append-file="],
+    ["--repo", "owner/repo", "--number", "7", "--append-file", ""],
+    ["--number", "7", "--append-file", "a.txt"],
+    ["--repo", "owner/repo", "--append-file", "a.txt"],
+    ["--repo", "owner/repo", "--number", "7", "--append-file", "a.txt", "--", "run"],
+  ]) {
+    expect(usageRefusal(() => parseBodyLockArgs(argv, {})).usage, argv.join(" ")).toBe(true);
+  }
+});
+
+// Usefulness: issue #2367 — LF and CRLF rows append with and without a final line ending, and a
+// leading byte order mark is dropped, so rows from an editor land exactly as written.
+test("append-file rows append with LF, CRLF, no final ending, and a byte order mark", async () => {
+  const ctx = await setup();
+  const cases = [
+    ["one\ntwo\n", "kept\none\ntwo\n"],
+    ["one\ntwo", "kept\none\ntwo\n"],
+    ["one\r\ntwo\r\n", "kept\none\ntwo\n"],
+    ["one\r\ntwo", "kept\none\ntwo\n"],
+  ];
+  for (const [content, expected] of cases) {
+    const file = join(ctx.cwd, "lines.txt");
+    await writeFile(file, content, "utf8");
+    const { gh, body } = fakeGh("kept\n");
+    expect(await runBodyLock(appendFileArgv(file), { gh })).toBe(0);
+    expect(body()).toBe(expected);
+  }
+  const bomFile = join(ctx.cwd, "bom.txt");
+  await writeFile(
+    bomFile,
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("bom-line\n")]),
+  );
+  const bom = fakeGh("kept\n");
+  expect(await runBodyLock(appendFileArgv(bomFile), { gh: bom.gh })).toBe(0);
+  expect(bom.body()).toBe("kept\nbom-line\n");
+});
+
+// Usefulness: issue #2367 — rows that look like options stay literal lines, so a checklist that
+// quotes a flag is appended unchanged instead of refused as a flag value.
+test("append-file rows that look like options stay literal lines", async () => {
+  const ctx = await setup();
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, "--kind\n--help\n--\n", "utf8");
+  const { gh, body } = fakeGh("kept\n");
+  expect(await runBodyLock(appendFileArgv(file), { gh })).toBe(0);
+  expect(body()).toBe("kept\n--kind\n--help\n--\n");
+});
+
+// Usefulness: issue #2367 — --append lines come before file rows whatever the argument order, so
+// a combined call has one stable order.
+test("append-file rows come after --append lines in any argument order", async () => {
+  const ctx = await setup();
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, "file-one\n", "utf8");
+  for (const argv of [
+    appendFileArgv(file, ["--append", "cli-one"]),
+    ["--repo", "owner/repo", "--number", "7", "--append-file", file, "--append", "cli-one"],
+  ]) {
+    const { gh, body } = fakeGh("kept\n");
+    expect(await runBodyLock(argv, { gh })).toBe(0);
+    expect(body()).toBe("kept\ncli-one\nfile-one\n");
+  }
+});
+
+// Usefulness: issue #2367 — a file whose rows are all present writes nothing, so a retry of a
+// file append adds no duplicate.
+test("an all-present append-file makes no write", async () => {
+  const ctx = await setup();
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, "added\n", "utf8");
+  const { gh, calls, editCalls } = fakeGh("kept\nadded\n");
+  expect(await runBodyLock(appendFileArgv(file), { gh })).toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(editCalls()).toHaveLength(0);
+});
+
+// Usefulness: issue #2367 — each refused file is exit 64 before the lock and before any gh call,
+// so a bad file never writes a body and never holds the lock.
+test("each refused append-file is exit 64 with no gh call and no lock", async () => {
+  const ctx = await setup();
+  const write = async (name, content) => {
+    const file = join(ctx.cwd, name);
+    await writeFile(file, content);
+    return file;
+  };
+  const cases = [
+    ["missing", join(ctx.cwd, "no-such.txt")],
+    ["directory", ctx.cwd],
+    ["empty", await write("empty.txt", "")],
+    ["bom-only", await write("bom.txt", Buffer.from([0xef, 0xbb, 0xbf]))],
+    ["invalid-utf8", await write("bad.txt", Buffer.from([0x61, 0xff, 0x0a]))],
+    ["empty-row", await write("empty-row.txt", "one\n\ntwo\n")],
+    ["only-line-ending", await write("eol.txt", "\n")],
+    ["bare-cr", await write("cr.txt", "one\rtwo\n")],
+  ];
+  for (const [label, file] of cases) {
+    const { gh, calls } = fakeGh("kept\n");
+    const errors = captureErrors();
+    const code = await runBodyLock(appendFileArgv(file), { gh });
+    expect(code, label).toBe(64);
+    expect(calls, label).toEqual([]);
+    expect(existsSync(bodyLockFile("owner/repo", 7)), label).toBe(false);
+    expect(errors.join(" "), label).not.toContain("one\rtwo");
+  }
+});
+
+// Usefulness: issue #2367 — the real CLI entry appends a line with backticks, $, and both quotes
+// unchanged through a fake gh on PATH, on POSIX and on Windows, so no shell expansion mangles it.
+// Process: the CLI and the fake gh are real processes.
+test("the real CLI appends a shell-character line from a file unchanged", async () => {
+  const ctx = await setup();
+  const line = "- item `tick` $VAR 'single' \"double\"";
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, line + "\n", "utf8");
+  const bin = join(ctx.cwd, "bin");
+  await mkdir(bin, { recursive: true });
+  const state = join(ctx.cwd, "state.txt");
+  await writeFile(state, "kept\n", "utf8");
+  const fakeGhScript = join(ctx.cwd, "fake-gh.mjs");
+  await writeFile(
+    fakeGhScript,
+    [
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "const state = process.env.FAKE_GH_STATE;",
+      "const args = process.argv.slice(2);",
+      "if (args[1] === 'view') { process.stdout.write(JSON.stringify({ body: readFileSync(state, 'utf8') })); }",
+      "else if (args[1] === 'edit') { writeFileSync(state, readFileSync(args[args.indexOf('--body-file') + 1], 'utf8')); }",
+      "else { process.exit(1); }",
+    ].join("\n"),
+    "utf8",
+  );
+  if (process.platform === "win32") {
+    await writeFile(join(bin, "gh.cmd"), `@echo off\r\nnode "${fakeGhScript}" %*\r\n`, "utf8");
+  } else {
+    await writeFile(join(bin, "gh"), `#!/bin/sh\nexec node '${fakeGhScript}' "$@"\n`, {
+      mode: 0o755,
+    });
+  }
+  const child = spawn(
+    process.execPath,
+    [CLI, "body-lock", "--repo", "owner/repo", "--number", "7", "--append-file", file],
+    {
+      cwd: ctx.cwd,
+      env: {
+        ...process.env,
+        PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH}`,
+        FAKE_GH_STATE: state,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  child.stdout.resume();
+  const code = await new Promise((resolve) => child.on("close", resolve));
+  expect(code, stderr).toBe(0);
+  expect(await readFile(state, "utf8")).toBe("kept\n" + line + "\n");
+}, 60_000);

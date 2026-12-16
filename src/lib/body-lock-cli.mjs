@@ -1,7 +1,7 @@
 // The `agent-loop body-lock` command (ADR 0208, ADR 0238). It parses one repository and number,
 // waits for the machine-wide lock of that body, and either runs one command while it holds the
 // lock or appends the given lines to the body itself.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runGh } from "./checks/gh-api.mjs";
@@ -21,6 +21,7 @@ Usage:
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] [--] "<command>"
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--kind issue|pr] -- <executable> <argument> [<argument>...]
   agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] --append <line> [--append <line> ...] [--kind issue|pr]
+  agent-loop body-lock --repo <owner>/<repo> --number <n> [--wait <seconds>] [--append-file <path>] [--kind issue|pr]
 
 Runs a command only while this process holds the machine-wide exclusive lock of
 one issue or pull request body. Workers of concurrent loops on this machine
@@ -38,6 +39,8 @@ nothing more. A valid re-read restores only the missing lines and reports each
 one. A cancel at any phase, including the body-file preparation, exits 130,
 starts no further call, and reports no success; the write that already ran can
 stay. The append form takes no command after --.
+For a line that holds shell characters, write the lines to a file and pass it with
+--append-file <path>. The file holds one line per row, and a shell does not expand its rows.
 
 The lock covers only writers on this machine that take it. A human edit or an
 edit from another machine takes no lock and still races.
@@ -61,7 +64,15 @@ Options:
                          this command is refused. With --append, no command runs,
                          and every given line that the body already holds is
                          skipped.
-  --kind issue|pr        Body kind for --append. Defaults to issue. A pull
+  --append-file <path>   Read the lines to append from a UTF-8 file, one line per
+                         row. LF and CRLF row endings are accepted, and a leading
+                         byte order mark is dropped. Use it for a line that holds
+                         shell characters, such as backticks or a dollar sign. It
+                         is accepted once, and it combines with --append; the
+                         --append lines come first. A missing, unreadable, or
+                         empty file, invalid UTF-8, a bare carriage return, and
+                         an empty row are usage errors before any lock or read.
+  --kind issue|pr        Body kind for --append and --append-file. Defaults to issue. A pull
                          request uses gh pr view and gh pr edit. The
                          command form accepts the flag and does not use it.
   --wait <seconds>       Wait bound for the lock, not an exact maximum. Defaults to
@@ -136,22 +147,24 @@ Exit codes:
 // A value of --append that names another option of this command, or the empty value, is a usage
 // error before any read. A line that starts with a dash and a space, such as a checklist item,
 // stays a line.
-const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append|kind|help)(?:=.*)?|-h|--)$/;
+const APPEND_FLAG_VALUE = /^(?:--(?:repo|number|wait|append-file|append|kind|help)(?:=.*)?|-h|--)$/;
 
 /**
  * Parses the `body-lock` argv. Two or more arguments after `--` form an argument vector, returned
  * as `command` plus `args`; one argument keeps the shell-string form, returned as `command`
- * alone. Repeated `--append` values select the append form, returned as `append` plus `kind`.
+ * alone. Repeated `--append` values and one `--append-file` path select the append form,
+ * returned as `append` plus `kind` and `appendFile` when given; the file is read after parsing.
  * A flag wins over its environment value, which is read only when the flag is absent; an empty
  * environment value counts as unset. Throws an error with `usage: true` on an invalid value that
  * applies.
- * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], kind: "issue" | "pr" }}
+ * @returns {{ help: true } | { repo: string, number: number, waitSeconds: number, command: string, args?: string[] } | { repo: string, number: number, waitSeconds: number, append: string[], appendFile?: string, kind: "issue" | "pr" }}
  */
 export function parseBodyLockArgs(argv, env = process.env) {
   let repo = null;
   let number = null;
   let wait = null;
   let append = null;
+  let appendFile = null;
   let kind = null;
   let rest = [];
   let afterSeparator = false;
@@ -167,6 +180,7 @@ export function parseBodyLockArgs(argv, env = process.env) {
       flag === "--number" ||
       flag === "--wait" ||
       flag === "--append" ||
+      flag === "--append-file" ||
       flag === "--kind"
     ) {
       const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
@@ -192,6 +206,14 @@ export function parseBodyLockArgs(argv, env = process.env) {
           throw usageError(`${flag} needs one line that is not a command flag or an empty value.`);
         }
         (append ??= []).push(value);
+      } else if (flag === "--append-file") {
+        if (value === "") {
+          throw usageError(`${flag} needs a non-empty path.`);
+        }
+        if (appendFile !== null) {
+          throw usageError("--append-file is accepted once.");
+        }
+        appendFile = value;
       } else if (flag === "--kind") {
         if (value !== "issue" && value !== "pr") {
           throw usageError(`--kind must be issue or pr, got "${value}".`);
@@ -209,7 +231,7 @@ export function parseBodyLockArgs(argv, env = process.env) {
     rest = argv.slice(afterSeparator ? i + 1 : i);
     break;
   }
-  if (append !== null) {
+  if (append !== null || appendFile !== null) {
     if (repo === null) {
       throw usageError("--repo is required.");
     }
@@ -219,7 +241,14 @@ export function parseBodyLockArgs(argv, env = process.env) {
     if (rest.length > 0 || afterSeparator) {
       throw usageError("The append form takes no command after --.");
     }
-    return { ...bodyLockOptions(env, wait), repo, number, append, kind: kind ?? "issue" };
+    return {
+      ...bodyLockOptions(env, wait),
+      repo,
+      number,
+      append: append ?? [],
+      ...(appendFile !== null ? { appendFile } : {}),
+      kind: kind ?? "issue",
+    };
   }
   const commandForm =
     'Pass the command as one quoted argument, or as two or more arguments after "--" that run without a shell.';
@@ -259,6 +288,42 @@ function splitBodyLines(body) {
   const lines = body.split(/\r\n|\n/);
   if (lines.at(-1) === "") lines.pop();
   return lines;
+}
+/**
+ * Reads the `--append-file` rows: UTF-8 text, one line per row, with LF or CRLF endings and a
+ * dropped leading byte order mark. Every row is literal text. Throws a usage error, before any
+ * lock or `gh` call, for a missing or unreadable path, an empty file, invalid UTF-8, an empty
+ * row, or a bare carriage return. A message names the path and the row number only.
+ */
+async function readAppendFileLines(path) {
+  let bytes;
+  try {
+    bytes = await readFile(path);
+  } catch {
+    throw usageError(`--append-file path "${path}" cannot be read.`);
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw usageError(`--append-file file "${path}" is not valid UTF-8.`);
+  }
+  if (text.startsWith("\uFEFF")) text = text.slice(1);
+  if (text === "") {
+    throw usageError(`--append-file file "${path}" is empty.`);
+  }
+  const rows = splitBodyLines(text);
+  rows.forEach((row, index) => {
+    if (row === "") {
+      throw usageError(`--append-file file "${path}" row ${index + 1} is empty.`);
+    }
+    if (row.includes("\r")) {
+      throw usageError(
+        `--append-file file "${path}" row ${index + 1} holds a bare carriage return.`,
+      );
+    }
+  });
+  return rows;
 }
 
 // The body's own line ending. A body with no carriage return keeps LF.
@@ -498,6 +563,18 @@ export async function runBodyLock(argv, { gh = runGh } = {}) {
   if (options.help) {
     console.log(BODY_LOCK_HELP);
     return 0;
+  }
+  if (options.appendFile !== undefined) {
+    try {
+      const fileLines = await readAppendFileLines(options.appendFile);
+      options = { ...options, append: [...(options.append ?? []), ...fileLines] };
+    } catch (err) {
+      if (!err.usage) {
+        throw err;
+      }
+      logError(err.message);
+      return BODY_LOCK_USAGE_EXIT;
+    }
   }
   const controller = new AbortController();
   let received = null;
