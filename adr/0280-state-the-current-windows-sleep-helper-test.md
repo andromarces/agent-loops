@@ -8,9 +8,9 @@ accepted
 
 This ADR partially supersedes [ADR 0189: Hold a Windows sleep assertion through an attached helper](0189-hold-a-windows-sleep-assertion-through-an-attached-helper.md), decision 3 only.
 
-The replaced rule is decision 3's description of the Windows helper test: the fixed 1500 ms dwell before the stand-in parent ends, and the separate bound of each wait.
+The replaced rule is decision 3's description of the Windows helper test: the call with the real spawn, the fixed 1500 ms dwell before the stand-in parent ends, the separate bound of each wait, the statement that it is the one end-to-end run of the entry point, and the teardown that covers only the two direct children.
 
-The contract stays in force: the helper is alive while the parent runs, and it closes with code 0 within 5000 ms after the parent ends. It stays one end-to-end case with one stand-in parent and one helper.
+The contract stays in force: the helper is alive while the parent runs, and it closes with code 0 within 5000 ms after the parent ends. The case stays end-to-end, with one stand-in parent and one helper.
 
 Every other decision and consequence of ADR 0189 stays in force as already limited by [ADR 0273: Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
 
@@ -28,23 +28,23 @@ Issue #1544 section 29 records two CI recurrences in which the helper had not ex
 
 ## Decision
 
-1. **One end-to-end case keeps the contract.** `the real Windows helper stays alive until the parent ends` in `tests/lib/sleep-assertion.test.mjs` is the one end-to-end run of `holdSleepAssertion` on Windows, with one stand-in parent and one helper. The helper is alive while the parent runs, and it closes with code 0 within 5000 ms after the parent ends. Any other exit code, a signal, an error, or a timeout fails. The case has no separate assertion on the success path that PowerShell has already ended before teardown.
+1. **One end-to-end case keeps the liveness and exit-code contract.** `the real Windows helper stays alive until the parent ends` in `tests/lib/sleep-assertion.test.mjs` is the one end-to-end case for that contract on Windows, with one stand-in parent and one helper. Another Windows-only case in the same file, the policy-file case of ADR 0273, also calls the real `holdSleepAssertion`. The helper is alive while the parent runs, and it closes with code 0 within 5000 ms after the parent ends. Any other exit code, a signal, an error, or a timeout fails. The case has no separate assertion on the success path that PowerShell has already ended before teardown.
 
 2. **The test injects the spawn and inserts a ready marker.** It calls `holdSleepAssertion` with `platform: "win32"`, the stand-in parent pid, a fresh `state`, and an injected spawn. That spawn starts the same command and arguments with a changed script and with stdout as a pipe. The inserted statement sits directly before `$parent.WaitForExit()`. It reads `$parent.Handle`, then writes and flushes a ready marker that names the PowerShell process id. The case fails when the script no longer holds that single-line text.
 
 3. **The helper is a `cmd.exe` child with a `powershell.exe` grandchild.** `sleepAssertionCommand` returns `cmd.exe`, which starts `powershell.exe`. The test observes the `cmd.exe` child for liveness, close, and exit code. The marker names the PowerShell process, which must differ from the child pid and be alive.
 
-4. **The parent ends only after the marker.** The parent ends only after the marker arrives and the liveness checks pass. No fixed dwell remains.
+4. **The parent ends after the marker on the normal path.** On the normal path, the test ends the parent only after the marker arrives and the liveness checks pass. When the case fails earlier, for example on an early helper close or a marker timeout, teardown ends the parent when it still runs. No fixed dwell remains.
 
-5. **Deadlines are absolute from the start of the case.** They are 6500 ms for the parent spawn and the marker, 11500 ms for the helper exit, and 14500 ms for teardown. The exit wait is also capped at 5000 ms after the test ends the parent, and the final teardown wait is also capped at 3000 ms. A wait with less than 1 ms left starts no wait.
+5. **Deadlines are absolute from the start of the case.** They are 6500 ms for the parent spawn and the marker, 11500 ms for the helper exit, and 14500 ms for teardown. The exit wait starts right after the test requests the parent end with `parent.kill()`, not after the parent close. It ends at 5000 ms after that request or at the 11500 ms deadline, whichever comes first. The final teardown wait is capped at 3000 ms and also ends at the 14500 ms deadline. A wait with less than 1 ms left starts no wait.
 
-6. **Teardown ends every known process it started.** Teardown ends the PowerShell process, the `cmd.exe` child, and the parent when they still run. When no marker arrived, one process-table read capped at 2000 ms finds the descendants of the child; a failed read is tolerated, and teardown still ends the known processes. Teardown fails when a child does not settle or a known PowerShell process stays alive.
+6. **Teardown ends the known processes.** Teardown uses the PowerShell pid from the marker when the marker arrived. When no marker arrived and the pid of the `cmd.exe` child is known, it tries one process-table read for the descendants of that child, capped at 2000 ms and at the teardown deadline. A failed read is tolerated, so PowerShell can stay unknown to teardown. Teardown ends the known processes that still run: the PowerShell process, the `cmd.exe` child, and the parent. It fails when a direct child does not settle or a known PowerShell process or descendant stays alive.
 
 ## Consequences
 
-- The helper start time no longer sits inside the post-kill exit wait, because the parent ends only after the marker arrives.
+- On the normal path, the helper start time no longer sits inside the post-kill exit wait, because the parent ends only after the marker arrives.
 - The ready deadline is not a larger allowance: 6500 ms equals the earlier 1500 ms dwell plus the 5000 ms exit wait. The case's last deadline is 14500 ms for teardown.
-- A script that loses its single-line `WaitForExit` text fails before the parent ends, on an assertion that carries no case data. A helper that does not start fails the null-helper assertion, which carries none either. A marker or exit wait failure carries the case data.
+- A script that loses its single-line `WaitForExit` text fails the insertion assertion, with no case data. A synchronous spawn throw, or a spawn return that `holdSleepAssertion` cannot use, makes it return null, and that fails the null-helper assertion, with no case data. An asynchronous spawn error, an early helper close, or a marker timeout fails the marker assertion, with the case data. An exit failure also carries the case data. A parent spawn timeout or error fails its own assertion, whose message names the spawn outcome.
 - The case starts one stand-in parent and one helper, and reads the process table at most once, in teardown.
 
 ## Alternatives
