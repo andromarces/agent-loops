@@ -181,7 +181,6 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /mainWorkTreeFastForward/, /old and new head/i),
   (text) => expectRule(text, /fast-forward to the remote default branch/i, /open/i, /no stop/i),
   (text) => expectRule(text, /new head/i, /remote-tracking ref/i, /default branch/i),
-  (text) => expectRule(text, /dirty/i, /untracked/i, /mainWorkTreeChanged/),
   (text) =>
     expect(text).toMatch(
       /(?:field requires|field holds when) every dirty, untracked, or unignored entry before the turn (?:to be present after it|is still present after the turn)/,
@@ -191,10 +190,8 @@ const SHARED_PARENT_RULES = [
   // Issue #2292: a fast-forward with identical dirty entries still reports the heads, and an entry
   // that changes or lies on a commit path keeps the path report.
   (text) =>
-    expectRule(
-      text,
-      /(?:fast-forward requires|each such entry must keep)/i,
-      /same status, content hash, staged blob, and owner execute mode/i,
+    expect(text).toMatch(
+      /The field requires every dirty, untracked, or unignored entry before the turn to be present after it\. Each such entry must keep the same status, content hash, staged blob, and owner execute mode\. No such entry is a path touched by the fast-forward commit range\.|The field holds when every dirty, untracked, or unignored entry before the turn is still present after the turn\. The fast-forward requires the same status, content hash, staged blob, and owner execute mode for each entry\. No entry is a path touched by the fast-forward commit range\./,
     ),
   (text) =>
     expectRule(
@@ -205,7 +202,7 @@ const SHARED_PARENT_RULES = [
   (text) => expectRule(text, /appears, disappears, or changes/i, /mainWorkTreeChanged/),
   (text) =>
     expect(text).toMatch(
-      /appears, disappears, or changes during the turn keeps the full `mainWorkTreeChanged` report\. An entry that is a path touched by the fast-forward commit range keeps that full report\.|path touched by the fast-forward commit range keeps mainWorkTreeChanged\./,
+      /A dirty or untracked entry that appears, disappears, or changes during the turn keeps the full `mainWorkTreeChanged` report\. An entry that is a path touched by the fast-forward commit range keeps that full report\.|A dirty or untracked entry that appears, disappears, or changes keeps the full mainWorkTreeChanged report\. An entry that is a path touched by the fast-forward commit range keeps mainWorkTreeChanged\./,
     ),
   (text) => expectRule(text, /unavailable hash/i, /accounted-for deletion/i),
   (text) => expectRule(text, /dirty submodule/i, /mainWorkTreeChanged/, /name that path/i),
@@ -2109,7 +2106,7 @@ test("the core names every reference section and when to read it", async () => {
     const entry = entries.find((part) => part.includes(`(orchestrator/${name})`));
     expect(entry, `${name} is not named in the Reference sections list`).toBeDefined();
     expect(entry.replace(/\s+/g, " "), `${name} has no condition`).toMatch(
-      /read it .*\b(when|before)\b/,
+      /read (?:it )?.*\b(when|before)\b/,
     );
   }
   const runtimeEntry = entries
@@ -2117,6 +2114,12 @@ test("the core names every reference section and when to read it", async () => {
     .replace(/\s+/g, " ");
   expectRule(runtimeEntry, /before you prepare a new run/i, /another waits for review/i);
   expectRule(runtimeEntry, /before any reviewer dispatch/i, /dependency setup has not finished/i);
+  const targetEntry = entries
+    .find((part) => part.includes("(orchestrator/target-outside-git.md)"))
+    .replace(/\s+/g, " ");
+  expect(targetEntry).toMatch(
+    /read before init when the task names a file in a directory that is and must stay outside Git\./,
+  );
   for (const [, target] of core.matchAll(/\]\((orchestrator\/[^)#]+)\)/g)) {
     await expect(readFile(join(dirname(instructionsPath), target), "utf8")).resolves.toBeTruthy();
   }
@@ -2624,7 +2627,7 @@ test("the headless prompt sends a flaky required-check failure to one worker tur
 });
 
 // Usefulness: verifies the Completion section tells the parent to cancel its own wake-ups and
-// timers that drive the runs and to check that none is pending before it reports the runs
+// timers that drive the runs and to check that none is still pending before it reports the runs
 // complete (issue #2242). A removed rule lets a scheduled wake-up reopen the report after the runs
 // end.
 test("the Completion section cancels the parent's own wake-ups before it reports the runs complete", async () => {

@@ -223,10 +223,8 @@ test("a Claude orchestrator prompt states the plan-mode guard", () => {
     orchestratorKind: "claude",
   });
   expect(prompt).toContain(
-    "This turn runs in plan mode as a write guard only. Plan mode is never a reason to abort.",
+    "This turn runs in plan mode as a write guard only. Plan mode is never a reason to abort. You act by returning your JSON decision. The runtime carries out that action.",
   );
-  expectRule(prompt, /return[^.!?]{0,40}JSON decision/i);
-  expectRule(prompt, /runtime carries out/i);
   expectRule(prompt, /do not write a plan file/i);
 
   for (const orchestratorKind of ["codex", "agy", "opencode", "copilot", null]) {
@@ -317,9 +315,8 @@ test("initialPrompt names the unresolvedCompare marker", () => {
   // The marker is the only machine-readable record of the compare, so the prompt
   // must state that consequence and the instruction to set it, or the parent has
   // no reason to comply beyond the rule (#286).
-  expectRule(prompt, /marker/i, /machine-readable/i, /compare/i);
   expect(prompt).toContain(
-    "Nothing else in the run distinguishes an omitted marker from a verified finish. So always set it for an unresolved compare.",
+    "That marker is the only machine-readable record of the compare. Nothing else in the run distinguishes an omitted marker from a verified finish. So always set it for an unresolved compare.",
   );
 });
 
