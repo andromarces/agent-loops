@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { EventEmitter } from "node:events";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +12,10 @@ import { slotsRoot } from "../../src/lib/root-pins.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 // Captures the spawn options that `exec` passes to execa for a case that asserts only the child
-// environment, so the case starts no child process. Every other call reaches the real execa.
-const execaCapture = vi.hoisted(() => ({ active: false, options: null }));
+// environment, so the case starts no child process. A case can also set `child`, a controlled
+// thenable subprocess, and the capture returns it instead of the plain result. Every other call
+// reaches the real execa.
+const execaCapture = vi.hoisted(() => ({ active: false, options: null, child: null }));
 vi.mock("execa", async (importActual) => {
   const actual = await importActual();
   return {
@@ -20,7 +23,7 @@ vi.mock("execa", async (importActual) => {
     execa: (command, args, options) => {
       if (!execaCapture.active) return actual.execa(command, args, options);
       execaCapture.options = options;
-      return { exitCode: 0, stdout: "", stderr: "" };
+      return execaCapture.child ?? { exitCode: 0, stdout: "", stderr: "" };
     },
   };
 });
@@ -163,18 +166,75 @@ test.skipIf(process.platform === "win32")(
 );
 
 // Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0.
-// Process: the child exits on its own while the in-process hook is still running.
+// Process: a controlled child ends through the execa capture while the in-process hook stays
+// pending, so the child end, the deadline, and the hook end are events of the test. The platform
+// is stubbed to a POSIX value, so the trigger branch runs on every host.
 test("a spawn hook past the timeout does not fail an exited child", async () => {
+  vi.useFakeTimers();
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  const childEnd = Promise.withResolvers();
+  const hookStarted = Promise.withResolvers();
+  const hookGate = Promise.withResolvers();
   const hook = vi.fn(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    hookStarted.resolve();
+    await hookGate.promise;
   });
-  const result = await exec(process.execPath, ["-e", ""], {
+  const subprocess = {
+    pid: 424242,
+    kill: vi.fn(() => true),
+    nodeChildProcess: new EventEmitter(),
+    // oxlint-disable-next-line unicorn/no-thenable -- execa returns a thenable subprocess
+    then: (...callbacks) => childEnd.promise.then(...callbacks),
+    catch: (...callbacks) => childEnd.promise.catch(...callbacks),
+    finally: (...callbacks) => childEnd.promise.finally(...callbacks),
+  };
+  let settled = false;
+  recordCapture.active = true;
+  recordCapture.calls = 0;
+  recordCapture.result = null;
+  execaCapture.active = true;
+  execaCapture.options = null;
+  execaCapture.child = subprocess;
+  const promise = exec(process.execPath, ["-e", ""], {
     turnEnd: true,
     timeout: 0.1,
     onSpawn: hook,
   });
-  expect(result.stdout).toBe("");
-  expect(hook).toHaveBeenCalledTimes(1);
+  // Both handlers set the flag, so a rejection while the hook is pending is never unhandled.
+  void promise.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  try {
+    await hookStarted.promise;
+    expect(hook).toHaveBeenCalledTimes(1);
+    childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
+    // Flush the microtasks in which exec disarms the trigger, before the deadline passes.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled).toBe(false);
+    hookGate.resolve();
+    const result = await promise;
+    expect(result.stdout).toBe("spawn-hook-out");
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(recordCapture.calls).toBe(0);
+  } finally {
+    childEnd.resolve({ exitCode: 0, stdout: "spawn-hook-out", stderr: "" });
+    hookGate.resolve();
+    execaCapture.active = false;
+    execaCapture.child = null;
+    execaCapture.options = null;
+    recordCapture.active = false;
+    recordCapture.calls = 0;
+    recordCapture.result = null;
+    Object.defineProperty(process, "platform", platform);
+    vi.useRealTimers();
+  }
 });
 
 // Usefulness: acceptance (#2286 review) — a fractional timeout is rejected with the execa message before any child starts.
