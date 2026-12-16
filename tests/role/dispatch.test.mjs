@@ -533,7 +533,9 @@ test("a first-turn model refusal charges no step and names the refused model", a
 
   const state = await readRepoState(repo);
   expect(state.stepsUsed).toBe(0);
-  expect(state.turns).toEqual([expect.objectContaining({ role: "worker", status: "error" })]);
+  expect(state.turns).toEqual([
+    expect.objectContaining({ role: "worker", status: "error", refusedModel: "gpt-6.1" }),
+  ]);
 
   const repaired = await executeRoleCommand(withRepo(dispatchArgv(), repo), {
     agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },

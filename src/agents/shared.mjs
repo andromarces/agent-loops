@@ -222,6 +222,20 @@ export function markConnectionFailure(err) {
 }
 
 /**
+ * Marks a failed turn whose CLI refused a model, so a parent can replace the model without reading
+ * the error text. A turn that timed out, was canceled, or ended on a signal fails for another
+ * reason, so it is never marked. The value must be a model id.
+ * @param {unknown} err the error `exec` threw
+ * @param {unknown} model the model id the CLI refused
+ */
+export function markModelRefusal(err, model) {
+  if (failedForAnotherReason(err) || !isModelId(model)) {
+    return;
+  }
+  err.refusedModel = model;
+}
+
+/**
  * Marks a failed turn as a provider safety refusal, so a parent asks about a reworded prompt instead
  * of resending the same one. The mark is never `transient`, because a retry of the same prompt is
  * likely to be refused again. A turn that timed out, was canceled, or ended on a signal fails for

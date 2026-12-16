@@ -985,6 +985,8 @@ function recordTurn(state, roleName, result, at) {
     // A failed turn keeps the provider refusal class, so a later call can tell a provider-safety
     // refusal from another failure without reading response or error text.
     ...(typeof result.refusal === "string" ? { refusal: result.refusal } : {}),
+    // A refused model keeps its class for a later call, so a model change needs no error text.
+    ...(typeof result.refusedModel === "string" ? { refusedModel: result.refusedModel } : {}),
     // A context-limit failure keeps its error kind for a later call (ADR 0255).
     ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a

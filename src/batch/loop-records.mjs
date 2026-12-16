@@ -131,6 +131,26 @@ function partialReasons(loop) {
   return reasons;
 }
 
+/**
+ * Applies one refused worker model to a batch manifest. Returns the same manifest value when the
+ * model and the active fallback are already recorded, so the store write is skipped.
+ * @param {object} value the manifest
+ * @param {string} refusedModel the model the provider refused
+ * @param {string | null} fallbackModel the configured fallback model
+ */
+export function applyWorkerModelRefusal(value, refusedModel, fallbackModel) {
+  const models = Array.isArray(value.refusedWorkerModels) ? value.refusedWorkerModels : [];
+  const recordsModel = !models.includes(refusedModel);
+  const activatesFallback =
+    typeof fallbackModel === "string" && value.fallbackWorkerActive !== true;
+  if (!recordsModel && !activatesFallback) return value;
+  return {
+    ...value,
+    ...(recordsModel ? { refusedWorkerModels: [...models, refusedModel] } : {}),
+    ...(activatesFallback ? { fallbackWorkerActive: true } : {}),
+  };
+}
+
 export function loopEntry(loop) {
   const partial = partialReasons(loop);
   return {
@@ -162,6 +182,14 @@ export function loopEntry(loop) {
       ? {
           fallbackUsed: true,
           ...(loop.fallbackReviewer == null ? {} : { fallbackReviewer: loop.fallbackReviewer }),
+        }
+      : {}),
+    ...(loop.fallbackWorkerUsed === true
+      ? {
+          fallbackWorkerUsed: true,
+          ...(loop.fallbackWorkerModel == null
+            ? {}
+            : { fallbackWorkerModel: loop.fallbackWorkerModel }),
         }
       : {}),
     decision: loop.decision ?? null,

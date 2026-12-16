@@ -2835,6 +2835,53 @@ test("the headless result prompt states the provider safety refusal action", () 
   expect(plain).not.toContain("provider safety refusal ended this turn");
 });
 
+// Usefulness: verifies a worker turn with refusedModel gives the headless orchestrator one
+// on-demand line not to send the turn again and to abort with the model refusal in the reason,
+// with no such line on another turn or in the initial prompt.
+test("the headless result prompt states the worker model refusal action", () => {
+  const base = { task: "t", maxSteps: 3 };
+  const prompt = initialPrompt(base);
+  expect(prompt).not.toContain("model refusal");
+
+  const refused = resultPrompt({
+    result: {
+      role: "worker",
+      status: "error",
+      error: "opencode exited with code 1: provider.no-route: Model unavailable: p/m",
+      refusedModel: "p/m",
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(refused).toContain('"refusedModel":"p/m"');
+  expectRule(
+    refused,
+    /model refusal/i,
+    /do not send the turn again/i,
+    /\babort\b/i,
+    /model refusal in the reason/i,
+  );
+
+  const plain = resultPrompt({
+    result: { role: "worker", status: "error", error: "worker failed." },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(plain).not.toContain("model refusal");
+
+  const reviewer = resultPrompt({
+    result: {
+      role: "reviewer",
+      status: "error",
+      error: "reviewer failed.",
+      refusedModel: "p/m",
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(reviewer).not.toContain("worker turn ended with a model refusal");
+});
+
 // Usefulness: verifies the compare-head prompt states the continuation rule, so the orchestrator
 // of a continued run knows the transcript records the flag but a continuation must pass it again
 // and that omitting it disables the runtime compare (issue #1104). A run without the flag states none.

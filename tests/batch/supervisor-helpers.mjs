@@ -327,6 +327,8 @@ export function childDouble({
   failedTurnTest = null,
   abort = null,
   reviewerRefusal = false,
+  workerOkTurn = false,
+  workerRefusalModel = null,
   mainWorkTreeChanged = null,
   beforeWrite = null,
 } = {}) {
@@ -374,6 +376,32 @@ export function childDouble({
           role: "reviewer",
           stepsUsed: steps + 1,
           result: { role: "reviewer", status: "error", refusal: "provider-safety" },
+        },
+      );
+    }
+    if (workerOkTurn) {
+      nextEvents.push(
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: {
+            role: "worker",
+            status: "ok",
+            report: { conclusion: "done", why: "ok", blockers: "none" },
+          },
+        },
+      );
+    }
+    if (workerRefusalModel !== null) {
+      nextEvents.push(
+        { type: "action", action: { action: "run_worker" }, stepsUsed: workerOkTurn ? 1 : 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: Math.max(steps, workerOkTurn ? 2 : 1),
+          result: { role: "worker", status: "error", refusedModel: workerRefusalModel },
         },
       );
     }

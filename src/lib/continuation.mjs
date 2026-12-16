@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { agentHas, normalizeAgent } from "./agent-kinds.mjs";
 import { recordCliChange, recordModelChange } from "./change-records.mjs";
-import { reviewerRefusalFromData } from "./refusal.mjs";
+import { reviewerRefusalFromData, workerRefusedModelFromData } from "./refusal.mjs";
 import { logInfo, logWarn } from "./log.mjs";
 import { readableErrorText } from "./error-message.mjs";
 import { isFatalTurnError } from "./snapshot.mjs";
@@ -421,9 +421,11 @@ async function applySessionRecord(path, bytes, transcript) {
  * The role kind, recorded model, recorded effort, and work tree must equal the earlier run's.
  * A session id is valid only for the CLI that created it, and a provider keeps a session per
  * project directory. Model and effort compare exactly, so an omitted value matches only an omitted
- * value, with one exception: when the earlier transcript's final child turn is a provider-safety
+ * value, with two exceptions: when the earlier transcript's final child turn is a provider-safety
  * refusal, the reviewer may change CLI or model, with its effort, and starts a new session
- * (ADR 0183, ADR 0219). An effort-only change stays refused. The resolved model and its source carry over, and `verifyResolvedModels` compares the
+ * (ADR 0183, ADR 0219); when the final child turn is a failed worker turn with `refusedModel`, the
+ * worker may change model, with the same CLI and effort, and starts a new session (ADR 0274). An
+ * effort-only change stays refused. The resolved model and its source carry over, and `verifyResolvedModels` compares the
  * model with the current default. A role that never ran keeps a null id and starts a new session,
  * and a throw changes no role.
  * @param {object} roles new run roles keyed by role name; mutated on success
@@ -439,18 +441,23 @@ export function restoreSessions(roles, earlier, cwd) {
     );
   }
   const afterRefusal = reviewerRefusalFromData(earlier) === "provider-safety";
+  const afterWorkerRefusal = workerRefusedModelFromData(earlier) !== null;
   const changes = {};
   const at = new Date().toISOString();
-  const reviewerChanged = new Set();
+  const changedRoles = new Set();
   for (const role of ROLE_KINDS) {
     const before = earlier.roles[role];
     const now = roles[role];
     const kindChanged = normalizeAgent(before.kind) !== normalizeAgent(now.kind);
     const modelChanged = (before.model ?? null) !== (now.model ?? null);
-    // An effort-only change is refused even after the refusal: the same CLI and model would
-    // receive the same prompt. The exception covers a CLI or model change, which may carry a
-    // new effort.
-    const allowed = role === "reviewer" && afterRefusal && (kindChanged || modelChanged);
+    const effortChanged = (before.effort ?? null) !== (now.effort ?? null);
+    // An effort-only change is refused even after a refusal: the same CLI and model would
+    // receive the same prompt. The reviewer exception covers a CLI or model change, which may
+    // carry a new effort. The worker exception covers only a changed model, with the same CLI and
+    // effort.
+    const allowed =
+      (role === "reviewer" && afterRefusal && (kindChanged || modelChanged)) ||
+      (role === "worker" && afterWorkerRefusal && !kindChanged && modelChanged && !effortChanged);
     if (kindChanged && !allowed) {
       throw new Error(
         `--continue-from: ${role} was ${before.kind} in the earlier run, not ${now.kind}. A session id is valid only for the CLI that created it.`,
@@ -466,14 +473,14 @@ export function restoreSessions(roles, earlier, cwd) {
     if (allowed) {
       recordCliChange(changes, role, before.kind, now.kind, at);
       recordModelChange(changes, role, before.model ?? null, now.model ?? null, at);
-      reviewerChanged.add(role);
+      changedRoles.add(role);
     }
   }
   const eventReports = childReportsFromEvents(earlier.events).byRole;
   for (const role of ROLE_KINDS) {
-    // A changed reviewer starts a new session, so no id, mark, task record, or resolved model of
-    // the refused CLI reaches it.
-    if (reviewerChanged.has(role)) {
+    // A changed reviewer or worker starts a new session, so no id, mark, task record, or resolved
+    // model of the refused CLI reaches it.
+    if (changedRoles.has(role)) {
       roles[role].sessionId = null;
       delete roles[role].sessionUnconfirmed;
       delete roles[role].conversationReplaced;

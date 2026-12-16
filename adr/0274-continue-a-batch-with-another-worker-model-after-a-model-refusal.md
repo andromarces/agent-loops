@@ -1,0 +1,85 @@
+# 0274. Continue a batch with another worker model after a provider retires the model
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes
+[ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md).
+The replaced part is decision 2's rule that a worker model that differs from the earlier run is always refused. When the earlier transcript's final attempt ended aborted on a worker turn with `refusedModel`, the worker model may change, with the same worker CLI and effort, and starts a new worker session. Every other decision, consequence, and alternative of ADR 0026 stays in force.
+
+This ADR partially supersedes
+[ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md).
+The replaced parts are decision 3's no-`ok`-entry precondition, decision 5's rule that the stored session id stays, alternative 2's rejection of a model change for a role with an `ok` turn, and the consequence that a model a CLI rejects after an `ok` turn is not covered. Each replaced part applies only to the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn. Every other decision, consequence, and alternative of ADR 0070 stays in force.
+
+This ADR partially supersedes
+[ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md).
+The replaced parts are decision 1's Codex-only scope, decision 2's field scope as extended to OpenCode, the consequence that only Codex marks `refusedModel`, and alternative 2's rejection because only Codex has a sourced refusal message. The step charge for a first recognized refusal and every other decision, consequence, and alternative stay in force.
+
+This ADR partially supersedes
+[ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md).
+The replaced parts are decision 12's no-retry rule and alternative 6's rejection of automatic retry for one loop whose final attempt aborted on a worker turn with `refusedModel` and has a fallback worker model. It also extends the skip reasons of decision 10 with `worker-model-unavailable`. Every other decision, consequence, and alternative of ADR 0106 stays in force.
+
+This ADR partially supersedes
+[ADR 0219: Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md).
+The replaced parts are decision 4's rule that a worker-turn refusal keeps the failed loop, and decision 6's rule that the worker role stays exact on a continuation. Each replaced part applies only when the final attempt aborted on a worker turn with `refusedModel` and a worker fallback or continuation applies. Every other decision, consequence, and alternative of ADR 0219 stays in force.
+
+## Date
+
+2026-12-16
+
+## Context
+
+A provider can retire a worker model during a batch run (issue #2402). OpenCode reports the retirement as `ModelDeprecated: Model <model> has been deprecated. Use <other model> instead.` and later worker turns fail with `provider.no-route: Model unavailable: <provider>/<model>`. The batch previously kept launching every queued item with the unavailable worker model, and each affected loop failed.
+
+The Codex reviewer fallback of [ADR 0180](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md), [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md), and [ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) provides the pattern: the adapter records a runtime-owned class, a `role set-model` exception starts a new session, a continuation accepts the change, and a batch continues once with a fallback setting.
+
+## Decision
+
+1. **Recognize the OpenCode model refusals in the adapter.** In `src/agents/opencode.mjs`, a failed turn whose terminal `error` event is a model refusal sets `refusedModel` to the model that the message names. Two forms count: type `provider.no-route` with the message `Model unavailable: <provider>/<model>`, and the retirement message `ModelDeprecated: Model <model> has been deprecated. Use <other model> instead.` Its event type is not captured, so the anchored message form counts with the `ModelDeprecated` name in the message or in a structured code or type field. Only the last `error` event counts. A timeout, cancel, signal, capacity failure, dropped connection, quota, and context limit never set the field. The value is validated as a model id, as the Codex adapter does.
+2. **Keep the class in the turn records.** The `turns` entry of a `role` run and the headless transcript keep the class of a refused turn, so a later call can read it without the error text.
+3. **Allow the worker model change after refusedModel.** `role set-model --worker-model` accepts a changed model when the latest worker turn failed with `refusedModel`, also after an earlier `ok` worker turn. The worker then starts a new session with the init task, as the reviewer does after a provider-safety refusal. The reviewer session, the step count, the turn history, and the pull request stay. The rule covers every worker CLI whose adapter sets `refusedModel`. A later worker turn without the field closes the exception. A run with no `ok` worker turn keeps its present rule. Reviewer rules stay unchanged.
+4. **Keep the step charge.** Only a recognized refusal on the first turn of a role is free. A refusal on a later turn charges a step.
+5. **Accept the worker model on a headless continuation.** `--continue-from` accepts a changed worker model under the same condition as decision 3, with a new worker session on the same transcript and pull request. Any other worker change stays refused. When a worker turn ends with `refusedModel`, the headless orchestrator gets one on-demand line in that result prompt: do not send the turn again, abort with the model refusal in the reason. No other runtime prompt text grows for this case.
+6. **Add the batch fallback worker model.** `batch start` accepts `--fallback-worker-model <model>`. It keeps the worker CLI and the worker effort of the batch. It is validated like `--worker-model`, requires a worker CLI whose adapter reports `refusedModel`, and is refused with exit 2 before any state write when it equals the primary worker model. It is stored in the manifest, shown by `batch status`, and reused by `batch resume`. No other new flag is added.
+7. **Continue with the fallback worker model.** A loop whose final attempt aborted on a worker turn with `refusedModel` continues once with the fallback worker model. After the first such refusal in the batch, each queued item starts with the fallback model. The refused models and the active fallback live in the manifest and survive `batch resume`.
+8. **Fail and skip safely without an available fallback.** When no fallback is set, or the fallback model is refused too, the affected loop keeps its failed result with a reason that names the refused model. No queued item launches with a refused model: each ends `skipped` with skip reason `worker-model-unavailable` and a reason that names the unavailable worker model. Running loops are not stopped. A `review-only` item runs no worker, so it still launches.
+
+## Consequences
+
+- A worker whose latest turn failed with `refusedModel` can change model on the same interactive run or headless continuation, and starts a new session with the init task while the transcript and pull request stay.
+- OpenCode model refusals and Codex model refusals both carry `refusedModel` in the role envelope and the turn history. A capacity failure or dropped connection remains transient and never sets it.
+- A batch with `--fallback-worker-model` continues one loop and moves queued items to the fallback model after the first refusal. A batch without a fallback, or whose fallback is also refused, skips queued items that would need the unavailable model and lets review-only items launch.
+- The state file gains the optional `refusedModel` field on a turn entry, the headless transcript keeps it in the result event, and the batch manifest gains `fallbackWorkerModel`, `refusedWorkerModels`, and `fallbackWorkerActive`. Older state and manifest files without them stay valid.
+- The headless result prompt gains one line only when a worker result carries `refusedModel`.
+- A state or manifest update that records an already recorded refusal makes no write.
+
+## Alternatives
+
+1. **Stop the loop as needs-owner with an owner decision.** Not taken for a configured fallback. The batch can continue the same transcript on the known fallback model without an owner step; an explicit fallback keeps the operation opt-in.
+2. **Restart the loop in a new work tree.** Not taken. It loses the transcript, the branch work, the pull request, and the remaining step budget.
+3. **Change the worker CLI with the model.** Not taken in the batch fallback. The batch keeps the worker CLI and effort; a CLI change is outside this repair.
+4. **Retry more than once with the same fallback model.** Not taken. A second refusal proves the fallback is unavailable too, so the loop fails and queued items skip.
+5. **Let a failing model refusal mark capacity or connection.** Not taken. A model refusal is permanent for that model, while a capacity failure, dropped connection, quota, or context limit is a different condition.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2402: Continue a batch with another worker model when the provider retires the model during the run](https://github.com/andromarces/agent-loops/issues/2402)
+- [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md)
+- [ADR 0026: Detect a changed resolved model on --continue-from](0026-detect-a-changed-resolved-model-on-continue-from.md)
+- [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
+- [ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md)
+- [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
+- [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md)
+- [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
+- [ADR 0219: Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md)
+- Implementation: `src/agents/opencode.mjs`, `src/role/dispatch.mjs`, `src/role/index.mjs`, `src/lib/continuation.mjs`, `src/lib/refusal.mjs`, `src/prompts/orchestrator.mjs`, `src/batch/args.mjs`, `src/batch/launch.mjs`, `src/batch/supervisor.mjs`
+- Tests: `tests/agents/opencode.errors.test.mjs`, `tests/role/index.set-model.test.mjs`, `tests/lib/continuation.test.mjs`, `tests/prompts/orchestrator.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`
+- Docs: `docs/reference/role.md`, `docs/reference/usage.md`, `docs/reference/batch.md`, `docs/reference/architecture.md`, `docs/orchestrator/blockers-and-terminal-states.md`
+- [ADR Index](README.md)

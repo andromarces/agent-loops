@@ -15,6 +15,7 @@ import {
   keepFailedSessionId,
   markCapacityFailure,
   markContextLimit,
+  markModelRefusal,
   markProviderSafetyRefusal,
   setMainLoopUsage,
   turnExecOptions,
@@ -90,7 +91,7 @@ function flagModelRefusal(err, events) {
   }
   const model = MODEL_REFUSAL.exec(terminalFailureMessage(events))?.[1];
   if (isModelId(model)) {
-    err.refusedModel = model;
+    markModelRefusal(err, model);
   }
 }
 

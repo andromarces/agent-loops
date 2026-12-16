@@ -1195,3 +1195,99 @@ test("restoreSessions orders event reports without timestamps", () => {
     "worker later",
   );
 });
+
+function workerRefusalTranscript() {
+  const earlier = transcript();
+  earlier.exitCode = 1;
+  earlier.roles.worker = {
+    kind: "opencode",
+    model: "p/m1",
+    effort: "high",
+    sessionId: "w-1",
+    sessionUnconfirmed: true,
+    conversationReplaced: true,
+    taskSentTo: "w-1",
+    resolvedModel: "p/m1",
+    bodyEditRulesPending: true,
+  };
+  earlier.events = [
+    { type: "action", action: { action: "run_worker" } },
+    {
+      type: "result",
+      role: "worker",
+      result: { status: "ok", report: { conclusion: "ok" } },
+    },
+    { type: "action", action: { action: "run_worker" } },
+    {
+      type: "result",
+      role: "worker",
+      result: { status: "error", refusedModel: "p/m1" },
+    },
+    { type: "action", action: { action: "abort", reason: "model refused" } },
+    { type: "gate" },
+  ];
+  return earlier;
+}
+
+// Usefulness: verifies acceptance of issue #2402 — a continued run may change the worker model
+// after the final aborted attempt ended on a worker turn with refusedModel, and starts a new
+// worker session on the same transcript.
+test("restoreSessions allows a worker model change after a refused worker model", () => {
+  const earlier = workerRefusalTranscript();
+  const next = roles({
+    worker: {
+      kind: "opencode",
+      model: "p/m2",
+      effort: "high",
+      sessionId: null,
+    },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({ model: "p/m2", effort: "high", sessionId: null });
+  expect(next.worker.sessionUnconfirmed).toBeUndefined();
+  expect(next.worker.conversationReplaced).toBeUndefined();
+  expect(next.worker.taskSentTo).toBeUndefined();
+  expect(next.worker.resolvedModel).toBeUndefined();
+  expect(next.worker.bodyEditRulesPending).toBeUndefined();
+  expect(changes.modelChanges).toEqual([
+    { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
+  ]);
+  expect(changes.cliChanges).toBeUndefined();
+  expect(next.orchestrator.sessionId).toBe("o-1");
+  expect(next.reviewer.sessionId).toBeNull();
+});
+
+// Usefulness: verifies the worker exception covers only a model change, so a worker CLI or effort
+// change stays refused even after the refused worker model.
+test("restoreSessions refuses other worker changes after a refused worker model", () => {
+  const earlier = workerRefusalTranscript();
+  const changedKind = roles({
+    worker: { kind: "codex", model: "gpt-5", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(changedKind, earlier, CWD)).toThrow("worker was opencode");
+  const effortOnly = roles({
+    worker: { kind: "opencode", model: "p/m1", effort: "low", sessionId: null },
+  });
+  expect(() => restoreSessions(effortOnly, earlier, CWD)).toThrow("worker effort was");
+  const modelAndEffort = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "low", sessionId: null },
+  });
+  expect(() => restoreSessions(modelAndEffort, earlier, CWD)).toThrow("worker");
+});
+
+// Usefulness: verifies the exception reads only the final attempt segment, so a refused worker
+// model followed by a later continuation with no worker turn refuses the model change.
+test("restoreSessions refuses a worker model change after a later non-worker abort", () => {
+  const earlier = workerRefusalTranscript();
+  earlier.events.push(
+    { type: "continued", exitCode: 130 },
+    { type: "action", action: { action: "abort", reason: "another reason" } },
+    { type: "gate" },
+  );
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'worker model was "p/m1" in the earlier run, not "p/m2"',
+  );
+});

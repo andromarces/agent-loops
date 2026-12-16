@@ -82,6 +82,8 @@ export function createLoopLauncher({
   flushControl,
   setPausedReason,
   onRetryClaim,
+  activeWorkerModel = () => prepared.roles?.worker?.model ?? null,
+  unavailableWorkerModel = () => null,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
   let openPrRepository = null;
@@ -471,6 +473,19 @@ export function createLoopLauncher({
       headRefName: loop.headRefName ?? null,
       foreign: loop.foreign === true,
     };
+    if ((recovery === null || loop.status === "queued") && item.mode !== "review-only") {
+      const unavailable = unavailableWorkerModel();
+      if (unavailable !== null) {
+        await skipLoop(issue, {
+          skipReason: "worker-model-unavailable",
+          reason: `worker model ${unavailable} was refused by the provider`,
+          detail: `worker-model-unavailable: ${unavailable}`,
+          extra: { remainingSteps: loop.remainingSteps },
+          release: true,
+        });
+        return;
+      }
+    }
     if (recovery === null) {
       const eligibility = await launchEligibility(issue, { item, loop, retrySetup });
       if (eligibility === null) return;
@@ -534,6 +549,16 @@ export function createLoopLauncher({
     });
     const logPath = paths.log(batchId, issue, attempt);
     const cancelFile = paths.cancel(batchId, issue, attempt);
+    const workerModel =
+      typeof resume.workerModel === "string"
+        ? resume.workerModel
+        : typeof loop.workerModel === "string"
+          ? loop.workerModel
+          : previousAttempts === 0
+            ? activeWorkerModel()
+            : (prepared.roles?.worker?.model ?? null);
+    const recordsWorkerModel =
+      typeof workerModel === "string" && workerModel !== (prepared.roles?.worker?.model ?? null);
     const args = childArguments({
       prepared,
       loop,
@@ -542,6 +567,7 @@ export function createLoopLauncher({
       maxSteps: loop.remainingSteps,
       resume,
       compareHead,
+      workerModel,
     });
     await changeLoop(issue, {
       status: "running",
@@ -552,6 +578,7 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
       taskReplacementStopped: false,
+      ...(recordsWorkerModel ? { workerModel } : {}),
     });
     // A stop here starts no child, so every field returns to its pre-checkpoint value.
     if (isStopped()) {

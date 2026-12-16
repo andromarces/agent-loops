@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
-import { normalizeAgent } from "../lib/agent-kinds.mjs";
+import { agentHas, normalizeAgent } from "../lib/agent-kinds.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
@@ -216,6 +216,32 @@ function refuseUnusableFallbackReviewer(options) {
 }
 
 /**
+ * Refuses a fallback worker model that the worker CLI cannot report a refusal for, that equals
+ * the primary worker model, or that conflicts with the stored worker effort for OpenCode.
+ */
+function refuseUnusableFallbackWorker(options) {
+  if (options.fallbackWorkerModel === null) return;
+  const kind = normalizeAgent(options.worker);
+  if (!agentHas(kind, "reportsRefusedModel")) {
+    throw usage(
+      `--fallback-worker-model is not supported for --worker ${options.worker}: the ${kind} adapter reports no refused model.`,
+    );
+  }
+  if (options.fallbackWorkerModel === options.workerModel) {
+    throw usage("The fallback worker model must differ from the worker model.");
+  }
+  if (
+    kind === "opencode" &&
+    options.workerEffort !== null &&
+    options.fallbackWorkerModel.includes("#")
+  ) {
+    throw usage(
+      `--fallback-worker-model "${options.fallbackWorkerModel}" already contains a variant and cannot be combined with --worker-effort.`,
+    );
+  }
+}
+
+/**
  * Parses `agent-loop batch start` arguments. Throws an error with `usage: true` for a missing or
  * invalid value. An unknown model or effort logs one warning. Performs no filesystem read except
  * the explicit `--items-file`, and writes nothing.
@@ -244,6 +270,7 @@ export function parseBatchArgs(argv) {
     fallbackReviewer: null,
     fallbackReviewerModel: null,
     fallbackReviewerEffort: null,
+    fallbackWorkerModel: null,
     loops: null,
     maxSteps: null,
     workerNoShell: false,
@@ -331,6 +358,9 @@ export function parseBatchArgs(argv) {
         case "--fallback-reviewer-effort":
           options.fallbackReviewerEffort = read(flag);
           break;
+        case "--fallback-worker-model":
+          options.fallbackWorkerModel = read(flag);
+          break;
         case "--worker-no-shell":
           options.workerNoShell = true;
           break;
@@ -402,6 +432,7 @@ export function parseBatchArgs(argv) {
     if (noBrowserRefusal) throw usage(noBrowserRefusal);
   }
   refuseUnusableFallbackReviewer(options);
+  refuseUnusableFallbackWorker(options);
   const logged = new Set();
   for (const role of ROLE_KINDS) {
     logRoleOptionWarnings(
@@ -418,6 +449,15 @@ export function parseBatchArgs(argv) {
       options.fallbackReviewer,
       options.fallbackReviewerModel,
       options.fallbackReviewerEffort,
+      logged,
+    );
+  }
+  if (options.fallbackWorkerModel !== null) {
+    logRoleOptionWarnings(
+      "fallback-worker",
+      options.worker,
+      options.fallbackWorkerModel,
+      null,
       logged,
     );
   }
@@ -721,6 +761,7 @@ export async function prepareBatch(
             model: options.fallbackReviewerModel,
             effort: options.fallbackReviewerEffort,
           },
+    fallbackWorkerModel: options.fallbackWorkerModel ?? null,
   };
 }
 

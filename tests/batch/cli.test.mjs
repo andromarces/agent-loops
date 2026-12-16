@@ -233,6 +233,57 @@ test("a refused fallback reviewer exits 2 and writes no state", async () => {
   }
 });
 
+// Usefulness: a refused fallback worker model exits 2 before any state write, so no batch store is
+// created.
+test("a refused fallback worker model exits 2 and writes no state", async () => {
+  const runsRoot = await mkdtemp(join(tmpdir(), "batch-fallback-worker-refusal-"));
+  const previous = process.env.AGENT_LOOP_RUNS_ROOT;
+  process.env.AGENT_LOOP_RUNS_ROOT = runsRoot;
+  const base = [
+    "start",
+    "--repo",
+    "REPO",
+    "--issue",
+    "1",
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "claude",
+    "--reviewer",
+    "agy",
+    "--loops",
+    "1",
+    "--max-steps",
+    "1",
+  ];
+  try {
+    const unsupported = await runQuiet([...base, "--fallback-worker-model", "sonnet"]);
+    expect(unsupported.code).toBe(2);
+    expect(unsupported.out).toBe("");
+    expect(unsupported.err.flat().join("\n")).toContain(
+      "--fallback-worker-model is not supported for --worker claude",
+    );
+    const opencode = base.map((value) => (value === "claude" ? "opencode" : value));
+    const same = await runQuiet([
+      ...opencode,
+      "--worker-model",
+      "p/m1",
+      "--fallback-worker-model",
+      "p/m1",
+    ]);
+    expect(same.code).toBe(2);
+    expect(same.out).toBe("");
+    expect(same.err.flat().join("\n")).toContain(
+      "The fallback worker model must differ from the worker model.",
+    );
+    await expect(stat(join(runsRoot, "batches"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_LOOP_RUNS_ROOT;
+    else process.env.AGENT_LOOP_RUNS_ROOT = previous;
+    await removePath(runsRoot);
+  }
+});
+
 // Usefulness: a missing flag value keeps usage and exit 2 for batch and audit starts.
 test("a missing flag value exits 2 for batch and audit starts", async () => {
   const batch = await runQuiet(["start", "--repo"]);
@@ -1507,6 +1558,23 @@ test("a resume keeps the stored worker shell policy", async () => {
   expect(storedBatchSettings(manifest).workerNoShell).toBe(true);
   const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
   expect(storedBatchSettings(legacy).workerNoShell).toBe(false);
+});
+
+// Usefulness: a resume keeps the stored fallback worker model, so a resumed batch launches the
+// fallback worker model without a new start flag.
+test("a resume keeps the stored fallback worker model", async () => {
+  const { storedBatchSettings } = await import("../../src/batch/cli.mjs");
+  const manifest = {
+    id: "b1",
+    repo: "/repo",
+    issues: [1],
+    base: "main",
+    workTreeRoot: "/root",
+    settings: { loops: 1, maxSteps: 5, fallbackWorkerModel: "p/m2" },
+  };
+  expect(storedBatchSettings(manifest).fallbackWorkerModel).toBe("p/m2");
+  const legacy = { ...manifest, settings: { loops: 1, maxSteps: 5 } };
+  expect(storedBatchSettings(legacy).fallbackWorkerModel).toBeNull();
 });
 
 // Usefulness: verifies a resume names no stored setting, so an explicit worker shell flag is an

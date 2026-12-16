@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { loopEntry, progress } from "../../src/batch/loop-records.mjs";
+import { applyWorkerModelRefusal, loopEntry, progress } from "../../src/batch/loop-records.mjs";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -54,4 +54,18 @@ test("a deferred item alone does not mark a delivered loop not-done", () => {
   });
   expect(gap.partial).toBe(true);
   expect(gap.partialReasons).toContain("not-done");
+});
+
+// Usefulness: verifies an already recorded refusal and active fallback return the same manifest
+// value, so the store skips the write on an all-unchanged update.
+test("an unchanged refused worker model returns the same manifest value", () => {
+  const value = {
+    refusedWorkerModels: ["p/m1"],
+    fallbackWorkerActive: true,
+  };
+  expect(applyWorkerModelRefusal(value, "p/m1", "p/m2")).toBe(value);
+  expect(applyWorkerModelRefusal(value, "p/m2", "p/m2")).toEqual({
+    refusedWorkerModels: ["p/m1", "p/m2"],
+    fallbackWorkerActive: true,
+  });
 });

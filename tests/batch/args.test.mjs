@@ -256,6 +256,40 @@ test("a stored sandbox with a non-Codex fallback is a usage error", () => {
   expect(options.fallbackReviewer).toBe("codex");
 });
 
+// Usefulness: a fallback worker model needs a worker CLI whose adapter reports a refused model,
+// differs from the primary worker model, and keeps the OpenCode variant rule with the stored
+// worker effort.
+test("a fallback worker model is validated like the worker model", () => {
+  const opencode = BASE.map((value) => (value === "claude" ? "opencode" : value));
+  const options = parseBatchArgs([
+    ...opencode,
+    "--worker-model",
+    "p/m1",
+    "--worker-effort",
+    "high",
+    "--fallback-worker-model",
+    "p/m2",
+  ]);
+  expect(options.fallbackWorkerModel).toBe("p/m2");
+  expect(() => parseBatchArgs([...BASE, "--fallback-worker-model", "m"])).toThrow(
+    "--fallback-worker-model is not supported for --worker claude",
+  );
+  expect(() =>
+    parseBatchArgs([...opencode, "--worker-model", "p/m1", "--fallback-worker-model", "p/m1"]),
+  ).toThrow("The fallback worker model must differ from the worker model.");
+  expect(() =>
+    parseBatchArgs([
+      ...opencode,
+      "--worker-model",
+      "p/m1",
+      "--worker-effort",
+      "high",
+      "--fallback-worker-model",
+      "p/m2#low",
+    ]),
+  ).toThrow("--worker-effort");
+});
+
 // Usefulness: the runtime selects no issue, so an empty set is refused.
 test("an empty selection is a usage error", () => {
   expect(() =>

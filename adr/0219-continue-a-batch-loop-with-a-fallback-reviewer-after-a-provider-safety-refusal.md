@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 4's rule that a worker-turn refusal keeps the failed loop, and decision 6's rule that the worker role stays exact on a continuation, each for a final attempt that aborted on a worker turn with `refusedModel`. Every other decision, consequence, and alternative stays in force.
 
 ## Supersedes
 
@@ -60,8 +62,8 @@ can therefore continue the same head on another reviewer without a fresh role ru
 4. **Only the stored class selects the relaunch.** The batch reads the runtime-owned `refusal`
    field of the last reviewer result in the transcript or state. It never reads error text or child
    response text. A worker-turn refusal, a capacity error, any other abort, a second refusal after
-   the fallback, and a run with no fallback set all keep main's behavior: the loop fails with main's
-   reason.
+   the fallback, and a run with no fallback set all keep the existing behavior: the loop fails with
+   the existing reason. Superseded in part for a worker-turn refusal with a fallback worker model by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md): that loop continues once with the fallback worker model, and queued items skip when the active worker model is unavailable.
 5. **The headless run keeps its abort.** ADR 0180 and ADR 0183 still own a headless run's abort on a
    provider-safety refusal. Only the batch relaunches, and only once.
 6. **A continuation may change the reviewer after the refusal.** On `--continue-from`, the exact role
@@ -71,7 +73,7 @@ can therefore continue the same head on another reviewer without a fresh role ru
    would receive the same prompt. A changed reviewer clears its `sessionId`, `sessionUnconfirmed`,
    and `conversationReplaced` marks, starts a new session with the init task, and records the change
    in the same `cliChanges` and `modelChanges` records that `role set-model` writes. The
-   orchestrator and worker roles and the cwd check keep the exact equality rule.
+   orchestrator and worker roles and the cwd check keep the exact equality rule, except that the worker model may change with the same CLI and effort after a final aborted attempt whose last child turn is a worker turn with `refusedModel` (superseded for that worker case by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)).
    [ADR 0183](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md) owns
    this continuation rule.
 7. **Apply the sandbox rule on every allowed reviewer switch.** A stored `read-only` or
@@ -125,6 +127,7 @@ Andro Marces
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md)
 - [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - Implementation: `createLoopLauncher` in `src/batch/launch.mjs`, `finishChild` and `continueLoop` in `src/batch/supervisor.mjs`, `childArguments` in `src/batch/worker.mjs`, `parseBatchArgs` in `src/batch/args.mjs`
 - Tests: `tests/batch/supervisor.outcomes.test.mjs`, `tests/batch/args.test.mjs`, `tests/batch/cli.test.mjs`, `tests/batch/steps.test.mjs`
 - Docs: `docs/reference/batch.md`, `docs/orchestrator/batch-runs.md`, `src/help.mjs`

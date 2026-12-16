@@ -7,12 +7,17 @@ partially-superseded
 The superseded part is decision 2's equality rule for a changed reviewer CLI or model, with its
 effort, after a provider-safety refusal
 ([ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md)).
-An effort-only change stays refused, and the orchestrator, worker, and cwd checks stay exact. Every
-other part of decision 2, and every other decision, consequence, and alternative, stays in force.
+An effort-only change stays refused, and the orchestrator, worker, and cwd checks stay exact.
+
+It is also partially superseded by
+[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
+The replaced part is decision 2's worker model equality rule: after a final aborted attempt whose last child turn is a worker turn with `refusedModel`, the worker model may change, with the same worker CLI and effort, and starts a new worker session. Every other part of decision 2, and every other decision, consequence, and alternative, stays in force.
 
 ## Superseded by
 
 [adr/0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) partially supersedes this ADR. The replaced part is decision 2's rule that a role kind, model, or effort that differs from the earlier run is always refused. For the reviewer only, after a provider-safety refusal, a changed CLI or model, with its effort, is allowed and starts a new session. An effort-only change remains refused, and the orchestrator, worker, and cwd checks stay exact. Every other decision, consequence, and alternative stays in force.
+
+[adr/0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) also partially supersedes this ADR. The replaced part is decision 2's worker model equality rule after a final aborted attempt whose last child turn is a worker turn with `refusedModel`. That worker model may change, with the same CLI and effort, and starts a new worker session.
 
 ## Supersedes
 
@@ -45,7 +50,7 @@ The #567 probe found these facts:
 ## Decision
 
 1. `--continue-from <transcript>` reads the session ids from the `roles` of an earlier transcript and gives the run a new `--max-steps` budget.
-2. The run is refused before any turn when a role kind, a role's recorded model, a role's recorded effort, or `--cwd` differs from the earlier run. One rule covers every CLI: model and effort compare exactly, so an omitted value matches only an omitted value. The resolved-model check of decisions 8 to 11 adds a refusal for a changed CLI default. A refusal writes no transcript. The transcript write is atomic, so a failed write keeps the earlier file. When `--transcript` names the same file, the rewrite keeps the earlier events and adds a `continued` event with the earlier outcome.
+2. The run is refused before any turn when a role kind, a role's recorded model, a role's recorded effort, or `--cwd` differs from the earlier run. One rule covers every CLI: model and effort compare exactly, so an omitted value matches only an omitted value. The reviewer CLI or model may change after a provider-safety refusal ([ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md)), and the worker model may change with the same CLI and effort after a final aborted attempt whose last child turn is a worker turn with `refusedModel`, which supersedes the equality rule for that worker case ([ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)). The resolved-model check of decisions 8 to 11 adds a refusal for a changed CLI default. A refusal writes no transcript. The transcript write is atomic, so a failed write keeps the earlier file. When `--transcript` names the same file, the rewrite keeps the earlier events and adds a `continued` event with the earlier outcome.
 3. A headless run that returns an exit code appends a `gate` event as the last event of its transcript. The event holds the gate state of the run: `workerRan`, `reviewerRan`, `reviewerTurnDispatched`, `acceptedSinceWorker`, and `lastReviewed`. A run that ends on a thrown error (SIGINT, a fatal turn, a detected mutation) appends none.
 4. `--continue-from` does not trust that record. It rebuilds the gate state by replaying the transcript events in file order through `applyResult`, the transition function that `runLoop` also applies after each child result: a worker result clears the accept, and a reviewer result sets `reviewerRan` when it ended `ok` and sets or clears the accept from its verdict and Checks line. Every result replaces the reviewed state with its own. A `continued` event restarts the replay at the reset state, and so does a transcript of a continued run that has none. The replay returns no state, which keeps the reset, unless all of these hold:
    - Every event is an object with a string `type`. Every `invocation` event has a role that is exactly `orchestrator`, `worker`, or `reviewer`. Every `result` event has a role that is exactly `worker` or `reviewer`, and the fields of its `ok` or `error` result with the right types (a string `response` or `error`, a reviewed state of strings and booleans when present).
@@ -200,4 +205,5 @@ Andro Marces
   - Test: `tests/agents/copilot.test.mjs`
   - Test: `tests/agents/opencode.*.test.mjs`
   - Documented in [Continue a run](../docs/reference/usage.md#continue-a-run)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR Index](README.md)

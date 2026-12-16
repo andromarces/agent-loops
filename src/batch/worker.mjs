@@ -44,11 +44,14 @@ export function childArguments({
   maxSteps,
   resume,
   compareHead = null,
+  workerModel = null,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
-  // A fallback relaunch replaces only the reviewer; the other roles stay as configured.
+  // A fallback relaunch replaces only the reviewer or worker model; the other roles stay as
+  // configured.
   const reviewer = resume.reviewer ?? prepared.roles.reviewer;
+  const effectiveWorkerModel = workerModel ?? prepared.roles.worker.model;
   const args = [
     "--orchestrator",
     prepared.roles.orchestrator.kind,
@@ -68,7 +71,8 @@ export function childArguments({
   if (kind === "pr" || mode !== "work-first") args.push("--mode", mode);
   if (mode !== "review-only") args.push("--require-accept");
   for (const role of ["orchestrator", "worker"]) {
-    const { model, effort } = prepared.roles[role];
+    const { effort } = prepared.roles[role];
+    const model = role === "worker" ? effectiveWorkerModel : prepared.roles[role].model;
     if (model) args.push(`--${role}-model`, model);
     if (effort) args.push(`--${role}-effort`, effort);
   }
