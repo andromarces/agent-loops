@@ -1991,20 +1991,26 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const transcript = await readLoopTranscript(loop.transcript);
     const transcriptData = transcript.ok ? transcript.data : null;
     const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
-    const provisionalLaunch =
+    // A hard kill after a worker fallback launch's running checkpoint leaves a running checkpoint
+    // with no pid and no later transcript segment. It ends as needs-owner; nothing launches twice.
+    if (
       transcriptSegments !== null &&
       transcriptSegments < loop.attempts &&
-      (loop.status === "running" || loop.status === "queued");
-    if (provisionalLaunch && loop.decisionAnswer !== "resume") {
+      loop.status === "running" &&
+      loop.pid == null &&
+      workerRefusedModelFromData(transcriptData) !== null &&
+      workerFallbackFor(configuredWorkerModelFromData(transcriptData)) !== null
+    ) {
       await markNeedsOwner(issue, "unverified-process-identity", {
         evidence: "the launch checkpoint records no verifiable child for its extra attempt",
-        extra: { pid: null, startTime: null, prUndeclared: loop.prUndeclared ?? null },
+        extra: {
+          attempts: transcriptSegments,
+          pid: null,
+          startTime: null,
+          prUndeclared: loop.prUndeclared ?? null,
+        },
       });
       return;
-    }
-    if (provisionalLaunch) {
-      await changeLoop(issue, { attempts: transcriptSegments });
-      loop = { ...loop, attempts: transcriptSegments };
     }
     if ((!transcript.ok || transcript.data === null) && loop.attempts > 0) {
       const extra = { prUndeclared: loop.prUndeclared ?? null };
@@ -2086,7 +2092,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         reviewerRefusalFromData(transcriptData) === "provider-safety";
       let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
-      if (refusedWorkerModel !== null) {
+      if (refusedWorkerModel !== null && steps.ok) {
         const configuredModel = configuredWorkerModelFromData(transcriptData);
         await recordWorkerModelRefusal(configuredModel);
         const workerFallback = workerFallbackFor(configuredModel);

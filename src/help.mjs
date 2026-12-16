@@ -144,10 +144,10 @@ Subcommands:
                                 the unavailable model; review-only items still launch.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
-                                model may change with its effort, and when the latest worker turn
-                                was refused, when the worker model may change with the same CLI and
-                                effort. Each starts a new session; an effort-only change stays
-                                refused. The change is recorded in modelChanges and a reviewer CLI
+                                model may change with its effort. A manual --continue-from takes a
+                                new worker model when the latest worker turn was refused, with the
+                                same worker CLI and effort. Each starts a new session; an
+                                effort-only change stays refused. The change is recorded in modelChanges and a reviewer CLI
                                 change in cliChanges.
                                 A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a

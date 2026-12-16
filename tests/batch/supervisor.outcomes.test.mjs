@@ -1258,9 +1258,9 @@ test("a resume from a running fallback checkpoint without a pid waits for the ow
   }
 });
 
-// Usefulness: a kill between the attempt count write and the running write gives a defined
-// needs-owner state, and the owner resume answer still reaches the fallback once.
-test("a kill between the launch checkpoint writes still reaches the fallback after the owner answer", async () => {
+// Usefulness: one owner resume answer authorizes one launch; after a second kill the stored answer
+// does not launch again and the origin/main failed result stands.
+test("a stored resume answer does not launch again after a second kill", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
     loops: 1,
@@ -1269,10 +1269,59 @@ test("a kill between the launch checkpoint writes still reaches the fallback aft
     fallbackWorkerModel: "p/m2",
   });
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  const loop = await seedFallbackLaunchCrash(prepared, runsRoot, 2 ** 30);
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "queued",
+    attempts: 2,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    decisionAnswer: "resume",
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
   const fallback = childDouble({ exitCode: 0, steps: 1 });
   try {
-    await answerResumeAndLaunchFallback(prepared, runsRoot, loop, fallback);
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn: fallback.spawn, installSignal: false },
+    });
+    expect(fallback.calls).toHaveLength(0);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "failed",
+      reason: "aborted",
+    });
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
   } finally {
     await cleanupRepo();
   }

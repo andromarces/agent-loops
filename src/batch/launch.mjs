@@ -592,11 +592,7 @@ export function createLoopLauncher({
       fallbackWorkerUsed: loop.fallbackWorkerUsed,
       fallbackWorkerModel: loop.fallbackWorkerModel,
     };
-    const writeFormer = (patch = {}, { computeReport = false } = {}) => {
-      const next = { ...former, ...patch };
-      if (computeReport) delete next.report;
-      return changeLoop(issue, next);
-    };
+    const writeFormer = (patch = {}) => changeLoop(issue, { ...former, ...patch });
     await changeLoop(issue, { attempts: attempt });
     // A stop here restores the whole former checkpoint before any child starts.
     if (isStopped()) {
@@ -712,10 +708,7 @@ export function createLoopLauncher({
       });
     } catch (err) {
       const text = spawnFailureText(err);
-      await writeFormer(
-        { status: "failed", reason: `child-error: ${text}` },
-        { computeReport: true },
-      );
+      await writeFormer({ status: "failed", reason: `child-error: ${text}` });
       await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return false;

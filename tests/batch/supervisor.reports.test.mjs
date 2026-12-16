@@ -452,8 +452,8 @@ test("a stored loop without a report reads as missing", async () => {
   expect(report.warningsOverflow).toBeNull();
 });
 
-// Usefulness: a loop end with no transcript reports the unread state, not a clean loop.
-test("a loop end without a transcript reports the unread state", async () => {
+// Usefulness: a pre-spawn spawn failure keeps the former missing report, not a new attempt report.
+test("a pre-spawn spawn failure keeps the former missing report", async () => {
   const prepared = await preparedReportLoop();
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const spawn = async () => {
@@ -467,11 +467,53 @@ test("a loop end without a transcript reports the unread state", async () => {
   });
   const report = summary.loops[0].report;
   expect(summary.loops[0].status).toBe("failed");
-  expect(report.state).toBe("unread");
+  expect(report.state).toBe("missing");
   expect(report.transcriptRead.ok).toBe(false);
   expect(report.error).toBeNull();
   expect(report.warnings).toBeNull();
   expect(report.warningsOverflow).toBeNull();
+});
+
+// Usefulness: a resumed loop with one completed transcript segment and a failed spawn keeps its
+// former report, because the failed launch never started an attempt to report.
+test("a failed spawn on a resumed loop keeps the former report", async () => {
+  const prepared = await preparedReportLoop();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ hold: true });
+  const controller = new AbortController();
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    await waitForLaunch(first);
+    controller.abort();
+    await run;
+    const former = await readLoop(runsRoot, prepared.id, 1);
+    expect(former.status).toBe("interrupted");
+    expect(former.report.state).toBe("read");
+    const spawn = async () => {
+      throw new Error("the spawn failed");
+    };
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, spawn, installSignal: false },
+    });
+    expect(summary.loops[0].status).toBe("failed");
+    expect(summary.loops[0].report).toEqual(former.report);
+  } finally {
+    await cleanupRepo();
+  }
 });
 
 // Usefulness: a skipped loop with no attempt stores no report, and the summary reads it as missing.
