@@ -165,7 +165,7 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0.
+// Usefulness: acceptance (#2286 review) — a spawn hook that outlives the deadline does not fail a child that already exited 0; no other case covers this disarm, and the case fails when the timeout trigger stays armed after the child ends.
 // Process: a controlled child ends through the execa capture while the in-process hook stays
 // pending, so the child end, the deadline, and the hook end are events of the test. The platform
 // is stubbed to a POSIX value, so the trigger branch runs on every host.
