@@ -812,3 +812,120 @@ test("set-model resets the session prompt-byte sum", async () => {
   const after = await readRepoState(repo);
   expect(after.roles.reviewer.sessionPromptBytes).toBe(0);
 });
+
+// Usefulness: verifies acceptance of issue #2402 — a worker whose latest turn failed with
+// refusedModel after an earlier ok turn takes a model change, starts a new session with the init
+// task on the next dispatch, and keeps the reviewer session, steps, and turn history.
+test("set-model accepts a worker refused model after an ok turn and restarts its session", async () => {
+  const seen = [];
+  const worker = recordingAdapter([]);
+  worker.run = async (state, prompt) => {
+    seen.push({ model: state.model, incomingSessionId: state.sessionId, prompt });
+    if (seen.length === 1) {
+      state.sessionId = "worker-session";
+      return REPORT;
+    }
+    if (seen.length === 2) {
+      throw Object.assign(new Error(REFUSED), { refusedModel: "gpt-6.1" });
+    }
+    state.sessionId ??= "worker-session-2";
+    return REPORT;
+  };
+  const reviewer = recordingAdapter([]);
+  reviewer.run = async (state) => {
+    state.sessionId ??= "reviewer-session";
+    return ACCEPT;
+  };
+  const agents = { fake1: worker, fake2: reviewer };
+  const { repo } = await startRun({
+    initFlags: ["--worker-model", "gpt-6.1", "--reviewer-model", "gpt-6.1"],
+    agents,
+  });
+  expect((await reviewerTurn(repo, agents)).exitCode).toBe(0);
+  const failed = await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.payload.refusedModel).toBe("gpt-6.1");
+  const before = await readRepoState(repo);
+  const workerTurns = before.turns.filter((turn) => turn.role === "worker");
+  expect(workerTurns.map((turn) => turn.status)).toEqual(["ok", "error"]);
+  expect(workerTurns.at(-1).refusedModel).toBe("gpt-6.1");
+  expect(before.roles.worker.sessionId).toBe("worker-session");
+  const reviewerBefore = before.roles.reviewer;
+
+  const changed = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(changed.exitCode).toBe(0);
+  expect(changed.payload).toEqual({
+    status: "ok",
+    lifecycle: "active",
+    role: "worker",
+    model: "gpt-6.1-sol",
+    previousModel: "gpt-6.1",
+  });
+  const after = await readRepoState(repo);
+  expect(after.modelChanges).toEqual([
+    { role: "worker", from: "gpt-6.1", to: "gpt-6.1-sol", at: expect.any(String) },
+  ]);
+  expect(after.roles.worker).toMatchObject({ model: "gpt-6.1-sol", sessionId: null });
+  expect(after.roles.worker.sessionPromptBytes).toBe(0);
+  expect(after.roles.reviewer).toEqual(reviewerBefore);
+  expect(after.stepsUsed).toBe(before.stepsUsed);
+  expect(after.turns).toEqual(before.turns);
+
+  expect(
+    (
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      })
+    ).exitCode,
+  ).toBe(0);
+  expect(seen.at(-1)).toMatchObject({ model: "gpt-6.1-sol", incomingSessionId: null });
+  expect(seen.at(-1).prompt).toContain("Init task:\nFix the flaky test.");
+});
+
+// Usefulness: verifies a later worker turn without refusedModel closes the worker model-change
+// exception, so only the latest worker turn decides and an ordinary conversation is not split.
+test("set-model refuses a worker model change when a later turn has no refusedModel", async () => {
+  let call = 0;
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    call += 1;
+    if (call === 1) {
+      state.sessionId = "worker-session";
+      return REPORT;
+    }
+    if (call === 2) {
+      throw Object.assign(new Error(REFUSED), { refusedModel: "gpt-6.1" });
+    }
+    throw new Error(REFUSED);
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]) };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  expect(
+    (
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      })
+    ).exitCode,
+  ).toBe(1);
+  expect(
+    (
+      await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+        agents,
+        stdin: stdinPrompt,
+      })
+    ).exitCode,
+  ).toBe(1);
+  const before = await readRepoState(repo);
+  expect(before.turns.at(-1)).toMatchObject({ role: "worker", status: "error" });
+  expect(before.turns.at(-1).refusedModel).toBeUndefined();
+
+  const refused = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("completed a turn");
+  expect(await readRepoState(repo)).toEqual(before);
+});

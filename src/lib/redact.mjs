@@ -141,6 +141,39 @@ export function redactEnvSecrets(text, env = process.env, { shrink = false } = {
   return findRuns(out, patterns).length === 0 ? out : SHRINK_MARKER;
 }
 
+// The fixed marker for the shape-based rule (ADR 0275).
+const TOKEN_URL_MARKER = "[redacted:token]";
+// One run from the host to the next space, quote, backtick, or angle bracket. Backslashes,
+// commas, and escaped line breaks stay inside the run, so an escaped URL and URL joins stay in
+// one linear scan.
+const TOKEN_URL_RUN = /(?<![A-Za-z0-9.-])raw\.githubusercontent\.com(?![A-Za-z0-9.-])[^\s"'`<>]*/gi;
+// The token value follows one query separator in the run. A single backslash before u0026 matches
+// the suffix of any escape depth without a repeated quantifier. The marker starts with [, which
+// the value class excludes, so the rule is idempotent.
+const TOKEN_PARAM = /(\?|&amp;|&|\\u0026)token=([^&#\s"'\\,;()[\]{}<>`]+)/g;
+
+/**
+ * Replaces the value of a `token` query parameter in a `raw.githubusercontent.com` URL with
+ * `[redacted:token]`, raw or JSON-escaped. The rest of the text stays. The scan consumes each
+ * character once, so it is linear in the text length, and the rule is idempotent. It needs no
+ * environment value (ADR 0275).
+ * @param {string} text
+ */
+export function redactTokenUrls(text) {
+  return text.replace(TOKEN_URL_RUN, (run) =>
+    run.replace(TOKEN_PARAM, `$1token=${TOKEN_URL_MARKER}`),
+  );
+}
+
+/**
+ * The shared JSON.stringify replacer that masks every string value with `redactTokenUrls`.
+ * @param {string} _key
+ * @param {unknown} value
+ */
+export function redactJsonReplacer(_key, value) {
+  return typeof value === "string" ? redactTokenUrls(value) : value;
+}
+
 // Control characters other than newline and tab never help a reviewer and can
 // hide text in a terminal, so they are dropped.
 function stripControl(text) {
@@ -153,9 +186,10 @@ function stripControl(text) {
 }
 
 /**
- * Redaction runs before and after the cleanup. A secret can hold a control character that the
- * first pass must match. The cleanup can also join the text around a removed character into a value.
+ * Redaction runs before and after the cleanup, and the shape rule of ADR 0275 runs at the end.
+ * A secret can hold a control character that the first pass must match. The cleanup can also join
+ * the text around a removed character into a value, so a final pass catches both rules there.
  */
 export function redactAndClean(text) {
-  return redactEnvSecrets(stripControl(redactEnvSecrets(text)));
+  return redactTokenUrls(redactEnvSecrets(stripControl(redactEnvSecrets(text))));
 }

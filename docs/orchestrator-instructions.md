@@ -62,6 +62,8 @@ printf '%s' "<prompt>" | agent-loop role dispatch --role worker --cwd "<work tre
 printf '%s' "<prompt>" | agent-loop role dispatch --role reviewer --cwd "<work tree>"
 ```
 
+For a file of a private repository, tell the child to read it with local Git (`git show <ref>:<path>`) first, and for the API to use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.
+
 A run that set `--reviewer-sandbox`, `--worker-no-shell`, or `--worker-no-browser`
 at init needs no flag on a later dispatch. The state file holds the mode and
 each policy. A later dispatch that names another mode is refused. A later

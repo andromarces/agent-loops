@@ -25,6 +25,17 @@ async function renderRoleHelp() {
   }
 }
 
+async function renderBatchStartHelp() {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await main(["batch", "start", "--help"]);
+    return log.mock.calls.map((call) => call.join(" ")).join("\n");
+  } finally {
+    log.mockRestore();
+    setLogsToStderr(false);
+  }
+}
+
 // The flag spec of a help entry, before its description column.
 function specFlags(line) {
   if (!/^ {2}(?:--[a-z]|-[a-zA-Z],)/.test(line)) return [];
@@ -151,6 +162,22 @@ test("the batch help names item kinds and the mixed-request path", () => {
   expect(help).toContain("issue, pr, or task");
   expect(help).toContain("mixed request");
   expect(help).toContain("--reviewer-workspace-write");
+});
+
+// Usefulness: the batch and top-level help state the fallback and manual continuation rules with
+// the same facts as the docs and the runtime decision.
+test("the batch and top-level help state the fallback and continuation facts", async () => {
+  const batchHelp = (await renderBatchStartHelp()).replace(/\s+/g, " ");
+  const topHelp = render(printHelp).replace(/\s+/g, " ");
+  for (const help of [batchHelp, topHelp]) {
+    expect(help).toMatch(
+      /only an item with no earlier attempt starts with the fallback after that refusal, or is skipped/i,
+    );
+    expect(help).toMatch(/a started loop changes only after its own refusal/i);
+    expect(help).toMatch(
+      /a manual --continue-from takes a new worker model when the latest worker turn was refused/i,
+    );
+  }
 });
 
 // Usefulness: help names the install, uninstall, test-slot, and role flags that their parsers accept (#1783).

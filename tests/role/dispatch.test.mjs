@@ -533,7 +533,9 @@ test("a first-turn model refusal charges no step and names the refused model", a
 
   const state = await readRepoState(repo);
   expect(state.stepsUsed).toBe(0);
-  expect(state.turns).toEqual([expect.objectContaining({ role: "worker", status: "error" })]);
+  expect(state.turns).toEqual([
+    expect.objectContaining({ role: "worker", status: "error", refusedModel: "gpt-6.1" }),
+  ]);
 
   const repaired = await executeRoleCommand(withRepo(dispatchArgv(), repo), {
     agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
@@ -1065,4 +1067,41 @@ test("a declared PR supplies the runtime-read required-check status to the revie
   expect(turn.payload).toMatchObject({ role: "reviewer", prChecks: { pr: 42, status: "failing" } });
   const state = await readRepoState(repo);
   expect(state.lastResult.prChecks).toMatchObject({ pr: 42, status: "failing" });
+});
+
+// Usefulness: verifies a synthetic token URL with doubled backslashes in a child response is
+// redacted in the role state file and --transcript lines, including a nested report (issue #2403,
+// ADR 0275).
+test("a synthetic token URL in a child response is redacted in the role state and transcript", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const paths = statePaths({ cwd: repo });
+  const transcriptPath = join(paths.stateDir, "transcript-token.jsonl");
+  const b = "\\".repeat(2);
+  const syntheticUrl = `https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo${b}/file?token=SYNTHETICTOKEN123&x=1`;
+  const redactedUrl = `https:${b}/${b}/raw.githubusercontent.com${b}/owner${b}/repo${b}/file?token=[redacted:token]&x=1`;
+  const response =
+    "```agent-loop-report\n" +
+    JSON.stringify({ conclusion: "done", why: `read ${syntheticUrl}`, blockers: "none" }) +
+    "\n```";
+  const result = await executeRoleCommand(
+    withRepo(dispatchArgv([...INIT_OVERRIDES, "--transcript", transcriptPath]), repo),
+    {
+      agents: { fake1: recordingAdapter([response]), fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    },
+  );
+  expect(result.exitCode).toBe(0);
+  const stateText = await readFile(paths.stateFile, "utf8");
+  const state = JSON.parse(stateText);
+  expect(state.lastResult.report.why).toBe(`read ${redactedUrl}`);
+  expect(stateText).not.toContain("SYNTHETICTOKEN123");
+  const transcript = await readFile(transcriptPath, "utf8");
+  const resultEvent = transcript
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line))
+    .find((event) => event.type === "result");
+  expect(resultEvent.result.report.why).toBe(`read ${redactedUrl}`);
+  expect(resultEvent.result.response).toContain("[redacted:token]");
+  expect(transcript).not.toContain("SYNTHETICTOKEN123");
 });

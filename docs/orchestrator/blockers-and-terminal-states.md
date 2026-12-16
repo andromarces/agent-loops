@@ -21,7 +21,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
   needs `abort` or `dispatch --resume-interrupted`.
 - `declare-pr` sets the run PR once after init, as the section on declaring a PR
   run states. The caller must pass the stored `--parent-session` id, as for `extend`.
-- A CLI refuses a role model on the first turn of that role (for example `The 'gpt-6.1' model is not supported`): do not abort. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run and a role with no `ok` turn. Ask the user for the valid model.
+- A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --reviewer-model <valid model>` (or `--worker-model`), then dispatch again. It needs an `active` run. On the first turn of that role it needs no `ok` turn. After an `ok` worker turn, a changed `--worker-model` needs a latest worker turn with `refusedModel`; it starts a new worker session with the init task and keeps the reviewer session, step count, turn history, and PR. Ask the user for the valid model.
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.

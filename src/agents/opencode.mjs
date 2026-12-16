@@ -12,10 +12,12 @@ import {
   DETAIL_LIMIT,
   failureMessage as sharedFailureMessage,
   isNonEmptyString,
+  isModelId,
   keepFailedSessionId,
   markCapacityFailure,
   markConnectionFailure,
   markContextLimit,
+  markModelRefusal,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -325,7 +327,45 @@ function flagTerminalFailure(err, events) {
     markCapacityFailure(err);
   } else if (err?.exitCode === 1 && isConnectionReset(terminal?.error)) {
     markConnectionFailure(err);
+  } else if (err?.exitCode === 1) {
+    const refusedModel = refusedModelFromError(terminal?.error);
+    if (refusedModel !== undefined) {
+      markModelRefusal(err, refusedModel);
+    }
   }
+}
+
+// OpenCode reports a model refusal in the terminal error event. A missing route names the full
+// provider/model in the message; a retirement names the deprecated model in an anchored message,
+// with ModelDeprecated in the message or in a structured code or type field.
+const NO_ROUTE_MESSAGE = /^Model unavailable: ([^\s/]+\/\S+)$/;
+const MODEL_DEPRECATED_MESSAGE = /^Model (\S+) has been deprecated\. Use (\S+) instead\.$/;
+const MODEL_DEPRECATED_PREFIX = "ModelDeprecated: ";
+
+function refusedModelFromError(error) {
+  if (!isJsonObject(error)) {
+    return undefined;
+  }
+  const message = typeof error.message === "string" ? error.message : "";
+  if (error.type === "provider.no-route") {
+    const match = NO_ROUTE_MESSAGE.exec(message);
+    if (match && isModelId(match[1])) {
+      return match[1];
+    }
+  }
+  const prefixed = message.startsWith(MODEL_DEPRECATED_PREFIX);
+  const named =
+    prefixed ||
+    message.includes("ModelDeprecated") ||
+    error.code === "ModelDeprecated" ||
+    error.type === "ModelDeprecated" ||
+    openCodeErrorCodes(error).includes("ModelDeprecated");
+  if (!named) {
+    return undefined;
+  }
+  const body = prefixed ? message.slice(MODEL_DEPRECATED_PREFIX.length) : message;
+  const match = MODEL_DEPRECATED_MESSAGE.exec(body);
+  return match && isModelId(match[1]) ? match[1] : undefined;
 }
 
 /** True when a terminal opencode error takes the cited context-overflow branch. */

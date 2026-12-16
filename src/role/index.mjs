@@ -46,18 +46,19 @@ import { readStdin, refuseUnreadableGate, releaseWorkTreeLock, requireState } fr
 
 // Every operation of `agent-loop role`, in default-first usage order. `runEnding` marks an
 // operation that ends, extends, changes the PR or a model, or refreshes the local state of a run.
-// A child process of that run never runs one.
+// A child process of that run never runs one. `holdsSleep` marks an operation that starts the
+// sleep assertion helper at the CLI entry point.
 const ROLE_OPERATIONS = [
-  { name: "dispatch", runEnding: false, run: dispatch },
-  { name: "finish", runEnding: true, run: finish },
-  { name: "abort", runEnding: true, run: abort },
-  { name: "extend", runEnding: true, run: extend },
-  { name: "declare-pr", runEnding: true, run: declarePr },
-  { name: "refresh-local", runEnding: true, run: refreshLocal },
-  { name: "set-model", runEnding: true, run: setModel },
-  { name: "wait-checks", runEnding: false, run: waitChecksOperation },
-  { name: "overlap", runEnding: false, run: overlap },
-  { name: "remove-state", runEnding: true, run: removeState },
+  { name: "dispatch", runEnding: false, holdsSleep: true, run: dispatch },
+  { name: "finish", runEnding: true, holdsSleep: false, run: finish },
+  { name: "abort", runEnding: true, holdsSleep: false, run: abort },
+  { name: "extend", runEnding: true, holdsSleep: false, run: extend },
+  { name: "declare-pr", runEnding: true, holdsSleep: false, run: declarePr },
+  { name: "refresh-local", runEnding: true, holdsSleep: false, run: refreshLocal },
+  { name: "set-model", runEnding: true, holdsSleep: false, run: setModel },
+  { name: "wait-checks", runEnding: false, holdsSleep: true, run: waitChecksOperation },
+  { name: "overlap", runEnding: false, holdsSleep: false, run: overlap },
+  { name: "remove-state", runEnding: true, holdsSleep: false, run: removeState },
 ];
 
 const OPERATION_NAMES = ROLE_OPERATIONS.map((operation) => operation.name);
@@ -89,6 +90,24 @@ const ROLE_USAGE = [
  */
 export function parseRoleArgs(argv) {
   return parseRoleArgsWithOperations(argv, ROLE_OPERATIONS);
+}
+
+/**
+ * True when a `role` command starts the sleep assertion helper. Only `dispatch` (also the
+ * default operation with no name) and `wait-checks` start it; `--help` and an invalid command
+ * start none. Reads the operation table, so each operation states the rule.
+ */
+export function roleOperationHoldsSleep(argv) {
+  let args;
+  try {
+    args = parseRoleArgs(argv);
+  } catch {
+    return false;
+  }
+  if (args.help) return false;
+  return (
+    ROLE_OPERATIONS.find((operation) => operation.name === args.operation)?.holdsSleep === true
+  );
 }
 
 /**
@@ -329,11 +348,13 @@ async function refreshLocal(args, { signal } = {}) {
  * `--<role>-model` flag the call carries, and exactly one is required. Only an `active` run takes
  * it: a `dispatched` or `interrupted` run can still have a child on the old model. A role with an
  * `ok` turn is refused, because its conversation already ran on the old model.
- * The reviewer is the one exception: when its latest turn is a `provider-safety` refusal, with or
+ * The reviewer is one exception: when its latest turn is a `provider-safety` refusal, with or
  * without an earlier `ok` turn, a changed model or CLI clears its session id, so the next reviewer
  * turn starts a new session with the init task again. A CLI change also requires
  * `--reviewer <cli>`, a CLI that an adapter supports, and a model and effort that the new CLI
- * accepts. The worker session, the step count, and the turn history stay.
+ * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after
+ * an earlier `ok` turn, a changed model clears its session id, so the next worker turn starts a
+ * new session with the init task. The reviewer session, the step count, and the turn history stay.
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
@@ -380,9 +401,20 @@ async function setModel(args, { agents = {} } = {}) {
         roleTurns !== null &&
         latestTurn?.status === "error" &&
         latestTurn.refusal === "provider-safety";
+      // A worker takes the change after a refused model, with or without an earlier `ok` turn.
+      // A run with no `ok` worker turn keeps its present rule, which keeps the stored session.
+      const workerHasOkTurn = roleTurns?.some((turn) => turn.status === "ok") ?? false;
+      const afterWorkerModelRefusal =
+        roleName === "worker" &&
+        workerHasOkTurn &&
+        latestTurn?.status === "error" &&
+        typeof latestTurn.refusedModel === "string" &&
+        latestTurn.refusedModel !== "";
       if (
         roleTurns === null ||
-        (!afterProviderSafetyRefusal && roleTurns.some((turn) => turn.status === "ok"))
+        (!afterProviderSafetyRefusal &&
+          !afterWorkerModelRefusal &&
+          roleTurns.some((turn) => turn.status === "ok"))
       ) {
         throw new RoleError(
           `set-model is refused: the ${roleName} completed a turn, or the run kept no turn history, so its conversation may hold the earlier model.`,
@@ -447,10 +479,10 @@ async function setModel(args, { agents = {} } = {}) {
         delete state.reviewerWorkspaceWrite;
       }
       // The role keeps its stored session id, which is `null` or unconfirmed after a refused first
-      // turn. A successful change on the provider-safety path starts a new session, so the old id,
-      // its unconfirmed mark, and a replaced-conversation mark go. A CLI change reaches this path
-      // only, so the new CLI never resumes the old CLI's session.
-      if (afterProviderSafetyRefusal) {
+      // turn. A successful change on the provider-safety path or the worker model-refusal path
+      // starts a new session, so the old id, its unconfirmed mark, and a replaced-conversation mark
+      // go. A CLI change reaches this path only, so the new CLI never resumes the old CLI's session.
+      if (afterProviderSafetyRefusal || afterWorkerModelRefusal) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;

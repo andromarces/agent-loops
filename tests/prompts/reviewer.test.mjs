@@ -571,6 +571,14 @@ test("a reviewer prompt with a test run carries the result and marks the tail un
   expect(prompt).not.toContain("The command changed the work tree");
 });
 
+// Usefulness: verifies the test-output rule says the runtime redacts only some secrets, not that it
+// redacts environment values only (issue #2403, ADR 0275).
+test("the test output rule names only some secrets", () => {
+  const prompt = reviewerPrompt({ prompt: "check", testRun: TEST_RUN });
+  expect(prompt).toContain("The runtime redacts only some secrets.");
+  expect(prompt).not.toContain("environment variables only");
+});
+
 // Usefulness: verifies a passing test run renders no output tail in the reviewer prompt (issue #2333).
 test("a passing test run renders no output tail in the reviewer prompt", () => {
   const prompt = reviewerPrompt({

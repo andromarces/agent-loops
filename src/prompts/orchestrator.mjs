@@ -9,6 +9,7 @@ import {
   SHELL_ONLY_LIMIT_SENTENCE,
   bodyLockCommandForms,
   cliCommandForms,
+  privateRepoFileRule,
 } from "./rules.mjs";
 import { actionFormats, REQUIRED_SUMMARY_KEYS } from "../contracts/orchestrator-action.mjs";
 import { turnResultFields, TURN_EVIDENCE_FIELDS } from "../lib/evidence/turn-evidence.mjs";
@@ -229,6 +230,9 @@ const REFUSAL_RULE = [
   "- A provider safety refusal ended this turn: do not resend the same prompt, and abort with the provider-safety class in the reason.",
 ].join("\n");
 
+const MODEL_REFUSAL_RULE =
+  "- A worker turn ended with a model refusal: do not send the turn again, abort with the model refusal in the reason.";
+
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
@@ -276,6 +280,7 @@ function resultFieldRules(result, mode) {
   if (carriesField(result.reportOutsideBlockLabels)) rules.push(reportOutsideBlockLabelsRule(mode));
   if (carriesField(result.reportCopiedTaskLabels)) rules.push(reportCopiedTaskLabelsRule(mode));
   if (carriesField(result.refusal)) rules.push(REFUSAL_RULE);
+  if (result.role === "worker" && carriesField(result.refusedModel)) rules.push(MODEL_REFUSAL_RULE);
   return rules;
 }
 
@@ -844,6 +849,8 @@ Your role is to direct the workflow to complete the user task.
 You must NOT edit files, and you must NOT run agent CLIs or background processes directly.${reviewOnly ? "" : " The one exception is a pull request check status read, which a run that ends with a PR gate or a compare-head finish allows. The block below states it."}${planModeBlock(orchestratorKind)}
 ${remoteWriteRule(mode)}
 
+${privateRepoFileRule}
+
 You have ${reviewOnly ? "one child role" : "two child roles"}:
 ${reviewOnly ? "" : "- worker: Implements changes, runs checks and tests, and reports findings and progress.\n"}- reviewer: Inspector. Inspects and assesses the repository state and verifications. The reviewer must not change a tracked file, an unignored untracked file (a cache included), or Git state. Writes only to ignored paths or temporary files outside the repository are allowed.
 
@@ -1000,6 +1007,7 @@ export function resultPrompt({
     ...turnResultFields(result, [
       "transient",
       "refusal",
+      ...(result.role === "worker" ? ["refusedModel"] : []),
       "reviewed",
       "workTree",
       "prChecks",
