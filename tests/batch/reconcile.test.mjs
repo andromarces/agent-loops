@@ -12,10 +12,16 @@ const HEAD = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const BRANCH = "batch/1/7";
 
-// The fetch argument list of one branch, which names the remote-tracking ref explicitly so the
-// result does not depend on the configured fetch refspec.
+// The fetch argument list of one branch, spelled out literally so the stubs stay an independent
+// check. `--refmap=` drops the configured mappings, and the explicit refspec names the
+// remote-tracking ref.
 const fetchKey = (branch) =>
-  JSON.stringify(["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
+  JSON.stringify([
+    "fetch",
+    "--refmap=",
+    "origin",
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ]);
 
 const loop = (overrides = {}) => ({
   issue: 7,
@@ -940,6 +946,10 @@ test("a setup retry resumes when a remote read confirms the branch is absent", a
   expect(result).toEqual({ status: "resume", reason: null, pr: null });
 });
 
+// Distinct branches and work trees keep the two real clone cases independent of each other.
+const ISSUE_BRANCH = "batch/issue/7";
+const PR_BRANCH = "batch/pr/5";
+
 // The single-branch clone is built once here, so both fetch sites run against real Git in the
 // same clone without a clone per case.
 const single = {};
@@ -970,19 +980,24 @@ beforeAll(async () => {
   await execa("git", ["config", "user.name", "Tester"], { cwd: single.clone });
   await execa("git", ["config", "user.email", "test@example.com"], { cwd: single.clone });
   single.root = await mkdtemp(join(tmpdir(), "batch-reconcile-work-"));
-  single.recorded = await createLoopWorkTree({
-    repo: single.clone,
-    base: single.base,
-    workTree: join(single.root, "issue-7"),
-    branch: BRANCH,
-  });
-  await execa("git", ["commit", "--allow-empty", "-m", "work on the issue"], {
-    cwd: single.recorded.path,
-  });
-  await execa("git", ["push", "-u", "origin", BRANCH], { cwd: single.recorded.path });
-  single.head = (
-    await execa("git", ["rev-parse", "HEAD"], { cwd: single.recorded.path })
-  ).stdout.trim();
+  for (const [name, branch] of [
+    ["issue", ISSUE_BRANCH],
+    ["pr", PR_BRANCH],
+  ]) {
+    single[name] = await createLoopWorkTree({
+      repo: single.clone,
+      base: single.base,
+      workTree: join(single.root, name),
+      branch,
+    });
+    await execa("git", ["commit", "--allow-empty", "-m", `work on ${name}`], {
+      cwd: single[name].path,
+    });
+    await execa("git", ["push", "-u", "origin", branch], { cwd: single[name].path });
+    single[`${name}Head`] = (
+      await execa("git", ["rev-parse", "HEAD"], { cwd: single[name].path })
+    ).stdout.trim();
+  }
 }, 60_000);
 
 afterAll(async () => {
@@ -995,7 +1010,7 @@ afterAll(async () => {
 // the base branch. Not redundant: every other reconcile case stubs Git by argument list.
 test("an issue loop resumes on a pushed branch in a single-branch clone", async () => {
   const result = await reconcileLoop({
-    loop: loop({ workTree: single.recorded }),
+    loop: loop({ workTree: single.issue }),
     repo: single.clone,
     base: single.base,
     gh: ghReplies(),
@@ -1008,15 +1023,15 @@ test("an issue loop resumes on a pushed branch in a single-branch clone", async 
 // Not redundant: it covers the second fetch site.
 test("a pull request item resumes on a pushed branch in a single-branch clone", async () => {
   const result = await reconcileLoop({
-    loop: { ...prLoop(), branch: BRANCH, head: single.head, workTree: single.recorded },
+    loop: { ...prLoop(), branch: PR_BRANCH, head: single.prHead, workTree: single.pr },
     repo: single.clone,
     base: single.base,
     gh: ghReplies({
       details: {
         5: {
           state: "OPEN",
-          headRefOid: single.head,
-          headRefName: BRANCH,
+          headRefOid: single.prHead,
+          headRefName: PR_BRANCH,
           isCrossRepository: false,
         },
       },

@@ -8,6 +8,7 @@ import { isSetupRetry } from "./loop-records.mjs";
 import { readFile } from "node:fs/promises";
 import {
   commitsAhead,
+  fetchBranchArgs,
   git as gitRead,
   identityEqual,
   isAncestor,
@@ -122,10 +123,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
     return { status: "resume", reason: null, pr: null };
   }
   const branch = view.headRefName ?? loop.branch;
-  const fetched = await git(
-    ["fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
-    repo,
-  );
+  const fetched = await git(fetchBranchArgs(branch), repo);
   if (fetched.exitCode !== 0) return owner("the remote branch could not be read");
   const remote = await git(
     ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
@@ -196,10 +194,7 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     loop.attempts > 0 &&
     loop.pr == null &&
     loop.prUndeclared == null;
-  const fetched = await git(
-    ["fetch", "origin", `+refs/heads/${workTree.branch}:refs/remotes/origin/${workTree.branch}`],
-    repo,
-  );
+  const fetched = await git(fetchBranchArgs(workTree.branch), repo);
   let remoteReadFailed = fetched.exitCode !== 0;
   let retryAbsent = false;
   let remoteHead = null;

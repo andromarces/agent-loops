@@ -6,6 +6,7 @@ import { execa } from "execa";
 import {
   branchCheckedOutElsewhere,
   createPrWorkTree,
+  fetchRemoteBranch,
   git,
   identityEqual,
   pathIdentity,
@@ -346,10 +347,31 @@ beforeAll(async () => {
     );
     return { before, after: await refSnapshot(repo), code };
   });
+
+  // The clone's fetch mapping sends every branch into refs/heads/*, and feature-a is checked out
+  // in a linked work tree, so an opportunistic mapping would refuse to update it.
+  scenarios.refmapFetch = await scenarioRepo(seed, async (repo, root) => {
+    await execa("git", ["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"], {
+      cwd: repo,
+    });
+    await execa("git", ["checkout", "--detach", mainHead], { cwd: repo });
+    await execa("git", ["worktree", "add", join(root, "refmap-linked"), "feature-a"], {
+      cwd: repo,
+    });
+    const head = (await execa("git", ["rev-parse", "feature-a"], { cwd: repo })).stdout.trim();
+    const fetched = await fetchRemoteBranch(repo, "feature-a");
+    return { head, fetched };
+  });
 }, 120_000);
 
 afterAll(async () => {
   for (const dir of scenarioDirs.splice(0)) await removePath(dir);
+});
+
+// Usefulness: a configured mapping into refs/heads/* never fails the fetch of a branch checked
+// out in a linked work tree, and the remote-tracking head is returned.
+test("a branch fetch ignores the configured fetch mapping", () => {
+  expect(scenarios.refmapFetch.fetched).toBe(scenarios.refmapFetch.head);
 });
 
 // Usefulness: a local branch with commits the frozen head lacks is skipped, never reset.
