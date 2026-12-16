@@ -181,7 +181,7 @@ running process. It also asks to check a reported PID-reuse window.
     even when its pid is dead here. A claim without a valid stamp, or with a stamp of
     another kind, is removed when its pid is dead. A live pid of it follows the stamp
     comparison, and a claim whose current stamp cannot be read keeps the pid-only
-    check~~, so a reused pid keeps it until that process exits~~. Superseded by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) for a Windows pid whose `StartTime` is unreadable: the CIM fallback reads its stamp, so the pid-only check decides only when both reads fail.
+    check, so a reused pid keeps it until that process exits.
   - A claim that cannot be read: never, until it can be read.
 - A foreign or corrupt unparseable lock with no live marker is stale after the 60 s
   grace window. A lock that cannot be read stays busy until it can be read.

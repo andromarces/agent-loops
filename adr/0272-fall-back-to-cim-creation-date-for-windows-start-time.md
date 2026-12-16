@@ -29,7 +29,7 @@ On Windows, `processStartTime` reads `[System.Diagnostics.Process]::GetProcessBy
 
 - Measured on one non-elevated Windows host with one PowerShell process over every process: 423 processes, 150 with an empty `StartTime` and 0 throwing, 273 with both values, 273 equal epoch seconds and 0 different, and every `CreationDate` with Kind Local. The same conversion gives the same epoch second from both sources.
 - Measured with the culture set inside the probe process only (`ar-SA`, `fa-IR`, `de-DE`, `en-US`): the `StartTime` and `CreationDate` epochs stayed equal in each culture.
-- Measured the repeated daylight-saving hour only in part. The CIM datetime converter preserved the true instant of both occurrences of an ambiguous wall time under a fixed-offset host zone, and a custom Eastern-like zone returned the standard offset for that ambiguous wall time. Inferred: in the repeated hour both sources yield the same Local wall time, so the same conversion picks the same offset for both and the epochs stay equal; two processes created one hour apart in that hour can share a stamp, which is a limit of the Local `DateTime` sources and not of the fallback alone.
+- Measured the repeated daylight-saving hour with synthetic timestamps in one probe process whose cached local zone was an Eastern-like zone set by reflection: the `Process.StartTime` path (`DateTime.FromFileTime` and the same conversion) and the CIM converter step (`TimeZoneInfo.ConvertTimeFromUtc` and the same conversion) each recovered the correct epoch second for each occurrence of the ambiguous 01:30 wall time, and the two occurrences stayed 3600 s apart. Scope: synthetic timestamps through the installed framework and the native CIM converter step. A live `Win32_Process` result for a process created in that hour is not verified.
 - Measured the time zone only in part. Replacing the cached local zone of `TimeZoneInfo` by reflection inside the probe process changed `Local.Id` but not the offset the conversion used, and the two epochs stayed equal. Inferred: both values are Local `DateTime` values converted by the same expression, so one zone applies to both.
 
 ## Consequences
@@ -37,7 +37,6 @@ On Windows, `processStartTime` reads `[System.Diagnostics.Process]::GetProcessBy
 - A reused pid that now belongs to a process the caller cannot open reads with its CIM stamp, so `ownerAlive` reads it as a different process and `role remove-state` removes a terminal run.
 - A recorded child that still runs keeps its directory when the fallback stamp matches the recorded stamp.
 - known-limit: a live pid for which both reads fail still reads alive, consistent with the known-limit of [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md).
-- known-limit: in the repeated daylight-saving hour the two Local sources cannot tell the two occurrences apart, as decision 7's evidence states.
 - Cost: the fallback path adds one CIM read inside the same PowerShell call. Measured on the probe host: 470 ms for the fallback path and 278 ms for a readable `StartTime` path, each one `processStartTime` call. A readable `StartTime` pays no CIM cost.
 
 ## Alternatives
@@ -53,4 +52,6 @@ On Windows, `processStartTime` reads `[System.Diagnostics.Process]::GetProcessBy
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0213: Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md)
 - [ADR 0252: Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md)
+- [Implementation: process start time](../src/lib/process-identity.mjs)
+- [Tests: Windows start-time query](../tests/lib/process-identity.start-time-query.test.mjs)
 - [ADR Index](README.md)

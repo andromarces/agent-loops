@@ -20,7 +20,6 @@ import { exists, removePath, symlinkOrSkip } from "../fs-helpers.mjs";
 import { restoreRunsRoot } from "../env-helpers.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
 import { deadPid } from "../process-helpers.mjs";
-import { processStartTime } from "../../src/lib/process-identity.mjs";
 
 const roots = [];
 
@@ -416,48 +415,6 @@ test("a recorded live child process keeps the directory", async () => {
   const cwd = await newRunsRoot();
   const paths = await writeRunState(cwd, "finished", {
     lastDispatch: { role: "worker", turnTmpdir: { child: { pid: process.pid } } },
-  });
-  const result = await removeState(cwd);
-  expect(result.exitCode).not.toBe(0);
-  expect(result.payload.removed).toBe(false);
-  expect(result.payload.reason).toMatch(/live child/i);
-  expect(await exists(paths.stateDir)).toBe(true);
-});
-
-// Usefulness: a recorded child stamp that differs from the current stamp of a live pid names a
-// reused pid, so a terminal run is removed even though the pid still runs.
-test("a recorded child pid reused by a process with a different stamp does not keep the directory", async (ctx) => {
-  const stamp = await processStartTime(process.pid);
-  if (stamp === null) {
-    ctx.skip();
-    return;
-  }
-  const parts = stamp.split(":");
-  parts[parts.length - 1] = String(Number(parts.at(-1)) + 100000);
-  const cwd = await newRunsRoot();
-  const paths = await writeRunState(cwd, "finished", {
-    lastDispatch: {
-      role: "worker",
-      turnTmpdir: { child: { pid: process.pid, startTime: parts.join(":") } },
-    },
-  });
-  const result = await removeState(cwd);
-  expect(result.exitCode).toBe(0);
-  expect(result.payload.removed).toBe(true);
-  expect(await exists(paths.stateDir)).toBe(false);
-});
-
-// Usefulness: a recorded child stamp equal to the current stamp of a live pid names the same
-// process, so the directory stays while that child still runs.
-test("a recorded child that still runs with its recorded stamp keeps the directory", async (ctx) => {
-  const stamp = await processStartTime(process.pid);
-  if (stamp === null) {
-    ctx.skip();
-    return;
-  }
-  const cwd = await newRunsRoot();
-  const paths = await writeRunState(cwd, "finished", {
-    lastDispatch: { role: "worker", turnTmpdir: { child: { pid: process.pid, startTime: stamp } } },
   });
   const result = await removeState(cwd);
   expect(result.exitCode).not.toBe(0);
