@@ -106,7 +106,9 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * current snapshot, never from the record.
  * `copyLocalFiles` (default true): before the first turn and snapshot, copies the
  * untracked, ignored local files of the main work tree into a linked `cwd` and
- * emits one `local-files` event with the copied and skipped names (ADR 0018).
+ * emits one `local-files` event with the copied, existing, and skipped names
+ * (ADR 0018, ADR 0277). A headless run has no previous run state, so it adopts
+ * nothing and its turn window covers only the copied files.
  * `testCmd`: runs in `cwd` before each reviewer turn. The result is advisory
  * `testRun` evidence in the reviewer prompt and the result event. `testCmdTimeout`
  * bounds one run in seconds (ADR 0017).

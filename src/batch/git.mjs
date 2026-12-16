@@ -300,9 +300,26 @@ export async function isWorkTreeCleanAndPushed(workTree, repo, { runner = git } 
   return remote.stdout.split(/\s+/)[0] === head.stdout;
 }
 
-/** Fetches one branch from `origin` and returns its remote head, or null when it does not exist. */
+/**
+ * The fetch arguments for one branch. `--no-tags` follows no tag, and `--refmap=` drops the
+ * configured mappings, so the fetch never depends on `remote.origin.fetch`: the explicit
+ * refspec updates `refs/remotes/origin/<branch>` in a single-branch clone, a configured mapping
+ * into `refs/heads/*` never targets a branch checked out elsewhere, and a tag the clone holds
+ * never fails the fetch.
+ */
+export function fetchBranchArgs(branch) {
+  return [
+    "fetch",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ];
+}
+
+/** Fetches one branch from `origin` into its remote-tracking ref and returns that head, or null. */
 export async function fetchRemoteBranch(repo, branch) {
-  const fetched = await git(["fetch", "origin", branch], repo);
+  const fetched = await git(fetchBranchArgs(branch), repo);
   if (fetched.exitCode !== 0) return null;
   const head = await git(
     ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],

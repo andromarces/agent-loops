@@ -11,7 +11,7 @@ An effort-only change stays refused, and the orchestrator, worker, and cwd check
 
 It is also partially superseded by
 [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
-The replaced part is decision 2's worker model equality rule. For manual `--continue-from`, when the transcript's latest worker invocation has a result with `refusedModel`, the worker model may change, with the same worker CLI and effort, and starts a new worker session; a later worker invocation without a result, or a result without `refusedModel`, closes this rule. This manual rule has no final-abort condition; only the batch selection requires the final attempt to have aborted. Every other part of decision 2, and every other decision, consequence, and alternative, stays in force.
+The replaced part is decision 2's worker model equality rule. For manual `--continue-from`, when the transcript's latest worker invocation has a result with `refusedModel`, the worker model may change, with the same worker CLI and effort, and starts a new worker session; a later worker invocation without a result, or a result without `refusedModel`, closes this rule. This manual rule has no final-abort condition; only the batch selection requires the final attempt to have aborted. [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md) also partially supersedes this ADR: a latest worker result with `transient: "no-route"` allows the same worker model change, with the same CLI and effort, and a later result with neither class closes the exception. Every other part of decision 2, and every other decision, consequence, and alternative, stays in force.
 
 ## Superseded by
 

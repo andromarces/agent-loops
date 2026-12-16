@@ -356,11 +356,11 @@ the `Init task:` block. A reviewer rerun gets the
 
 When `--cwd` is a linked work tree, the init call copies the untracked local files of the
 main work tree into `--cwd`. The copied set is the files that `--cwd` ignores, such as agent
-instructions and `.env`. Do not read, print, or quote any copied file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
+instructions and `.env`. Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 
-For `source`, the main work tree changed after init. Run
+For `source`, the source changed after the copy. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`.
 
@@ -433,8 +433,9 @@ of this file.
   when the run sets `--test-cmd`, or when the reviewer could not run tests. Read it after any worker or
   reviewer envelope that carries `shellDenied`, before the next dispatch.
 - [A change outside the work tree](orchestrator/out-of-tree-change.md): read it before init when the
-  task changes state outside the work tree. Read it before you write a reviewer prompt for such
-  a task.
+  task changes state outside the work tree or uses a remote host. Read it after a turn of a
+  remote-host task that timed out or was canceled. Read it before you write a reviewer prompt for
+  a task that changes state outside the work tree.
 - [Codex reviewer sandbox mode](orchestrator/reviewer-sandbox.md): read it when the run uses a
   Codex reviewer, sets `--reviewer-sandbox`, or halts on a reviewer mutation.
 - [Waiting for required checks](orchestrator/waiting-for-checks.md): read it before a run that ends

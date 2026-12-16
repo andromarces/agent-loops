@@ -1,13 +1,28 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { execa } from "execa";
+import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
+import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
+import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const BRANCH = "batch/1/7";
+
+// The fetch argument list of one branch, spelled out literally so the stubs stay an independent
+// check. `--no-tags` follows no tag, `--refmap=` drops the configured mappings, and the explicit
+// refspec names the remote-tracking ref.
+const fetchKey = (branch) =>
+  JSON.stringify([
+    "fetch",
+    "--no-tags",
+    "--refmap=",
+    "origin",
+    `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+  ]);
 
 const loop = (overrides = {}) => ({
   issue: 7,
@@ -48,7 +63,7 @@ const baseGit = (head = HEAD, extra = {}) => ({
   '["rev-parse","HEAD"]': [0, head],
   '["status","--porcelain"]': [0, ""],
   '["status","--porcelain","--untracked-files=all"]': [0, ""],
-  '["fetch","origin","batch/1/7"]': [0, ""],
+  [fetchKey(BRANCH)]: [0, ""],
   '["rev-parse","--verify","--quiet","refs/remotes/origin/batch/1/7"]': [0, head],
   ...extra,
 });
@@ -386,7 +401,7 @@ test("a failed fetch stops the loop as needs-owner", async () => {
     repo: "C:\\repo",
     base: "main",
     gh: ghReplies(),
-    deps: deps(baseGit(HEAD, { '["fetch","origin","batch/1/7"]': [1, "", "network down"] })),
+    deps: deps(baseGit(HEAD, { [fetchKey(BRANCH)]: [1, "", "network down"] })),
   });
   expect(result).toMatchObject({ status: "needs-owner" });
   expect(result.reason).toContain("remote branch");
@@ -440,7 +455,7 @@ test("an absent remote branch after an attempt with no pull request resumes", as
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -458,7 +473,7 @@ test("an absent remote branch with local commits resumes", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(OTHER, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
         [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [0, ""],
       }),
@@ -477,7 +492,7 @@ test("an absent remote branch with another head stays needs-owner", async () => 
     gh: ghReplies(),
     deps: deps(
       baseGit(OTHER, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
         [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
       }),
@@ -498,7 +513,7 @@ test("an absent remote branch on a dirty work tree stays needs-owner", async () 
     deps: deps(
       baseGit(HEAD, {
         '["status","--porcelain"]': [0, " M file.txt"],
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -520,7 +535,7 @@ test("a task replacement during a worker turn resumes with uncommitted edits", a
       baseGit(HEAD, {
         '["status","--porcelain"]': [0, " M file.txt"],
         '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -586,7 +601,7 @@ test("a replaced loop with another head names the base commit", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(OTHER, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
         [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
       }),
@@ -606,7 +621,7 @@ test("a timed-out ancestry read names the unreadable ancestry", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(OTHER, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
         [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, "", "", true],
       }),
@@ -626,7 +641,7 @@ test("a failed ancestry read names the unreadable ancestry", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(OTHER, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
         [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [128, "", "bad object"],
       }),
@@ -646,7 +661,7 @@ test("a failed remote read keeps an attempted loop as needs-owner", async () => 
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "network down"],
+        [fetchKey(BRANCH)]: [1, "", "network down"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [
           1,
           "",
@@ -670,7 +685,7 @@ test("a timed-out fetch keeps an attempted loop as needs-owner", async () => {
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "the fetch timed out", true],
+        [fetchKey(BRANCH)]: [1, "", "the fetch timed out", true],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -690,11 +705,7 @@ test("a localized fetch failure with a confirmed absent branch resumes", async (
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [
-          1,
-          "",
-          "fatal: impossible de trouver la référence distante batch/1/7",
-        ],
+        [fetchKey(BRANCH)]: [1, "", "fatal: impossible de trouver la référence distante batch/1/7"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -715,7 +726,7 @@ test("a found pull request keeps an absent branch as needs-owner", async () => {
     }),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -734,7 +745,7 @@ test("a closed pull request names the found pull request", async () => {
     gh: ghReplies({ pulls: [{ ...openPull, state: "CLOSED" }] }),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -757,7 +768,7 @@ test("a hidden untracked file keeps an attempted loop as needs-owner", async () 
     deps: deps(
       baseGit(HEAD, {
         '["status","--porcelain","--untracked-files=all"]': [0, "?? untracked.txt"],
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -802,7 +813,7 @@ test("a pull request batch item gets the uncommitted warning", async () => {
       '["rev-parse","HEAD"]': [0, HEAD],
       '["status","--porcelain"]': [0, ""],
       '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
-      '["fetch","origin","feature"]': [0, ""],
+      [fetchKey("feature")]: [0, ""],
       '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, HEAD],
     }),
   });
@@ -842,7 +853,7 @@ test("a pull request head moved by the loop's own push resumes", async () => {
         '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
         '["rev-parse","HEAD"]': [0, NEW],
         '["status","--porcelain"]': [0, ""],
-        '["fetch","origin","feature"]': [0, ""],
+        [fetchKey("feature")]: [0, ""],
         '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, NEW],
         [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
       }),
@@ -866,7 +877,7 @@ test("a pull request head moved outside the loop is refused", async () => {
       '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
       '["rev-parse","HEAD"]': [0, NEW],
       '["status","--porcelain"]': [0, ""],
-      '["fetch","origin","feature"]': [0, ""],
+      [fetchKey("feature")]: [0, ""],
       '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, NEW],
       [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
     }),
@@ -886,7 +897,7 @@ test("a setup retry with a timed-out fetch and an absent branch resumes", async 
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "the fetch timed out", true],
+        [fetchKey(BRANCH)]: [1, "", "the fetch timed out", true],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
@@ -905,7 +916,7 @@ test("a setup retry stops when the fetch fails and the remote read also fails", 
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "network down"],
+        [fetchKey(BRANCH)]: [1, "", "network down"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [
           1,
           "",
@@ -928,10 +939,105 @@ test("a setup retry resumes when a remote read confirms the branch is absent", a
     gh: ghReplies(),
     deps: deps(
       baseGit(HEAD, {
-        '["fetch","origin","batch/1/7"]': [1, "", "couldn't find remote ref"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
         '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
       }),
     ),
   });
   expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
+// Distinct branches and work trees keep the two real clone cases independent of each other.
+const ISSUE_BRANCH = "batch/issue/7";
+const PR_BRANCH = "batch/pr/5";
+
+// The single-branch clone is built once here, so both fetch sites run against real Git in the
+// same clone without a clone per case.
+const single = {};
+beforeAll(async () => {
+  single.main = await createTempRepo();
+  single.remote = await mkdtemp(join(tmpdir(), "batch-reconcile-remote-"));
+  await execa("git", ["init", "--bare"], { cwd: single.remote });
+  await execa("git", ["remote", "add", "origin", single.remote], { cwd: single.main });
+  await execa("git", ["config", "user.name", "Tester"], { cwd: single.main });
+  await execa("git", ["config", "user.email", "test@example.com"], { cwd: single.main });
+  single.base = (
+    await execa("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: single.main })
+  ).stdout.trim();
+  await execa("git", ["push", "-u", "origin", single.base], { cwd: single.main });
+  await execa("git", ["symbolic-ref", "HEAD", `refs/heads/${single.base}`], {
+    cwd: single.remote,
+  });
+  // A clone whose fetch refspec covers only the base branch, as `git clone --single-branch` makes.
+  single.clone = await mkdtemp(join(tmpdir(), "batch-reconcile-clone-"));
+  await execa("git", [
+    "clone",
+    "--single-branch",
+    "--branch",
+    single.base,
+    single.remote,
+    single.clone,
+  ]);
+  await execa("git", ["config", "user.name", "Tester"], { cwd: single.clone });
+  await execa("git", ["config", "user.email", "test@example.com"], { cwd: single.clone });
+  single.root = await mkdtemp(join(tmpdir(), "batch-reconcile-work-"));
+  for (const [name, branch] of [
+    ["issue", ISSUE_BRANCH],
+    ["pr", PR_BRANCH],
+  ]) {
+    single[name] = await createLoopWorkTree({
+      repo: single.clone,
+      base: single.base,
+      workTree: join(single.root, name),
+      branch,
+    });
+    await execa("git", ["commit", "--allow-empty", "-m", `work on ${name}`], {
+      cwd: single[name].path,
+    });
+    await execa("git", ["push", "-u", "origin", branch], { cwd: single[name].path });
+    single[`${name}Head`] = (
+      await execa("git", ["rev-parse", "HEAD"], { cwd: single[name].path })
+    ).stdout.trim();
+  }
+}, 60_000);
+
+afterAll(async () => {
+  for (const path of [single.root, single.clone, single.remote, single.main]) {
+    await removePath(path);
+  }
+});
+
+// Usefulness: an issue loop resumes on a pushed branch in a clone whose fetch refspec covers only
+// the base branch. Not redundant: every other reconcile case stubs Git by argument list.
+test("an issue loop resumes on a pushed branch in a single-branch clone", async () => {
+  const result = await reconcileLoop({
+    loop: loop({ workTree: single.issue }),
+    repo: single.clone,
+    base: single.base,
+    gh: ghReplies(),
+    deps: { git },
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: null });
+});
+
+// Usefulness: a pull request item resumes on a pushed branch in the same single-branch clone.
+// Not redundant: it covers the second fetch site.
+test("a pull request item resumes on a pushed branch in a single-branch clone", async () => {
+  const result = await reconcileLoop({
+    loop: { ...prLoop(), branch: PR_BRANCH, head: single.prHead, workTree: single.pr },
+    repo: single.clone,
+    base: single.base,
+    gh: ghReplies({
+      details: {
+        5: {
+          state: "OPEN",
+          headRefOid: single.prHead,
+          headRefName: PR_BRANCH,
+          isCrossRepository: false,
+        },
+      },
+    }),
+    deps: { git },
+  });
+  expect(result).toEqual({ status: "resume", reason: null, pr: 5 });
 });

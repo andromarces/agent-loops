@@ -1,3 +1,4 @@
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { runLoop } from "../src/runtime.mjs";
@@ -58,8 +59,23 @@ test("headless run copies local files before the first turn and reports names", 
   expect(result.exitCode).toBe(0);
   expect(presentAtFirstTurn).toBe(true);
   const event = events.find((e) => e.type === "local-files");
-  expect(event).toMatchObject({ copied: [".env"], skipped: [] });
+  expect(event).toMatchObject({ copied: [".env"], existing: [], skipped: [] });
   expect(JSON.stringify(events)).not.toContain(SECRET);
+});
+
+// Usefulness: verifies the headless `local-files` event names an existing target too, and
+// leaves its bytes alone.
+// Not redundant: the other headless copy case has no pre-existing target.
+test("headless event carries an existing local file", async () => {
+  const { linked } = await linkedWithEnv();
+  await writeFile(join(linked, ".env"), "pre-existing\n");
+
+  const { result, events } = await runIn(linked);
+
+  expect(result.exitCode).toBe(0);
+  const event = events.find((e) => e.type === "local-files");
+  expect(event).toMatchObject({ copied: [], existing: [".env"], skipped: [] });
+  expect(await readFile(join(linked, ".env"), "utf8")).toBe("pre-existing\n");
 });
 
 // Usefulness: verifies acceptance 4 on the headless path — the opt-out copies

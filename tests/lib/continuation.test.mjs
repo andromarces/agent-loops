@@ -1229,6 +1229,17 @@ function workerRefusalTranscript() {
   return earlier;
 }
 
+/** The same final worker abort, marked transient no-route instead of a refused model. */
+function workerNoRouteTranscript() {
+  const earlier = workerRefusalTranscript();
+  earlier.events = earlier.events.map((event) =>
+    event.type === "result" && event.role === "worker" && event.result?.refusedModel
+      ? { ...event, result: { status: "error", transient: "no-route" } }
+      : event,
+  );
+  return earlier;
+}
+
 // Usefulness: verifies acceptance of issue #2402 — a continued run may change the worker model
 // after the final aborted attempt ended on a worker turn with refusedModel, and starts a new
 // worker session on the same transcript.
@@ -1255,6 +1266,52 @@ test("restoreSessions allows a worker model change after a refused worker model"
   expect(changes.cliChanges).toBeUndefined();
   expect(next.orchestrator.sessionId).toBe("o-1");
   expect(next.reviewer.sessionId).toBeNull();
+});
+
+// Usefulness: verifies a continued run may change the worker model after the final aborted
+// attempt ended on a no-route worker turn, and starts a new worker session on the same transcript.
+test("restoreSessions allows a worker model change after a no-route worker turn", () => {
+  const earlier = workerNoRouteTranscript();
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({ model: "p/m2", effort: "high", sessionId: null });
+  expect(changes.modelChanges).toEqual([
+    { role: "worker", from: "p/m1", to: "p/m2", at: expect.any(String) },
+  ]);
+});
+
+// Usefulness: verifies a capacity or connection failure does not open the continuation worker
+// exception, so only no-route counts as a possible lost model.
+test("restoreSessions refuses a worker model change after a capacity or connection turn", () => {
+  for (const transient of ["capacity", "connection"]) {
+    const earlier = workerNoRouteTranscript();
+    earlier.events = earlier.events.map((event) =>
+      event.type === "result" && event.role === "worker" && event.result?.transient
+        ? { ...event, result: { status: "error", transient } }
+        : event,
+    );
+    const next = roles({
+      worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+    });
+    expect(() => restoreSessions(next, earlier, CWD), transient).toThrow(
+      'worker model was "p/m1" in the earlier run, not "p/m2"',
+    );
+  }
+});
+
+// Usefulness: verifies a later worker turn without the no-route class closes the continuation
+// exception, so only the latest worker turn decides.
+test("restoreSessions refuses a worker model change after a later turn has no no-route class", () => {
+  const earlier = workerNoRouteTranscript();
+  earlier.events.push({ type: "result", role: "worker", result: { status: "error" } });
+  const next = roles({
+    worker: { kind: "opencode", model: "p/m2", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(next, earlier, CWD)).toThrow(
+    'worker model was "p/m1" in the earlier run, not "p/m2"',
+  );
 });
 
 // Usefulness: verifies the worker exception covers only a model change, so a worker CLI or effort

@@ -2882,6 +2882,58 @@ test("the headless result prompt states the worker model refusal action", () => 
   expect(reviewer).not.toContain("worker turn ended with a model refusal");
 });
 
+// Usefulness: verifies only a worker no-route result gets the line that limits the repeats to
+// two, so a reviewer result or another transient value keeps its bytes.
+test("the headless result prompt limits repeats of a worker no-route turn", () => {
+  const noRoute = {
+    role: "worker",
+    status: "error",
+    error: "opencode exited with code 1: provider.no-route: Model unavailable: p/m",
+    transient: "no-route",
+  };
+  const prompt = resultPrompt({ result: noRoute, stepsUsed: 1, maxSteps: 3 });
+  expect(prompt).toContain('"transient":"no-route"');
+  expectRule(
+    prompt,
+    /no-route/i,
+    /at most two times/i,
+    /\babort\b/i,
+    /no-route failure in the reason/i,
+  );
+
+  const reviewer = resultPrompt({
+    result: { ...noRoute, role: "reviewer" },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(reviewer).not.toContain("no-route failure in the reason");
+
+  const capacity = resultPrompt({
+    result: { ...noRoute, transient: "capacity" },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(capacity).not.toContain("no-route failure in the reason");
+});
+
+// Usefulness: verifies a worker no-route result that also carries mainWorkTreeChanged keeps the
+// main work tree stop rule and gets no no-route line, because the stop comes first.
+test("a worker no-route result with a main work tree change keeps the stop rule only", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "error",
+      error: "opencode exited with code 1.",
+      transient: "no-route",
+      mainWorkTreeChanged: [".mcp.json"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain("stop the run");
+  expect(prompt).not.toContain("no-route failure in the reason");
+});
+
 // Usefulness: verifies a reviewer result prompt keeps its former text byte for byte when it also
 // carries refusedModel, so only a worker result gets the refusedModel field and refusal line.
 test("a reviewer result prompt omits refusedModel and keeps its former bytes", () => {
@@ -3142,9 +3194,9 @@ test("the headless prompt omits rules for fields a headless run never receives",
   // The `localFilesDiffer` field is added only to a `role dispatch` envelope.
   expect(prompt).not.toContain("localFilesDiffer");
   expect(prompt).not.toContain("A later dispatch envelope");
-  expect(prompt).not.toContain("For `source`, the main work tree changed after init.");
+  expect(prompt).not.toContain("For `source`, the source changed after the copy.");
   expect(instructions).toContain("localFilesDiffer");
-  expect(instructions).toContain("For `source`, the main work tree changed after init.");
+  expect(instructions).toContain("For `source`, the source changed after the copy.");
 
   // A refused `--cwd` ends a headless run before its first orchestrator turn.
   for (const rule of [

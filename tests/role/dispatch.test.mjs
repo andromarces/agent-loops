@@ -606,6 +606,29 @@ test("a first-turn failure without a model refusal charges a step", async () => 
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
 });
 
+// Usefulness: verifies a first worker turn that failed with transient no-route charges its step
+// and keeps the class in its turns entry, so set-model can read it and no step is refunded.
+test("a first-turn no-route failure charges a step and keeps its class", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const adapter = recordingAdapter([]);
+  adapter.run = async () => {
+    throw Object.assign(new Error("Model unavailable"), { transient: "no-route" });
+  };
+
+  const failed = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: adapter, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.payload.transient).toBe("no-route");
+  expect(failed.payload.refusedModel).toBeUndefined();
+  const state = await readRepoState(repo);
+  expect(state.stepsUsed).toBe(1);
+  expect(state.turns).toEqual([
+    expect.objectContaining({ role: "worker", status: "error", transient: "no-route" }),
+  ]);
+});
+
 // Usefulness: verifies acceptance of #1565 — a model refusal on a later turn charges a step as
 // before, so only the first turn of the role is refunded.
 test("a model refusal on a later turn charges a step", async () => {

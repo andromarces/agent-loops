@@ -135,20 +135,26 @@ Subcommands:
                                 refusedModel records the configured transcript worker model as
                                 refused, with null for the CLI default, and continues with
                                 --fallback-worker-model on the same transcript and pull request.
+                                A final aborted attempt ending on a worker turn with transient
+                                no-route continues with the fallback too, unless a main work
+                                tree change is reported or the fallback is refused at the
+                                final read; it records no refused model, so each fresh item
+                                still starts with the primary model.
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
-                                started loop changes only after its own refusal, and the setting
-                                and refused models survive batch resume. When no fallback is set or
+                                started loop changes only after its own refusal or no-route
+                                abort, and the setting and refused models survive batch resume. When no fallback is set or
                                 the fallback is refused too, the failed loop names the refused
                                 model and fresh queued items that run a worker end skipped naming
                                 the unavailable model; review-only items still launch.
                                 A continued run keeps the reviewer CLI, model, and effort exactly,
                                 except after that stored reviewer refusal, when the reviewer CLI or
                                 model may change with its effort. A manual --continue-from takes a
-                                new worker model when the latest worker turn was refused, with the
-                                same worker CLI and effort. Each starts a new session; an
-                                effort-only change stays refused. The change is recorded in modelChanges and a reviewer CLI
-                                change in cliChanges.
+                                new worker model when the latest worker turn was refused or failed
+                                with transient no-route, with the same worker CLI and effort. Each
+                                starts a new session; an effort-only change stays refused. The
+                                change is recorded in modelChanges and a reviewer CLI change in
+                                cliChanges.
                                 A linked --repo, two
                                 selection flags, a duplicate item, an unknown kind or mode, a
                                 task item without a unique id, a paused or needs-owner
@@ -259,27 +265,29 @@ Role operations:
                                 non-terminal run. Copy the main work tree source over
                                 the run copy and store the new hash, so a later
                                 envelope stops reporting it. Needs --path and the
-                                stored --parent-session id. Refuses an uncopied path,
-                                a missing or linked side, and a copy that a turn
-                                changed. Refuses a terminal run and a child role.
+                                stored --parent-session id. Refuses a path that init
+                                neither copied nor adopted, a missing or linked side,
+                                and a copy that a turn changed. Refuses a terminal run
+                                and a child role.
   set-model                     Replace the model of one role that has completed no
                                 ok turn, the model or CLI of the reviewer whose
                                 latest turn is a provider-safety refusal, or the
                                 model of the worker whose latest turn failed with
-                                refusedModel after an earlier ok turn, on an active
-                                run, with --worker-model or --reviewer-model
-                                (exactly one). --reviewer <cli> with --reviewer-model
-                                changes the reviewer CLI, and --reviewer-effort sets
-                                its effort; an omitted effort clears it. The new CLI
+                                refusedModel after an earlier ok turn, or transient
+                                no-route with or without one, on an active run, with
+                                --worker-model or --reviewer-model (exactly one).
+                                --reviewer <cli> with --reviewer-model changes the
+                                reviewer CLI, and --reviewer-effort sets its effort; an
+                                omitted effort clears it. The new CLI
                                 must be supported, and its model and effort valid. A
                                 first turn that a recognized model refusal ends
                                 charges no step. A successful change on the reviewer
                                 path or the worker exception starts a new session with
-                                the init task; a later worker turn without refusedModel
+                                the init task; a later worker turn with neither class
                                 closes the worker exception, and a run with no ok
-                                worker turn keeps its present rule. Needs the stored
-                                --parent-session id. Refuses a role with an ok turn
-                                otherwise.
+                                worker turn keeps its present rule for refusedModel.
+                                Needs the stored --parent-session id. Refuses a role with an
+                                ok turn otherwise.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry
@@ -332,7 +340,7 @@ Role flags:
   --worker-no-browser           ${wrapHelp(`Init only. Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, and any other worker CLI are refused at init before any state is written, because the runtime cannot prove their denial, and so is a command with no --worker. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, and the 7 tools of the built-in Browser Use and Computer Use plugins; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. For OpenCode it pins the build agent on a worker turn and the plan agent on a read-only worker probe, and denies the webfetch, websearch, and browser actions together with the opencode_session_create, opencode_session_prompt, automation_create, automation_update, automation_resume, and subagent delegation actions in a runtime agent entry that the CLI applies after every operator permission layer, though a managed per-agent allow in the administrator-managed OpenCode configuration is assembled after that entry and can restore the action. It combines with --worker-no-shell. Each flag denies only its own set. A shell command can still fetch a URL, and an operator-configured MCP connector stays available with its network access, so neither flag alone makes a run offline. The state file records the policy, an omitted flag keeps the stored value, and a later call cannot turn it on. The headless agent-loop command and batch start accept the same flag. A review-only batch item runs no worker turn, so its child receives no flag.`)}
   --copy-local-path <path>      ${wrapHelp(`Role init only. Repeatable. Add one ignored path of the main work tree to the local-file copy, for example a downloaded specification directory. The path is relative to the main work tree. An absolute path, or a path that leaves the tree or passes through a symlink or junction, is refused. A path that holds a tracked file or a file that is not ignored is refused.`)}
 
-                                ${wrapHelp(`So is use with --no-copy-local-files. The refusal happens before any state is written. Every copy rule applies. The init envelope lists the copied files in localFiles.`)}
+                                ${wrapHelp(`So is use with --no-copy-local-files. The refusal happens before any state is written. Every copy rule applies. The init envelope lists the copied and already existing files in localFiles.`)}
   --base <ref>                  overlap only: the base branch, tag, or commit that the
                                 runs share. Defaults to refs/remotes/origin/HEAD; a work
                                 tree without it is unknown and suggests --base. Every work
@@ -362,8 +370,9 @@ Role flags:
                                 calls read it from the state file and reject any
                                 attempt to change it, except declare-pr on a run
                                 that has none. declare-pr and wait-checks also take it.
-  --path <relative path>        refresh-local only: the copied local file to record.
-                                It must be a path that init copied, with a stored hash.
+  --path <relative path>        refresh-local only: the copied or adopted local file to
+                                record. It must be a path that init copied or adopted,
+                                with a stored hash.
   --all                         wait-checks only: wait on every check of the PR head,
                                 not only the required ones.
   --expect <check name>         wait-checks only, with --all, repeatable: the wait
@@ -462,10 +471,11 @@ Options:
                                 an omitted one. The reviewer CLI or model may change after a final
                                 aborted attempt ending with that provider-safety refusal, and the
                                 worker model may change when the transcript's latest worker turn
-                                was refused with refusedModel, even after a cancel or another
-                                ending, with the same worker CLI and effort; a later worker
-                                invocation without a result closes that exception. Each starts a
-                                new session, and any other worker change stays refused. For claude, copilot, and opencode, which report the
+                                was refused with refusedModel or failed with transient no-route,
+                                even after a cancel or another ending, with the same worker CLI
+                                and effort; a later worker invocation without a result
+                                closes that exception. Each starts a new session, and any
+                                other worker change stays refused. For claude, copilot, and opencode, which report the
                                 model they resolved, a role whose earlier run recorded one is probed
                                 with one read-only turn before any turn of the run, under the
                                 mutation check and SIGINT cancel of a child turn. A changed
@@ -489,7 +499,7 @@ Options:
                                 tree that --cwd ignores (agent instructions, harness configuration,
                                 .env, .envrc, and the other paths in the reference docs) before the
                                 first turn, never overwriting a file and never following a symlink.
-                                The transcript names the copied and skipped paths and never a content.
+                                The transcript names the copied, existing, and skipped paths and never a content.
   --verbose                     Enable debug-level lifecycle logging, including snapshot activity.
   --require-accept              Refuse finish until a reviewer turn reports on the state, and
                                 after a worker turn that reviewer turn accepts with a Checks

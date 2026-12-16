@@ -113,6 +113,26 @@ test("a recorded refresh stops a later envelope from reporting the path", async 
   ]);
 });
 
+// Usefulness: verifies refresh-local accepts a path that a second init adopted after the
+// source changed.
+// Not redundant: the other accepted refresh cases use a path that the first init copied.
+test("a refresh works for a path that a second init adopted", async () => {
+  const { main, linked } = await linkedRun();
+  await writeFile(join(main, ".env"), "KEY=CHANGED\n");
+  await executeRoleCommand(withRepo(["abort", "--cwd", "<repo>", "--reason", "stop"], linked));
+  const second = await executeRoleCommand(
+    withRepo(dispatchArgv(INIT_OVERRIDES), linked),
+    basicDeps(),
+  );
+  expect(second.payload.localFilesDiffer).toEqual([{ path: ".env", changed: "source" }]);
+
+  const refreshed = await refresh(linked, ".env");
+
+  expect(refreshed.exitCode).toBe(0);
+  expect(await readFile(join(linked, ".env"), "utf8")).toBe("KEY=CHANGED\n");
+  expect((await dispatchAgain(linked)).payload).not.toHaveProperty("localFilesDiffer");
+});
+
 // Usefulness: verifies acceptance — an unchanged copy gains no replace and the state file no write.
 // Not redundant: it compares the copy and state identity, which the other refresh tests ignore.
 test("a refresh of an unchanged copy replaces no file and writes no state", async () => {
