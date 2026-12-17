@@ -1,4 +1,6 @@
 import { defaultAgents } from "./agents/index.mjs";
+import { sameModel } from "./lib/agent-kinds.mjs";
+import { clearChangedRoleSession } from "./lib/continuation.mjs";
 import {
   byteLength,
   clearRoleSession,
@@ -47,6 +49,12 @@ import { initialPrompt, planModeRetryPrompt, resultPrompt } from "./prompts/orch
  * It is 4, not 3, because 3 is the harness-refusal code of `harness-check`.
  */
 export const UNRESOLVED_COMPARE_EXIT = 4;
+
+// The worker timeout limit and the note that the first turn of the new worker session carries
+// after a switch (ADR 0288).
+const WORKER_TIMEOUT_LIMIT = 2;
+const WORKER_TIMEOUT_NOTE =
+  "The work tree can hold uncommitted edits from the timed-out turns. Read `git status` and `git diff` first, and keep and finish them.";
 
 // The plan-mode rule is advisory prompt text, so a first Claude turn can still abort for it
 // (ADR 0163, ADR 0164). The runtime reads the reason only to classify that one retryable fault.
@@ -119,6 +127,10 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * own flag or config (ADR 0244, ADR 0249). Only a worker turn receives the option.
  * `workerNote`: a statement for the first worker turn of the run, independent of the init task.
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
+ * `fallbackWorkerModel`: the worker model selected after two timed-out worker turns in a row.
+ * It keeps the worker CLI and effort and starts a new worker session; null keeps the model.
+ * `onModelChange(role, from, to, at)` records a worker model switch.
+ * `onWorkerTimeouts({ count, fallbackWorkerModel })` reports each timeout count of two or more.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
  * `danger-full-access`), `read-only`, or `workspace-write` with network off. A
  * reviewer that is not Codex has no mode. The reviewer and orchestrator prompts
@@ -164,6 +176,9 @@ export async function runLoop(options) {
     // A statement for the first worker turn of this run. The batch uses it to carry the
     // uncommitted state of a work tree that a task replacement stopped.
     workerNote = null,
+    fallbackWorkerModel = null,
+    onModelChange = null,
+    onWorkerTimeouts = null,
     onSessionAssigned,
     gh,
     readTimeoutMs = DEFAULT_READ_TIMEOUT_MS,
@@ -174,6 +189,8 @@ export async function runLoop(options) {
 
   const { orchestrator, worker, reviewer } = roles;
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
+  let timeoutWorkerNotePending = false;
+  let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
@@ -443,7 +460,13 @@ export async function runLoop(options) {
     const isWorkerDispatch = action.action === "run_worker";
     const targetRole = isWorkerDispatch ? worker : reviewer;
     const roleName = isWorkerDispatch ? "worker" : "reviewer";
-    const sendWorkerNote = isWorkerDispatch && workerNotePending;
+    const sendWorkerNote = isWorkerDispatch && (workerNotePending || timeoutWorkerNotePending);
+    const pendingWorkerNotes = [];
+    if (workerNotePending && typeof workerNote === "string" && workerNote.trim() !== "") {
+      pendingWorkerNotes.push(workerNote);
+    }
+    if (timeoutWorkerNotePending) pendingWorkerNotes.push(WORKER_TIMEOUT_NOTE);
+    let workerModelSwitched = false;
 
     let result;
     try {
@@ -453,7 +476,7 @@ export async function runLoop(options) {
         roleName,
         prompt: action.prompt,
         task,
-        workerNote: sendWorkerNote ? workerNote : null,
+        workerNote: sendWorkerNote ? pendingWorkerNotes.join("\n\n") : null,
         cwd,
         timeout,
         signal,
@@ -497,7 +520,47 @@ export async function runLoop(options) {
       }
       throw err;
     }
-    if (sendWorkerNote) workerNotePending = false;
+    if (sendWorkerNote) {
+      workerNotePending = false;
+      timeoutWorkerNotePending = false;
+    }
+    if (isWorkerDispatch) {
+      if (result.timedOut === true) {
+        workerTimeoutStreak += 1;
+        const count = workerTimeoutStreak;
+        const mainWorkTreeChanged = Array.isArray(result.mainWorkTreeChanged)
+          ? result.mainWorkTreeChanged.length > 0
+          : Boolean(result.mainWorkTreeChanged);
+        const fallback =
+          typeof fallbackWorkerModel === "string" && fallbackWorkerModel !== ""
+            ? fallbackWorkerModel
+            : null;
+        let switched = null;
+        if (
+          count >= WORKER_TIMEOUT_LIMIT &&
+          fallback !== null &&
+          !sameModel(worker.kind, worker.model ?? null, fallback) &&
+          !mainWorkTreeChanged &&
+          stepsUsed < maxSteps
+        ) {
+          const from = worker.model ?? null;
+          const at = new Date().toISOString();
+          worker.model = fallback;
+          clearChangedRoleSession(worker);
+          onModelChange?.("worker", from, fallback, at);
+          timeoutWorkerNotePending = true;
+          if (typeof workerNote === "string" && workerNote.trim() !== "") workerNotePending = true;
+          workerModelSwitched = true;
+          switched = fallback;
+          workerTimeoutStreak = 0;
+        }
+        if (count >= WORKER_TIMEOUT_LIMIT) {
+          onWorkerTimeouts?.({ count, fallbackWorkerModel: switched });
+        }
+      } else {
+        workerTimeoutStreak = 0;
+      }
+    }
     if (result.status === "ok" && result.report) {
       targetRole.lastReport = checkpointReport(result.report);
       targetRole.lastReportAt = new Date().toISOString();
@@ -539,6 +602,7 @@ export async function runLoop(options) {
       result,
       stepsUsed,
       maxSteps,
+      workerModelSwitched,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
       mode,

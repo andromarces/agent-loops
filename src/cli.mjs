@@ -7,6 +7,7 @@ import {
   DEFAULT_MAX_STEPS,
   DEFAULT_TIMEOUT,
   ROLE_KINDS as ROLES,
+  fallbackWorkerModelError,
   initRefusal,
   parseFlags,
   readStdinText,
@@ -23,6 +24,8 @@ import { setVerbose } from "./lib/log.mjs";
 import { holdSleepAssertion } from "./lib/sleep-assertion.mjs";
 import { workerNoBrowserRefusal } from "./lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "./lib/worker-no-shell.mjs";
+import { recordModelChange } from "./lib/change-records.mjs";
+import { sendWorkerTimeoutReport } from "./lib/worker-timeout-report.mjs";
 import { printHelp } from "./help.mjs";
 
 const ROLE_FLAGS = roleFlags(ROLES);
@@ -57,6 +60,7 @@ export function parseArgs(argv) {
     continueFrom: null,
     copyLocalFiles: true,
     workerNote: null,
+    fallbackWorkerModel: null,
     workerNoShell: false,
     workerNoBrowser: false,
     sessionPromptBytes: null,
@@ -82,6 +86,10 @@ export function parseArgs(argv) {
 
         case "--worker-note":
           options.workerNote = readInline(arg);
+          return true;
+
+        case "--fallback-worker-model":
+          options.fallbackWorkerModel = readInline(arg);
           return true;
 
         case "--worker-no-shell":
@@ -120,6 +128,15 @@ export function parseArgs(argv) {
   });
   if (refusal) {
     throw new Error(refusal);
+  }
+  if (options.fallbackWorkerModel !== null) {
+    const fallbackRefusal = fallbackWorkerModelError({
+      kind: options.worker,
+      workerModel: options.workerModel,
+      workerEffort: options.workerEffort,
+      fallbackWorkerModel: options.fallbackWorkerModel,
+    });
+    if (fallbackRefusal) throw new Error(fallbackRefusal);
   }
   if (options.workerNoShell) {
     const noShellRefusal = workerNoShellRefusal(options.worker);
@@ -604,6 +621,10 @@ export async function main(
         runLoop({
           task: options.task,
           workerNote: options.workerNote,
+          fallbackWorkerModel: options.fallbackWorkerModel,
+          onModelChange: (role, from, to, at) =>
+            recordModelChange(transcriptData, role, from, to, at),
+          onWorkerTimeouts: sendWorkerTimeoutReport,
           cwd: options.cwd,
           maxSteps: options.maxSteps,
           timeout: options.timeout,

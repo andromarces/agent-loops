@@ -1301,6 +1301,37 @@ test("restoreSessions refuses a worker model change after a capacity or connecti
   }
 });
 
+// Usefulness: a transcript whose worker switched to the fallback model after repeated timeouts
+// continues on that fallback model, so the recorded roles.worker.model is the model to match.
+test("restoreSessions continues on the fallback worker model recorded after a switch", () => {
+  const earlier = transcript();
+  earlier.roles.worker = {
+    kind: "opencode",
+    model: "p/fallback",
+    effort: "high",
+    sessionId: "w-new",
+    resolvedModel: null,
+  };
+  const next = roles({
+    worker: { kind: "opencode", model: "p/fallback", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({
+    kind: "opencode",
+    model: "p/fallback",
+    effort: "high",
+    sessionId: "w-new",
+  });
+  expect(changes).toBeNull();
+
+  const primary = roles({
+    worker: { kind: "opencode", model: "p/primary", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(primary, earlier, CWD)).toThrow(
+    'worker model was "p/fallback" in the earlier run, not "p/primary"',
+  );
+});
+
 // Usefulness: verifies a later worker turn without the no-route class closes the continuation
 // exception, so only the latest worker turn decides.
 test("restoreSessions refuses a worker model change after a later turn has no no-route class", () => {

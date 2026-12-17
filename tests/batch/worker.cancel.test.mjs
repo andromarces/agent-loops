@@ -69,3 +69,55 @@ test("a cancel request finalizes a real child transcript and leaves its sibling 
     await removePath(dir);
   }
 });
+
+// Usefulness: a real spawned child sends one worker timeout report over IPC and outlives a closed
+// channel without crashing, while its cancel file still ends it.
+test("a real child reports a worker timeout over IPC and outlives a closed channel", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-ipc-"));
+  const ready = join(dir, "ready");
+  const after = join(dir, "after");
+  const transcript = join(dir, "transcript.json");
+  const messages = [];
+  const child = await spawnHeadless({
+    args: [],
+    cwd: dir,
+    logPath: join(dir, "child.log"),
+    cancelFile: join(dir, "child.cancel"),
+    onMessage: (message) => messages.push(message),
+    deps: {
+      cliPath: fixture,
+      env: {
+        READY_FILE: ready,
+        TRANSCRIPT_FILE: transcript,
+        IPC_REPORT: "1",
+        IPC_AFTER_FILE: after,
+      },
+    },
+  });
+  try {
+    await pollUntil(() => (messages.length > 0 ? true : undefined), 10_000);
+    expect(messages).toEqual([{ type: "worker-timeouts", count: 2, fallbackWorkerModel: "p/m2" }]);
+    await pollUntil(async () => {
+      try {
+        await readFile(after);
+        return true;
+      } catch {
+        return undefined;
+      }
+    }, 10_000);
+    expect(messages).toHaveLength(1);
+    const alive = await Promise.race([
+      child.done.then(() => "ended"),
+      delay(200).then(() => "alive"),
+    ]);
+    expect(alive).toBe("alive");
+    child.kill("SIGINT");
+    expect((await child.done).exitCode).toBe(130);
+    const record = JSON.parse(await readFile(transcript, "utf8"));
+    expect(record.exitCode).toBe(130);
+  } finally {
+    child.kill("SIGINT");
+    await child.done.catch(() => {});
+    await removePath(dir);
+  }
+});

@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vite-plus/test";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { readBatchStatus } from "../../src/batch/status.mjs";
-import { updateLoop } from "../../src/batch/store.mjs";
+import { readLoop, readManifest, updateLoop } from "../../src/batch/store.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import {
@@ -10,6 +11,7 @@ import {
   cleanupRepo,
   fakeGh,
   fakeGitDeps,
+  valueAfter,
   waitForLaunch,
   waitForStatus,
   waitPrepared,
@@ -418,5 +420,263 @@ test("only waiting loops notify once on the default path and on resume", async (
     if (resume) await resume.catch(() => {});
     spy.mockRestore();
     await cleanupRepo();
+  }
+});
+
+// Usefulness: a repeated worker timeout prints one progress line, sends one notification, and
+// records the fallback only on that loop while the other loop and queued item keep the primary.
+test("a worker timeout streak reports and records the fallback only for its loop", async () => {
+  const prepared = {
+    ...(await waitPrepared([1, 2, 3], {
+      loops: 2,
+      worker: "opencode",
+      workerModel: "p/primary",
+      fallbackWorkerModel: "p/fallback",
+    })),
+  };
+  prepared.roles = {
+    ...prepared.roles,
+    worker: { kind: "opencode", model: "p/primary", effort: null },
+  };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const events = [];
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run = null;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          events.push(event);
+          return { spawned: false, ok: true };
+        },
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+        sleep: (ms, signal) =>
+          new Promise((resolve) => {
+            if (signal?.aborted) return resolve();
+            signal?.addEventListener("abort", resolve, { once: true });
+          }),
+      },
+    });
+    await waitForLaunch(child, 0);
+    await waitForLaunch(child, 1);
+    const before = await readManifest(runsRoot, prepared.id);
+    expect(child.calls[0].args).toContain("--fallback-worker-model");
+    expect(valueAfter(child.calls[0].args, "--worker-model")).toBe("p/primary");
+    expect(valueAfter(child.calls[1].args, "--worker-model")).toBe("p/primary");
+
+    child.calls[0].send({
+      type: "worker-timeouts",
+      count: 2,
+      fallbackWorkerModel: "p/fallback",
+    });
+    const reported = await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 1);
+      return loop?.fallbackWorkerUsed === true && loop?.fallbackWorkerModel === "p/fallback"
+        ? loop
+        : undefined;
+    }, 2000);
+    expect(reported.status).toBe("running");
+    const note = await pollUntil(
+      () => events.find((event) => event.kind === "worker-timeout"),
+      2000,
+    );
+    const line = lines.find((entry) => entry.includes("worker timeouts in a row"));
+    expect(line).toContain(
+      "issue 1: 2 worker timeouts in a row; continuing with the fallback worker model p/fallback",
+    );
+    expect(lines.filter((entry) => entry.includes("worker timeouts in a row"))).toHaveLength(1);
+    expect(note.text).toContain("issue 1");
+    expect(note.text).toContain("2 worker timeouts");
+    expect(note.text).toContain("p/fallback");
+    expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(1);
+
+    const other = await readLoop(runsRoot, prepared.id, 2);
+    expect(other.status).toBe("running");
+    expect(other.fallbackWorkerUsed).toBeUndefined();
+    expect(other.fallbackWorkerModel).toBeUndefined();
+    const queued = await readLoop(runsRoot, prepared.id, 3);
+    expect(queued.status).toBe("queued");
+    expect(queued.fallbackWorkerUsed).toBeUndefined();
+    expect(queued.fallbackWorkerModel).toBeUndefined();
+    const after = await readManifest(runsRoot, prepared.id);
+    expect(after.refusedWorkerModels).toEqual(before.refusedWorkerModels);
+    expect(after.refusedWorkerModels ?? []).toEqual([]);
+
+    child.pending[1].resolve({ exitCode: 0 });
+    await waitForLaunch(child, 2);
+    expect(valueAfter(child.calls[2].args, "--worker-model")).toBe("p/primary");
+    expect(child.calls[2].args).toContain("--fallback-worker-model");
+    controller.abort();
+    await run;
+    run = null;
+  } finally {
+    controller.abort();
+    if (run) await run.catch(() => {});
+    spy.mockRestore();
+  }
+});
+
+// Usefulness: a streak without a fallback prints the count and unchanged model, sends one
+// notification at count 2, and ignores malformed or single-timeout reports.
+test("a timeout streak without a fallback notifies once and ignores bad reports", async () => {
+  const prepared = await waitPrepared([1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const events = [];
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run = null;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          events.push(event);
+          return { spawned: false, ok: true };
+        },
+        spawn: child.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+        sleep: (ms, signal) =>
+          new Promise((resolve) => {
+            if (signal?.aborted) return resolve();
+            signal?.addEventListener("abort", resolve, { once: true });
+          }),
+      },
+    });
+    await waitForLaunch(child);
+    const before = await readManifest(runsRoot, prepared.id);
+    child.calls[0].send({ type: "worker-timeouts", count: 2, fallbackWorkerModel: 7 });
+    child.calls[0].send({ type: "worker-timeouts", count: 1, fallbackWorkerModel: null });
+    child.calls[0].send({ type: "other", count: 2, fallbackWorkerModel: null });
+    await delay(100);
+    expect(lines.filter((entry) => entry.includes("worker timeouts in a row"))).toHaveLength(0);
+    expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(0);
+
+    child.calls[0].send({ type: "worker-timeouts", count: 2, fallbackWorkerModel: null });
+    await pollUntil(() => events.find((event) => event.kind === "worker-timeout"), 2000);
+    expect(lines.find((entry) => entry.includes("2 worker timeouts in a row"))).toContain(
+      "issue 1: 2 worker timeouts in a row; the worker model is unchanged",
+    );
+    expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(1);
+
+    child.calls[0].send({ type: "worker-timeouts", count: 3, fallbackWorkerModel: null });
+    await pollUntil(
+      () =>
+        lines.some((entry) => entry.includes("3 worker timeouts in a row")) ? true : undefined,
+      2000,
+    );
+    expect(lines.find((entry) => entry.includes("3 worker timeouts in a row"))).toContain(
+      "issue 1: 3 worker timeouts in a row; the worker model is unchanged",
+    );
+    expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(1);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.status).toBe("running");
+    expect(loop.fallbackWorkerUsed).toBeUndefined();
+    expect(loop.fallbackWorkerModel).toBeUndefined();
+    const after = await readManifest(runsRoot, prepared.id);
+    expect(after.refusedWorkerModels).toEqual(before.refusedWorkerModels);
+    controller.abort();
+    await run;
+    run = null;
+  } finally {
+    controller.abort();
+    if (run) await run.catch(() => {});
+    spy.mockRestore();
+  }
+});
+
+// Usefulness: a report that arrives after the child settled changes no terminal checkpoint and
+// sends no further line or notification.
+test("a late timeout report after the child settled keeps the terminal checkpoint", async () => {
+  const prepared = {
+    ...(await waitPrepared([1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/primary",
+      fallbackWorkerModel: "p/fallback",
+    })),
+  };
+  prepared.roles = {
+    ...prepared.roles,
+    worker: { kind: "opencode", model: "p/primary", effort: null },
+  };
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const events = [];
+  const lines = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  const child = childDouble({ hold: true });
+  let run = null;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: async (event) => {
+          events.push(event);
+          return { spawned: false, ok: true };
+        },
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    await waitForLaunch(child);
+    child.calls[0].send({
+      type: "worker-timeouts",
+      count: 2,
+      fallbackWorkerModel: "p/fallback",
+    });
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 1);
+      return loop?.fallbackWorkerModel === "p/fallback" ? true : undefined;
+    }, 2000);
+    child.pending[0].resolve({ exitCode: 0 });
+    await waitForStatus(runsRoot, prepared.id, 1, "succeeded");
+    const terminal = await readLoop(runsRoot, prepared.id, 1);
+    expect(terminal.fallbackWorkerModel).toBe("p/fallback");
+    const linesBefore = lines.filter((entry) => entry.includes("worker timeouts in a row")).length;
+    child.calls[0].send({
+      type: "worker-timeouts",
+      count: 2,
+      fallbackWorkerModel: "p/other",
+    });
+    await delay(100);
+    const afterLate = await readLoop(runsRoot, prepared.id, 1);
+    expect(afterLate).toEqual(terminal);
+    expect(lines.filter((entry) => entry.includes("worker timeouts in a row")).length).toBe(
+      linesBefore,
+    );
+    expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(1);
+    await run;
+    run = null;
+  } finally {
+    if (run) await run.catch(() => {});
+    spy.mockRestore();
   }
 });
