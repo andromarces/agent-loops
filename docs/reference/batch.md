@@ -276,7 +276,9 @@ After each reviewer turn the runtime reads the work tree HEAD and `git status --
 
 A changed HEAD or a non-empty status fails that audit and stops the run as `needs-owner` with reason `work-tree-changed`. The reason names the changed HEAD, or the count of changed paths. The owner restores the checkout and then runs `batch audit resume`.
 
-A failed read stops the run as `paused` with reason `checkout-read-failed`. Its reason names the exit code of each deciding Git command. It keeps the saved findings and runs no consolidation or creation. The owner runs `batch audit resume`, which reads the checkout again.
+A failed read stops the run as `paused` with reason `checkout-read-failed`. A read that timed out counts as failed, unless a command that exited 0 proves a change. Its reason names the exit code of each deciding Git command. It keeps the saved findings and runs no consolidation or creation. The owner runs `batch audit resume`, which reads the checkout again.
+
+A cancel that ends on a checkout stop records `interrupted` with exit 130. After a proven change it still discards the saved findings and the approval. After a failed read it keeps them.
 
 After either stop, no later reviewer runs, and the runtime deletes or restores nothing. A fatal snapshot failure stops the run before another reviewer. A resume reuses a saved result only when it names the current revision. Otherwise the reviewer runs again, including the reviewer of a failed post-reviewer read.
 

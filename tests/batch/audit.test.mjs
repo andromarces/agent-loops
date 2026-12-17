@@ -2361,8 +2361,10 @@ test("a dropped or doubled phase-two source id pauses before creation", async ()
     });
 
     expect(exitCode, name + " " + failureMessage(summary, stderr)).toBe(1);
-    expect(summary.status, name).toBe("paused");
-    expect(summary.pauseReason, name).toBe("consolidation-invalid");
+    expect(summary.status, name + " " + failureMessage(summary, stderr)).toBe("paused");
+    expect(summary.pauseReason, name + " " + failureMessage(summary, stderr)).toBe(
+      "consolidation-invalid",
+    );
     expect(
       gh.calls.some((args) => args[1] === "create"),
       name,
