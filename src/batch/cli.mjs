@@ -171,10 +171,11 @@ shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the
 \`stopped\`, --release-claim releases only its kept claim, changes only claimState, creates no
 request, and keeps the stored reason; --reason does not change it, and the JSON output reports the
 stored reason. On such a loop, --release-claim exits 2 and writes nothing when a live supervisor
-holds the batch, a control request is pending (a valid one names batch resume --batch <id> to
-clear it; a malformed one names the read problem), the claim of this batch has a live owner, the
-claim is unparseable, or another batch holds the claim and \`claimState\` is not \`released\`.
-A repeated release exits 0 and writes nothing. Another ended status, or \`stopped\` without
+holds the batch, a malformed control request is present (the message names the read problem and
+path), the claim of this batch has a live owner, the claim is unparseable, or another batch holds
+the claim and \`claimState\` is not \`released\`. A valid leftover control request is consumed
+after the release and never changes its outcome. A repeated release exits 0 and writes nothing,
+or removes only a leftover valid request. Another ended status, or \`stopped\` without
 --release-claim, exits 2. The default reason is "stopped by owner". A queued, waiting, or paused
 loop is marked stopped before it launches.
 \`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
@@ -442,24 +443,16 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
 async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
   const paths = batchPaths(runsRoot);
   await deps.beforeReleaseGate?.();
+  const gate = deps.withControlGate ?? withControlGate;
   let entered = false;
   let reason;
   try {
-    reason = await withControlGate(
+    reason = await gate(
       { paths, batchId: manifest.id },
       async () => {
         entered = true;
         if (await supervisorLive({ paths, batchId: manifest.id })) {
           throw usage(`A live supervisor holds batch ${manifest.id}.`);
-        }
-        const pending = await readControlRequest({ paths, batchId: manifest.id, item });
-        if (pending !== null) {
-          if (!pending.ok) {
-            throw usage(`The control request of item ${item} cannot be read: ${pending.reason}`);
-          }
-          throw usage(
-            `A control request is already pending for item ${item}. Run agent-loop batch resume --batch ${manifest.id} to clear it.`,
-          );
         }
         const current = await readLoop(runsRoot, manifest.id, item);
         if (current === null) {
@@ -467,6 +460,13 @@ async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
         }
         if (current.status !== "stopped") {
           throw usage(`Item ${item} is ${current.status}, not stopped.`);
+        }
+        const pending = await readControlRequest({ paths, batchId: manifest.id, item });
+        if (pending !== null && !pending.ok) {
+          const requestFile = paths.control(manifest.id, item);
+          throw usage(
+            `The control request of item ${item} cannot be read (${requestFile}): ${pending.reason}`,
+          );
         }
         const claim = await readClaim(runsRoot, manifest.repoKey, item);
         if (claim.exists) {
@@ -481,14 +481,9 @@ async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
             if (!removed) {
               throw usage(`The claim of item ${item} was not released.`);
             }
-          } else {
-            if (current.claimState !== "released") {
-              throw usage(`Item ${item} is claimed by batch ${claim.record.batchId}.`);
-            }
-            return current.reason ?? null;
+          } else if (current.claimState !== "released") {
+            throw usage(`Item ${item} is claimed by batch ${claim.record.batchId}.`);
           }
-        } else if (current.claimState === "released") {
-          return current.reason ?? null;
         }
         if (current.claimState !== "released") {
           await updateLoop(
@@ -500,13 +495,22 @@ async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
             { createParent: false },
           );
         }
+        if (pending !== null) {
+          await removeControlRequest({ paths, batchId: manifest.id, item });
+        }
         return current.reason ?? null;
       },
       { createParent: false },
     );
   } catch (err) {
     if (!entered && (err?.code === "ENOENT" || err?.lockParentMissing)) {
-      throw usage(`No batch ${manifest.id}.`);
+      let manifestGone = false;
+      try {
+        manifestGone = (await readManifest(runsRoot, manifest.id)) === null;
+      } catch {
+        manifestGone = false;
+      }
+      if (manifestGone) throw usage(`No batch ${manifest.id}.`);
     }
     throw err;
   }

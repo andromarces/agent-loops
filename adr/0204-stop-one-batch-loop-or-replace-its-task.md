@@ -4,12 +4,16 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced part is decision 4's refusal of a loop that became terminal while it waited, only for `batch stop --release-claim` on a loop already ended as `stopped`: that command releases only the kept claim under the control gate, creates no control request, uses no queued-item fallback, and changes only `claimState`. Every other decision stays in force.
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced part is decision 1's sentence `It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that the first checkpoint read already shows as `stopped` also takes the command, which releases only the kept claim under the control gate, consumes a valid leftover control request, refuses a malformed one, uses no queued-item fallback, and changes only `claimState`. Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
 
 ## Superseded by
 
 [adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
-partially supersedes this ADR. A `batch stop --release-claim` on a loop already ended as `stopped` releases its kept claim under the control gate without a request and changes only `claimState`.
+partially supersedes this ADR. Decision 1's sentence
+`It works on a running, queued, waiting, or paused loop.` now also admits an already `stopped`
+loop with `--release-claim`; that path consumes a valid leftover control request and changes
+only `claimState`. Decision 4's in-gate refusal of a loop that became terminal while it waited
+stays in force.
 
 ## Supersedes
 
@@ -56,7 +60,7 @@ agent-loop batch stop --batch <id> --item <item id> [--reason <text>] \
 
 `--item` is the identity that `batch status` shows: an issue number, `pr-<n>`, or `task-<id>`.
 The command stops one item and leaves every other loop running. It works on a running, queued,
-waiting, or paused loop. A queued or waiting loop is marked `stopped` so it does not launch. A
+waiting, or paused loop. Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): with `--release-claim`, a loop the first checkpoint read already shows as `stopped` also takes the command; the in-gate refusal of decision 4 stays in force. A queued or waiting loop is marked `stopped` so it does not launch. A
 running loop's child receives a cooperative cancel through the supervisor's own child handle
 (SIGINT on POSIX, or the per-attempt cancel file on Windows, with a bounded process-tree end), and
 no other child is signalled.
@@ -116,8 +120,7 @@ the claim is never released before the child exits. When no child is live, it ap
 checkpoint directly. A control command that finds no live child applies the change directly under the short control
 gate and removes its request. Inside that gate it re-reads the checkpoint, uses the queued-item
 fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited.
-Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): `batch stop --release-claim` on a loop already ended as `stopped` is release-only. A
-direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
+A direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
 whose per-loop ownership lock another live process holds is left to that owner.
 
 The supervisor removes a request after it applies it. A repeated command then creates a new

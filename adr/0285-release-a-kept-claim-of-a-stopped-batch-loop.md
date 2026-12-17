@@ -8,10 +8,13 @@ accepted
 
 This ADR partially supersedes
 [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md).
-The replaced part is decision 4's refusal of a loop that became terminal while it waited, only
-for `batch stop --release-claim` on a loop already ended as `stopped`. That command releases
-only the kept claim under the control gate, creates no control request, uses no queued-item
-fallback, never recreates a removed store, and changes only `claimState`. Every other decision,
+The replaced part is decision 1's sentence
+`It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that
+the first checkpoint read already shows as `stopped` also takes the command. That command releases only the kept claim under the control
+gate, consumes a valid leftover control request, refuses a malformed one, uses no queued-item
+fallback, never recreates a removed store, and changes only `claimState`. Decision 4's in-gate
+refusal of a loop that became terminal while it waited stays in force: a first stop that loses
+the race still gets the refusal, and the owner repeats the command. Every other decision,
 consequence, and acceptance check of ADR 0204 stays in force.
 
 This ADR partially supersedes
@@ -52,25 +55,33 @@ with `claimed by batch <old id>` and the owner had to delete the claim file by h
 1. **Release-only path for a stopped loop.** `batch stop --batch <id> --item <item>
    --release-claim` on a loop that already ended as `stopped` releases its kept claim. Every
    other ended status, and a `stopped` loop without `--release-claim`, keeps its refusal with
-   exit 2. The release-only path creates no control request.
+   exit 2. The release-only path creates no control request. Decision 4 of ADR 0204 stays in
+   force: a first stop that loses the race and finds the loop terminal while it waited still gets
+   the refusal, and the owner then repeats the command.
 
 2. **Gate and fresh reads.** The path runs under the batch control gate with no parent creation.
-   It reads the stored checkpoint and the claim again inside the gate and uses no queued-item
-   fallback.
+   It reads the stored checkpoint, control request, and claim again inside the gate and uses no
+   queued-item fallback.
 
-3. **Outcome inside the gate.** A live supervisor of the batch refuses with exit 2 and writes
-   nothing. A pending control request of the item, valid or malformed, refuses with exit 2 and
-   keeps the claim, checkpoint, and request. A valid request uses `A control request is already
-   pending for item <item>.` and names `agent-loop batch resume --batch <id>` as clearing it; a
-   malformed request names the read problem. A claim of this batch with a live owner refuses with
-   exit 2 and keeps the claim and checkpoint. An unparseable claim refuses with exit 2 and stays.
-   A dead claim of this batch is
-   removed first, only if the file still holds the text the liveness check read, and then the
-   checkpoint records `claimState: "released"`. With no claim file and `claimState: "kept"`,
+3. **Outcome inside the gate.** The path checks in order the live supervisor, the checkpoint
+   status, a malformed control request, the claim refusals, claim removal, the checkpoint write,
+   and then request removal. A live supervisor of the batch refuses with exit 2 and writes
+   nothing. A loop that is no longer `stopped` refuses with exit 2 and writes nothing. A
+   malformed control request refuses with exit 2, names the read problem and the request file
+   path, and stays. A claim of this batch with a live owner refuses with exit 2 and keeps the
+   claim and checkpoint. An unparseable claim refuses with exit 2 and stays. A dead claim of this
+   batch is removed first, only if the file still holds the text the liveness check read, and then
+   the checkpoint records `claimState: "released"`. A claim of another batch while
+   `claimState` is not `"released"` refuses with exit 2, names the owner batch, and writes
+   nothing. Every refusal leaves the claim, checkpoint, and request file in place.
+   A valid leftover control request of kind `stop` or `set-task` cannot change the stopped loop
+   and is consumed with `removeControlRequest` after the checkpoint write. The request never
+   changes the outcome: a `stop` request with `keepClaim: true` does not stop the release, and
+   a `set-task` request does not change the task. With no claim file and `claimState: "kept"`,
    only `claimState: "released"` is written. With no claim of this batch and `claimState`
-   already `"released"`, the command exits 0 and writes nothing, including when another batch
-   now owns the claim. A claim of another batch while `claimState` is not `"released"` refuses
-   with exit 2, names the owner batch, and writes nothing.
+   already `"released"`, the command exits 0; with no request file it writes and deletes nothing,
+   including when another batch now owns the claim, and with a leftover valid request it removes
+   only that file. An interruption at any step leaves a state that the same command can finish.
 
 4. **Only `claimState` changes.** Every other field of the stopped checkpoint stays equal,
    including `reason`, `report`, and timestamps. `--reason` on this path does not change the
@@ -97,8 +108,9 @@ with `claimed by batch <old id>` and the owner had to delete the claim file by h
    and acquires it after.
 2. A live claim of this batch and a claim of another batch both stay with unchanged claim bytes
    and checkpoint bytes.
-3. A repeated release writes nothing: checkpoint and claim bytes and mtime, and the store listing
-   stay equal, including when another batch owns the claim after the release.
+3. A repeated release with no request writes nothing: checkpoint and claim bytes and mtime, and
+   the store listing stay equal, including when another batch owns the claim after the release.
+   With a leftover valid request it removes only that file.
 4. Only `claimState` changes, with a stored report and a custom reason; `--reason` is ignored
    and the JSON output reports the stored reason.
 5. A release with the claim gone and `claimState: "kept"` writes only `claimState: "released"`.
@@ -106,18 +118,25 @@ with `claimed by batch <old id>` and the owner had to delete the claim file by h
 7. `batch remove` keeps a store with a dead claim of a `stopped` loop, and its reason names the
    exact release command; the release then lets removal succeed.
 8. An ended loop of another status still refuses `--release-claim`.
-9. A pending control request, valid or malformed, refuses the release and keeps the claim,
-   checkpoint, and request. A resume clears the leftover request of a stopped item, and the
-   release then succeeds.
+9. A valid leftover `stop` or `set-task` request on a stopped loop is consumed without
+   changing the outcome, including beside a failed sibling and without a resume; a malformed
+   request refuses with exit 2, names the read problem and request path, and stays; a release
+   refused for a live or foreign claim leaves the claim, checkpoint, and request unchanged; a
+   repeated release with no request writes and deletes nothing, and with a leftover valid request
+   removes only that file.
 
 ## Consequences
 
 - An owner can release a stopped loop's kept claim without deleting a file by hand, and a later
   batch can then acquire the item through the existing stale rule.
 - A live batch still owns every checkpoint and claim transition; an offline release changes only
-  `claimState` and refuses a pending control request, a live claim, an unparseable claim, or a
-  foreign claim that the checkpoint does not already mark released.
-- A repeated release costs no write.
+  `claimState`, consumes a valid leftover control request, and refuses a malformed request, a
+  live claim, an unparseable claim, or a foreign claim that the checkpoint does not already mark
+  released.
+- A repeated release with no request costs no write; a leftover valid request removes only that
+  file.
+- An interruption between claim removal, checkpoint write, and request removal leaves a state
+  that the same release command can finish.
 - A stopped loop's store stays until the owner runs the named release command and then removes
   the store.
 - The control gate and the claim file guarded removal add no new lock file or request format.
