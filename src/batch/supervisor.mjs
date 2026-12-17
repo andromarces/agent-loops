@@ -499,6 +499,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (mainWorkTreeChangedFromData(data, exitCode) !== null) return null;
     return workerFallbackFor(configuredWorkerModelFromData(data));
   };
+  // The one order after a worker model refusal (ADR 0282). The caller records the refused model
+  // first. A reported main work tree change takes the ADR 0246 owner stop before any fallback,
+  // with or without a usable fallback. Only an answered stop whose gate passed lets the fallback
+  // apply. The live finish and the resumed path share this rule.
+  const workerRefusalStep = async ({ changed, resumed, fallback, stop }) => {
+    if (changed !== null && !resumed) return (await stop()) ? "stopped" : "gate-refused";
+    return fallback === null ? "no-fallback" : "fallback";
+  };
   const isFallbackWorkerModel = (model) =>
     batchFallbackWorkerModel !== null &&
     !sameModel(workerKind, primaryWorkerModel, batchFallbackWorkerModel) &&
@@ -1689,9 +1697,46 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         const configuredModel = configuredWorkerModelFromData(
           transcript.ok ? transcript.data : null,
         );
+        // The refused model is recorded before the owner stop or the fallback (ADR 0282).
         await recordWorkerModelRefusal(configuredModel);
+        const changed = mainWorkTreeChangedFromData(
+          transcript.ok ? transcript.data : null,
+          exitCode ?? null,
+        );
+        // Every runtime-data condition comes before the work tree and remote reads.
+        const accounted = changed !== null && steps.ok;
+        const ready = accounted ? await workTreeReadyForOwnerDecision(loop) : false;
         const workerFallback = workerFallbackFor(configuredModel);
-        if (workerFallback !== null) {
+        const step = await workerRefusalStep({
+          changed,
+          resumed: false,
+          fallback: workerFallback,
+          stop: () =>
+            recordMainWorkTreeChangeStop(issue, loop, {
+              stepsUsed,
+              remainingSteps,
+              changed,
+              ready,
+              accounted,
+              transcript,
+              pr: declaredPr,
+              prUndeclared,
+            }),
+        });
+        if (step === "stopped") return;
+        if (step === "gate-refused") {
+          // The ADR 0246 gate refused the stop, so keep its failed result and start no fallback.
+          await finishFailure(issue, loop, "aborted", {
+            stepsUsed,
+            remainingSteps,
+            transcript,
+            detail: abortDetail(abort.reason),
+            pr: declaredPr,
+            prUndeclared,
+          });
+          return;
+        }
+        if (step === "fallback") {
           progress(
             `issue ${issue}: worker model refusal; continuing with the fallback worker model ${workerFallback}`,
           );
@@ -2097,53 +2142,20 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         fallbackReviewer !== null &&
         abort !== null &&
         reviewerRefusalFromData(transcriptData) === "provider-safety";
-      let selectedWorkerFallback = false;
       const refusedWorkerModel = abort === null ? null : workerRefusedModelFromData(transcriptData);
       const transcriptSegments = transcript.ok ? transcriptSegmentCount(transcriptData) : null;
-      // The no-route fallback keeps the attempt-accounting guard of the hard-kill path. With no
-      // usable fallback the loop keeps its failed result through the aborted path below.
+      // This path keeps the attempt-accounting guard of the refusal (ADR 0274 decision 8).
+      const refusalAccounted =
+        refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts;
+      const configuredModel =
+        refusedWorkerModel === null ? null : configuredWorkerModelFromData(transcriptData);
+      // The refused model is recorded before the owner stop or the fallback (ADR 0282).
+      if (refusalAccounted) await recordWorkerModelRefusal(configuredModel);
+      // The no-route fallback keeps its present behavior, including its own main work tree check.
       const noRouteFallback =
         abort !== null && steps.ok && transcriptSegments === loop.attempts
           ? workerNoRouteFallback(transcriptData, recordedExit.exitCode)
           : null;
-      if (noRouteFallback !== null) {
-        selectedWorkerFallback = true;
-        attemptWorkerFallback = noRouteFallback;
-        workerFallbackSelection = {
-          model: noRouteFallback,
-          reason: "aborted",
-          detail: abortDetail(abort.reason),
-          stepsUsed,
-          remainingSteps,
-          transcript,
-        };
-      } else if (refusedWorkerModel !== null && steps.ok && transcriptSegments === loop.attempts) {
-        const configuredModel = configuredWorkerModelFromData(transcriptData);
-        await recordWorkerModelRefusal(configuredModel);
-        const workerFallback = workerFallbackFor(configuredModel);
-        if (workerFallback === null) {
-          const reason = workerModelRefusedReason(configuredModel);
-          await finishFailure(issue, loop, reason, {
-            stepsUsed,
-            remainingSteps,
-            transcript,
-            detail: reason,
-          });
-          return;
-        }
-        selectedWorkerFallback = true;
-        attemptWorkerFallback = workerFallback;
-        const reason = workerModelRefusedReason(configuredModel);
-        workerFallbackSelection = {
-          model: workerFallback,
-          reason,
-          detail: reason,
-          stepsUsed,
-          remainingSteps,
-          transcript,
-        };
-      }
-      const selectedFallback = selectedReviewerFallback || selectedWorkerFallback;
       const changed =
         abort === null
           ? null
@@ -2161,6 +2173,87 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // recorded abort continues on the same transcript and the same continuation path as the
       // fallback relaunch. Every other aborted loop passes through the shared stop.
       const resumedMainWorkTree = ready && answersThisStop;
+      const workerFallback = refusalAccounted ? workerFallbackFor(configuredModel) : null;
+      // One shared rule with the live finish: a reported main work tree change takes the owner
+      // stop before the fallback, with or without a usable fallback (ADR 0246, ADR 0282).
+      const step =
+        refusedWorkerModel === null
+          ? null
+          : await workerRefusalStep({
+              changed,
+              resumed: resumedMainWorkTree,
+              fallback: workerFallback,
+              stop: () =>
+                recordMainWorkTreeChangeStop(issue, loop, {
+                  stepsUsed,
+                  remainingSteps,
+                  changed,
+                  ready,
+                  accounted,
+                  transcript,
+                  pr: declared.declaredPr,
+                  prUndeclared: declared.prUndeclared,
+                }),
+            });
+      if (step === "stopped") return;
+      if (step === "gate-refused") {
+        await finishFailure(issue, loop, "aborted", {
+          stepsUsed,
+          remainingSteps,
+          transcript,
+          detail: abortDetail(abort.reason),
+        });
+        return;
+      }
+      if (noRouteFallback !== null) {
+        attemptWorkerFallback = noRouteFallback;
+        workerFallbackSelection = {
+          model: noRouteFallback,
+          reason: "aborted",
+          detail: abortDetail(abort.reason),
+          stepsUsed,
+          remainingSteps,
+          transcript,
+        };
+      } else if (refusedWorkerModel !== null) {
+        if (step === "fallback") {
+          attemptWorkerFallback = workerFallback;
+          const reason = workerModelRefusedReason(configuredModel);
+          workerFallbackSelection = {
+            model: workerFallback,
+            reason,
+            detail: reason,
+            stepsUsed,
+            remainingSteps,
+            transcript,
+          };
+        } else if (resumedMainWorkTree || refusalAccounted) {
+          const reason = workerModelRefusedReason(configuredModel);
+          await finishFailure(issue, loop, reason, {
+            stepsUsed,
+            remainingSteps,
+            transcript,
+            detail: reason,
+          });
+          return;
+        } else {
+          // The accounting guard refused the fallback with no owner answer, so keep the
+          // recorded-exit failure.
+          await finishFailure(
+            issue,
+            loop,
+            abort === null ? `exit-${recordedExit.exitCode}` : "aborted",
+            {
+              stepsUsed,
+              remainingSteps,
+              transcript,
+              ...(abort === null ? {} : { detail: abortDetail(abort.reason) }),
+            },
+          );
+          return;
+        }
+      }
+      const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;
       if (abort && !selectedFallback && !resumedMainWorkTree) {
         const stopped = await recordMainWorkTreeChangeStop(issue, loop, {
           stepsUsed,

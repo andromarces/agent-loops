@@ -329,6 +329,7 @@ export function childDouble({
   reviewerRefusal = false,
   workerOkTurn = false,
   workerRefusalModel = null,
+  refusalMainWorkTreeChanged = null,
   workerNoRoute = false,
   noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
@@ -403,7 +404,14 @@ export function childDouble({
           type: "result",
           role: "worker",
           stepsUsed: Math.max(steps, workerOkTurn ? 2 : 1),
-          result: { role: "worker", status: "error", refusedModel: workerRefusalModel },
+          result: {
+            role: "worker",
+            status: "error",
+            refusedModel: workerRefusalModel,
+            ...(refusalMainWorkTreeChanged === null
+              ? {}
+              : { mainWorkTreeChanged: refusalMainWorkTreeChanged }),
+          },
         },
       );
     }
