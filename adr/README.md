@@ -194,7 +194,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0243 — [Deny the shell of a worker turn on an opt-in run](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded — Partially superseded by [ADR 0245](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md). Partially superseded by [ADR 0247](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md).
 - 0244 — [Restrict browser access of a worker turn on an opt-in run](0244-restrict-browser-access-of-a-worker-turn-on-an-opt-in-run.md) — partially-superseded — Partially superseded by [ADR 0249](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md). Partially superseded by [ADR 0250](0250-enforce-the-browser-policy-on-opencode-workers.md).
 - 0245 — [Hold the OpenCode runtime permission rules in an agent entry](0245-hold-the-opencode-runtime-permission-rules-in-an-agent-entry.md) — partially-superseded — Partially superseded by [ADR 0259](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md).
-- 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — accepted
+- 0246 — [Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) — partially-superseded — Partially superseded by [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md).
 - 0247 — [Accept the worker shell policy on the headless command and batch runs](0247-accept-the-worker-shell-policy-on-the-headless-command-and-batch-runs.md) — accepted
 - 0248 — [Include the open pull requests of failed loops in the overlap report](0248-include-the-open-pull-requests-of-failed-loops-in-the-overlap-report.md) — accepted
 - 0249 — [Accept the worker browser policy on the headless command and batch runs](0249-accept-the-worker-browser-policy-on-the-headless-command-and-batch-runs.md) — accepted
@@ -218,9 +218,10 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0271 — [Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) — accepted
 - 0272 — [Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) — accepted
 - 0273 — [Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md) — accepted
-- 0274 — [Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) — partially-superseded — Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
+- 0274 — [Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) — partially-superseded — Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Partially superseded by [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md).
 - 0275 — [Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md) — accepted
 - 0276 — [Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md) — accepted
 - 0277 — [Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md) — accepted
 - 0280 — [State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md) — accepted
+- 0282 — [Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) — accepted
 - 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted

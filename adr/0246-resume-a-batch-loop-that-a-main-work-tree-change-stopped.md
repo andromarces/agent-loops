@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0282: Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md). The replaced part is decision 5's continuation for a worker result that carries `refusedModel` and a main work tree change. That continuation uses the fallback worker model, never the refused model, and fails when no usable fallback exists. Every other decision stays in force.
+
+## Superseded by
+
+[adr/0282-order-the-main-work-tree-stop-before-the-worker-fallback.md](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) partially supersedes this ADR for a refused worker result. The owner stop still comes first, and the answered continuation now uses the fallback worker model, or fails naming the refused model.
 
 ## Supersedes
 

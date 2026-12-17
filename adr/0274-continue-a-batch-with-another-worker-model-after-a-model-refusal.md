@@ -14,9 +14,13 @@ Partially superseded by [ADR 0276: Classify a no-route worker failure and a go-a
 
 Every other rule stays in force, including the retirement classification, the first-turn refund, the fallback worker model setting, the launch guard, and the refused-model set.
 
+Partially superseded by [ADR 0282: Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md). The replaced rules are decision 7's rule that a refused worker result continues with the fallback, and part of decision 9. A result that also reports a main work tree change takes the owner stop of ADR 0246 first. A refused stop gate keeps `failed` with reason `aborted`. After an owner `resume`, the loop continues with the fallback, or fails with a reason that names the refused model when none is usable.
+
 ## Superseded by
 
 [adr/0276-classify-a-no-route-and-a-go-active-worker-reply.md](0276-classify-a-no-route-and-a-go-active-worker-reply.md) partially supersedes this ADR. The replaced rules are decision 1's no-route form of `refusedModel`, its message-form list, and its quota rule; decision 3's `refusedModel`-only worker exception; decision 5's `refusedModel`-only manual continuation condition; and decision 7's `refusedModel`-only batch fallback. A no-route worker turn now sets `transient: "no-route"`, opens the same worker model change, and grants the batch fallback without a refused-model record, only when no main work tree change is reported and the fallback is not refused at the final store read. An unbounded, absent, or invalid `retryAfterMs` of a 429 `provider.go-active` reply now sets `refusedModel` to the configured model. The `refusedModel` prompt line stays, and a second line covers no-route. Every other decision, consequence, and alternative stays in force.
+
+[adr/0282-order-the-main-work-tree-stop-before-the-worker-fallback.md](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) partially supersedes this ADR. The replaced rules are decision 7's rule that a refused worker result continues with the fallback, and part of decision 9. A result that also reports a main work tree change takes the owner stop of ADR 0246 first. A refused stop gate keeps `failed` with reason `aborted`. After an owner `resume`, the loop continues with the fallback, or fails with a reason that names the refused model when none is usable.
 
 ## Supersedes
 
