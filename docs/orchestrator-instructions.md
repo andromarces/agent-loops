@@ -165,73 +165,42 @@ Apply these parent rules:
     the PR head, then read its number there for `declare-pr`, `wait-checks --pr`, and
     `finish --compare-head`. A failed worker turn carries `pr` too; a canceled worker turn carries none.
 - A worker envelope carries `sharedGitChanged` only when the turn changed shared Git state outside
-  the work tree. That state is `core.hooksPath`, a file in the common `hooks/`
-  directory, or a remote. The field
-  names the items, such as `core.hooksPath`, `hooks/pre-push`, and `remote.origin`, and never a
-  value or a URL. A change there affects the main work tree and every other linked work tree, and
-  `workTree` does not show it.
-  - Report it in the finish summary under `open`. A failed or canceled
-    worker turn carries the field too. A turn that changed none carries no field.
-  - It names every other local (shared) config key that the turn added, changed, or removed,
-    including `user.*`, `commit.gpgsign`, `gpg.*`, and `includeIf.*`.
-    It names a key only, never a value, and leaves out `branch.<name>.*`.
-    Two keys that differ only in that userinfo stay two entries with the same redacted name.
+  the work tree. Read [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#sharedgitchanged).
+  - Report it in the finish summary under `open`. A failed or canceled worker turn carries the field
+    too. A turn that changed none carries no field.
+  - The field names shared Git config keys. It names every other local (shared) config key that the
+    turn added, changed, or removed, including `user.*`, `commit.gpgsign`, `gpg.*`, and
+    `includeIf.*`. The field leaves out `branch.<name>.*`.
   - The read covers the global config, the local (shared) scope, the run work tree's own worktree
     scope, and the main work tree's worktree scope. A `core.worktree` change in the linked work
     tree's own file reports a field without affecting the main work tree. A watched key in the
     main work tree's worktree config names only that key.
   - The field reports a change observed between the two reads. It does not prove the turn made the
-    change.
-  - A `sharedGitChanged` entry for `core.bare`, `core.worktree`, or an identity or signing key needs
-    action before the next dispatch.
-    - Dispatch a worker to read that key in the shared config and report its current state. From
-      that report, name the turn whose report says it changed it and ask the user whether to
-      restore it.
-    - Dispatch a worker to restore the key only after the user approves.
-    - Concurrent runs whose turns overlap the change all name it, so compare their overlapping
-      turns before you name the run that made the change.
-  - After the turn, a shared Git read that fails or passes its 10 second deadline reports no field. The absent
-    field then does not prove that no change happened. The runtime logs a warning for
+    change. Another process or another run on the host can cause a change.
+  - After the turn, a shared Git read that fails or passes its 10 second deadline reports no field.
+    The absent field then does not prove that no change happened. The runtime logs a warning for
     such a read.
 - A worker envelope carries `mainWorkTreeChanged` only when the turn changed the main work tree of
   a linked run. The `mainWorkTreeChanged` field names dirty, untracked, unignored, and committed
-  paths relative to that work tree, at most 20, and never content. A failed or canceled worker turn
-  carries `mainWorkTreeChanged` too, and a turn that changed none carries no field. A read of the
-  main work tree that fails or passes its 10 second deadline reports no `mainWorkTreeChanged`, so
-  the absent field then proves nothing. The `mainWorkTreeChanged` field reports a change observed
-  between two reads, and the user or another process can cause it.
-  - An edit that the turn restores before it ends appears as `mainWorkTreeChangedInTurn`, by path
-    only, at most 20, and never content. A failed or canceled worker turn carries the field too.
-    Report it under `open` in the finish summary. The user or another process can cause the change
-    too. A path that still differs at the end appears in `mainWorkTreeChanged` only.
-  - An absent path does not prove that no in-window edit happened.
-  - A file created and removed before an in-window read sees it stays unseen.
-  - A missed deadline reports no field and logs a warning.
-  - For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
-    the finish summary with no stop. The `mainWorkTreeFastForward` field names the old and new head
-    SHAs, and never content.
-  - The field requires every dirty, untracked, or unignored entry before the turn to be present
-    after it. Each such entry must keep the same status, content hash, staged blob, and owner
-    execute mode. No such entry is a path touched by the fast-forward commit
-    range. The range covers every commit and
-    each merge against its first parent. An unavailable hash is comparable only for an
-    accounted-for deletion. A dirty submodule and any other entry with no content hash keep
-    `mainWorkTreeChanged` and name that path. The field also requires the same checked-out branch
-    and an ancestor old head. The new head must equal the remote-tracking ref of the default branch
-    read after the turn. A failed or timed-out range read keeps the endpoint path report and reports
-    no fast-forward.
-  - The user, a `git pull`, or another process can cause the fast-forward, and the report does not
-    prove who moved the head.
-  - A dirty or untracked entry that appears, disappears, or changes during the turn keeps the
-    full `mainWorkTreeChanged` report. An entry that is a path touched by the fast-forward commit
-    range keeps that full report. The range includes a change that a later commit reverts. It includes both sides of a local or
-    commit rename and each merge's change against its first parent. A detached head, a branch switch, a
-    reset to an older commit, and a non-fast-forward move keep the field.
+  paths relative to that work tree, at most 20, and never content. Read
+  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#mainworktreechanged).
+- An edit that the turn restores before it ends appears as `mainWorkTreeChangedInTurn`. A failed
+  or canceled worker turn carries the field too. Report it under `open` in the finish summary.
+  Read [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#mainworktreechangedinturn).
+- For a fast-forward to the remote default branch, report `mainWorkTreeFastForward` under open in
+  the finish summary with no stop. Read
+  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#mainworktreefastforward).
+  - An unavailable hash is comparable only for an accounted-for deletion. A dirty submodule and
+    any other entry with no content hash keep `mainWorkTreeChanged` and name that path. The field
+    also requires the same checked-out branch and an ancestor old head. The new head must equal the
+    remote-tracking ref of the default branch read after the turn. A failed or timed-out range read
+    keeps the endpoint path report and reports no fast-forward.
 - The `localSourceChangedInTurn` field has these rules. The user or another process can cause
   the change too. Report it under `open`, and ask the user before refreshing the copy.
-- The `lockfileChanged` field has these rules. The field names the lockfiles by path only, and a
-  non-Node dependency file by its root-relative path. A dependency file whose read fails before or
-  after the turn counts as changed.
+- The `lockfileChanged` field has these rules. Read
+  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#lockfilechanged). The field
+  names the lockfiles by path only, and a non-Node dependency file by its root-relative path. A
+  dependency file whose read fails before or after the turn counts as changed.
   - When the runtime cannot read the work tree root, the field names every lockfile. That list can
     include a lockfile that does not exist: reinstall anyway.
   - When the field appears, run only the dependency setup, such as the Node lockfile install, before
@@ -241,38 +210,22 @@ Apply these parent rules:
     work tree before the next reviewer dispatch. A changed dependency file that no test setup reads
     needs no action: record that judgment under `open`. Never install outside the work tree. A
     failed worker turn carries the field too. A turn that changed none carries no field.
-- A worker envelope carries `inheritedTmpdirEntries` when an entry appears directly in the inherited temporary directory, and it is reported too.
-- A reviewer envelope carries `inheritedTmpdirEntries` for entries added directly in the inherited temporary directory.
-- A worker turn can write in the inherited directory, and such an entry is reported too.
-- A worker turn reads the literal roots independently of the inherited directory.
-- A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
-- The worker inherited read is bounded at 5 seconds.
-- A read that passes the bound drops only the inherited entries and logs a warning.
-- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a reviewer read that takes over 5 seconds still reports its entries.
-- The field names the entries, redacted like the test command output, and never their
-  content, at most 20. The directories are shared with other processes.
-  The runtime cannot attribute an entry to the turn, and it does not delete one. The runtime reads
-  them once after the turn, with no re-read and no wait. The field creates no `open` item by itself, and it never refuses a finish.
-  - An unattributed name with the `literal-tmp/` prefix goes under `notes` in the finish summary, by name, and never under `open`. The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item. Any other unattributed name with that prefix goes under `notes`.
-  - Every other unattributed entry goes nowhere in the finish summary and adds no `open` item and no `notes` item. That covers a `registered/` name and a foreign file such as an SQLite `-shm` or `-wal` sidecar. `open` stays `none` when nothing else is open.
-  - The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
-    the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
-    only that root and logs one warning. There are none on Windows, where a Git Bash `/tmp` resolves to the inherited directory. The runtime leaves out a
-    literal root that resolves to the inherited directory while it reads that directory too. A
-    new entry there is reported once as an inherited entry. A root that holds the inherited
-    directory is read, and a write directly in it is still seen.
-  - A name with the prefix `literal-tmp/` is an entry of a literal system temporary directory, such
-    as `/tmp/x` on macOS. The prompt forbids that write, and the field names it afterwards. The
-    entry is unattributed like every entry, and a turn that reports its leftover makes it
-    actionable.
-  - Turn directories that this process created are left out, and every other name of that read is listed, an `al-` name too.
-  - A name with the prefix `registered/` is the turn directory of another agent-loop process,
-    most likely a concurrent run. The prefix is a hint, not proof, and it needs no action by
-    itself.
-  - An entry that a turn explicitly reports as its own leftover stays actionable: report it under
-    `open` and name the turn report. A runtime cleanup failure appears only in the runtime warning, which names the directory
-    to delete by hand. The warning goes to the operator, and the parent adds no `open` item
-    for it.
+- A worker or reviewer envelope carries `inheritedTmpdirEntries` for entries in the inherited
+  temporary directory. Read
+  [Runtime advisory fields](orchestrator/runtime-advisory-fields.md#inheritedtmpdirentries).
+- It is a diagnostic. The field names the entries, redacted like the test command output, and never
+  their content, at most 20. The directories are shared with other processes. The field never
+  refuses a finish.
+- A worker turn reads the literal roots independently of the inherited directory. A failed or slow
+  inherited read drops only inherited entries, and a literal-root entry is still reported. The
+  worker inherited read is bounded at 5 seconds. A read that passes the bound drops only the
+  inherited entries and logs a warning.
+- An absent inherited entry then proves nothing. A worker turn fills the cap with its literal-root
+  entries first, then adds inherited entries. A reviewer turn keeps its unbounded read, and a
+  reviewer read that takes over 5 seconds still reports its entries.
+- The literal system temporary directories are `/tmp` and `/private/tmp` on POSIX, and macOS adds
+  the resolved `getconf DARWIN_USER_TEMP_DIR` root. A failed or empty read of that macOS root drops
+  only that root and logs one warning. The full literal-root rules are in the reference file.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer

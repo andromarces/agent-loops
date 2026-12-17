@@ -419,7 +419,6 @@ test("the docs state the inherited temporary directory field as a diagnostic wit
   const child = await readFile(join(referenceSectionsDir, "child-run-guard.md"), "utf8");
   const parent = await readFile(join(referenceSectionsDir, "parent-session-guard.md"), "utf8");
   const fields = await readFile(join(referenceSectionsDir, "runtime-advisory-fields.md"), "utf8");
-  const core = await readFile(instructionsPath, "utf8");
   const role = await readFile(join(repoRoot, "docs/reference/role.md"), "utf8");
   for (const text of [child, parent, fields, role]) {
     expect(text).not.toContain("recheck-tmpdir");
@@ -427,7 +426,7 @@ test("the docs state the inherited temporary directory field as a diagnostic wit
     expect(text).not.toContain("inheritedTmpdirSettled");
   }
   expect(fields).toMatch(/diagnostic/i);
-  expect(core).toMatch(/creates no `open` item/i);
+  expect(fields).toMatch(/creates no `open` item/i);
   expect(fields).toMatch(/no re-read and no wait/i);
   expect(fields).toContain("registered/");
   expect(fields).toContain("literal-tmp/");
@@ -498,8 +497,6 @@ test("the runtime advisory docs name the hook field limits", async () => {
 // existing `notes` rule for other names stays covered by the shared parent rules above.
 test("each parent copy treats the OpenCode pty folder as an expected literal-tmp entry", async () => {
   const spans = {
-    "docs/orchestrator-instructions.md":
-      "The one exception is a `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id. The OpenCode pty daemon's runtime folder is an expected tool entry on any turn. It adds no `notes` item and no `open` item.",
     "docs/orchestrator/runtime-advisory-fields.md":
       "A `literal-tmp/opencode-pty-<uid>` name, where `<uid>` is a numeric user id, is the OpenCode pty daemon's runtime folder, an expected tool entry on any turn: the parent adds no `notes` item and no `open` item for it.",
     "docs/reference/role.md":
@@ -508,7 +505,6 @@ test("each parent copy treats the OpenCode pty folder as an expected literal-tmp
       "A literal-tmp/opencode-pty-<uid> name with a numeric user id is an expected tool entry on any turn and adds no `notes` item and no `open` item.",
   };
   const copies = [
-    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     [
       "docs/orchestrator/runtime-advisory-fields.md",
       await readSectionText("runtime-advisory-fields.md"),
@@ -581,7 +577,6 @@ test("provider-safety refusal asks the maintainer to choose retry, switch, or ab
 test("each parent copy states that a worker turn reports the inherited temporary directory", async () => {
   const rules = [/worker/i, /envelope/i, /inherited temporary directory/i, /reported too/i];
   const copies = [
-    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
     [
       "docs/orchestrator/runtime-advisory-fields.md",
       await readSectionText("runtime-advisory-fields.md"),
@@ -607,7 +602,10 @@ test("each parent copy states the worker and reviewer temporary read limits", as
     [/reviewer turn/i, /unbounded/i, /over 5 seconds/i, /still reports/i],
   ];
   const copies = [
-    ["docs/orchestrator-instructions.md", await readFile(instructionsPath, "utf8")],
+    [
+      "docs/orchestrator/runtime-advisory-fields.md",
+      await readSectionText("runtime-advisory-fields.md"),
+    ],
     ["docs/reference/role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
     ["src/prompts/orchestrator.mjs", HEADLESS_INHERITED_TMPDIR_PROMPT],
   ];
@@ -683,9 +681,11 @@ test("interactive instructions and headless prompt share the reviewed-state rule
   expectReviewerGateRule(prompt);
 });
 
-// Usefulness: verifies issue #1616: the document states that a runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand, the warning goes to the operator, and the parent adds no `open` item for it. The shorter headless wording alone fails here, so the document cannot fall back to it.
-test("the document states the runtime cleanup failure warning and the operator", async () => {
-  const text = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
+// Usefulness: verifies issue #1616: the runtime advisory reference states that a runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand, the warning goes to the operator, and the parent adds no `open` item for it. The shorter headless wording alone fails here, so the reference cannot fall back to it.
+test("the runtime advisory reference states the runtime cleanup failure warning and the operator", async () => {
+  const text = (
+    await readFile(join(referenceSectionsDir, "runtime-advisory-fields.md"), "utf8")
+  ).replace(/\s+/g, " ");
   expect(text).toContain(
     "A runtime cleanup failure appears only in the runtime warning, which names the directory to delete by hand. The warning goes to the operator, and the parent adds no `open` item for it.",
   );
