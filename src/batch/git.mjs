@@ -1,9 +1,10 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, unlinkSync } from "node:fs";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
 import { parseWorkTreeList } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
@@ -31,26 +32,88 @@ export function probeLog(entry) {
   }
 }
 
+const probeCounts = new Map();
+let probeExitRegistered = false;
+let probeTraceSeq = 0;
+
+export function probeCounters() {
+  return Object.fromEntries([...probeCounts.entries()].sort());
+}
+
+function registerProbeExit() {
+  if (probeExitRegistered || !process.env.AUDIT_PROBE_LOG) return;
+  probeExitRegistered = true;
+  process.on("exit", () => {
+    probeLog({ type: "git-call-counts", counts: probeCounters() });
+  });
+}
+
+registerProbeExit();
+
+function probeTraceExit(file) {
+  try {
+    const events = readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => {
+        try {
+          return JSON.parse(line);
+        } catch {
+          return null;
+        }
+      })
+      .filter((event) => event?.event === "exit");
+    const last = events.at(-1);
+    return last === undefined ? { exitEvent: false } : { exitEvent: true, code: last.code ?? null };
+  } catch {
+    return { exitEvent: false, missing: true };
+  }
+}
+
 export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
+  probeCounts.set(args[0], (probeCounts.get(args[0]) ?? 0) + 1);
+  let traceFile = null;
+  if (process.env.AUDIT_PROBE_TRACE === "1") {
+    probeTraceSeq += 1;
+    traceFile = join(
+      process.env.AUDIT_PROBE_TRACE_DIR ?? tmpdir(),
+      `git-trace-${process.pid}-${probeTraceSeq}.json`,
+    );
+  }
+  const callEnv = { ...env };
+  if (traceFile !== null) callEnv.GIT_TRACE2_EVENT = traceFile;
   const started = Date.now();
   const result = await execBounded("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
-    ...(env === undefined ? {} : { env }),
+    ...(env === undefined && traceFile === null ? {} : { env: callEnv }),
   });
   const durationMs = Date.now() - started;
   const stdout = String(result.stdout ?? "");
   const stderr = String(result.stderr ?? "");
-  if (result.exitCode !== 0 && stdout === "" && stderr === "") {
+  const normalMiss =
+    args[0] === "merge-base" && args[1] === "--is-ancestor" && result.exitCode === 1;
+  if (result.exitCode !== 0 && !normalMiss) {
     probeLog({
-      type: "silent-git-failure",
+      type: "git-failure",
       args,
       cwd,
       exitCode: result.exitCode,
       timedOut: Boolean(result.timedOut),
       durationMs,
+      stdoutBytes: Buffer.byteLength(stdout),
+      stderrBytes: Buffer.byteLength(stderr),
+      stderr: stderr.trim(),
+      ...(traceFile === null ? {} : { trace: probeTraceExit(traceFile) }),
     });
+  }
+  if (traceFile !== null && (result.exitCode === 0 || normalMiss)) {
+    try {
+      unlinkSync(traceFile);
+    } catch {
+      // A missing trace file changes no result.
+    }
   }
   return {
     exitCode: result.exitCode,
