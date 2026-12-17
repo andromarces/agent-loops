@@ -14,6 +14,8 @@ Partially superseded by [ADR 0218: Accept a failed batch status in batch remove]
 
 Every other decision, acceptance check, consequence, and alternative stays in force.
 
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The superseded parts are decision 2's claim condition and acceptance check 6, as amended by ADR 0218. A dead claim of this batch whose loop checkpoint is `stopped` also keeps the store, and the reason names the full command `agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other decision, acceptance check, consequence, and alternative stays in force, including decision 5's rule that removal deletes no claim.
+
 ## Superseded by
 
 [adr/0218-accept-a-failed-batch-status-in-batch-remove.md](0218-accept-a-failed-batch-status-in-batch-remove.md)
@@ -23,6 +25,10 @@ wording, the consequence that a finished batch costs no store read as `completed
 decision 2's claim item that only a live claim of this batch keeps the store. A dead claim of this
 batch now also keeps the store when its loop checkpoint is `failed`. Every other decision,
 acceptance check, consequence, and alternative stays in force.
+
+[adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
+partially supersedes this ADR. A dead claim of this batch for a stopped loop keeps the store until
+the stop release command runs, and removal still deletes no claim.
 
 ## Date
 
@@ -67,6 +73,9 @@ The command removes the store only when all of these hold:
 - No loop of this batch holds a live claim. A claim of another batch is neither a keep reason nor
   removed. Superseded in part by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md):
   a dead claim of this batch also keeps the store when its loop checkpoint is `failed`.
+  Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): a dead
+  claim of this batch also keeps the store when its loop checkpoint is `stopped`, and the reason
+  names `agent-loop batch stop --batch <id> --item <item> --release-claim`.
 - No live supervisor lease, control lock, or batch lock holds the batch.
 - The recorded batch work-tree root no longer exists.
 
@@ -188,7 +197,7 @@ batch commands do.
    file whose loop no longer names it does not keep the store.
 6. A live claim of this batch keeps the store, and the claim file stays. Extended by
    [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): a dead claim of this batch also
-   keeps the store when its loop checkpoint is `failed`.
+   keeps the store when its loop checkpoint is `failed`. Extended by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): a dead claim of this batch for a `stopped` loop also keeps the store, and the reason names the release command.
 7. A claim of another batch survives a successful removal.
 8. A link inside the store that names a path outside it leaves the target intact.
 9. A linked store root and a linked `batches` directory are refused with no write and no delete at
@@ -217,7 +226,8 @@ batch commands do.
 - A finished batch costs no store after the owner runs one command. Superseded in part by
   [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md): the status may also be
   `failed`, and a reclaimable stale claim of this batch keeps the store; every other removal
-  condition still applies.
+  condition still applies. A dead claim of this batch for a stopped loop also keeps the store until
+  `agent-loop batch stop --batch <id> --item <item> --release-claim` runs ([ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)).
 - A kept store stays resumable, inspectable, and answerable, so `batch resume`, `batch answer`,
   and a pending decision path still find their evidence.
 - A removal that fails after the rename leaves one tombstone that the same command finishes. The

@@ -245,7 +245,8 @@ export async function createExclusive(file, text) {
   }
 }
 
-async function removeClaimText(file, text) {
+/** Removes a claim file only when it still holds `text`. Returns true when removed. */
+export async function removeClaimText(file, text) {
   return withLock(`${file}.lock`, "Issue claim", "issue claim", async () => {
     if ((await readStoreText(file)) !== text) return false;
     await rm(file, { force: true });
