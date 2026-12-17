@@ -159,8 +159,8 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0201 — [Record the cause of a failed batch setup command](0201-record-the-cause-of-a-failed-batch-setup-command.md) — accepted
 - 0202 — [Report file overlap between concurrent interactive role runs](0202-report-file-overlap-between-concurrent-interactive-role-runs.md) — accepted
 - 0203 — [Skip the work tree PR read when the Git repository has no remotes](0203-skip-work-tree-pr-read-when-git-repository-has-no-remotes.md) — accepted
-- 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — accepted
-- 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — partially-superseded — Partially superseded by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md).
+- 0204 — [Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md) — partially-superseded — Partially superseded by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md).
+- 0205 — [Remove a finished batch store](0205-remove-a-finished-batch-store.md) — partially-superseded — Partially superseded by [ADR 0218](0218-accept-a-failed-batch-status-in-batch-remove.md). Partially superseded by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md).
 - 0207 — [Report a hooked commit or push that ran outside the test slot](0207-report-a-hooked-commit-or-push-outside-the-test-slot.md) — accepted
 - 0208 — [Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md) — partially-superseded — Partially superseded by [ADR 0237](0237-check-the-re-read-before-a-body-lock-restore.md). Partially superseded by [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md).
 - 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted
@@ -168,7 +168,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
 - 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — accepted
 - 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md).
-- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — accepted
+- 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded — Partially superseded by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md).
 - 0219 — [Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) — partially-superseded — Partially superseded by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
 - 0220 — [Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) — accepted
 - 0222 — [Keep terminal concurrent runs until the overlap check](0222-keep-terminal-concurrent-runs-until-the-overlap-check.md) — accepted
@@ -225,3 +225,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0280 — [State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md) — accepted
 - 0282 — [Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) — accepted
 - 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted
+- 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — accepted

@@ -1,5 +1,5 @@
 import { appendFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { join } from "node:path";
@@ -31,6 +31,7 @@ import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { deadPid } from "../process-helpers.mjs";
 import {
   batchRepo,
   childDouble,
@@ -3116,5 +3117,350 @@ test("a fresh resume retries transient EBUSY during guarded lock acquisition", a
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await cleanupRepo(repo);
+  }
+});
+
+const releaseManifest = (id, issues) => ({
+  id,
+  repoKey: "rk",
+  issues,
+  items: issues.map((key) => ({
+    kind: "issue",
+    number: key,
+    key,
+    mode: "work-first",
+    task: null,
+  })),
+});
+
+const stoppedReleaseLoop = (paths, manifest, item, overrides = {}) => ({
+  ...queuedLoop(
+    paths,
+    manifest.id,
+    manifest.items.find((entry) => entry.key === item),
+    5,
+  ),
+  status: "stopped",
+  reason: "stopped by owner",
+  claimState: "kept",
+  ...overrides,
+});
+
+async function writeReleaseClaim(paths, issue, { batchId, pid }) {
+  const file = paths.claim("rk", issue);
+  await mkdir(dirname(file), { recursive: true });
+  const text = `${JSON.stringify(
+    {
+      batchId,
+      issue,
+      repo: null,
+      workTree: null,
+      pid,
+      startTime: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    null,
+    2,
+  )}\n`;
+  await writeFile(file, text);
+  return { file, text };
+}
+
+const productionStaleRule = (runsRoot, batchId, issue) => async (record) => {
+  if (record.batchId === batchId) return true;
+  const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
+  return owner?.status === "failed";
+};
+
+async function releaseStoreListing(root) {
+  const entries = [];
+  async function walk(dir, prefix) {
+    for (const name of (await readdir(dir)).sort()) {
+      const path = join(dir, name);
+      const relative = prefix === "" ? name : `${prefix}/${name}`;
+      entries.push(relative);
+      if ((await stat(path)).isDirectory()) await walk(path, relative);
+    }
+  }
+  await walk(root, "");
+  return entries;
+}
+
+// Usefulness: a stopped loop's kept claim blocks a later batch until the release command removes
+// it, and the release writes only claimState. Not redundant: it covers the post-stop release form.
+test("a kept claim of a stopped loop blocks a later batch until the release command", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-batch-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = queuedLoop(paths, "b1", manifest.items[0], 5);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const stopped = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--keep-claim"]),
+    );
+    expect(stopped.code).toBe(0);
+    const kept = await readLoop(root, "b1", 1);
+    expect(kept).toMatchObject({ status: "stopped", claimState: "kept" });
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    const before = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: productionStaleRule(root, "b2", 1) },
+    );
+    expect(before).toMatchObject({ acquired: false, held: true, stale: true, owner: "b1" });
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    const released = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(released.code).toBe(0);
+    expect(JSON.parse(released.out)).toMatchObject({
+      batchId: "b1",
+      item: 1,
+      kind: "stop",
+      reason: "stopped by owner",
+      claimState: "released",
+    });
+    await expect(stat(claim.file)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const stored = await readLoop(root, "b1", 1);
+    expect(stored).toEqual({ ...kept, claimState: "released" });
+    const after = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: productionStaleRule(root, "b2", 1) },
+    );
+    expect(after.acquired).toBe(true);
+    expect(after.record.batchId).toBe("b2");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a live claim of this batch and a claim of another batch both stay with unchanged
+// claim and checkpoint bytes. Not redundant: the release must refuse each without writing.
+test("a live claim of this batch and a claim of another batch both stay on release", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-claims-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1, 2]);
+  const loops = [stoppedReleaseLoop(paths, manifest, 1), stoppedReleaseLoop(paths, manifest, 2)];
+  try {
+    await createBatchStore(root, manifest, loops);
+    const live = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: process.pid });
+    const foreign = await writeReleaseClaim(paths, 2, {
+      batchId: "b2",
+      pid: await deadPid(),
+    });
+    const checkpointOne = await readFile(paths.loop("b1", 1), "utf8");
+    const checkpointTwo = await readFile(paths.loop("b1", 2), "utf8");
+    const liveResult = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(liveResult.code).toBe(2);
+    expect(liveResult.err).toContain("live claim");
+    expect(await readFile(live.file, "utf8")).toBe(live.text);
+    expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(checkpointOne);
+    const foreignResult = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "2", "--release-claim"]),
+    );
+    expect(foreignResult.code).toBe(2);
+    expect(foreignResult.err).toContain("b2");
+    expect(await readFile(foreign.file, "utf8")).toBe(foreign.text);
+    expect(await readFile(paths.loop("b1", 2), "utf8")).toBe(checkpointTwo);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a repeated release leaves bytes, mtimes, and the store listing unchanged, including
+// when another batch owns the claim after the release. Not redundant: a second write is the bug.
+test("a repeated release writes nothing after a release or a foreign claim", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-repeat-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1, { reason: "owner release" });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+    const first = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(first.code).toBe(0);
+    await expect(stat(claim.file)).rejects.toMatchObject({ code: "ENOENT" });
+    const checkpointFile = paths.loop("b1", 1);
+    const checkpointText = await readFile(checkpointFile, "utf8");
+    const checkpointTime = (await stat(checkpointFile)).mtimeMs;
+    const listing = await releaseStoreListing(paths.batchDir("b1"));
+    const repeated = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(repeated.code).toBe(0);
+    expect(JSON.parse(repeated.out).reason).toBe("owner release");
+    expect(await readFile(checkpointFile, "utf8")).toBe(checkpointText);
+    expect((await stat(checkpointFile)).mtimeMs).toBe(checkpointTime);
+    await expect(stat(claim.file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await releaseStoreListing(paths.batchDir("b1"))).toEqual(listing);
+    const acquired = await acquireClaim(root, "rk", 1, { batchId: "b2", pid: process.pid });
+    expect(acquired.acquired).toBe(true);
+    const foreignText = await readFile(claim.file, "utf8");
+    const foreignTime = (await stat(claim.file)).mtimeMs;
+    const afterForeign = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(afterForeign.code).toBe(0);
+    expect(JSON.parse(afterForeign.out).reason).toBe("owner release");
+    expect(await readFile(claim.file, "utf8")).toBe(foreignText);
+    expect((await stat(claim.file)).mtimeMs).toBe(foreignTime);
+    expect(await readFile(checkpointFile, "utf8")).toBe(checkpointText);
+    expect((await stat(checkpointFile)).mtimeMs).toBe(checkpointTime);
+    expect(await releaseStoreListing(paths.batchDir("b1"))).toEqual(listing);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: the release changes only claimState while reason, report, and timestamps stay equal;
+// --reason does not replace the stored reason and the output reports it. Not redundant: field drift.
+test("a stopped release changes only claimState and keeps the stored reason and report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-fields-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const report = {
+    state: "read",
+    summary: {
+      changed: "a file",
+      verified: "one check",
+      deferred: "none",
+      notDone: "none",
+      open: "none",
+      notes: "stored note",
+    },
+  };
+  const loop = stoppedReleaseLoop(paths, manifest, 1, {
+    reason: "owner stopped early",
+    report,
+    finishedAt: "2026-12-18T01:02:03.000Z",
+  });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+    const before = await readLoop(root, "b1", 1);
+    const result = await withRunsRoot(root, () =>
+      runQuiet([
+        "stop",
+        "--batch",
+        "b1",
+        "--item",
+        "1",
+        "--release-claim",
+        "--reason",
+        "a later reason",
+      ]),
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out).reason).toBe("owner stopped early");
+    const after = await readLoop(root, "b1", 1);
+    expect(after).toEqual({ ...before, claimState: "released" });
+    expect(after.report).toEqual(report);
+    expect(after.reason).toBe("owner stopped early");
+    expect(after.finishedAt).toBe("2026-12-18T01:02:03.000Z");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a stop interrupted between its claim removal and checkpoint write leaves claimState
+// kept with no claim, and the release command finishes only that state. Not redundant: no claim.
+test("a release finishes the interrupted kept state when the claim is already gone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-interrupted-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1, { reason: "interrupted stop" });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const before = await readLoop(root, "b1", 1);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out).reason).toBe("interrupted stop");
+    const after = await readLoop(root, "b1", 1);
+    expect(after).toEqual({ ...before, claimState: "released" });
+    await expect(stat(paths.claim("rk", 1))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(paths.control("b1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a live supervisor lease refuses the release and writes no checkpoint, claim, or store
+// entry. Not redundant: the offline path never checks a lease.
+test("a live supervisor lease refuses a stopped release and writes nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-supervisor-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1);
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+    await mkdir(paths.supervisors("b1"), { recursive: true });
+    const lease = join(paths.supervisors("b1"), `${process.pid}.test.json`);
+    const leaseText = `${JSON.stringify({
+      batchId: "b1",
+      pid: process.pid,
+      startTime: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })}\n`;
+    await writeFile(lease, leaseText);
+    const checkpointText = await readFile(paths.loop("b1", 1), "utf8");
+    const listing = await releaseStoreListing(paths.batchDir("b1"));
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("live supervisor");
+    expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(checkpointText);
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    expect(await releaseStoreListing(paths.batchDir("b1"))).toEqual(listing);
+    expect(await readFile(lease, "utf8")).toBe(leaseText);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: another ended status still refuses --release-claim, and a stopped loop without
+// --release-claim keeps its existing refusal. Not redundant: it pins the scope of the new path.
+test("an ended loop of another status still refuses release-claim", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-refusal-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1, 2]);
+  const succeeded = {
+    ...stoppedReleaseLoop(paths, manifest, 1),
+    status: "succeeded",
+    reason: null,
+  };
+  const stopped = stoppedReleaseLoop(paths, manifest, 2);
+  try {
+    await createBatchStore(root, manifest, [succeeded, stopped]);
+    const succeededText = await readFile(paths.loop("b1", 1), "utf8");
+    const succeededResult = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(succeededResult.code).toBe(2);
+    expect(succeededResult.err).toContain("already ended as succeeded");
+    expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(succeededText);
+    const stoppedText = await readFile(paths.loop("b1", 2), "utf8");
+    const stoppedResult = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "2", "--keep-claim"]),
+    );
+    expect(stoppedResult.code).toBe(2);
+    expect(stoppedResult.err).toContain("already ended as stopped");
+    expect(await readFile(paths.loop("b1", 2), "utf8")).toBe(stoppedText);
+  } finally {
+    await removePath(root);
   }
 });

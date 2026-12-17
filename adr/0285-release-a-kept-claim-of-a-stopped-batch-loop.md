@@ -1,0 +1,143 @@
+# 0285. Release a kept claim of a stopped batch loop after the stop
+
+## Status
+
+accepted
+
+## Supersedes
+
+This ADR partially supersedes
+[ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md).
+The replaced part is decision 4's refusal of a loop that became terminal while it waited, only
+for `batch stop --release-claim` on a loop already ended as `stopped`. That command releases
+only the kept claim under the control gate, creates no control request, uses no queued-item
+fallback, never recreates a removed store, and changes only `claimState`. Every other decision,
+consequence, and acceptance check of ADR 0204 stays in force.
+
+This ADR partially supersedes
+[ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md).
+The replaced part is decision 2's claim condition, acceptance check 6, and the consequence about
+a dead claim whose checkpoint is not `failed`, as amended: a dead claim of this batch whose loop
+checkpoint is `stopped` also keeps the store, and the reason names the full command
+`agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other decision,
+acceptance check, consequence, and alternative of ADR 0205 stays in force, including decision 5's
+rule that removal deletes no claim.
+
+This ADR partially supersedes
+[ADR 0218: Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md).
+The replaced parts are decision 6's rule that a dead claim of this batch keeps the store only when
+its loop checkpoint is `failed` and that a dead claim whose checkpoint is not `failed` is not a
+keep reason, and acceptance check 7's dead-claim wording. A dead claim of this batch for a
+`stopped` loop keeps the store with the reason that names the release command. Every other part
+of ADR 0218 stays in force.
+
+## Date
+
+2026-12-18
+
+## Context
+
+`batch stop` keeps the local claim of a stopped batch loop by default (`--keep-claim`, ADR 0204).
+After the stop, no command released that claim. `batch stop --item <id> --release-claim` failed
+because the loop had already ended as `stopped`, and `batch remove` deletes only the store and
+leaves the claim in place (ADR 0205 decision 5). A later batch could not take the dead claim,
+because the launch stale rule reclaims a dead claim only from a `failed` owner checkpoint
+(`src/batch/launch.mjs`). The eligibility check still accepted the item, so a launch skipped it
+with `claimed by batch <old id>` and the owner had to delete the claim file by hand (issue
+#2438).
+
+## Decision
+
+1. **Release-only path for a stopped loop.** `batch stop --batch <id> --item <item>
+   --release-claim` on a loop that already ended as `stopped` releases its kept claim. Every
+   other ended status, and a `stopped` loop without `--release-claim`, keeps its refusal with
+   exit 2. The release-only path creates no control request.
+
+2. **Gate and fresh reads.** The path runs under the batch control gate with no parent creation.
+   It reads the stored checkpoint and the claim again inside the gate and uses no queued-item
+   fallback.
+
+3. **Outcome inside the gate.** A live supervisor of the batch refuses with exit 2 and writes
+   nothing. A claim of this batch with a live owner refuses with exit 2 and keeps the claim and
+   checkpoint. An unparseable claim refuses with exit 2 and stays. A dead claim of this batch is
+   removed first, only if the file still holds the text the liveness check read, and then the
+   checkpoint records `claimState: "released"`. With no claim file and `claimState: "kept"`,
+   only `claimState: "released"` is written. With no claim of this batch and `claimState`
+   already `"released"`, the command exits 0 and writes nothing, including when another batch
+   now owns the claim. A claim of another batch while `claimState` is not `"released"` refuses
+   with exit 2, names the owner batch, and writes nothing.
+
+4. **Only `claimState` changes.** Every other field of the stopped checkpoint stays equal,
+   including `reason`, `report`, and timestamps. `--reason` on this path does not change the
+   stored reason, and the JSON output reports the stored reason.
+
+5. **`batch remove` keeps a stopped loop's dead claim.** A dead claim of this batch whose loop
+   checkpoint is `stopped` keeps the store. Its reason holds the full command
+   `agent-loop batch stop --batch <id> --item <item> --release-claim`. The live-claim reason
+   keeps its precedence, and the `failed` rule and the rule for other statuses stay. After the
+   release, removal succeeds when the other conditions hold. Removal still deletes no claim;
+   ADR 0205 decision 5 stays in force, and the owner's `--keep-claim` choice makes the release an
+   explicit act.
+
+6. **Out of scope.** A claim whose store an earlier version already removed stays out of scope.
+   The launch `onStale` rule does not change.
+
+7. **Documentation and help.** `docs/reference/batch.md`, the `batch` usage text in
+   `src/batch/cli.mjs`, and `src/help.mjs` state the rule.
+
+## Acceptance
+
+1. A stop with `--keep-claim`, a second release command, and then a later batch through the
+   production stale rule show that the later batch cannot acquire the claim before the release
+   and acquires it after.
+2. A live claim of this batch and a claim of another batch both stay with unchanged claim bytes
+   and checkpoint bytes.
+3. A repeated release writes nothing: checkpoint and claim bytes and mtime, and the store listing
+   stay equal, including when another batch owns the claim after the release.
+4. Only `claimState` changes, with a stored report and a custom reason; `--reason` is ignored
+   and the JSON output reports the stored reason.
+5. A release with the claim gone and `claimState: "kept"` writes only `claimState: "released"`.
+6. A live supervisor lease refuses the release and writes nothing.
+7. `batch remove` keeps a store with a dead claim of a `stopped` loop, and its reason names the
+   exact release command; the release then lets removal succeed.
+8. An ended loop of another status still refuses `--release-claim`.
+
+## Consequences
+
+- An owner can release a stopped loop's kept claim without deleting a file by hand, and a later
+  batch can then acquire the item through the existing stale rule.
+- A live batch still owns every checkpoint and claim transition; an offline release changes only
+  `claimState` and refuses a live claim, an unreadable claim, or a foreign claim that the
+  checkpoint does not already mark released.
+- A repeated release costs no write.
+- A stopped loop's store stays until the owner runs the named release command and then removes
+  the store.
+- The control gate and the claim file guarded removal add no new lock file or request format.
+
+## Alternatives
+
+1. **Release the claim inside `batch remove`.** Rejected. ADR 0205 decision 5 says removal
+   deletes no claim, and the owner chose `--keep-claim`.
+2. **Let the next batch reclaim any dead claim.** Rejected. The launch stale rule stays unchanged,
+   and the release stays an explicit owner act.
+3. **Create a control request for the stopped loop.** Rejected. A stopped loop has no live child,
+   and the release writes the checkpoint and claim directly under the control gate.
+4. **Allow another ended status or a default keep stop.** Rejected. Only the kept claim of a
+   stopped loop has a release-only path.
+5. **Delete a dead claim without comparing its text.** Rejected. The removal checks that the file
+   still holds the text read by the liveness check.
+
+## Authors
+
+Andro Marces
+
+## Links
+
+- [Issue #2438: Release the kept claim of a stopped batch item after the stop](https://github.com/andromarces/agent-loops/issues/2438)
+- [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
+- [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md)
+- [ADR 0218: Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md)
+- Implementation: `src/batch/cli.mjs`, `src/batch/controls.mjs`, `src/batch/store.mjs`, `src/batch/remove.mjs`
+- Reference: `docs/reference/batch.md`
+- Tests: `tests/batch/controls.test.mjs`, `tests/batch/cli.test.mjs`
+- [ADR Index](README.md)

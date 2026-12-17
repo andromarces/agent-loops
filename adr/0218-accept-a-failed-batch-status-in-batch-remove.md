@@ -2,7 +2,15 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The superseded parts are decision 6's rule that a dead claim of this batch keeps the store only when its loop checkpoint is `failed` and that a dead claim whose checkpoint is not `failed` is not a keep reason, and acceptance check 7's dead-claim wording. A dead claim of this batch for a `stopped` loop keeps the store with the reason that names `agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other part stays in force.
+
+## Superseded by
+
+[adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
+partially supersedes this ADR. A dead claim of this batch for a stopped loop keeps the store until
+the release command runs; the failed rule and the rule for other statuses stay in force.
 
 ## Supersedes
 
@@ -76,7 +84,10 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
    conditions hold, and that claim stays in place. Live claims are checked before dead ones, so a
    live claim reports main's reason even after an earlier dead claim. The removal never releases,
    edits, or deletes a claim, and it writes nothing when no reclaimable stale claim exists, so
-   ADR 0205 decision 5 and its no-write rule stay in force.
+   ADR 0205 decision 5 and its no-write rule stay in force. Superseded in part by
+   [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): a dead claim of this batch
+   whose loop checkpoint is `stopped` also keeps the store, with a reason that names
+   `agent-loop batch stop --batch <id> --item <item> --release-claim`.
 
 ## Acceptance checks
 
@@ -95,7 +106,9 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
 7. A dead claim of this batch for a failed loop keeps the store; a dead claim for a succeeded loop
    is not a keep reason, so a completed batch that main removed is removed again when the other
    removal conditions hold and the claim stays in place; a live claim reports main's reason after
-   an earlier dead claim; and a removal with no such claim writes no claim.
+   an earlier dead claim; and a removal with no such claim writes no claim. Extended by
+   [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): a dead claim of this batch for
+   a `stopped` loop keeps the store with a reason that names the release command.
 
 ## Consequences
 
@@ -108,7 +121,8 @@ was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
 - An eligible batch that fails after some loops succeeded no longer needs a hand delete, so its
   transcripts and logs do not accumulate beside the stores of completed batches.
 - A dead claim whose loop checkpoint is `failed` cannot block the item. The store stays until the
-  next batch reclaims that claim through the checkpoint, or an owner releases it.
+  next batch reclaims that claim through the checkpoint, or an owner releases it. A dead claim of a
+  `stopped` loop keeps the store until the release command runs ([ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)).
 - A completed batch with a dead claim whose checkpoint is not `failed` is removed again when the
   other removal conditions hold, as on main, and the claim stays in place.
 - A resume that races a removal recreates no batch store, checkpoint, claim, or lease and exits

@@ -2,7 +2,14 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced part is decision 4's refusal of a loop that became terminal while it waited, only for `batch stop --release-claim` on a loop already ended as `stopped`: that command releases only the kept claim under the control gate, creates no control request, uses no queued-item fallback, and changes only `claimState`. Every other decision stays in force.
+
+## Superseded by
+
+[adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
+partially supersedes this ADR. A `batch stop --release-claim` on a loop already ended as `stopped` releases its kept claim under the control gate without a request and changes only `claimState`.
 
 ## Supersedes
 
@@ -108,7 +115,8 @@ the same cancel, exit, transcript, claim, and checkpoint path; the attempt is ne
 the claim is never released before the child exits. When no child is live, it applies the outcome to the
 checkpoint directly. A control command that finds no live child applies the change directly under the short control
 gate and removes its request. Inside that gate it re-reads the checkpoint, uses the queued-item
-fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited. A
+fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited.
+Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): `batch stop --release-claim` on a loop already ended as `stopped` is release-only. A
 direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
 whose per-loop ownership lock another live process holds is left to that owner.
 
