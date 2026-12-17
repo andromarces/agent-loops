@@ -42,7 +42,8 @@ Collect these before the first dispatch:
   operator supplies it. No turn sets it.
 - the worker process-launch policy and the worker browser-access policy, each when the
   operator turns it on (`--worker-no-shell`, `--worker-no-browser` respectively). The operator supplies them.
-  No turn sets them.
+  No turn sets them. The headless command and `batch start` take both flags too, and a
+  batch applies each to each item that runs a worker.
 
 ## Resolving the CLI
 
@@ -96,11 +97,10 @@ Example reviewer envelope:
   never implies acceptance.
 
 - A null record takes no repair turn, leaves `report` null and `raw` with the response, and
-  the report is not accepted. A missing
+  the report is not accepted. A null record carries `reportRepairOutcome: "not-run"`. A missing
   required key adds `reportMissingLabels`, which names each and holds no
   response text. A missing or non-string adapter response ends `status: "error"`, not
   `ok` with `report: null`.
-  - A null record carries `reportRepairOutcome: "not-run"` and `raw`.
   - A `report: null` envelope gets a `role dispatch` turn of the same role
     for the report record and keys in order, and no new work. Never use
     `raw` as the report, and never read a verdict from it. Key the rule on
@@ -234,9 +234,7 @@ Apply these parent rules:
     work tree before the next reviewer dispatch. A changed dependency file that no test setup reads
     needs no action: record that judgment under `open`. Never install outside the work tree. A
     failed worker turn carries the field too. A turn that changed none carries no field.
-- A worker envelope carries `inheritedTmpdirEntries` when an entry appears directly in the inherited temporary directory, and it is reported too.
-- A reviewer envelope carries `inheritedTmpdirEntries` for entries added directly in the inherited temporary directory.
-- A worker turn can write in the inherited directory, and such an entry is reported too.
+- A reviewer or worker envelope carries `inheritedTmpdirEntries` for entries that appear directly in the inherited temporary directory, and such an entry is reported too.
 - A worker turn reads the literal roots independently of the inherited directory.
 - A failed or slow inherited read drops only inherited entries, and a literal-root entry is still reported.
 - The worker inherited read is bounded at 5 seconds.
@@ -320,7 +318,7 @@ no tracked file and no turn runs a test. A later worker envelope restores it whe
 envelope has no `workTree` field. Run the dependency setup before the next reviewer dispatch. No condition is keyed on the
 worker CLI.
 
-Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
+When `--cwd` is a linked work tree, the init call copies ignored local files into it. Do not read, print, or quote any copied or existing file. Remove that work tree when the run ends, unless the removal rule below keeps it. Keep it also when the run is one of concurrent runs in one repository and the rule of [Several runs at once](#several-runs-at-once) keeps it. The
 copy rules, `--no-copy-local-files`, `--copy-local-path`, and `localFilesDiffer` are in
 [Local files copied into the work tree](orchestrator/local-files-copy.md).
 
@@ -328,12 +326,7 @@ For `source`, the source changed after the copy. Run
 `agent-loop role refresh-local --cwd "<work tree>" --path <path>` with the stored
 `--parent-session` id when no `localSourceChangedInTurn` entry names it. For `copy`, a turn changed the copy. For `copy` or `both`, report a breach under `open`.
 
-Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it. A `finish` or `abort` envelope
-with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused
-`finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its
-lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation
-or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run
-`active`.
+Remove the work tree only after the run is terminal. For concurrent runs in one repository, remove it only when the rule of [Several runs at once](#several-runs-at-once) allows it.
 
 Read the state file ([Recovery](#recovery-after-compaction-or-restart)):
 remove the work tree after it reads `halted`. Run the removal as a separate command after you read the result, and never chain it after
@@ -409,15 +402,15 @@ of this file.
 - [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md): read it when a run is
   blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model;
   `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`,
-  or `refusal`; or abort a refused `--cwd`.
+  or `refusal`; or before you abort over a refused `--cwd`.
 - [Local files copied into the work tree](orchestrator/local-files-copy.md): read it before init
   when `--cwd` is a linked work tree or the task needs ignored main-work-tree reference
   data, or on `localFilesDiffer` or `localSourceChangedInTurn`.
 - [A target outside any Git repository](orchestrator/target-outside-git.md): read it before init when
   the task names a file in a directory that must stay outside Git. Read it again before the
   copy-back after `finish`.
-- [Removing a work tree](orchestrator/work-tree-removal.md): read it when removing a terminal
-  run's work tree, after the terminal-state rule is met.
+- [Removing a work tree](orchestrator/work-tree-removal.md): read it before you remove a run's
+  work tree.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before
   dispatching several runs in one repository or when concurrent runs can edit one issue body.
   Read it when a run can create a shared tracking issue or take a sequential identifier such as
@@ -443,13 +436,14 @@ excludes issues with open pull requests or issues that a pull request closes.
 
 ## Several runs at once
 
-Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session. Read it before the last `finish` of concurrent runs in one repository. Read it before you remove the work tree or the run state of a terminal run among them.
+Read [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md#several-runs-at-once) before you interleave or background several runs of one session, before the last `finish` of concurrent runs in one repository, and before you remove the work tree or the run state of a terminal run among them.
 
 - When two worker prompts of concurrent runs can edit one issue body, put the body-lock rule of [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md) in each. Keep the restore and cover only same-machine writers.
+- For an edit that is not append-only, the worker runs the `body-diff` command before the write. The worker checks the re-read the same way as the first read: a nonzero exit status or a 0-byte re-read file is a failed re-read. On a failed re-read, restore nothing, write nothing more, and report the failure. A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.
 
 ## Loop policy
 
-Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn. See [Loop policy](orchestrator/loop-policy.md).
+Dispatch a remote-only worker edit, such as a checklist item, before the final reviewer turn.
 
 ## Completion
 
@@ -498,8 +492,6 @@ Every run ends in exactly one terminal lifecycle: `finished`, `aborted`, or
 OpenCode, and Antigravity CLI) releases on any of them. Every `agent-loop role`
 init requires `--parent-session`.
 The unguarded path is in [Child dispatch](reference/role.md#interactive-child-dispatch-agent-loop-role).
-
-See [Blockers and terminal states](orchestrator/blockers-and-terminal-states.md).
 
 ## Repeated rejects of one finding class
 

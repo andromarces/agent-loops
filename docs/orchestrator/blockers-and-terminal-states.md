@@ -1,6 +1,6 @@
 # Blockers and terminal states
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model; `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`, or `refusal`; or abort a refused `--cwd`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model; `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`, or `refusal`; or before you abort over a refused `--cwd`.
 
 - Blocker or `interrupted` lifecycle: call
   `agent-loop role abort --cwd "<work tree>" --reason "<explanation>"` and
