@@ -409,8 +409,8 @@ of this file.
 - [A target outside any Git repository](orchestrator/target-outside-git.md): read it before init when
   the task names a file in a directory that must stay outside Git. Read it again before the
   copy-back after `finish`.
-- [Removing a work tree](orchestrator/work-tree-removal.md): read it before you remove a run's
-  work tree.
+- [Removing a work tree](orchestrator/work-tree-removal.md): read it before you decide whether a
+  run is terminal, and before you remove a run's work tree.
 - [Shared tracking artifacts](orchestrator/shared-tracking-artifacts.md): read it before
   dispatching several runs in one repository or when concurrent runs can edit one issue body.
   Read it when a run can create a shared tracking issue or take a sequential identifier such as

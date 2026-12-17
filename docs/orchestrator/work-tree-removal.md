@@ -1,6 +1,12 @@
 # Removing a work tree
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you remove a run's work tree. Read it only when the core rule does not keep the work tree. A `finish` or `abort` envelope with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run `active`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you decide whether a run is terminal, and before you remove a run's work tree. Follow the removal steps only when the core rule does not keep the work tree.
+
+## Terminal state signals
+
+A `finish` or `abort` envelope with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run `active`. When a dispatch envelope holds no `lifecycle`, read the state file, as [Work tree ownership](../orchestrator-instructions.md#work-tree-ownership) states.
+
+## Removal steps
 
 For concurrent runs in one repository, the rule of [Several runs at once](shared-tracking-artifacts.md#several-runs-at-once) keeps the work tree and the run state of a terminal run until the last run is terminal and the overlap check has run. Remove the work tree and run `remove-state` only after that. A single run, and runs in different repositories, remove both at run end.
 
