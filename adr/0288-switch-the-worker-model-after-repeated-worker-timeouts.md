@@ -67,9 +67,9 @@ and the owner chose a fallback model by setting the flag.
    the worker prompt-byte sum to 0 through `settleSessionPromptBytes` (ADR 0255), and records the
    model change in `modelChanges`. After the result event, the switch awaits the model-change
    callback; `src/cli.mjs` records the change and writes the transcript there, so a hard kill
-   leaves the fallback model, a null worker session, the change record, and the note mark on
-   disk before the timeout report. Only a switch adds that write, and a failed write warns as
-   other transcript writes do. The transcript `roles.worker.model` names the fallback, so a later
+   after a successful write leaves the fallback model, a null worker session, the change record,
+   and the note mark on disk before the timeout report. Only a switch adds that write, and a
+   failed write warns as other transcript writes do. The transcript `roles.worker.model` names the fallback, so a later
    `batch resume` or `--continue-from` continues on it with no new exception. A run without the
    flag changes no model or session.
 3. **Order with the other stops.** A timed-out result that carries a non-empty
@@ -82,9 +82,12 @@ and the owner chose a fallback model by setting the flag.
    uncommitted edits of the timed-out turns, and the worker reads `git status` and `git diff`
    first and keeps and finishes them. The note uses the existing `workerNote` route. Its mark
    lives on the worker role record, `restoreSessions` carries it to a continued run, and it clears
-   only after a worker turn that received the note returns. A pending operator worker note joins
-   the timeout note; an operator note that a worker turn already received is not replayed on the
-   new session. The orchestrator gets one on-demand result-prompt line
+   when a worker turn that received the note returns. When a run ends before its transcript
+   records that return (an interrupt during the turn, a fatal error, or a hard kill), the
+   continued run sends the note again, and the note is still correct for the unfinished or
+   unrecorded turn. A pending operator worker note joins the timeout note; an operator note that
+   a worker turn already received is not replayed on the new session. The orchestrator gets one
+   on-demand result-prompt line
    only on the result that caused the switch: the next worker turn is a new session on another
    model, so its prompt must be self-contained. Every other prompt keeps its exact bytes.
 5. **Pass the fallback to the child.** The headless command accepts
@@ -116,9 +119,8 @@ and the owner chose a fallback model by setting the flag.
 - The transcript records the worker model in use after the switch, the null worker session, the
   pending timeout note mark, and the zero prompt-byte sum before the report; `modelChanges`
   records the change in the existing shape.
-- A continuation from that transcript starts the next worker turn with the timeout note, once
-  unless a hard kill loses the fallback turn result and the continued run repeats the turn; a
-  consumed operator worker note is not replayed on the new session.
+- A continuation from that transcript carries the pending timeout note to the next worker turn;
+  a consumed operator worker note is not replayed on the new session.
 - A new worker session gets the init task and the uncommitted-edits note, and the orchestrator
   gets one prompt rule only on the switch result.
 - A variable timeout does not move other loops, queued items, or the refused-model set.
@@ -130,10 +132,10 @@ and the owner chose a fallback model by setting the flag.
 - **Accepted limit:** a failed transcript write at the switch only warns. The child still runs on
   the fallback, so the timeout report is true; a stale model on disk needs a failed write and a
   hard kill together.
-- **Accepted limit:** the timeout note can be delivered again after a hard kill. A hard kill
-  before the next transcript write also loses the fallback turn result, so the continued run
-  repeats the turn and the note is still correct for it. Delivery is at least once after a hard
-  kill, and exactly once otherwise.
+- **Accepted limit:** The pending mark clears when a worker turn that received the note returns.
+  When a run ends before its transcript records that return (an interrupt during the turn, a
+  fatal error, or a hard kill), the continued run sends the note again, and the note is still
+  correct for the unfinished or unrecorded turn.
 
 ## Alternatives
 

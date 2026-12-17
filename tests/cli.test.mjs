@@ -152,7 +152,7 @@ test("successful finish run writes transcript with exitCode 0", async () => {
 });
 
 // Usefulness: a worker timeout switch writes the changed transcript before the IPC report, also
-// when the transcript is inside the work tree, and a continuation receives the timeout note once.
+// when the transcript is inside the work tree, and a continuation receives the pending timeout note.
 test("a worker timeout switch writes the transcript before the report and continues with the note", async () => {
   await withContinueRepo(async (repo, transcriptPath) => {
     const continuedPath = `${repo}-continued.json`;
