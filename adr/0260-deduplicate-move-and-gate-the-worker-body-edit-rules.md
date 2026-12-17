@@ -6,7 +6,7 @@ partially-superseded
 
 Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) in part: decision 4's rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. Decision 4's other rules stay in force: the gate renders the rules for a known PR or an issue task, callers pass the known PR through one shared gate input, the gate decides each full turn and each carrying resumed turn, and the push, hook-output, PR-body, closing-issues, commit-link, and staging rules render on full turns.
 
-Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in part: decision 4's rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule, as far as it keeps the PR-body rule on full turns. Decision 4's other rules stay in force: the gate inputs (a known PR and an issue task), the shared gate input to callers, and the push, hook-output, closing-issues, commit-link, and staging rules on full turns.
+Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in two parts of decision 4. The first replaced part is the rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. It is replaced as far as it keeps the PR-body rule on full turns. The second is the statement that the PR-body rule renders as before. It is replaced as far as the rule's content changes. Decision 4's other rules stay in force. The gate renders the rules for a known PR or an issue task. Callers pass the known PR through one shared gate input. The push, hook-output, closing-issues, commit-link, and staging rules still render as before.
 
 ## Supersedes
 

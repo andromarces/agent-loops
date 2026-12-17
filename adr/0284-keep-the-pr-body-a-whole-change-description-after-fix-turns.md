@@ -6,11 +6,11 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) decision 2's delta content rule. The replaced part is the list of delta content, as far as it leaves out a short whole-change rule for the pull request body and title. The rule applies on a resumed worker turn whose run can hold an open pull request. Decision 2's other content stays in force: the turn prompt, the worker note, the temporary-directory rule, the first-turn rules line, and the report-record restatement. The body-edit rules that ADR 0270 adds also stay in force.
+This ADR partially supersedes [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) decision 2's delta content rule. The replaced part is the list of delta content. It is replaced as far as it lists the delta content and leaves out a short whole-change rule. The rule applies to the pull request body and title on a resumed worker turn whose run can hold an open pull request. Decision 2's other content stays in force: the turn prompt, the worker note, the temporary-directory rule, the first-turn rules line, and the report-record restatement. The body-edit rules that ADR 0270 adds stay in force. Every other decision stays in force.
 
-This ADR partially supersedes [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) decision 4's rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. It replaces that part only as far as it keeps the PR-body rule on full turns. Decision 4's other rules stay in force: the gate renders the rules for a known PR or an issue task, callers pass the known PR through one shared gate input, and the push, hook-output, closing-issues, commit-link, and staging rules render on full turns.
+This ADR partially supersedes [ADR 0260](0260-deduplicate-move-and-gate-the-worker-body-edit-rules.md) decision 4 in two parts. The first replaced part is the rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. It is replaced as far as it keeps the PR-body rule on full turns. The second is the statement that the PR-body rule renders as before. It is replaced as far as the rule's content changes. Decision 4's other rules stay in force. The gate renders the rules for a known PR or an issue task. Callers pass the known PR through one shared gate input. The push, hook-output, closing-issues, commit-link, and staging rules still render as before.
 
-This ADR partially supersedes [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) decision 6's rule that no other prompt byte changes on a resumed worker turn. It replaces that part only as far as it bars the short whole-change rule when the gate is open. The rest of decision 6 stays in force: a first turn applies the ADR 0260 gate with no other change to its content. Every other decision of ADR 0270 stays in force, including the mark, its settlement, its session ownership, and its persistence.
+This ADR partially supersedes [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) decision 6 in two parts. The first replaced part is the rule that no other prompt byte changes on a resumed worker turn. It is replaced as far as it bars the short whole-change rule when the gate is open. The second is the rule that a first turn has no other change to its content. It is replaced as far as it bars the whole-change rewrite of the pull request body and title rule. A first turn still applies the ADR 0260 gate to the body-edit rules. A resumed turn with the gate closed sends no added text. Every other decision stays in force.
 
 ## Date
 
@@ -33,7 +33,7 @@ The resumed worker turn sends the ADR 0256 delta. That delta did not restate the
 
 - A resumed worker turn keeps the whole-change duty after a fix turn. The body does not shrink to the fix.
 - The resumed delta grows by one sentence when the gate is open. It does not grow when the gate is closed.
-- A reviewer rejects a body or title that omits the main change. The loop cannot finish on it.
+- A reviewer rejects a body or title that omits the main change. A run whose finish requires an accept cannot finish on it.
 
 ## Alternatives
 
