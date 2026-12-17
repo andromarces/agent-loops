@@ -1139,6 +1139,7 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   );
   for (const prompt of others) {
     expect(prLead(prompt)).toContain("After each push");
+
     expect(prLead(prompt)).toContain("updates the PR body and title in place");
     expect(prLead(prompt)).toContain(
       "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head.",
@@ -3526,4 +3527,41 @@ test("initialPrompt holds no worker shell command", () => {
   expect(start).toBeGreaterThanOrEqual(0);
   const rule = prompt.slice(start).split("\n- ")[1];
   expectRule(rule, /worker prompt/i, /body-lock commands/i);
+});
+
+// Usefulness: a timeout result keeps the result payload bytes and adds no line without a switch,
+// so the on-demand rule appears only on the result that changed the worker session.
+test("resultPrompt keeps the bytes of a timeout result without a switch", () => {
+  const result = {
+    role: "worker",
+    status: "error",
+    error: "worker timed out after 10 seconds",
+  };
+  const plain = resultPrompt({ result, stepsUsed: 1, maxSteps: 5 });
+  const marked = resultPrompt({
+    result: { ...result, timedOut: true },
+    stepsUsed: 1,
+    maxSteps: 5,
+  });
+  const repeated = resultPrompt({
+    result: { ...result, timedOut: true },
+    stepsUsed: 2,
+    maxSteps: 5,
+  });
+  expect(marked).toBe(plain);
+  expect(repeated).not.toContain("next worker turn is a new session on another model");
+  const payloadLine = (prompt) => prompt.split("\n").find((line) => line.startsWith('{"role":'));
+  expect(payloadLine(marked)).toBe(payloadLine(plain));
+  expect(payloadLine(marked)).not.toContain("timedOut");
+
+  const switched = resultPrompt({
+    result: { ...result, timedOut: true },
+    stepsUsed: 1,
+    maxSteps: 5,
+    workerModelSwitched: true,
+  });
+  expect(switched).toContain(
+    "The next worker turn is a new session on another model, so its prompt must be self-contained.",
+  );
+  expect(payloadLine(switched)).toBe(payloadLine(plain));
 });

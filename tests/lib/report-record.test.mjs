@@ -6,6 +6,7 @@ import {
   hasDuplicateJsonKeys,
   hasReportRecordAttempt,
   outsideReportRecordLabels,
+  outsideReportRecordMatch,
   parseReportRecord,
 } from "../../src/lib/report-record.mjs";
 
@@ -400,6 +401,109 @@ test("outsideReportRecordLabels keeps the worker exception and refuses it for a 
 
   expect(outsideReportRecordLabels(response, report)).toEqual([]);
   expect(outsideReportRecordLabels(response, report, { exception: false })).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a label that says its result is "quoted above" is named outside the exception and kept inside it (#2432).
+test("outsideReportRecordLabels names a label whose result is quoted above", () => {
+  const value = "The final text of lines 10, 20 and 30 is quoted above.";
+  const plain = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: value,
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual(["Why"]);
+
+  for (const pointer of [
+    "The error is **quoted above**.",
+    "The error is quoted **above**.",
+    "The error is quoted above (lines 10-20).",
+    "The error is quoted above - 3 lines.",
+    "The error is quoted above verbatim.",
+    "The error is _quoted above_.",
+    "The error is quoted _above_.",
+    "A `run` error is quoted above.",
+    'The "no such file" error is quoted above in full.',
+    "A literal backtick (`` ` ``) breaks it. Parser output is quoted above. Reproduce with `vp test`.",
+  ]) {
+    const response = `One plain paragraph.\n\n${record({
+      conclusion: "done",
+      why: pointer,
+      blockers: "none",
+    })}`;
+    expect(
+      outsideReportRecordLabels(response, parseReportRecord(response).report),
+      pointer,
+    ).toEqual(["Why"]);
+  }
+
+  const full = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: "The final text of lines 10, 20 and 30 is quoted above in full.",
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(full, parseReportRecord(full).report)).toEqual(["Why"]);
+
+  const quoted = `> quoted evidence\n${record({
+    conclusion: "done",
+    why: value,
+    blockers: "none",
+  })}`;
+  const quotedReport = parseReportRecord(quoted).report;
+  expect(outsideReportRecordLabels(quoted, quotedReport)).toEqual([]);
+  expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a quoted-above comparison or mention is no outside pointer and does not cancel the worker exception (#2432).
+test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out", () => {
+  const runner = "The managed runner was quoted above our budget at $240 per month";
+  const plain = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: runner,
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual([]);
+
+  for (const comparison of [
+    "Vendor A quoted above and Vendor B below our target price.",
+    "The vendor quoted above in-house estimates.",
+    "The vendor quoted above **our** budget.",
+    "The regression test exercises `quoted above` in both roles.",
+    'The regression test exercises "quoted above" in both roles.',
+    "The unit test covers `quoted above in full`.",
+    'The unit test covers "quoted above in full".',
+    "The unit test covers “quoted above in full”.",
+    "The unit test covers `` a `run` error is quoted above in full ``.",
+  ]) {
+    const response = `One plain paragraph.\n\n${record({
+      conclusion: "done",
+      why: comparison,
+      blockers: "none",
+    })}`;
+    expect(
+      outsideReportRecordLabels(response, parseReportRecord(response).report),
+      comparison,
+    ).toEqual([]);
+
+    const excepted = `> quoted evidence\n${record({
+      conclusion: "done",
+      why: "The offer is shown above",
+      blockers: "none",
+      notes: comparison,
+    })}`;
+    expect(
+      outsideReportRecordMatch(excepted, parseReportRecord(excepted).report),
+      comparison,
+    ).toEqual({ labels: [], exception: true });
+  }
+
+  const quoted = `> quoted evidence\n${record({
+    conclusion: "done",
+    why: "The offer is shown above",
+    blockers: "none",
+    notes: runner,
+  })}`;
+  const parsed = parseReportRecord(quoted).report;
+  expect(outsideReportRecordMatch(quoted, parsed)).toEqual({ labels: [], exception: true });
 });
 
 // Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task

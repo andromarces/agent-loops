@@ -1,6 +1,6 @@
 # Local files copied into the work tree
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when `--cwd` is a linked work tree, when the task needs ignored reference data of the main work tree, and when an envelope carries `localFilesDiffer` or `localSourceChangedInTurn`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before init when `--cwd` is a linked work tree or the task needs ignored main-work-tree reference data, or on `localFilesDiffer` or `localSourceChangedInTurn`.
 
 When `--cwd` is a linked work tree, the init call copies the untracked local files
 of the main work tree into `--cwd`. It copies the files that `--cwd` ignores,

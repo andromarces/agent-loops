@@ -4,7 +4,7 @@
 
 partially-superseded
 
-The superseded parts are the held-lock sentence of decision 9 ([ADR 0117](0117-state-the-held-lock-paused-rule-and-its-precedence.md)), the event list of decision 6 ([ADR 0127](0127-notify-when-only-owner-merges-remain.md)), the Windows notifier mechanics of decision 6 ([ADR 0161](0161-keep-windows-notifications-in-notification-center.md)), the `complete` rule of decision 8 ([ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md)), and the `abandon` reason of decision 1 for the `main-work-tree-changed` stop ([ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)). Every other part of every decision, consequence, and acceptance check stays in force.
+The superseded parts are the held-lock sentence of decision 9 ([ADR 0117](0117-state-the-held-lock-paused-rule-and-its-precedence.md)), the event list of decision 6 ([ADR 0127](0127-notify-when-only-owner-merges-remain.md), [ADR 0288](0288-switch-the-worker-model-after-repeated-worker-timeouts.md)), the Windows notifier mechanics of decision 6 ([ADR 0161](0161-keep-windows-notifications-in-notification-center.md)), the `complete` rule of decision 8 ([ADR 0178](0178-mark-a-succeeded-loop-that-does-not-deliver-its-item.md)), and the `abandon` reason of decision 1 for the `main-work-tree-changed` stop ([ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)). Every other part of every decision, consequence, and acceptance check stays in force.
 
 ## Superseded by
 
@@ -13,6 +13,8 @@ The superseded parts are the held-lock sentence of decision 9 ([ADR 0117](0117-s
 [adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md](0117-state-the-held-lock-paused-rule-and-its-precedence.md) partially supersedes this ADR. The replaced part is the held-lock sentence of decision 9, which states the `paused` report but states no precedence. The rest of decision 9 and every other decision, consequence, and acceptance check stays in force.
 
 [adr/0127-notify-when-only-owner-merges-remain.md](0127-notify-when-only-owner-merges-remain.md) partially supersedes this ADR. The replaced part is the event list of decision 6, which names three events. Every other part of decision 6, including the notifier mechanics, and every other decision, consequence, and acceptance check stays in force.
+
+[adr/0288-switch-the-worker-model-after-repeated-worker-timeouts.md](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) partially supersedes this ADR. The replaced part is decision 6's notification event list, which gains the second worker timeout in a row in a loop's streak. The notifier mechanics and every other decision, consequence, and acceptance check stay in force.
 
 [adr/0161-keep-windows-notifications-in-notification-center.md](0161-keep-windows-notifications-in-notification-center.md) partially supersedes this ADR. The replaced part is the Windows notifier mechanics of decision 6: the tray balloon, its icon, and the wait that precedes the disposal. The rest of decision 6, including the macOS command, the environment-value rule, the text bound, the process bound, and the warning-only failure, and every other decision, consequence, and acceptance check stays in force.
 

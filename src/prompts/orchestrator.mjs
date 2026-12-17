@@ -240,6 +240,9 @@ const NO_ROUTE_RULE =
 const TRANSIENT_DIRTY_WORK_TREE_RULE =
   "- A worker turn ended transiently with a dirty work tree: when the turn is sent again, tell the worker to read `git status` and `git diff` first, then keep and finish the uncommitted edits.";
 
+const WORKER_MODEL_SWITCH_RULE =
+  "- The next worker turn is a new session on another model, so its prompt must be self-contained.";
+
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
@@ -997,11 +1000,13 @@ export function resultPrompt({
   timeout = null,
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
+  workerModelSwitched = false,
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
   const fieldRules = resultFieldRules(result, mode);
+  if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
   const payload = {
     role: result.role,
     status: result.status,

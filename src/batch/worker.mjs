@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execa } from "execa";
-import { normalizeAgent } from "../lib/agent-kinds.mjs";
+import { normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
 import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
@@ -68,6 +68,7 @@ export function childArguments({
   compareHead = null,
   workerModel = undefined,
   reviewerSelection = null,
+  fallbackWorkerModelRefused = false,
 }) {
   const kind = loop.kind ?? "issue";
   const mode = loop.mode ?? "work-first";
@@ -108,6 +109,15 @@ export function childArguments({
   }
   if (reviewer.model) args.push("--reviewer-model", reviewer.model);
   if (reviewer.effort) args.push("--reviewer-effort", reviewer.effort);
+  const fallbackWorkerModel = prepared.fallbackWorkerModel ?? null;
+  if (
+    mode !== "review-only" &&
+    fallbackWorkerModel !== null &&
+    !fallbackWorkerModelRefused &&
+    !sameModel(prepared.roles.worker.kind, fallbackWorkerModel, effectiveWorkerModel)
+  ) {
+    args.push("--fallback-worker-model", fallbackWorkerModel);
+  }
   if (prepared.testCmd) args.push("--test-cmd", prepared.testCmd);
   if (prepared.testCmdTimeout) args.push("--test-cmd-timeout", String(prepared.testCmdTimeout));
   args.push("--timeout", String(prepared.timeout ?? 0));
@@ -258,9 +268,16 @@ function requestCancel(cancelFile) {
  * child observe this attempt's cancel request on every platform; the child runs its normal SIGINT
  * handler and finalizes its transcript. POSIX keeps SIGINT and also receives the file.
  */
-export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, deps = {} }) {
+export async function spawnHeadless({
+  args,
+  cwd,
+  logPath,
+  cancelFile = null,
+  onMessage = null,
+  deps = {},
+}) {
   if (deps.spawn) {
-    return startedChild(await deps.spawn({ args, cwd, logPath, cancelFile }));
+    return startedChild(await deps.spawn({ args, cwd, logPath, cancelFile, onMessage }));
   }
   if (cancelFile !== null) {
     mkdirSync(dirname(cancelFile), { recursive: true });
@@ -276,6 +293,7 @@ export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, dep
       stdout: { file: logPath, append: true },
       stderr: { file: logPath, append: true },
       killDescendants: true,
+      ipc: true,
       env: {
         ...process.env,
         ...(cancelFile === null ? {} : { AGENT_LOOP_CANCEL_FILE: cancelFile }),
@@ -284,7 +302,22 @@ export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, dep
     }),
   );
   const pid = subprocess.pid ?? null;
+  let messageListener = null;
+  if (typeof onMessage === "function" && subprocess.nodeChildProcess) {
+    messageListener = (message) => {
+      try {
+        onMessage(message);
+      } catch {
+        // A malformed message never ends or crashes the supervisor.
+      }
+    };
+    subprocess.nodeChildProcess.on("message", messageListener);
+  }
   const finish = () => {
+    if (messageListener !== null && subprocess.nodeChildProcess) {
+      subprocess.nodeChildProcess.removeListener("message", messageListener);
+      messageListener = null;
+    }
     if (cancelFile !== null) rmSync(cancelFile, { force: true });
   };
   // With reject false, execa resolves a spawn failure as a failed result, not a rejection.
@@ -315,6 +348,13 @@ export async function spawnHeadless({ args, cwd, logPath, cancelFile = null, dep
     done,
     kill: cancel,
     cancel,
+    disconnect: () => {
+      try {
+        subprocess.nodeChildProcess?.disconnect?.();
+      } catch {
+        // A channel that already closed needs no disconnect.
+      }
+    },
     hardKill: () => {
       try {
         endSubprocessTree(subprocess);

@@ -26,13 +26,22 @@ import { answerDecision } from "./decisions.mjs";
 import { readBatchStatus } from "./status.mjs";
 import { newBatchId, queuedLoop } from "./loop-records.mjs";
 import { runBatch } from "./supervisor.mjs";
-import { batchPaths, listBatches, readLoop, readManifest } from "./store.mjs";
+import {
+  batchPaths,
+  listBatches,
+  readClaim,
+  readLoop,
+  readManifest,
+  removeClaimText,
+  updateLoop,
+} from "./store.mjs";
 import {
   applyStopControl,
   applyTaskControl,
   CONTROL_TERMINAL,
   createControlRequest,
   isItemId,
+  readControlRequest,
   removeControlRequest,
   STOP_REASON,
   supervisorLive,
@@ -124,8 +133,13 @@ a worker turn with transient no-route continues with the fallback too, unless a 
 change is reported or the fallback is refused at the final read; it records no refused model, so
 each fresh item still starts with the primary model. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal or no-route abort. The setting and
-refused models survive batch resume. When no fallback is set or the fallback is refused too, the failed loop names the
+refused; a started loop changes only after its own refusal or no-route abort, or when its
+running child switches after repeated worker timeouts. The setting and
+refused models survive batch resume. The child also switches the worker model, with a new worker
+session, after two worker turns in a row end by --timeout when a usable fallback is passed; a
+timeout records no refused model and changes no other loop. The batch prints one progress line
+naming the loop and the count for each count of two or more, and sends one desktop notification
+per streak at count 2. When no fallback is set or the fallback is refused too, the failed loop names the
 refused model and fresh queued items that run a worker end skipped naming the unavailable model;
 review-only items still launch. A continued run keeps the reviewer CLI, model, and effort exactly,
 except after that stored reviewer refusal, when the reviewer CLI or model may change with its
@@ -158,8 +172,17 @@ summary holds trialMergeNotRun with the reason, and batch status shows it for a 
 \`batch stop\` stops one item of a running batch, leaves every other loop running, and keeps the
 stopped loop's work tree, branch, and pull request. --item is the identity that \`batch status\`
 shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the local claim;
---release-claim releases it, and the two flags cannot be combined. The default reason is
-"stopped by owner". A queued, waiting, or paused loop is marked stopped before it launches.
+--release-claim releases it, and the two flags cannot be combined. On a loop that already ended as
+\`stopped\`, --release-claim releases only its kept claim, changes only claimState, creates no
+request, and keeps the stored reason; --reason does not change it, and the JSON output reports the
+stored reason. On such a loop, --release-claim exits 2 and writes nothing when a live supervisor
+holds the batch, a malformed control request is present (the message names the read problem and
+path), the claim of this batch has a live owner, or the claim is unparseable. A claim of another
+batch counts as no claim of this batch and stays untouched, live or dead. A valid leftover
+control request is consumed after the release and never changes its outcome. A repeated release
+exits 0 and writes nothing, or removes only a leftover valid request. Another ended status, or
+\`stopped\` without --release-claim, exits 2. The default reason is "stopped by owner". A queued,
+waiting, or paused loop is marked stopped before it launches.
 \`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
 --task-file are mutually exclusive, and a missing or blank text is refused. A running loop's child
 is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
@@ -169,8 +192,9 @@ and \`batch status\` shows its source.
 \`batch remove\` deletes the store of a \`completed\` or \`failed\` batch only after every loop is terminal,
 no decision is pending, no live claim of this batch holds an item, no reclaimable stale claim of
 this batch remains, no live supervisor or lock holds the batch, and the batch work-tree root is
-gone. Any other state keeps the store and names the reason. It deletes no claim and follows no link
-or junction.
+gone. A dead claim of this batch keeps the store for a \`failed\` loop, or for a \`stopped\` loop
+until \`agent-loop batch stop --batch <id> --item <item> --release-claim\` releases it. Any other
+state keeps the store and names the reason. It deletes no claim and follows no link or junction.
 
 A needs-owner loop becomes a pending decision and releases its slot. \`batch status\` shows
 the options and the recommendation. \`batch answer\` binds one listed option to one decision.
@@ -362,7 +386,7 @@ async function controlLoop({ runsRoot, manifest, item }) {
   return queuedLoop(paths, manifest.id, entry, manifest.settings?.maxSteps ?? 0);
 }
 
-async function readControlTarget({ runsRoot, batchId, item }) {
+async function readControlTarget({ runsRoot, batchId, item, allowStoppedRelease = false }) {
   if (batchId === null) throw usage("Missing required --batch.");
   if (item === null) throw usage("Missing required --item.");
   const manifest = await readManifest(runsRoot, batchId);
@@ -374,7 +398,9 @@ async function readControlTarget({ runsRoot, batchId, item }) {
   const loop = await controlLoop({ runsRoot, manifest, item: key });
   if (loop === null) throw usage(`No loop for item ${item} in batch ${batchId}.`);
   if (CONTROL_TERMINAL.has(loop.status)) {
-    throw usage(`Item ${item} already ended as ${loop.status}.`);
+    if (!(allowStoppedRelease && loop.status === "stopped")) {
+      throw usage(`Item ${item} already ended as ${loop.status}.`);
+    }
   }
   return { manifest, item: key, loop };
 }
@@ -415,17 +441,116 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
   });
 }
 
-async function runStopCommand(argv, runsRoot) {
+// Releases only the kept claim of an already stopped loop. A live batch owns every transition, so a
+// live supervisor lease refuses. The path creates no control request, never recreates a removed
+// store, and re-reads the checkpoint and claim inside the gate. A store removed before the gate
+// maps the gate's missing-parent error to the unknown-batch usage error.
+async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
+  const paths = batchPaths(runsRoot);
+  await deps.beforeReleaseGate?.();
+  const gate = deps.withControlGate ?? withControlGate;
+  let entered = false;
+  let reason;
+  try {
+    reason = await gate(
+      { paths, batchId: manifest.id },
+      async () => {
+        entered = true;
+        if (await supervisorLive({ paths, batchId: manifest.id })) {
+          throw usage(`A live supervisor holds batch ${manifest.id}.`);
+        }
+        const current = await readLoop(runsRoot, manifest.id, item);
+        if (current === null) {
+          throw usage(`No loop for item ${item} in batch ${manifest.id}.`);
+        }
+        if (current.status !== "stopped") {
+          throw usage(`Item ${item} is ${current.status}, not stopped.`);
+        }
+        const pending = await readControlRequest({ paths, batchId: manifest.id, item });
+        if (pending !== null && !pending.ok) {
+          const requestFile = paths.control(manifest.id, item);
+          throw usage(
+            `The control request of item ${item} cannot be read (${requestFile}): ${pending.reason}`,
+          );
+        }
+        const claim = await readClaim(runsRoot, manifest.repoKey, item);
+        if (claim.exists) {
+          if (!claim.parsed) {
+            throw usage(`The claim of item ${item} is unparseable.`);
+          }
+          if (claim.record.batchId === manifest.id) {
+            if (claim.live) {
+              throw usage(`Item ${item} holds a live claim.`);
+            }
+            const removed = await removeClaimText(paths.claim(manifest.repoKey, item), claim.text);
+            if (!removed) {
+              throw usage(`The claim of item ${item} was not released.`);
+            }
+          }
+          // A claim of another batch proves this batch's claim is gone and is left untouched.
+        }
+        if (current.claimState !== "released") {
+          await updateLoop(
+            runsRoot,
+            manifest.id,
+            item,
+            (loop) =>
+              loop.claimState === "released" ? undefined : { ...loop, claimState: "released" },
+            { createParent: false },
+          );
+        }
+        if (pending !== null) {
+          await removeControlRequest({ paths, batchId: manifest.id, item });
+        }
+        return current.reason ?? null;
+      },
+      { createParent: false },
+    );
+  } catch (err) {
+    if (!entered && (err?.code === "ENOENT" || err?.lockParentMissing)) {
+      let manifestGone = false;
+      try {
+        manifestGone = (await readManifest(runsRoot, manifest.id)) === null;
+      } catch {
+        manifestGone = false;
+      }
+      if (manifestGone) throw usage(`No batch ${manifest.id}.`);
+    }
+    throw err;
+  }
+  console.log(
+    JSON.stringify(
+      {
+        batchId: manifest.id,
+        item,
+        kind: "stop",
+        status: "stopped",
+        reason,
+        claimState: "released",
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+async function runStopCommand(argv, runsRoot, deps = {}) {
   const values = readStopArgs(argv);
   if (values.help) {
     console.log(BATCH_USAGE);
     return 0;
   }
-  const { manifest, item } = await readControlTarget({
+  const releaseClaim = !values.keepClaim;
+  const { manifest, item, loop } = await readControlTarget({
     runsRoot,
     batchId: values.batch,
     item: values.item,
+    allowStoppedRelease: releaseClaim,
   });
+  if (releaseClaim && loop.status === "stopped") {
+    await releaseStoppedClaim({ runsRoot, manifest, item, deps });
+    return 0;
+  }
   const request = {
     kind: "stop",
     batchId: manifest.id,
@@ -706,7 +831,7 @@ async function runAuditMain(argv, runsRoot) {
  * @param {{ holdSleep?: boolean }} [options] a real CLI process passes true for start and resume
  * @returns {Promise<number>} the process exit code
  */
-export async function runBatchMain(argv, { holdSleep = false } = {}) {
+export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) {
   setLogsToStderr(true);
   const command = argv[0];
   if (command === undefined || command === "--help" || command === "-h") {
@@ -794,7 +919,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
       return 0;
     }
     if (command === "stop") {
-      return await runStopCommand(argv.slice(1), runsRoot);
+      return await runStopCommand(argv.slice(1), runsRoot, deps);
     }
     if (command === "set-task") {
       return await runSetTaskCommand(argv.slice(1), runsRoot);

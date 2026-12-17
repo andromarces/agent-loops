@@ -214,8 +214,9 @@ export function knownRunPr({
  *     reportOutsideBlockLabels?: string[], reportCopiedTaskLabels?: string[],
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
  *   TurnEvidence |
- *   { role: string, status: "error", error: string, transient?: string, refusal?: string,
- *     refusedModel?: string, errorKind?: "context-limit", workTree?: { head: string, clean: boolean } } & TurnEvidence
+ *   { role: string, status: "error", error: string, timedOut?: true, transient?: string,
+ *     refusal?: string, refusedModel?: string, errorKind?: "context-limit",
+ *     workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */
 export async function runChild(options) {
@@ -954,6 +955,7 @@ export async function runChild(options) {
       role: roleName,
       status: "error",
       error: errorMessage,
+      ...(timedOut ? { timedOut: true } : {}),
       ...(typeof transient === "string" ? { transient } : {}),
       ...(typeof refusal === "string" ? { refusal } : {}),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),

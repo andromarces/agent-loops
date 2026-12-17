@@ -30,6 +30,7 @@ import { readState, statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { reviewedState, snapshot } from "../../src/lib/snapshot.mjs";
 import { ProcessReadError } from "../../src/lib/process-ancestry.mjs";
+import { ExecError } from "../../src/lib/exec.mjs";
 import { executeRoleCommand } from "../../src/role/index.mjs";
 import {
   basicDeps,
@@ -1127,4 +1128,31 @@ test("a synthetic token URL in a child response is redacted in the role state an
   expect(resultEvent.result.report.why).toBe(`read ${redactedUrl}`);
   expect(resultEvent.result.response).toContain("[redacted:token]");
   expect(transcript).not.toContain("SYNTHETICTOKEN123");
+});
+
+// Usefulness: the structured timedOut mark of a timed-out child turn stays out of the role
+// envelope and the role state file, so both keep their earlier bytes.
+test("a timed-out turn keeps timedOut out of the role envelope and state file", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const timeout = recordingAdapter([]);
+  timeout.run = async () => {
+    throw new ExecError("timeout", { timedOut: true });
+  };
+  const failed = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: timeout, fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.payload).toMatchObject({
+    role: "worker",
+    status: "error",
+    error: expect.stringContaining("timed out after"),
+  });
+  expect(failed.payload).not.toHaveProperty("timedOut");
+  const paths = statePaths({ cwd: repo });
+  const text = await readFile(paths.stateFile, "utf8");
+  expect(text).not.toContain('"timedOut"');
+  const state = JSON.parse(text);
+  expect(state.lastResult).not.toHaveProperty("timedOut");
+  expect(state.turns.at(-1)).not.toHaveProperty("timedOut");
 });
