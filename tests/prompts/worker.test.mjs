@@ -195,7 +195,7 @@ test("a worker turn rerun as a first turn gets no resumed restatement", () => {
 test("first worker turn reconciles quoted text with the inside-the-record rule", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field.",
+    "State every result the parent needs, such as findings, drafts, decisions, and open questions in `notes`, inside the report record, in full in its field.",
   );
   expect(prompt).toContain(
     "The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it.",

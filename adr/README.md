@@ -228,3 +228,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — accepted
 - 0288 — [Switch the worker model after repeated worker timeouts](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) — accepted
 - 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — accepted
+- 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted

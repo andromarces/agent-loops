@@ -1099,6 +1099,10 @@ function dispatchPayload(roleName, result) {
     ...(result.reportMissingLabels?.length > 0
       ? { reportMissingLabels: result.reportMissingLabels }
       : {}),
+    // The unknown keys that refused a null report, by key name only; the response stays in `raw`.
+    ...(result.reportUnknownKeys?.length > 0
+      ? { reportUnknownKeys: result.reportUnknownKeys }
+      : {}),
     // A null report names why its one repair turn did not recover it. The field holds one outcome
     // word, never response text.
     ...(typeof result.reportRepairOutcome === "string"

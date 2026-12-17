@@ -1,12 +1,12 @@
 # Closing block list rules
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when `report` is null, when `reportMissingLabels` is present, or when a repair outcome is present.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when `report` is null, when `reportMissingLabels` or `reportUnknownKeys` is present, or when a repair outcome is present.
 
 ## JSON report record
 
 Each child response ends with one tagged JSON record. The record is a fenced block whose opening line holds only the fence and its tag `agent-loop-report` at column 0, and the block holds one JSON object with `conclusion`, `why`, `blockers`, `checks`, `notes`, and `deferred`; a reviewer record also holds `verdict`. Only whitespace follows the closing fence. Prose, quoted text, and ordinary fenced code may come before the record.
 
-A null record takes no repair turn. It carries `reportRepairOutcome: "not-run"` and `raw`, and `reportMissingLabels` names each required key that a parsed record lacks. The parent dispatches another turn of the same role (`role dispatch` in an interactive run) when it needs a report. A `report: null` envelope gets a `role dispatch` turn of the same role for the report record and keys in order, and no new work. The parent never uses `raw` as the report and never reads a verdict from it. Key the rule on the envelope field `report: null`, never on the child CLI.
+A null record takes no repair turn. It carries `reportRepairOutcome: "not-run"` and `raw`, and `reportMissingLabels` names each required key that a parsed record lacks. An unknown key adds `reportUnknownKeys`, which names each unknown key and holds no response text; the parent names each unknown key in the follow-up prompt and asks for its content under an allowed key. The parent dispatches another turn of the same role (`role dispatch` in an interactive run) when it needs a report. A `report: null` envelope gets a `role dispatch` turn of the same role for the report record and keys in order, and no new work. The parent never uses `raw` as the report and never reads a verdict from it. Key the rule on the envelope field `report: null`, never on the child CLI.
 
 For a reviewer follow-up, credit the restated verdict only when both the null-report reviewer turn and the follow-up have `reviewed.exact: true` and the same `reviewed.head` and `reviewed.digest`. Otherwise, when an `exact` value is not true, a `head` or `digest` differs, or either `reviewed` state is absent, treat the restated verdict as void and dispatch a full reviewer turn on the current state.
 

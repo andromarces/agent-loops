@@ -371,6 +371,23 @@ test("resultPrompt carries the repair outcome of a null report", () => {
   expect(prompt).toContain('"reportRepairOutcome":"mismatched"');
 });
 
+// Usefulness: verifies the headless result payload carries the unknown report key names of a
+// refused record, so a headless parent sees the cause a dispatch envelope names (issue #2428).
+test("resultPrompt carries the unknown report keys of a refused record", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "ok",
+      response: "done",
+      report: null,
+      reportUnknownKeys: ["questions"],
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain('"reportUnknownKeys":["questions"]');
+});
+
 // Usefulness: verifies issue #2156 — the headless parent receives the null report so it can key the
 // follow-up turn on `report: null` instead of the response text.
 test("resultPrompt carries the null report of a parse miss", () => {
