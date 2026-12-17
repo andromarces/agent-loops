@@ -1,6 +1,6 @@
 # Starting a run
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before the first dispatch.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before the first dispatch or when an init or later dispatch is refused for a flag, state, or `--cwd`.
 
 The first dispatch carries the init flags, including the required
 `--parent-session`. The subcommand refuses an init without it:
@@ -17,6 +17,10 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
   --max-steps <count>
 ```
 
+- `--timeout <seconds>` bounds each child CLI call. It is fixed at init and
+  defaults to 3600. `0` sets no bound. At init, fit it to the longest turn that
+  the task names. In a started run, split a command that exceeds the bound over
+  several turns.
 - The first role matches the mode: `worker` in `work-first`, `reviewer` in
   `review-first` and `review-only`. The subcommand refuses only `--role worker`
   in `review-only`. It accepts either role at a `review-first` init.
@@ -50,3 +54,17 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
 - Repeating any other init flag with its current value is accepted. Changing
   one is rejected, so omit changed flags and never invent new values.
   - The step budget changes only through `role extend`. The model or reviewer CLI changes only through `role set-model`. That covers a model of a role with no completed turn. It also covers the model or CLI after a reviewer envelope carries `"refusal": "provider-safety"`. See [Dispatch error replies](blockers-and-terminal-states.md#dispatch-error-replies).
+
+A run that set `--reviewer-sandbox`, `--worker-no-shell`, or `--worker-no-browser`
+at init needs no flag on a later dispatch. The state file holds the mode and
+each policy. A later dispatch that names another mode is refused. A later
+dispatch that names a policy flag on a run that holds that policy off is
+refused.
+
+## Dispatch work tree check
+
+`dispatch` checks the work tree before it reads the run state, charges a step, or
+spawns a child. A refused `--cwd` leaves the run as it was. A refused init writes
+no state file. A refused dispatch charges no step, changes no lifecycle, and
+spawns no child. The envelope carries `status: "error"` with
+`--cwd must be inside a Git work tree: <path>`.

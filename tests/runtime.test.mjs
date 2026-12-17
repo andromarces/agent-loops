@@ -28,6 +28,7 @@ import { removePath } from "./fs-helpers.mjs";
 import {
   cleanRepoGit,
   createCleanRepoDir,
+  createLinkedWorkTree,
   createTempRepo,
   gitAbortingPostTurn,
 } from "./git-helpers.mjs";
@@ -299,6 +300,555 @@ test("a refused run_worker charges no step and the repaired action runs", async 
     expect(result.exitCode).toBe(0);
     expect(workerAdapter.recorded.length).toBe(1);
     expect(events.filter((event) => event.type === "action")[0].stepsUsed).toBe(0);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Repeated worker timeouts (ADR 0288). Each case runs in process with the fake Git reader
+// and the timeout error the adapter throws at the turn limit.
+const WORKER_TIMEOUT_FINISH = JSON.stringify({
+  action: "finish",
+  summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+});
+const workAction = (prompt) => JSON.stringify({ action: "run_worker", prompt });
+const reviewAction = (prompt) => JSON.stringify({ action: "run_reviewer", prompt });
+const TIMEOUT_NOTE =
+  "The work tree can hold uncommitted edits from the timed-out turns. Read `git status` and `git diff` first, and keep and finish them.";
+const timeoutError = () => {
+  throw new ExecError("timeout", { timedOut: true });
+};
+
+/** A worker adapter that records the role state before each turn and runs scripted replies. */
+function trackingWorker(replies) {
+  const calls = [];
+  return {
+    calls,
+    async run(state, prompt) {
+      calls.push({
+        sessionId: state.sessionId,
+        model: state.model,
+        prompt,
+        state: { ...state },
+      });
+      state.sessionId ??= "worker-session";
+      if (calls.length === 1) {
+        state.resolvedModel = "primary";
+        state.sessionUnconfirmed = true;
+        state.conversationReplaced = true;
+        state.pendingFullRules = true;
+        state.bodyEditRulesPending = true;
+        state.sessionPromptBytes = 12;
+        state.lastReport = { conclusion: "old", why: "old", blockers: "none" };
+        state.lastReportAt = "2026-01-01T00:00:00.000Z";
+      }
+      const reply = replies[calls.length - 1];
+      if (typeof reply === "function") return reply(state, prompt);
+      return reply;
+    },
+  };
+}
+
+async function runTimeoutCase({
+  workerReplies,
+  orchestratorReplies,
+  fallbackWorkerModel = null,
+  maxSteps = 8,
+  workerNote = null,
+  cwd,
+  cleanup,
+}) {
+  const reports = [];
+  const events = [];
+  const modelChanges = [];
+  const worker = trackingWorker(workerReplies);
+  const orchestrator = scripted(orchestratorReplies);
+  const roles = {
+    orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+    worker: { kind: "work", model: "primary", effort: "high", sessionId: null },
+    reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+  };
+  try {
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd,
+      maxSteps,
+      timeout: 10,
+      copyLocalFiles: false,
+      fallbackWorkerModel,
+      workerNote,
+      onModelChange: (role, from, to, at) => modelChanges.push({ role, from, to, at }),
+      onWorkerTimeouts: (report) => reports.push(report),
+      onEvent: (event) => events.push(event),
+      roles,
+      agents: {
+        orch: orchestrator,
+        work: worker,
+        rev: scripted([CHILD_REPORT]),
+      },
+    });
+    return { result, roles, worker, orchestrator, reports, events, modelChanges };
+  } finally {
+    await cleanup?.();
+  }
+}
+
+// Usefulness: a single timed-out worker turn changes no model or session and sends no report, so
+// only a repeated timeout selects the action.
+test("one worker timeout keeps the model and session and sends no report", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerReplies: [timeoutError, CHILD_REPORT],
+    orchestratorReplies: [workAction("one"), workAction("two"), WORKER_TIMEOUT_FINISH],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.reports).toEqual([]);
+    expect(state.modelChanges).toEqual([]);
+    expect(state.roles.worker.model).toBe("primary");
+    expect(state.worker.calls).toHaveLength(2);
+    expect(state.worker.calls[1].sessionId).toBe("worker-session");
+    expect(state.worker.calls[1].model).toBe("primary");
+    expect(state.worker.calls[1].prompt).not.toContain(TIMEOUT_NOTE);
+    expect(state.orchestrator.recorded[1].prompt).not.toContain(
+      "next worker turn is a new session on another model",
+    );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: two timed-out worker turns in a row switch the worker model and start a new worker
+// session with the init task and the uncommitted-edits note.
+test("two worker timeouts switch the model and start a new worker session", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    orchestratorReplies: [
+      workAction("one"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.worker.calls).toHaveLength(3);
+    expect(state.worker.calls[0]).toMatchObject({ sessionId: null, model: "primary" });
+    expect(state.worker.calls[1]).toMatchObject({
+      sessionId: "worker-session",
+      model: "primary",
+    });
+    expect(state.worker.calls[2]).toMatchObject({ sessionId: null, model: "fallback" });
+    expect(state.worker.calls[2].state).toMatchObject({
+      sessionId: null,
+      model: "fallback",
+      timeoutWorkerNotePending: true,
+    });
+    expect(state.roles.worker.timeoutWorkerNotePending).toBeUndefined();
+    for (const key of [
+      "sessionUnconfirmed",
+      "conversationReplaced",
+      "taskSentTo",
+      "resolvedModel",
+      "lastReport",
+      "lastReportAt",
+    ]) {
+      expect(state.worker.calls[2].state[key], key).toBeUndefined();
+    }
+    expect(state.worker.calls[2].prompt).toContain("Init task:\nTask 2435");
+    expect(state.worker.calls[2].prompt).toContain(TIMEOUT_NOTE);
+    expect(state.roles.worker.model).toBe("fallback");
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
+    expect(state.modelChanges).toEqual([
+      { role: "worker", from: "primary", to: "fallback", at: expect.any(String) },
+    ]);
+    const resultEvents = state.events.filter(
+      (event) => event.type === "result" && event.role === "worker",
+    );
+    expect(resultEvents.map((event) => event.result.timedOut)).toEqual([true, true, undefined]);
+    expect(state.orchestrator.recorded[1].prompt).not.toContain(
+      "next worker turn is a new session on another model",
+    );
+    expect(state.orchestrator.recorded[2].prompt).toContain(
+      "next worker turn is a new session on another model, so its prompt must be self-contained",
+    );
+    expect(state.orchestrator.recorded[2].prompt).not.toContain('"timedOut"');
+    expect(state.orchestrator.recorded[3].prompt).not.toContain(
+      "next worker turn is a new session on another model",
+    );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: the switch awaits the model-change write before it reports the streak, and the
+// role record carries the pending timeout note and a zero prompt-byte sum at the write.
+test("the timeout switch awaits the model change write before reporting", async () => {
+  const repo = await cleanRepo();
+  const order = [];
+  const reports = [];
+  let written = null;
+  const worker = trackingWorker([timeoutError, timeoutError, CHILD_REPORT]);
+  const orchestrator = scripted([
+    workAction("one"),
+    workAction("two"),
+    workAction("three"),
+    WORKER_TIMEOUT_FINISH,
+  ]);
+  const roles = {
+    orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+    worker: { kind: "work", model: "primary", effort: "high", sessionId: null },
+    reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+  };
+  try {
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd: repo,
+      maxSteps: 8,
+      timeout: 10,
+      copyLocalFiles: false,
+      fallbackWorkerModel: "fallback",
+      onEvent: (event) => {
+        if (event.type === "result" && event.role === "worker") {
+          order.push("result-" + event.stepsUsed);
+        }
+      },
+      onModelChange: async (role, from, to) => {
+        order.push("change-start");
+        written = {
+          role,
+          from,
+          to,
+          model: roles.worker.model,
+          sessionId: roles.worker.sessionId,
+          sessionPromptBytes: roles.worker.sessionPromptBytes,
+          timeoutWorkerNotePending: roles.worker.timeoutWorkerNotePending,
+        };
+        await Promise.resolve();
+        order.push("change-done");
+      },
+      onWorkerTimeouts: (report) => {
+        order.push("report");
+        reports.push(report);
+      },
+      roles,
+      agents: {
+        orch: orchestrator,
+        work: worker,
+        rev: scripted([CHILD_REPORT]),
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(order.slice(0, 5)).toEqual([
+      "result-1",
+      "result-2",
+      "change-start",
+      "change-done",
+      "report",
+    ]);
+    expect(reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
+    expect(written).toEqual({
+      role: "worker",
+      from: "primary",
+      to: "fallback",
+      model: "fallback",
+      sessionId: null,
+      sessionPromptBytes: 0,
+      timeoutWorkerNotePending: true,
+    });
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a consumed worker note is not replayed on the new worker session after the switch,
+// while turn 3 receives only the timeout note.
+test("a consumed worker note is not replayed on the new worker session", async () => {
+  const repo = await cleanRepo();
+  const operatorNote = "The operator note belongs to the first worker turn.";
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerNote: operatorNote,
+    workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    orchestratorReplies: [
+      workAction("one"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.worker.calls[0].prompt).toContain(operatorNote);
+    expect(state.worker.calls[1].prompt).not.toContain(operatorNote);
+    expect(state.worker.calls[2].prompt).not.toContain(operatorNote);
+    expect(state.worker.calls[2].prompt).toContain(TIMEOUT_NOTE);
+    expect(state.worker.calls[2].prompt.split(TIMEOUT_NOTE)).toHaveLength(2);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a pending timeout note joins a pending operator note on the first worker turn and
+// clears only after that worker turn returns.
+test("a pending timeout note joins a pending operator note once", async () => {
+  const repo = await cleanRepo();
+  const operatorNote = "The operator note belongs to this first worker turn.";
+  try {
+    const worker = trackingWorker([CHILD_REPORT, CHILD_REPORT]);
+    const orchestrator = scripted([workAction("one"), workAction("two"), WORKER_TIMEOUT_FINISH]);
+    const roles = {
+      orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+      worker: {
+        kind: "work",
+        model: "fallback",
+        effort: "high",
+        sessionId: null,
+        timeoutWorkerNotePending: true,
+      },
+      reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+    };
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd: repo,
+      maxSteps: 8,
+      timeout: 10,
+      copyLocalFiles: false,
+      workerNote: operatorNote,
+      roles,
+      agents: {
+        orch: orchestrator,
+        work: worker,
+        rev: scripted([CHILD_REPORT]),
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(worker.calls[0].prompt).toContain(operatorNote);
+    expect(worker.calls[0].prompt).toContain(TIMEOUT_NOTE);
+    expect(worker.calls[0].prompt.split(TIMEOUT_NOTE)).toHaveLength(2);
+    expect(worker.calls[1].prompt).not.toContain(operatorNote);
+    expect(worker.calls[1].prompt).not.toContain(TIMEOUT_NOTE);
+    expect(roles.worker.timeoutWorkerNotePending).toBeUndefined();
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: two timed-out worker turns without the fallback flag change no model or session and
+// report the unchanged model, so a headless run without the flag keeps its model.
+test("two worker timeouts without a fallback change no model or session", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    workerReplies: [timeoutError, timeoutError],
+    orchestratorReplies: [workAction("one"), workAction("two"), WORKER_TIMEOUT_FINISH],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.worker.calls).toHaveLength(2);
+    expect(state.roles.worker.model).toBe("primary");
+    expect(state.roles.worker.sessionId).toBe("worker-session");
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: null }]);
+    expect(state.modelChanges).toEqual([]);
+    expect(state.orchestrator.recorded[2].prompt).not.toContain(
+      "next worker turn is a new session on another model",
+    );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a third timeout without a fallback reports the count 3, so the owner sees each
+// repeated timeout in the same streak.
+test("a third consecutive timeout reports count three without a switch", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    workerReplies: [timeoutError, timeoutError, timeoutError],
+    orchestratorReplies: [
+      workAction("one"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.reports).toEqual([
+      { count: 2, fallbackWorkerModel: null },
+      { count: 3, fallbackWorkerModel: null },
+    ]);
+    expect(state.roles.worker.model).toBe("primary");
+    expect(state.roles.worker.sessionId).toBe("worker-session");
+    expect(state.worker.calls[2].sessionId).toBe("worker-session");
+    expect(state.worker.calls[2].prompt).not.toContain(TIMEOUT_NOTE);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a worker switch resets the count, so the next timeout after the new session is
+// count one and sends no report.
+test("the timeout count starts again from zero after a switch", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerReplies: [timeoutError, timeoutError, timeoutError],
+    orchestratorReplies: [
+      workAction("one"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
+    expect(state.modelChanges).toHaveLength(1);
+    expect(state.roles.worker.model).toBe("fallback");
+    expect(state.worker.calls[2]).toMatchObject({ sessionId: null, model: "fallback" });
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: an ok turn and another error each reset the timeout count, so two separated
+// timeouts never select the fallback.
+test("an ok turn or another error between two timeouts resets the count", async () => {
+  for (const middle of [
+    CHILD_REPORT,
+    () => {
+      throw Object.assign(new Error("provider unavailable"), { transient: "capacity" });
+    },
+  ]) {
+    const repo = await cleanRepo();
+    const state = await runTimeoutCase({
+      cwd: repo,
+      fallbackWorkerModel: "fallback",
+      workerReplies: [timeoutError, middle, timeoutError],
+      orchestratorReplies: [
+        workAction("one"),
+        workAction("two"),
+        workAction("three"),
+        WORKER_TIMEOUT_FINISH,
+      ],
+    });
+    try {
+      expect(state.result.exitCode).toBe(0);
+      expect(state.reports).toEqual([]);
+      expect(state.modelChanges).toEqual([]);
+      expect(state.roles.worker.model).toBe("primary");
+      expect(state.worker.calls[2].sessionId).toBe("worker-session");
+      expect(state.worker.calls[2].prompt).not.toContain(TIMEOUT_NOTE);
+    } finally {
+      await removePath(repo);
+    }
+  }
+});
+
+// Usefulness: a reviewer turn between two worker timeouts neither counts nor resets, so the
+// second worker timeout still switches the model.
+test("a reviewer turn between two timeouts does not reset the count", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    orchestratorReplies: [
+      workAction("one"),
+      reviewAction("inspect"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
+    expect(state.modelChanges).toHaveLength(1);
+    expect(state.roles.worker.model).toBe("fallback");
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a timeout result that also reports a main work tree change leaves the owner stop
+// first, so no model or session switch happens.
+test("a main work tree change on the timed-out result prevents the switch", async () => {
+  const tree = await createLinkedWorkTree();
+  try {
+    let turns = 0;
+    const worker = {
+      calls: 0,
+      async run(state) {
+        worker.calls += 1;
+        state.sessionId ??= "worker-session";
+        turns += 1;
+        if (turns === 2) {
+          await writeFile(join(tree.main, "init.txt"), "changed by the timed-out turn\n");
+        }
+        throw timeoutError();
+      },
+    };
+    const reports = [];
+    const modelChanges = [];
+    const roles = {
+      orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+      worker: { kind: "work", model: "primary", effort: "high", sessionId: null },
+      reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+    };
+    const orchestrator = scripted([workAction("one"), workAction("two"), WORKER_TIMEOUT_FINISH]);
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd: tree.linked,
+      maxSteps: 6,
+      timeout: 10,
+      copyLocalFiles: false,
+      fallbackWorkerModel: "fallback",
+      onModelChange: (role, from, to, at) => modelChanges.push({ role, from, to, at }),
+      onWorkerTimeouts: (report) => reports.push(report),
+      roles,
+      agents: { orch: orchestrator, work: worker, rev: scripted([]) },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(worker.calls).toBe(2);
+    expect(roles.worker.model).toBe("primary");
+    expect(roles.worker.sessionId).toBe("worker-session");
+    expect(modelChanges).toEqual([]);
+    expect(reports).toEqual([{ count: 2, fallbackWorkerModel: null }]);
+    expect(orchestrator.recorded[2].prompt).not.toContain(
+      "next worker turn is a new session on another model",
+    );
+  } finally {
+    await removePath(tree.base);
+  }
+});
+
+// Usefulness: no step remains after the second timeout, so the step limit stops the run before a
+// new session can start and the model stays the same.
+test("no remaining step prevents the switch after repeated timeouts", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    maxSteps: 2,
+    workerReplies: [timeoutError, timeoutError],
+    orchestratorReplies: [workAction("one"), workAction("two"), workAction("three")],
+  });
+  try {
+    expect(state.result.exitCode).toBe(2);
+    expect(state.worker.calls).toHaveLength(2);
+    expect(state.roles.worker.model).toBe("primary");
+    expect(state.roles.worker.sessionId).toBe("worker-session");
+    expect(state.modelChanges).toEqual([]);
+    expect(state.reports).toEqual([{ count: 2, fallbackWorkerModel: null }]);
   } finally {
     await removePath(repo);
   }

@@ -1,6 +1,6 @@
 # Init task delivery
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a turn reports a replacement conversation, a missing session, a cancel, or a task-only turn.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a turn reports replacement conversation, missing session, cancel, task-only turn, or failed first turn.
 
 The init task (`--task` or `--task-file`, which refuses an empty file) reaches each child conversation once. The first turn of a
 conversation shows the task under its own `Init task:` label, before `Instructions:`.
@@ -8,7 +8,7 @@ conversation shows the task under its own `Init task:` label, before `Instructio
 - The role state records `taskSentTo`, the session id of the conversation that last carried the task. A turn
   shows the task when that id differs from the session id it runs in, or when the role has no session id.
 - A role with no session id starts a new conversation. That happens on the first turn and after a first turn
-  that failed before its CLI reported a session. It also happens on a rerun after a missing session ([Work tree ownership](../orchestrator-instructions.md#work-tree-ownership)).
+  that failed before its CLI reported a session. It also happens on a rerun after a missing session ([Failed first turn and missing session](#failed-first-turn-and-missing-session)).
 - A turn that carries the task records the session id that its CLI returns. That id can name a replacement
   conversation, which received the whole prompt.
 - A resumed turn that ran in a replacement conversation carries no task, so it records nothing. A task-only
@@ -30,6 +30,15 @@ conversation shows the task under its own `Init task:` label, before `Instructio
 - A cancel in the task-only turn follows the known limit above: it counts as delivered, so the resumed
   reviewer turn does not repeat the task. The cancel keeps the replacement mark, and the dispatch gives no
   verdict.
+
+## Failed first turn and missing session
+
+A failed first turn keeps the session id its output printed, so the next dispatch
+resumes that session and the edits the failed turn left. When a resume fails
+because the CLI has no such session, the runtime clears the id. It then reruns
+the turn once as a first turn. A worker rerun carries the worker preamble and
+the `Init task:` block. A reviewer rerun gets the
+`Init task:` block too. That rerun is part of the step the dispatch already charged: it charges no second step and adds no `turns` entry.
 
 ## Init task in a child prompt
 

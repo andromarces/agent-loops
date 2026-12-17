@@ -775,3 +775,51 @@ test("the headless command accepts --session-prompt-bytes", () => {
       .sessionPromptBytes,
   ).toBeNull();
 });
+
+// Usefulness: the headless --fallback-worker-model flag parses, defaults unset, and applies the
+// batch same-model and OpenCode variant/effort checks through shared validation.
+test("--fallback-worker-model parses and applies the shared worker model checks", () => {
+  expect(parseArgs(BASE).fallbackWorkerModel).toBeNull();
+  const opencode = [
+    "--orchestrator",
+    "codex",
+    "--worker",
+    "opencode",
+    "--reviewer",
+    "agy",
+    "--task",
+    "t",
+    "--worker-model",
+    "p/primary",
+    "--worker-effort",
+    "high",
+  ];
+  expect(
+    parseArgs([...opencode, "--fallback-worker-model", "p/fallback"]).fallbackWorkerModel,
+  ).toBe("p/fallback");
+  expect(parseArgs([...opencode, "--fallback-worker-model=p/fallback"]).fallbackWorkerModel).toBe(
+    "p/fallback",
+  );
+  expect(() =>
+    parseArgs([
+      "--orchestrator",
+      "codex",
+      "--worker",
+      "opencode",
+      "--reviewer",
+      "agy",
+      "--task",
+      "t",
+      "--worker-model",
+      "p/m1#high",
+      "--fallback-worker-model",
+      "p/m1",
+    ]),
+  ).toThrow("The fallback worker model must differ from the worker model.");
+  expect(() => parseArgs([...opencode, "--fallback-worker-model", "p/fallback#high"])).toThrow(
+    '--fallback-worker-model "p/fallback#high" already contains a variant and cannot be combined with --worker-effort.',
+  );
+  expect(() => parseArgs([...opencode, "--fallback-worker-model="])).toThrow(
+    "Missing value for --fallback-worker-model.",
+  );
+});

@@ -1619,3 +1619,43 @@ test("batch remove requires a valid known batch id", async () => {
   // The shared guard ran once; each real guard call would spawn one git process.
   expect(guardRuns).toBe(1);
 });
+
+// Usefulness: a dead claim of a stopped loop keeps the store and names the exact release command;
+// after that release the removal succeeds. Not redundant: it covers the stopped-claim keep reason.
+test("batch remove keeps a stopped loop's dead claim until the release command runs", async () => {
+  const id = nextRemoveId();
+  const loop = succeededLoop({
+    status: "stopped",
+    reason: "stopped by owner",
+    claimState: "kept",
+  });
+  const { dir, manifest } = await makeBatchStore({ id, loops: [loop] });
+  const claim = await writeClaim(removeRunsRoot, manifest, id, 11, await deadPid());
+  const kept = await removeDirect(id);
+  const command = `agent-loop batch stop --batch ${id} --item 11 --release-claim`;
+  expect(kept.code).toBe(1);
+  expect(kept.summary).toMatchObject({ removed: false });
+  expect(kept.summary.reason).toContain(command);
+  await expect(stat(join(dir, "batch.json"))).resolves.toBeDefined();
+  expect(await readFile(claim, "utf8")).toContain(`"batchId": "${id}"`);
+  const released = await runRemove(removeRunsRoot, [
+    "stop",
+    "--batch",
+    id,
+    "--item",
+    "11",
+    "--release-claim",
+  ]);
+  expect(released.code).toBe(0);
+  expect(JSON.parse(released.out)).toMatchObject({
+    batchId: id,
+    item: 11,
+    reason: "stopped by owner",
+    claimState: "released",
+  });
+  await expect(stat(claim)).rejects.toMatchObject({ code: "ENOENT" });
+  const removed = await removeDirect(id);
+  expect(removed.code).toBe(0);
+  expect(removed.summary).toMatchObject({ status: "removed", removed: true, reason: null });
+  await expect(stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
+});

@@ -16,6 +16,7 @@ import {
   spawnHeadless,
 } from "../../src/batch/worker.mjs";
 import { TAIL_CHARS } from "../../src/lib/test-cmd.mjs";
+import { parseWorkerTimeoutReport } from "../../src/lib/worker-timeout-report.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 // A test never shows a desktop notification.
@@ -490,4 +491,98 @@ test("a worker child receives --worker-no-browser and a review-only child gets n
     resume: { continueFrom: null, pr: null },
   });
   expect(reviewArgs).not.toContain("--worker-no-browser");
+});
+
+// Usefulness: a batch child receives --fallback-worker-model only for a non-review-only item when
+// the configured fallback is set, is not refused, and differs from the model it launches with.
+test("a batch child receives --fallback-worker-model only when it is usable for this child", () => {
+  const opencode = {
+    ...prepared,
+    roles: {
+      ...prepared.roles,
+      worker: { kind: "opencode", model: "p/primary", effort: "high" },
+    },
+    fallbackWorkerModel: "p/fallback",
+  };
+  const argsForWorker = (override = {}, resume = { continueFrom: null, pr: null }) =>
+    childArguments({
+      prepared: override.prepared ?? opencode,
+      loop: {
+        remainingSteps: 5,
+        kind: "issue",
+        issue: "1",
+        number: 1,
+        mode: "work-first",
+        ...override.loop,
+      },
+      workTree: "C:/work",
+      transcript: "run.json",
+      maxSteps: 9,
+      resume: override.resume ?? resume,
+      ...override.options,
+    });
+  const fallbackOf = (args) =>
+    args.includes("--fallback-worker-model")
+      ? args[args.indexOf("--fallback-worker-model") + 1]
+      : null;
+  expect(fallbackOf(argsForWorker())).toBe("p/fallback");
+  expect(
+    fallbackOf(argsForWorker({ loop: { mode: "review-only", kind: "pr", pr: 7 } })),
+  ).toBeNull();
+  expect(fallbackOf(argsForWorker({ options: { fallbackWorkerModelRefused: true } }))).toBeNull();
+  expect(fallbackOf(argsForWorker({ options: { workerModel: "p/fallback" } }))).toBeNull();
+  expect(
+    fallbackOf(argsForWorker({ prepared: { ...opencode, fallbackWorkerModel: null } })),
+  ).toBeNull();
+});
+
+// Usefulness: the fresh batch child omits the flag when the fallback equals the primary model for
+// OpenCode after the variant comparison.
+test("a batch child omits an OpenCode fallback that names the same primary model", () => {
+  const preparedSame = {
+    ...prepared,
+    roles: {
+      ...prepared.roles,
+      worker: { kind: "opencode", model: "p/primary#high", effort: null },
+    },
+    fallbackWorkerModel: "p/primary",
+  };
+  const args = childArguments({
+    prepared: preparedSame,
+    loop: { remainingSteps: 5, kind: "issue", issue: "1", number: 1, mode: "work-first" },
+    workTree: "C:/work",
+    transcript: "run.json",
+    maxSteps: 9,
+    resume: { continueFrom: null, pr: null },
+  });
+  expect(args).not.toContain("--fallback-worker-model");
+});
+
+// Usefulness: only a well-formed worker timeout report reaches the supervisor; other IPC messages
+// and a single-timeout count are ignored.
+test("parseWorkerTimeoutReport validates the IPC report shape", () => {
+  expect(
+    parseWorkerTimeoutReport({ type: "worker-timeouts", count: 2, fallbackWorkerModel: null }),
+  ).toEqual({ count: 2, fallbackWorkerModel: null });
+  expect(
+    parseWorkerTimeoutReport({
+      type: "worker-timeouts",
+      count: 3,
+      fallbackWorkerModel: "p/fallback",
+    }),
+  ).toEqual({ count: 3, fallbackWorkerModel: "p/fallback" });
+  for (const message of [
+    null,
+    "worker-timeouts",
+    [],
+    { type: "other", count: 2, fallbackWorkerModel: null },
+    { type: "worker-timeouts", count: 1, fallbackWorkerModel: null },
+    { type: "worker-timeouts", count: "2", fallbackWorkerModel: null },
+    { type: "worker-timeouts", count: 2 },
+    { type: "worker-timeouts", count: 2, fallbackWorkerModel: "" },
+    { type: "worker-timeouts", count: 2, fallbackWorkerModel: 7 },
+    { type: "worker-timeouts", count: 2, fallbackWorkerModel: null, extra: true },
+  ]) {
+    expect(parseWorkerTimeoutReport(message), JSON.stringify(message)).toBeNull();
+  }
 });
