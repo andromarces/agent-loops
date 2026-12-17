@@ -169,10 +169,11 @@ shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the
 --release-claim releases it, and the two flags cannot be combined. On a loop that already ended as
 \`stopped\`, --release-claim releases only its kept claim, changes only claimState, creates no
 request, and keeps the stored reason; --reason does not change it, and the JSON output reports the
-stored reason. --release-claim refuses with exit 2 while a live supervisor, a live claim of this
-batch, an unreadable claim, or an unclaimed loop whose claim another batch holds keeps the claim;
-another ended status or \`stopped\` without --release-claim still refuses. The default reason is
-"stopped by owner". A queued, waiting, or paused loop is marked stopped before it launches.
+stored reason. On such a loop, --release-claim exits 2 and writes nothing when a live supervisor
+holds the batch, the claim of this batch has a live owner, the claim is unreadable, or another
+batch holds the claim and \`claimState\` is not \`released\`. A repeated release exits 0 and writes
+nothing. Another ended status, or \`stopped\` without --release-claim, exits 2. The default reason
+is "stopped by owner". A queued, waiting, or paused loop is marked stopped before it launches.
 \`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
 --task-file are mutually exclusive, and a missing or blank text is refused. A running loop's child
 is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
