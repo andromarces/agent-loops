@@ -49,6 +49,7 @@ Andro Marces
 ## Links
 
 - [Issue #2428](https://github.com/andromarces/agent-loops/issues/2428)
+- [Pull request #2447](https://github.com/andromarces/agent-loops/pull/2447)
 - [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md), decision 3
 - [ADR 0134](0134-detect-a-worker-report-label-outside-the-closing-block.md)
 - [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md)
