@@ -278,6 +278,7 @@ test("a reviewer that changes the checkout stops for the owner and leaves the fi
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
   expect(summary.status).toBe("needs-owner");
   expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.reason).toContain("1 changed path");
   expect(summary.reviewers[0].status).toBe("failed");
   expect(summary.reviewers[1].status).toBe("pending");
   expect(summary.issues).toEqual([]);
@@ -375,14 +376,165 @@ test("a reviewer that moves the checkout revision stops for the owner", async ()
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
   expect(summary.status).toBe("needs-owner");
   expect(summary.pauseReason).toBe("work-tree-changed");
+  const moved = (await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout;
+  expect(summary.reason).toContain(moved);
+  expect(summary.reason).not.toContain("changed path");
   expect(summary.reviewers[0].status).toBe("failed");
   expect(summary.reviewers[1].status).toBe("pending");
   expect(summary.issues).toEqual([]);
   expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
-  expect((await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout).not.toBe(
-    prepared.revision,
-  );
+  expect(moved).not.toBe(prepared.revision);
+});
+
+// Usefulness: a failed post-reviewer Git read is named as a read failure, not as a reviewer
+// change, and it starts no later reviewer, consolidation, or create.
+test("a failed post-reviewer read pauses and starts no later reviewer", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: {
+      claude: fenced({ findings: [{ title: "Kept", body: "Body", evidence: "" }] }),
+      agy: fenced({ findings: [] }),
+    },
+  });
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: turns.runTurn,
+      readCheckoutAfterReview: async () => ({
+        kind: "failed",
+        head: { exitCode: 1, timedOut: false },
+        status: { exitCode: 0, timedOut: false },
+      }),
+    },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status).toBe("paused");
+  expect(summary.pauseReason).toBe("checkout-read-failed");
+  expect(summary.reason).toContain("git rev-parse HEAD exit 1");
+  expect(summary.reason).toContain("git status --porcelain exit 0");
+  expect(summary.reviewers[0].status).toBe("failed");
+  expect(summary.reviewers[0].error).toContain("checkout read failed");
+  expect(summary.reviewers[1].status).toBe("pending");
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+  expect(turns.calls.some((call) => call.roleName === "worker")).toBe(false);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: a reviewer whose post-turn read failed is not succeeded, so a resume runs it again.
+test("a resume reruns a reviewer after a failed post-reviewer read", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: { claude: fenced({ findings: [] }), agy: fenced({ findings: [] }) },
+  });
+  let afterReads = 0;
+  const deps = {
+    ...depsWith(prepared.workTree),
+    runTurn: turns.runTurn,
+    readCheckoutAfterReview: async () =>
+      afterReads++ === 0
+        ? {
+            kind: "failed",
+            head: { exitCode: 1, timedOut: false },
+            status: { exitCode: 0, timedOut: false },
+          }
+        : { kind: "frozen" },
+  };
+
+  const first = await runAuditCaptured({ prepared, runsRoot, gh: gh.gh, deps });
+  expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
+  expect(first.summary.pauseReason).toBe("checkout-read-failed");
+  expect(first.summary.reviewers[0].status).toBe("failed");
+
+  const second = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(0);
+  expect(
+    turns.calls.filter((call) => call.roleName === "reviewer" && call.kind === "claude"),
+  ).toHaveLength(2);
+});
+
+// Usefulness: a failed checkout read keeps the saved findings, and a later frozen read resumes.
+test("a failed read keeps saved findings and a later frozen read continues", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, { reviewerTwo: new Error("failed") });
+  const gh = fakeGh();
+  const turns = fakeTurns({ reviewers: { agy: fenced({ findings: [] }) } });
+  let reads = 0;
+  const deps = {
+    ...depsWith(prepared.workTree),
+    runTurn: turns.runTurn,
+    readCheckout: async () =>
+      reads++ === 0
+        ? {
+            kind: "failed",
+            head: { exitCode: 1, timedOut: false },
+            status: { exitCode: 1, timedOut: false },
+          }
+        : { kind: "frozen" },
+  };
+
+  const first = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
+  expect(first.summary.status).toBe("paused");
+  expect(first.summary.pauseReason).toBe("checkout-read-failed");
+  expect(first.summary.reviewers[0].status).toBe("succeeded");
+  expect(first.summary.reviewers[0].findings).toBe(1);
+  expect(turns.calls).toHaveLength(0);
+  expect((await readAudit(runsRoot, prepared.id)).reviewers[0].findings).toHaveLength(1);
+
+  const second = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(0);
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+});
+
+// Usefulness: a cancel during the checkout read is an interruption that keeps the saved
+// findings, never a checkout read failure that discards them.
+test("a cancel during the checkout read keeps saved findings", async () => {
+  const prepared = await preparedAudit({ ownWorkTree: true });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, { reviewerTwo: new Error("failed") });
+  const abort = new AbortController();
+  const result = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: abort.signal,
+    deps: {
+      ...depsWith(prepared.workTree),
+      readCheckout: async () => {
+        abort.abort(new Error("stopped in the read"));
+        return { kind: "changed-head", head: "f".repeat(40), revision: prepared.revision };
+      },
+    },
+  });
+
+  expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
+  expect(result.summary.status).toBe("interrupted");
+  expect((await readAudit(runsRoot, prepared.id)).reviewers[0].findings).toHaveLength(1);
 });
 
 async function pausedAudit(
@@ -747,7 +899,7 @@ describe("bounded audit reads", () => {
 
   const isolated = (name) => ({ ...prepared, workTreeRoot: join(prepared.workTreeRoot, name) });
   const runsRootOf = (scoped) => join(scoped.workTreeRoot, "runs");
-  const frozenCheckout = async () => ({ head: prepared.revision, clean: true });
+  const frozenCheckout = async () => ({ kind: "frozen" });
   const replyOnAbort =
     (reply) =>
     (args, cwd, options = {}) =>
@@ -899,7 +1051,7 @@ test("a failed issue creation logs one error line", async () => {
       prepared,
       runsRoot,
       gh: failingGh,
-      deps: { readCheckout: async () => ({ head: revision, clean: true }) },
+      deps: { readCheckout: async () => ({ kind: "frozen" }) },
     });
     expect(summary.pauseReason).toBe("issue-create-failed");
     const failures = errors.filter((line) => line.includes("issue creation failed"));
