@@ -1146,6 +1146,21 @@ test("the first worker turn links issues only in the PR body and never with a cl
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
+// Usefulness: verifies acceptance #2429: a worker writes a multi-line commit message without literal \n text and reads it back before the push.
+test("the first worker turn writes a multi-line commit message without literal backslash-n text", () => {
+  const rule =
+    "Write a commit message of more than one line with `git commit -F <file>`, or with one `-m` for each paragraph. Never type `\\n` for a line break. After each commit and before the push, read the message back with `git log -1 --format=%B`, and amend it if it holds `\\n` text in place of a line break.";
+  const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
+  expect(first).toContain(rule);
+  expect(first).toContain("`git commit -F <file>`");
+  expect(first).toContain("one `-m` for each paragraph");
+  expect(first).toContain("Never type `\\n` for a line break");
+  expect(first).toContain("`git log -1 --format=%B`");
+  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
+  expect(resumed).not.toContain(rule);
+  expect(resumed).toContain("The first-turn rules still hold.");
+});
+
 // Usefulness: verifies acceptance #1560: the first turn checks that a PR body closing keyword reached closingIssuesReferences.
 test("the first worker turn checks that a PR body closing keyword reached closingIssuesReferences", () => {
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
