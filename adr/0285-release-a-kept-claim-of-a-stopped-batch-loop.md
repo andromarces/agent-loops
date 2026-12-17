@@ -8,16 +8,21 @@ accepted
 
 This ADR partially supersedes
 [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md).
-The replaced parts are decision 1's sentence
-`It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that
-the first checkpoint read already shows as `stopped` also takes the command; and decision 4's
-sentence `A repeated command then creates a new request.`, only for the release-only command on
-a stopped loop, which creates no control request. That command releases only the kept claim under
-the control gate, consumes a valid leftover control request, refuses a malformed one, uses no
-queued-item fallback, never recreates a removed store, and changes only `claimState`. Decision
-4's in-gate refusal of a loop that became terminal while it waited stays in force: a first stop
-that loses the race still gets the refusal, and the owner repeats the command. Every other
-decision, consequence, and acceptance check of ADR 0204 stays in force.
+The replaced parts, only for `batch stop --release-claim` on a loop that the first checkpoint
+read already shows as `stopped`, are decision 1's sentence on the loop states that the command
+accepts, `It works on a running, queued, waiting, or paused loop.`, and decision 4's
+request-creation rules: "A control command writes one request file per item under
+`<runs root>/batches/<batch id>/controls/<segment>.json`.", "An existing pending request refuses
+the second command with exit 2 and writes nothing.", and "A repeated command then creates a new
+request.". Decision 4's queued-item fallback rule "uses the queued-item fallback when no
+checkpoint exists yet" is also replaced for that release-only command, which uses no queued-item
+fallback. These rules stay in force for each command that creates a request. Decision 4's
+fail-closed rule for a malformed file and its in-gate refusal of a loop that became terminal
+while the command waited stay in force: a first stop that loses the race still gets the refusal,
+and the owner repeats the command. That command releases only the kept claim under the control
+gate, consumes a valid leftover control request, refuses a malformed one, never recreates a
+removed store, and changes only `claimState`. Every other decision, consequence, and acceptance
+check of ADR 0204 stays in force.
 
 This ADR partially supersedes
 [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md).

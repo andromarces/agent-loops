@@ -4,17 +4,22 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced parts are decision 1's sentence `It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that the first checkpoint read already shows as `stopped` also takes the command, which releases only the kept claim under the control gate, consumes a valid leftover control request, refuses a malformed one, uses no queued-item fallback, and changes only `claimState`; and decision 4's sentence `A repeated command then creates a new request.`, only for that release-only command on a stopped loop, which creates no control request. Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced parts, only for `batch stop --release-claim` on a loop that the first checkpoint read already shows as `stopped`, are decision 1's sentence on the loop states that the command accepts, `It works on a running, queued, waiting, or paused loop.`, and decision 4's request-creation rules: "A control command writes one request file per item under `<runs root>/batches/<batch id>/controls/<segment>.json`.", "An existing pending request refuses the second command with exit 2 and writes nothing.", and "A repeated command then creates a new request.". Decision 4's queued-item fallback rule "uses the queued-item fallback when no checkpoint exists yet" is also replaced for that release-only command, which uses no queued-item fallback. These rules stay in force for each command that creates a request. Decision 4's fail-closed rule for a malformed file and its in-gate refusal of a loop that became terminal while the command waited stay in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
 
 ## Superseded by
 
 [adr/0285-release-a-kept-claim-of-a-stopped-batch-loop.md](0285-release-a-kept-claim-of-a-stopped-batch-loop.md)
-partially supersedes this ADR. Decision 1's sentence
-`It works on a running, queued, waiting, or paused loop.` now also admits an already `stopped`
-loop with `--release-claim`; that path consumes a valid leftover control request and changes
-only `claimState`. Decision 4's sentence `A repeated command then creates a new request.` is
-replaced only for the release-only command on a stopped loop, which creates no control request.
-Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force.
+partially supersedes this ADR. The replaced parts, only for `batch stop --release-claim` on a loop
+that the first checkpoint read already shows as `stopped`, are decision 1's sentence on the loop
+states that the command accepts, `It works on a running, queued, waiting, or paused loop.`, and
+decision 4's request-creation rules: "A control command writes one request file per item under
+`<runs root>/batches/<batch id>/controls/<segment>.json`.", "An existing pending request refuses
+the second command with exit 2 and writes nothing.", and "A repeated command then creates a new
+request.". Decision 4's queued-item fallback rule "uses the queued-item fallback when no
+checkpoint exists yet" is also replaced for that release-only command, which uses no queued-item
+fallback. These rules stay in force for each command that creates a request. Decision 4's
+fail-closed rule for a malformed file and its in-gate refusal of a loop that became terminal
+while the command waited stay in force.
 
 ## Supersedes
 
@@ -102,10 +107,14 @@ so the owner sees both the replaced text and where it came from.
 ### 4. One exclusive control file per item
 
 A control command writes one request file per item under
-`<runs root>/batches/<batch id>/controls/<segment>.json`. The file is created with no overwrite,
+`<runs root>/batches/<batch id>/controls/<segment>.json`. Superseded in part by
+[ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): the release-only command on a
+stopped loop creates no request file. The file is created with no overwrite,
 so two requests for one item cannot both win. An existing pending request refuses the second
-command with exit 2 and writes nothing. A malformed or unreadable file fails closed and is
-reported; it is never guessed.
+command with exit 2 and writes nothing. Superseded in part by
+[ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): the release-only command on a
+stopped loop consumes a valid leftover request. A malformed or unreadable file fails closed and
+is reported; it is never guessed.
 
 The running supervisor reads the control files before each scheduling pass and on a short wait
 while children run. A supervisor lease records the live owner. A preflight-canceled or all-skipped
@@ -120,8 +129,10 @@ the same cancel, exit, transcript, claim, and checkpoint path; the attempt is ne
 the claim is never released before the child exits. When no child is live, it applies the outcome to the
 checkpoint directly. A control command that finds no live child applies the change directly under the short control
 gate and removes its request. Inside that gate it re-reads the checkpoint, uses the queued-item
-fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited. A
-direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
+fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited.
+Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md): the
+release-only command on a stopped loop uses no queued-item fallback. A direct stop of a stale
+running checkpoint reads the PR declared in a readable transcript. A loop
 whose per-loop ownership lock another live process holds is left to that owner.
 
 The supervisor removes a request after it applies it. A repeated command then creates a new
