@@ -122,6 +122,7 @@ Andro Marces
 ## Links
 
 - [Issue #2435: Act on repeated worker timeouts in a batch loop, or tell the owner](https://github.com/andromarces/agent-loops/issues/2435)
+- [PR #2444: Switch the worker model after repeated worker timeouts](https://github.com/andromarces/agent-loops/pull/2444)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
