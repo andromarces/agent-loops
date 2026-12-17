@@ -134,6 +134,7 @@ Andro Marces
 ## Links
 
 - [Issue #2438: Release the kept claim of a stopped batch item after the stop](https://github.com/andromarces/agent-loops/issues/2438)
+- [Pull request #2440: Release a stopped batch loop's kept claim after the stop](https://github.com/andromarces/agent-loops/pull/2440)
 - [ADR 0204: Stop one batch loop or replace its task without interrupting the others](0204-stop-one-batch-loop-or-replace-its-task.md)
 - [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md)
 - [ADR 0218: Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md)
