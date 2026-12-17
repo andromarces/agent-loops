@@ -1,7 +1,6 @@
 // Git and work-tree operations of one batch loop. Every call is a bounded Git process, and a
 // work tree is created from `origin/<base>` on a deterministic branch.
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
@@ -18,46 +17,19 @@ const PACKED_REFS_TIMEOUT_MS = 5000;
  * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
  * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
  */
-export function probeLog(entry) {
-  const file = process.env.AUDIT_PROBE_LOG;
-  if (!file) return;
-  try {
-    appendFileSync(
-      file,
-      `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, ...entry })}\n`,
-    );
-  } catch {
-    // The probe log never changes a result.
-  }
-}
-
 export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
-  const started = Date.now();
   const result = await execBounded("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
     ...(env === undefined ? {} : { env }),
   });
-  const durationMs = Date.now() - started;
   const stdout = String(result.stdout ?? "");
-  const stderr = String(result.stderr ?? "");
-  if (result.exitCode !== 0 && stdout === "" && stderr === "") {
-    probeLog({
-      type: "silent-git-failure",
-      args,
-      cwd,
-      exitCode: result.exitCode,
-      timedOut: Boolean(result.timedOut),
-      durationMs,
-    });
-  }
   return {
     exitCode: result.exitCode,
     stdout: raw ? stdout : stdout.trim(),
-    stderr: stderr.trim(),
+    stderr: String(result.stderr ?? "").trim(),
     timedOut: Boolean(result.timedOut),
-    durationMs,
   };
 }
 
