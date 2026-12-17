@@ -997,9 +997,9 @@ test("a worker turn reports other created and removed paths beside the pnpm prob
   expect(result).not.toHaveProperty("mainWorkTreeChanged");
 });
 
-// Usefulness: verifies requirement "a pnpm probe file that exists after the turn stays in
-// mainWorkTreeChanged" (issue #2431). It also covers a pre-turn probe file removed by the turn.
-test("a pnpm probe file that exists at the turn end stays in the end field", async () => {
+// Usefulness: verifies requirement "a created pnpm probe file that remains at the turn end stays
+// in mainWorkTreeChanged" (issue #2431). It also covers a pre-turn probe file removed by the turn.
+test("a created pnpm probe file left at the turn end stays in the end field", async () => {
   const removed = join(tree.main, "_tmp_65396_17580555");
   const kept = join(tree.main, "_tmp_65396_17580556");
   await writeFile(removed, "before\n");
@@ -1022,4 +1022,16 @@ test("a pnpm probe file that exists at the turn end stays in the end field", asy
   );
   expect(result.mainWorkTreeChanged).toEqual(["_tmp_65396_17580555", "_tmp_65396_17580556"]);
   expect(result).not.toHaveProperty("mainWorkTreeChangedInTurn");
+});
+
+// Usefulness: the probe exception depends on absence at the turn end, not the name (issue #2431).
+test("a worker turn that restores a pnpm probe-named file reports it in the turn", async () => {
+  const path = "_tmp_65396_17580557";
+  await writeFile(join(tree.main, path), "probe\n");
+  const hold = heldWrite({ path, written: "changed\n", restore: "probe\n" });
+  await hold.seen;
+  hold.release();
+  const result = await hold.run;
+  expect(result.mainWorkTreeChangedInTurn).toEqual([path]);
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
 });

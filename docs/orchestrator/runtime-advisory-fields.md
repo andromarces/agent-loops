@@ -17,7 +17,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## `mainWorkTreeChangedInTurn`
 
-- A root-level `_tmp_<pid>_<8 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that still exists after the turn stays in `mainWorkTreeChanged`.
+- A root-level `_tmp_<pid>_<8 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that the turn creates and leaves in place appears in `mainWorkTreeChanged`.
 
 ## `localSourceChangedInTurn`
 

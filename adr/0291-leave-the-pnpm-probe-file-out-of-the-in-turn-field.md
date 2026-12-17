@@ -4,7 +4,7 @@
 
 accepted
 
-Partially supersedes [ADR 0080: Report a main work tree change that a turn restores inside its window](0080-report-a-main-work-tree-change-inside-a-turn-window.md) decision 2's scope. It adds one exception for a root-level pnpm probe file that is absent at the turn end. ADR 0080 decision 1, decision 2's scope for every other path, decision 3's rule, decisions 4 to 8, and every other consequence stay in force.
+Partially supersedes [ADR 0080: Report a main work tree change that a turn restores inside its window](0080-report-a-main-work-tree-change-inside-a-turn-window.md) decision 2's scope. It adds one exception for a root-level pnpm probe file that is absent at the turn end. It changes only decision 2; every other part of ADR 0080 keeps the status that ADR 0080 records.
 
 ## Date
 
@@ -17,7 +17,7 @@ pnpm writes a probe file named `_tmp_<pid>_<8 hex characters>` in its current di
 ## Decision
 
 1. **End-of-turn ENOENT exception.** In `fileCandidates` of `src/lib/evidence/main-work-tree-watch.mjs`, when the end `lstat` of a candidate path returns `ENOENT` and the path relative to the main work tree root matches `^_tmp_\d+_[0-9a-f]{8}$`, the watch leaves the path out. The anchored pattern admits no nested path, uppercase hex, or other hex length.
-2. **End state.** A probe-named file that still exists at the turn end does not reach the `ENOENT` branch and stays in `mainWorkTreeChanged`. A probe-named file that existed before the turn and is removed by it differs between the two Git reads, so `mainWorkTreeChanged` names it.
+2. **End state.** The exception applies only to a file absent at the turn end. A probe-named file that exists at the turn end does not reach the `ENOENT` branch: a created or changed one appears in `mainWorkTreeChanged`, and an edited and restored one in `mainWorkTreeChangedInTurn`. A probe-named file that existed before the turn and is removed by it differs between the two Git reads, so `mainWorkTreeChanged` names it.
 3. **Limit.** An edit by any other actor that creates and removes a file with this exact name inside the turn is not reported in `mainWorkTreeChangedInTurn`. The field reports no actor for any path.
 
 ## Consequences
