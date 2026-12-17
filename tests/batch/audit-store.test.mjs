@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vite-plus/test";
 import {
   auditPaths,
+  checkoutStopReason,
   readAudit,
   readAuditCheckout,
   readFrozenIssueSet,
@@ -313,6 +314,66 @@ test("remove keeps an audit when the checkout read fails and names the read", as
   expect(result.summary.reason).not.toContain("not clean");
   expect(await pathIdentity(state.workTree.path)).not.toBe(null);
   expect(await readAudit(runsRoot, state.id)).not.toBe(null);
+});
+
+// Usefulness: a status-only failure names the successful HEAD exit without a false empty note.
+test("a status-only failure keeps the HEAD exit code and no empty note", async () => {
+  const revision = "a".repeat(40);
+  const checkout = await readAuditCheckout("work-tree", revision, {
+    runner: async (args) => {
+      if (args.includes("--abbrev-ref")) {
+        return { exitCode: 0, stdout: "HEAD", stderr: "", timedOut: false };
+      }
+      if (args[0] === "rev-parse") {
+        return { exitCode: 0, stdout: revision, stderr: "", timedOut: false };
+      }
+      return { exitCode: 1, stdout: "", stderr: "", timedOut: false };
+    },
+  });
+
+  expect(checkout.kind).toBe("failed");
+  expect(checkoutStopReason(checkout)).toBe(
+    "the audit checkout read failed: git rev-parse HEAD exit 0; git status --porcelain exit 1",
+  );
+});
+
+// Usefulness: an empty HEAD at exit 0 is named as a missing commit id.
+test("an empty HEAD at exit 0 is named as a missing commit id", async () => {
+  const checkout = await readAuditCheckout("work-tree", "a".repeat(40), {
+    runner: async (args) => {
+      if (args.includes("--abbrev-ref")) {
+        return { exitCode: 0, stdout: "HEAD", stderr: "", timedOut: false };
+      }
+      if (args[0] === "rev-parse") {
+        return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+      }
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false };
+    },
+  });
+
+  expect(checkout.kind).toBe("failed");
+  expect(checkoutStopReason(checkout)).toBe(
+    "the audit checkout read failed: git rev-parse HEAD exit 0 (no commit id); git status --porcelain exit 0",
+  );
+});
+
+// Usefulness: a read that timed out never counts as frozen, even when it exited 0.
+test("a timed-out empty status read is a failed read", async () => {
+  const revision = "a".repeat(40);
+  const checkout = await readAuditCheckout("work-tree", revision, {
+    runner: async (args) => {
+      if (args.includes("--abbrev-ref")) {
+        return { exitCode: 0, stdout: "HEAD", stderr: "", timedOut: false };
+      }
+      if (args[0] === "rev-parse") {
+        return { exitCode: 0, stdout: revision, stderr: "", timedOut: false };
+      }
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: true };
+    },
+  });
+
+  expect(checkout.kind).toBe("failed");
+  expect(checkoutStopReason(checkout)).toContain("git status --porcelain exit 0 (timeout)");
 });
 
 // Usefulness: a proven changed HEAD is reported even when the status read failed, so a failed

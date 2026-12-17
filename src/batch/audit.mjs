@@ -465,7 +465,6 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
 
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path, state.revision);
-      if (signal?.aborted) throw Object.assign(new Error("interrupted"), { isCanceled: true });
       if (checkout.kind === "failed") {
         throw new Pause("checkout-read-failed", checkoutStopReason(checkout));
       }
@@ -545,7 +544,6 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
           throw new Error("the reviewer returned no valid findings document");
         }
         const after = await readCheckoutAfterReview(state.workTree.path, state.revision);
-        if (signal?.aborted) throw Object.assign(new Error("interrupted"), { isCanceled: true });
         if (after.kind === "failed") {
           throw new Pause("checkout-read-failed", checkoutStopReason(after));
         }
@@ -887,7 +885,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     if (state === null) throw err;
     if (err?.isCanceled || signal?.aborted) {
       const interrupted = {
-        ...state,
+        ...(err?.needsOwner ? discardSavedFindings(state) : state),
         status: "interrupted",
         pauseReason: "interrupted",
         reason: "interrupted by SIGINT",

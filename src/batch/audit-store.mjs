@@ -208,18 +208,25 @@ export async function readAuditCheckoutAfterReview(workTree, revision, { runner 
 function checkoutState(state, revision) {
   const head = readResult(state.head);
   const status = readResult(state.status);
-  const headOk = state.head.exitCode === 0 && state.head.stdout !== "";
-  const statusOk = state.status.exitCode === 0;
-  if (headOk && state.head.stdout !== revision) {
+  const headExit = state.head.exitCode === 0;
+  const statusExit = state.status.exitCode === 0;
+  const headOk = headExit && state.head.stdout !== "";
+  const statusOk = statusExit;
+  // A proven change wins over a failed read, even when the other command failed.
+  if (headExit && state.head.stdout !== "" && state.head.stdout !== revision) {
     return { kind: "changed-head", head: state.head.stdout, revision };
   }
-  if (statusOk && state.status.stdout !== "") {
+  if (statusExit && state.status.stdout !== "") {
     return { kind: "dirty", paths: countPorcelainPaths(state.status.stdout) };
   }
-  if (!headOk || !statusOk) {
+  const timedOut = state.head.timedOut === true || state.status.timedOut === true;
+  if (!headOk || !statusOk || timedOut) {
     return {
       kind: "failed",
-      head: { ...head, ...(state.head.exitCode === 0 ? { empty: true } : {}) },
+      head: {
+        ...head,
+        ...(headExit && state.head.stdout === "" ? { empty: true } : {}),
+      },
       status,
     };
   }
