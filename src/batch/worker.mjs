@@ -348,6 +348,13 @@ export async function spawnHeadless({
     done,
     kill: cancel,
     cancel,
+    disconnect: () => {
+      try {
+        subprocess.nodeChildProcess?.disconnect?.();
+      } catch {
+        // A channel that already closed needs no disconnect.
+      }
+    },
     hardKill: () => {
       try {
         endSubprocessTree(subprocess);

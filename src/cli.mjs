@@ -396,13 +396,18 @@ function createEventHandler({ recordEvents, events, onInvocation, onTestRun }) {
 
 /**
  * Runs the `agent-loop` CLI. It sets `process.exitCode` instead of returning one, and `--help`
- * prints the help text and exits 0. Injected `agents`, `stdin`, and `gh` replace the runtime
- * defaults.
+ * prints the help text and exits 0. Injected `agents`, `stdin`, `gh`, and
+ * `sendWorkerTimeoutReport` replace the runtime defaults.
  */
 export async function main(
   argv = process.argv.slice(2),
   agents = defaultAgents,
-  { stdin = readStdinText, gh, holdSleep = runsAsEntryPoint } = {},
+  {
+    stdin = readStdinText,
+    gh,
+    holdSleep = runsAsEntryPoint,
+    sendWorkerTimeoutReport: reportWorkerTimeouts = sendWorkerTimeoutReport,
+  } = {},
 ) {
   if (argv[0] === "--version" || argv[0] === "-V") {
     // Read on demand: install fixtures copy src without package.json.
@@ -626,7 +631,7 @@ export async function main(
             recordModelChange(transcriptData, role, from, to, at);
             await writeTranscript();
           },
-          onWorkerTimeouts: sendWorkerTimeoutReport,
+          onWorkerTimeouts: reportWorkerTimeouts,
           cwd: options.cwd,
           maxSteps: options.maxSteps,
           timeout: options.timeout,

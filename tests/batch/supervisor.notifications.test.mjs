@@ -657,8 +657,10 @@ test("a late timeout report after the child settled keeps the terminal checkpoin
       return loop?.fallbackWorkerModel === "p/fallback" ? true : undefined;
     }, 2000);
     child.pending[0].resolve({ exitCode: 0 });
-    await waitForStatus(runsRoot, prepared.id, 1, "succeeded");
+    await run;
+    run = null;
     const terminal = await readLoop(runsRoot, prepared.id, 1);
+    expect(terminal.status).toBe("succeeded");
     expect(terminal.fallbackWorkerModel).toBe("p/fallback");
     const linesBefore = lines.filter((entry) => entry.includes("worker timeouts in a row")).length;
     child.calls[0].send({
@@ -673,8 +675,6 @@ test("a late timeout report after the child settled keeps the terminal checkpoin
       linesBefore,
     );
     expect(events.filter((event) => event.kind === "worker-timeout")).toHaveLength(1);
-    await run;
-    run = null;
   } finally {
     if (run) await run.catch(() => {});
     spy.mockRestore();

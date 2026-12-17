@@ -116,8 +116,9 @@ and the owner chose a fallback model by setting the flag.
 - The transcript records the worker model in use after the switch, the null worker session, the
   pending timeout note mark, and the zero prompt-byte sum before the report; `modelChanges`
   records the change in the existing shape.
-- A continuation from that transcript starts the next worker turn with the timeout note once,
-  and a consumed operator worker note is not replayed on the new session.
+- A continuation from that transcript starts the next worker turn with the timeout note, once
+  unless a hard kill loses the fallback turn result and the continued run repeats the turn; a
+  consumed operator worker note is not replayed on the new session.
 - A new worker session gets the init task and the uncommitted-edits note, and the orchestrator
   gets one prompt rule only on the switch result.
 - A variable timeout does not move other loops, queued items, or the refused-model set.
@@ -126,6 +127,13 @@ and the owner chose a fallback model by setting the flag.
   it.
 - A child that cannot reach its supervisor over IPC still switches its own worker model; only
   the live report, notification, and checkpoint field are missed.
+- **Accepted limit:** a failed transcript write at the switch only warns. The child still runs on
+  the fallback, so the timeout report is true; a stale model on disk needs a failed write and a
+  hard kill together.
+- **Accepted limit:** the timeout note can be delivered again after a hard kill. A hard kill
+  before the next transcript write also loses the fallback turn result, so the continued run
+  repeats the turn and the note is still correct for it. Delivery is at least once after a hard
+  kill, and exactly once otherwise.
 
 ## Alternatives
 

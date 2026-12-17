@@ -27,16 +27,11 @@ export function parseWorkerTimeoutReport(message) {
 
 /**
  * Sends one worker timeout report when the process has an IPC channel to its parent supervisor.
- * A missing, disconnected, or closing channel sends nothing and never throws. The channel is
- * unref'd so it never keeps the child alive.
+ * A missing, disconnected, or closing channel sends nothing and never throws. With no message or
+ * disconnect listener the channel stays unreferenced, so sending does not keep the child alive.
  */
 export function sendWorkerTimeoutReport({ count, fallbackWorkerModel }) {
   if (typeof process.send !== "function") return;
-  try {
-    process.channel?.unref?.();
-  } catch {
-    // A channel that is already gone needs no unref.
-  }
   if (process.connected === false) return;
   try {
     process.send({ type: WORKER_TIMEOUT_REPORT_TYPE, count, fallbackWorkerModel }, () => {});

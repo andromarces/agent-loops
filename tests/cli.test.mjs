@@ -159,18 +159,10 @@ test("a worker timeout switch writes the transcript before the report and contin
     const timeoutNote =
       "The work tree can hold uncommitted edits from the timed-out turns. Read `git status` and `git diff` first, and keep and finish them.";
     const seen = [];
-    const originalSend = process.send;
-    const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
-    process.send = (message, callback) => {
+    const sendWorkerTimeoutReport = (report) => {
       const transcript = JSON.parse(readFileSync(transcriptPath, "utf8"));
-      seen.push({ message, transcript });
-      if (typeof callback === "function") callback(null);
+      seen.push({ report, transcript });
     };
-    Object.defineProperty(process, "connected", {
-      value: true,
-      configurable: true,
-      writable: true,
-    });
     try {
       let orchestratorCalls = 0;
       const firstAgents = {
@@ -219,11 +211,11 @@ test("a worker timeout switch writes the transcript before the report and contin
           "5",
         ],
         firstAgents,
+        { sendWorkerTimeoutReport },
       );
       expect(process.exitCode).toBe(1);
       expect(seen).toHaveLength(1);
-      expect(seen[0].message).toEqual({
-        type: "worker-timeouts",
+      expect(seen[0].report).toEqual({
         count: 2,
         fallbackWorkerModel: "fallback",
       });
@@ -305,10 +297,6 @@ test("a worker timeout switch writes the transcript before the report and contin
       expect(continued.roles.worker.timeoutWorkerNotePending).toBeUndefined();
       await removePath(continuedPath);
     } finally {
-      if (originalSend === undefined) delete process.send;
-      else process.send = originalSend;
-      if (originalConnected === undefined) delete process.connected;
-      else Object.defineProperty(process, "connected", originalConnected);
       await removePath(continuedPath);
     }
   });

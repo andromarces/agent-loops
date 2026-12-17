@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { spawnHeadless } from "../../src/batch/worker.mjs";
-import { pollUntil } from "../wait-helpers.mjs";
+import { pollUntil, within } from "../wait-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 
 const fixture = fileURLToPath(new URL("./sigint-cancel-child.mjs", import.meta.url));
@@ -70,9 +70,36 @@ test("a cancel request finalizes a real child transcript and leaves its sibling 
   }
 });
 
-// Usefulness: a real spawned child sends one worker timeout report over IPC and outlives a closed
-// channel without crashing, while its cancel file still ends it.
-test("a real child reports a worker timeout over IPC and outlives a closed channel", async () => {
+// Usefulness: a real spawned child exits on its own after sending one worker timeout report,
+// proving the IPC channel does not keep it alive without a message or disconnect listener.
+test("a real child exits on its own after sending a worker timeout report", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-ipc-exit-"));
+  const messages = [];
+  const child = await spawnHeadless({
+    args: [],
+    cwd: dir,
+    logPath: join(dir, "child.log"),
+    onMessage: (message) => messages.push(message),
+    deps: {
+      cliPath: fixture,
+      env: { IPC_EXIT: "1" },
+    },
+  });
+  try {
+    await pollUntil(() => (messages.length > 0 ? true : undefined), 10_000);
+    expect(messages).toEqual([{ type: "worker-timeouts", count: 2, fallbackWorkerModel: "p/m2" }]);
+    const done = await within(child.done, 5_000, "the child exit");
+    expect(done.exitCode).toBe(0);
+  } finally {
+    child.kill("SIGINT");
+    await child.done.catch(() => {});
+    await removePath(dir);
+  }
+});
+
+// Usefulness: a real spawned child sends one worker timeout report over IPC and survives its
+// parent disconnecting the channel without crashing, while its cancel file still ends it.
+test("a real child reports a worker timeout over IPC and survives a disconnected parent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "batch-ipc-"));
   const ready = join(dir, "ready");
   const after = join(dir, "after");
@@ -97,6 +124,7 @@ test("a real child reports a worker timeout over IPC and outlives a closed chann
   try {
     await pollUntil(() => (messages.length > 0 ? true : undefined), 10_000);
     expect(messages).toEqual([{ type: "worker-timeouts", count: 2, fallbackWorkerModel: "p/m2" }]);
+    child.disconnect();
     await pollUntil(async () => {
       try {
         await readFile(after);
