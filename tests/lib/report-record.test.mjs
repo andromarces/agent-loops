@@ -299,6 +299,8 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "The error is quoted above (lines 10-20).",
     "The error is quoted above - 3 lines.",
     "The error is quoted above verbatim.",
+    "The error is _quoted above_.",
+    "The error is quoted _above_.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -354,6 +356,17 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
       outsideReportRecordLabels(response, parseReportRecord(response).report),
       comparison,
     ).toEqual([]);
+
+    const excepted = `> quoted evidence\n${record({
+      conclusion: "done",
+      why: "The offer is shown above",
+      blockers: "none",
+      notes: comparison,
+    })}`;
+    expect(
+      outsideReportRecordMatch(excepted, parseReportRecord(excepted).report),
+      comparison,
+    ).toEqual({ labels: [], exception: true });
   }
 
   const quoted = `> quoted evidence\n${record({
@@ -364,18 +377,6 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
   })}`;
   const parsed = parseReportRecord(quoted).report;
   expect(outsideReportRecordMatch(quoted, parsed)).toEqual({ labels: [], exception: true });
-
-  const vendor = `> quoted evidence\n${record({
-    conclusion: "done",
-    why: "The offer is shown above",
-    blockers: "none",
-    notes: "Vendor A quoted above and Vendor B below our target price.",
-  })}`;
-  const vendorReport = parseReportRecord(vendor).report;
-  expect(outsideReportRecordMatch(vendor, vendorReport)).toEqual({
-    labels: [],
-    exception: true,
-  });
 });
 
 // Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task

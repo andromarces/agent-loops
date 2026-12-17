@@ -11,7 +11,7 @@ const ABOVE_VERB_POINTER =
   /\b(?:see|as|stated|described|shown|explained|listed|noted|given|written)\s+(?:it\s+)?above\b/iu;
 // A comparison, such as `quoted above budget`, and a quoted or inline-code mention of the phrase stay out.
 const ABOVE_QUOTED_POINTER =
-  /\bquoted\s+(?:it\s+)?[*_]*above(?=[*_]*(?:\s*(?:$|[.,;:!?()}\]—–])|\s+-\s|\s+(?:as|for|from|in|verbatim|with)(?![\p{L}\p{N}\p{Pd}])))/iu;
+  /(?<![\p{L}\p{N}])quoted\s+(?:it\s+)?[*_]*above(?=[*_]*(?:\s*(?:$|[.,;:!?()}\]—–])|\s+-\s|\s+(?:as|for|from|in|verbatim|with)(?![\p{L}\p{N}\p{Pd}])))/iu;
 const CLOSING_BLOCK_POINTER = /\b(?:above|before|earlier in)\s+(?:the\s+)?closing\s+block\b/iu;
 
 // A value that names a report label or `Verdict` points inside the same report.
