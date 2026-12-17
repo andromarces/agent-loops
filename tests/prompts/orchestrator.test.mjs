@@ -2934,6 +2934,50 @@ test("a worker no-route result with a main work tree change keeps the stop rule 
   expect(prompt).not.toContain("no-route failure in the reason");
 });
 
+// Usefulness: verifies a worker transient result with a dirty work tree gets one line that tells the
+// retry prompt to keep the uncommitted edits, so a retry does not discard them (issue #2421).
+test("the headless result prompt tells the retry to keep a dirty worker turn's edits", () => {
+  const dirty = {
+    role: "worker",
+    status: "error",
+    error: "opencode exited with code 1.",
+    transient: "capacity",
+    workTree: { head: "1".repeat(40), clean: false },
+  };
+  const prompt = resultPrompt({ result: dirty, stepsUsed: 1, maxSteps: 3 });
+  expectRule(prompt, /git status/, /git diff/, /keep and finish/i, /uncommitted edits/i);
+
+  const excluded = [
+    ["a clean work tree", { ...dirty, workTree: { ...dirty.workTree, clean: true } }],
+    ["an absent work tree", { ...dirty, workTree: undefined }],
+    ["a main work tree change", { ...dirty, mainWorkTreeChanged: [".mcp.json"] }],
+    ["a reviewer result", { ...dirty, role: "reviewer" }],
+    ["no transient class", { ...dirty, transient: undefined }],
+  ];
+  for (const [_name, result] of excluded) {
+    const other = resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
+    expect(other).not.toContain("uncommitted edits");
+  }
+});
+
+// Usefulness: verifies a no-route worker result with a dirty work tree gets both the repeat limit and
+// the edit-keeping line, so neither rule hides the other.
+test("a no-route worker result with a dirty work tree gets both lines", () => {
+  const prompt = resultPrompt({
+    result: {
+      role: "worker",
+      status: "error",
+      error: "opencode exited with code 1: provider.no-route: Model unavailable: p/m",
+      transient: "no-route",
+      workTree: { head: "1".repeat(40), clean: false },
+    },
+    stepsUsed: 1,
+    maxSteps: 3,
+  });
+  expect(prompt).toContain("at most two times");
+  expect(prompt).toContain("uncommitted edits");
+});
+
 // Usefulness: verifies a reviewer result prompt keeps its former text byte for byte when it also
 // carries refusedModel, so only a worker result gets the refusedModel field and refusal line.
 test("a reviewer result prompt omits refusedModel and keeps its former bytes", () => {
