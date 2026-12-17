@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) in part: decision 4's rule that a resumed turn sends the ADR 0256 delta, which holds no body-edit rule. Decision 4's other rules stay in force: the gate renders the rules for a known PR or an issue task, callers pass the known PR through one shared gate input, the gate decides each full turn and each carrying resumed turn, and the push, hook-output, PR-body, closing-issues, commit-link, and staging rules render on full turns.
 
+Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in part: decision 4's rule that the PR-body rule renders on full turns only. Decision 4's other rules stay in force: the gate inputs (a known PR and an issue task), the shared gate input to callers, and the push, hook-output, closing-issues, commit-link, and staging rules on full turns.
+
 ## Supersedes
 
 This ADR partially supersedes [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md). It also partially supersedes [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md).

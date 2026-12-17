@@ -557,8 +557,18 @@ test("first worker turn names /tmp as the literal system temporary path", () => 
 test("first worker turn tells the worker to update the PR body after a push", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(prompt).toContain(
-    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.",
+    "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place.",
   );
+  expect(prompt).toContain(
+    "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head.",
+  );
+  expect(prompt).toContain(
+    "A fix turn adds to or corrects that description, and never replaces it with the fix.",
+  );
+  expect(prompt).toContain(
+    "Use no words that refer to an earlier head, such as `now` or `back to`.",
+  );
+  expect(prompt).toContain("Add no revision log to the body or to a comment.");
 });
 
 // Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115) on the first turn and its absence from the resumed delta.
@@ -575,12 +585,41 @@ test("the first worker turn bars local-only details from the PR body", () => {
 // Usefulness: verifies requirement "the first worker turn carries the PR body update rule" (issue #1002) and the delta omits it.
 test("the first worker turn carries the PR body update rule", () => {
   const rule =
-    "After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment.";
+    "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place.";
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
   expect(first).toContain(rule);
   const resumed = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
   expect(resumed).not.toContain(rule);
   expect(resumed).toContain("The first-turn rules still hold.");
+});
+
+// The short whole-change sentence of a resumed turn.
+const RESUMED_WHOLE_CHANGE =
+  "After each push, keep the pull request body and title describing the whole change against the base branch, never only the fix.";
+
+// Usefulness: verifies acceptance #2422: a resumed turn that can hold an open PR keeps the
+// whole-change duty, so a fix turn does not shrink the body to its own change.
+test("a resumed worker turn with a PR keeps the whole-change rule", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false, null, {}, null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
+  expect(prompt).toContain(RESUMED_WHOLE_CHANGE);
+  expect(prompt).not.toContain("A fix turn adds to or corrects that description");
+});
+
+// Usefulness: verifies acceptance #2422: an issue task can hold a PR that the runtime read missed,
+// so the resumed turn keeps the whole-change rule without a known PR.
+test("a resumed worker turn with an issue task keeps the whole-change rule", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false, "#2422").replace(/\s+/g, " ");
+  expect(prompt).toContain(RESUMED_WHOLE_CHANGE);
+});
+
+// Usefulness: verifies the resumed gate: no PR and no issue task leaves the delta unchanged, so the
+// rule adds no bytes to a run that cannot hold a PR.
+test("a resumed worker turn with no PR and no issue task omits the whole-change rule", () => {
+  const prompt = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
+  expect(prompt).not.toContain("whole change against the base branch");
+  expect(prompt).toContain("The first-turn rules still hold.");
 });
 
 // Usefulness: verifies requirement "a worker reads and writes a body through a file" (issue #2096) on the first turn only.
@@ -1002,7 +1041,7 @@ test("the first-turn worker body-edit rules render only for a PR run or an issue
         else expect(prompt, `${name} first=${first}`).not.toContain(marker);
       }
       expect(prompt).toContain("Push only with `git push -u origin <branch>`");
-      expect(prompt).toContain("update the pull request body in place");
+      expect(prompt).toContain("update the pull request body and the pull request title in place");
       expect(prompt).toContain("After you set or edit a pull request body");
       expect(prompt).toContain("Stage only the paths that the change needs");
       expect(prompt).not.toContain("node -e");

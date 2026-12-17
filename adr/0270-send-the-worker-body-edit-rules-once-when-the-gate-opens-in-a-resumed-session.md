@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in part: decision 6's rule that no other prompt byte changes on a resumed worker turn, as far as it bars a short whole-change rule for the pull request body and title when the gate is open. The rest of decision 6 stays in force: a first turn applies the ADR 0260 gate with no other change to its content. Every other decision stays in force.
 
 ## Supersedes
 

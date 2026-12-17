@@ -9,6 +9,7 @@ import {
   jsonReportBlock,
   jsonReportKeys,
   PR_BODY_SCOPE,
+  PR_BODY_WHOLE_CHANGE,
   privateRepoFileRule,
   probeCopyRule,
   processRule,
@@ -26,7 +27,12 @@ import {
 const commitLinkRule =
   "Link an issue only in the pull request body or the Development panel. Never put a closing keyword, such as `Closes`, `Fixes`, or `Resolves`, in a commit message.";
 
-const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body in place so that it describes the pushed head. Update the pull request title in place so that it describes the same head. Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
+const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. ${PR_BODY_WHOLE_CHANGE} Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
+
+// The resumed delta holds one short form of the body rule. It renders on every resumed turn whose
+// run can hold an open pull request, not only while the body-edit mark is set.
+const resumedPrBodyRule =
+  "After each push, keep the pull request body and title describing the whole change against the base branch, never only the fix.";
 
 // A body read through tool output can hold stderr or be cut, so both reads go straight to a file
 // (issue #2096). The template read adds no trailing newline, so an unchanged round trip compares
@@ -211,7 +217,8 @@ const resumedReportLead = () => {
  * block, and `slotOptions` overrides the Node and CLI paths as `testSlotRule` accepts.
  * `run` holds the run `pr`, the init `task`, and the `bodyEditRulesPending` mark. The body-edit
  * rules render for a PR run or for an init task that names an issue as `#<digits>` or a GitHub
- * issue URL. A resumed turn renders them only when the mark is set and that gate is open.
+ * issue URL. A resumed turn renders them only when the mark is set and that gate is open. A resumed
+ * turn with that gate open also renders the short whole-change rule for the PR body and title.
  */
 export function workerPrompt(
   prompt,
@@ -236,7 +243,7 @@ export function workerPrompt(
       bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
+${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
 
 The first-turn rules still hold.
 

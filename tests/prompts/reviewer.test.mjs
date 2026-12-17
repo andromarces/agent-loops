@@ -227,7 +227,29 @@ test("reviewer prompt checks the PR body against the reviewed head for PR work",
   expect(prompt).toContain(
     "Report a claim in the body or the title that the reviewed head contradicts as a blocker.",
   );
-  expect(prompt).toContain("A wording or style finding goes in `Notes`.");
+  expect(prompt).toContain(
+    "Report a body or a title that leaves out the main change of the pull request as a blocker.",
+  );
+  expect(prompt).toContain(
+    "A missing minor detail goes in `Notes`, as a wording or style finding does.",
+  );
+});
+
+// Usefulness: verifies acceptance #2422: a resumed reviewer turn with a PR in scope keeps the
+// completeness check, so a fix-turn body that drops the main change is still a blocker.
+test("a resumed reviewer turn with a PR keeps the completeness check", () => {
+  const prompt = reviewerPrompt({ prompt: "review the change", pr: 2422, resumed: true });
+  expect(prompt).toContain(
+    "Report a body or a title that leaves out the main change of the pull request as a blocker.",
+  );
+});
+
+// Usefulness: verifies the completeness check stays out of a resumed turn that names no PR, so a
+// review-only task carries no rule about a body it never reads.
+test("a resumed reviewer turn with no PR omits the PR body check", () => {
+  const prompt = reviewerPrompt({ prompt: "check the tests", resumed: true });
+  expect(prompt).not.toContain("pull request body");
+  expect(prompt).not.toContain("leaves out the main change");
 });
 
 // Usefulness: verifies #2088: the reviewer prompt states the title check against the reviewed head, which the body sentence does not.

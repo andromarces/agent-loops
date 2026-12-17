@@ -469,6 +469,10 @@ export const probeCopyRule = (place, { platform = process.platform } = {}) =>
 export const PR_BODY_SCOPE =
   "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
 
+/** The whole-change duty of a pull request body and title. The worker and orchestrator prompts share it. */
+export const PR_BODY_WHOLE_CHANGE =
+  "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head. A fix turn adds to or corrects that description, and never replaces it with the fix. Use no words that refer to an earlier head, such as `now` or `back to`.";
+
 /** The finish gate sentence that the reviewer and orchestrator prompts share. */
 export const REQUIRE_CI_GATE_SENTENCE =
   "The --require-ci finish gate re-reads GitHub and enforces the condition.";
