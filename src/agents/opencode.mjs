@@ -35,15 +35,18 @@ import { joinTextParts, separateMessageTexts } from "./opencode-text.mjs";
 const NO_DETAIL = "no provider error event in the output";
 const UNKNOWN_ERROR = "unknown error";
 
-// opencode marks a provider capacity reply on two sourced signals.
+// opencode marks a provider capacity reply on these sourced signals.
 // v0.0.0-dev-466 streams a provider overload as a `provider.internal` error whose structured
-// `status` is the provider's HTTP status, and a 503 carries a generic service-unavailable message,
-// so only 529 is marked.
+// `status` is the provider's HTTP status. A 529 is an overload, and a 503 states a temporary
+// unavailability, so both are marked as capacity whatever the message says.
 // v0.0.0-dev-973 streams a provider overload as a `provider.rate-limit` error with `status` 429
 // and the provider error code `overloaded` in the structured response body. A plain rate limit
 // carries another code, and a quota is a `provider.quota` event, so neither is marked.
 const OVERLOAD_STATUS = 429;
 const OVERLOAD_CODE = "overloaded";
+// A 503 states a temporary unavailability. CAPACITY_STATUS is shared with the other adapters, so
+// this status stays local to the OpenCode adapter (issue #2421).
+const PROVIDER_UNAVAILABLE_STATUS = 503;
 
 // opencode can also end a turn on a dropped provider connection (issue #2260). The fetch error
 // carries the `ECONNRESET` code, and the message of a transport failure holds the reset form:
@@ -527,16 +530,20 @@ function isConnectionReset(error) {
 
 /**
  * True when a terminal opencode error event is a sourced provider capacity reply: a
- * `provider.internal` 529, or a `provider.rate-limit` 429 whose JSON response body carries the
- * provider error code `overloaded`. Any other type, status, or code is a real fault or a quota,
- * which a retry does not fix.
+ * `provider.internal` 529 or 503, or a `provider.rate-limit` 429 whose JSON response body carries
+ * the provider error code `overloaded`. A 503 states a temporary unavailability, so its message
+ * does not decide, even when it names authentication. Any other type, status, or code is a real
+ * fault or a quota, which a retry does not fix.
  * @param {unknown} error the `error` field of the terminal event
  */
 function isCapacityError(error) {
   if (!isJsonObject(error)) {
     return false;
   }
-  if (error.type === "provider.internal" && error.status === CAPACITY_STATUS) {
+  if (
+    error.type === "provider.internal" &&
+    (error.status === CAPACITY_STATUS || error.status === PROVIDER_UNAVAILABLE_STATUS)
+  ) {
     return true;
   }
   return (

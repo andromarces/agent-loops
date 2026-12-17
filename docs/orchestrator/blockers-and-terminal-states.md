@@ -32,10 +32,11 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - An error envelope can carry `"transient": "capacity"`, `"transient": "connection"`, or
   `"transient": "no-route"`. It means the last failure event of the turn was a provider capacity
   reply, a dropped provider connection, or a provider report of no route to the model. It is a
-  provider outage and not a reviewer fault. OpenCode marks `"connection"` only when the last
-  failure event is a provider connection reset and the OpenCode process exited with code 1. A
-  `no-route` mark proves no retirement: a provider can report it for an available model. A turn is
-  not marked when its last failure event carries another cause.
+  provider outage and not a reviewer fault. An OpenCode `provider.internal` 503 is a capacity
+  reply, whatever its text says, including a text that names authentication. OpenCode marks
+  `"connection"` only when the last failure event is a provider connection reset and the OpenCode
+  process exited with code 1. A `no-route` mark proves no retirement: a provider can report it for
+  an available model. A turn is not marked when its last failure event carries another cause.
   - Consecutive transient failures stay marked. The runtime ignores a malformed or truncated final line.
   - The turn charged its step and gave no review result.
   - Dispatch the same turn again, after a short wait, without reading the `error` text. Raise the
@@ -44,6 +45,9 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
     rule applies. For `no-route`, dispatch the same turn again at most two times, then change the
     worker model with `set-model` (worker turn only, after the user names a valid model), or abort
     and name the no-route failure in the reason.
+  - When the worker turn left uncommitted edits (`workTree.clean: false`), the retry prompt says
+    so. It tells the worker to read `git status` and `git diff` first, then keep and finish those
+    edits.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](../reference/architecture.md#supported-agents).
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last

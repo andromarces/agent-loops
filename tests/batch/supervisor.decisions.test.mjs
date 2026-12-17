@@ -24,6 +24,7 @@ import {
   fakeGitDeps,
   noNotify,
   preparedFor,
+  valueAfter,
   waitForLaunch,
   waitForStatus,
 } from "./supervisor-helpers.mjs";
@@ -876,6 +877,80 @@ describe("batch decisions and waits", () => {
       await run;
     } finally {
       for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      await run.catch(() => {});
+    }
+  });
+
+  // Usefulness: an owner resume that arrives while the batch still runs continues the refused
+  // loop with the fallback worker model on the same transcript. Not redundant: the other live
+  // answer cases start from an exit 4 stop, not a refused worker result with a main work tree
+  // change.
+  test("a live resume answer continues a refused main work tree change with the fallback", async () => {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [242, 243], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const stopped = childDouble({
+      exitCode: 1,
+      steps: 2,
+      workerRefusalModel: "p/m1",
+      refusalMainWorkTreeChanged: [".mcp.json"],
+      abort: "worker model refused",
+    });
+    const holding = childDouble({ hold: true });
+    const continued = childDouble();
+    const children = [stopped, holding, continued];
+    let spawnIndex = 0;
+    const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
+    const git = async (args) => {
+      if (args[0] === "status") return { exitCode: 0, stdout: "", stderr: "" };
+      if (args[0] === "rev-parse") return { exitCode: 0, stdout: "c0ffee", stderr: "" };
+      if (args[0] === "ls-remote") {
+        return { exitCode: 0, stdout: `c0ffee\t${args[3]}`, stderr: "" };
+      }
+      return { exitCode: 1, stdout: "", stderr: "unexpected git" };
+    };
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        pollIntervalMs: 20,
+      },
+    });
+    try {
+      const loop = await waitForStatus(runsRoot, prepared.id, 242, "needs-owner");
+      expect(stopped.calls).toHaveLength(1);
+      expect(loop).toMatchObject({ status: "needs-owner", reason: "main-work-tree-changed" });
+      await waitForLaunch(holding);
+      expect(holding.calls).toHaveLength(1);
+      const answered = await answerDecision({
+        runsRoot,
+        batchId: prepared.id,
+        decisionId: loop.decision,
+        option: "resume",
+      });
+      expect(answered.ok).toBe(true);
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      await waitForLaunch(continued);
+      expect(continued.calls).toHaveLength(1);
+      expect(valueAfter(continued.calls[0].args, "--worker-model")).toBe("p/m2");
+      expect(valueAfter(continued.calls[0].args, "--continue-from")).toBe(
+        stopped.calls[0].transcript,
+      );
+      await run;
+    } finally {
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      for (const pending of continued.pending) pending.resolve({ exitCode: 0 });
       await run.catch(() => {});
     }
   });

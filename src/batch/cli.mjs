@@ -117,7 +117,9 @@ relaunches that loop once on its own work tree and branch with the fallback revi
 normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed
 loop. A final aborted attempt ending on a worker turn with refusedModel records the configured
 transcript worker model as refused, with null for the CLI default, and continues with
---fallback-worker-model on the same transcript and pull request. A final aborted attempt ending on
+--fallback-worker-model on the same transcript and pull request. A main work tree change in
+that result takes the owner stop first. After a resume, the loop uses the fallback, or fails
+naming the refused model when none is usable. A final aborted attempt ending on
 a worker turn with transient no-route continues with the fallback too, unless a main work tree
 change is reported or the fallback is refused at the final read; it records no refused model, so
 each fresh item still starts with the primary model. Only an item with no earlier
@@ -175,7 +177,8 @@ the options and the recommendation. \`batch answer\` binds one listed option to 
 A loop whose headless run exits 4 becomes \`needs-owner\` with reason \`pr-head-unresolved\`.
 Its status names the pull request and the next action. A loop whose last worker turn reported a
 changed main work tree becomes \`needs-owner\` with reason \`main-work-tree-changed\` when its work
-tree is clean and its branch is pushed; \`resume\` continues the same transcript.
+tree is clean and its branch is pushed; \`resume\` continues the same transcript, with the
+fallback worker model after a model refusal.
 
 \`batch status\` also reads the base advance of each loop that holds an open pull request.
 It reads the pull request through the REST pulls endpoint on the batch repository host.

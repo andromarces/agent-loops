@@ -361,9 +361,11 @@ const SHARED_PARENT_RULES = [
       text,
       /after each push/i,
       /open PR/i,
-      /updates the PR body in place/i,
-      /describes the pushed head/i,
+      /the worker updates the PR body and title in place/i,
     ),
+  (text) => expectRule(text, /whole change/i, /base branch/i, /no earlier head/i),
+  (text) => expectRule(text, /fix turn/i, /adds to or corrects/i, /never replaces it/i),
+  (text) => expectRule(text, /no words? (?:that )?refer/i, /earlier head/i, /now/, /back to/),
   // Issue #1115: the PR body holds only committed or published state and no local-only detail.
   (text) =>
     expectRule(
@@ -2615,7 +2617,29 @@ test("the shared-artifact rule checks the edited body against the first read", a
 // Usefulness: verifies #2088: the rendered headless prompt updates the PR title after a push, which the core doc test does not cover.
 test("the headless prompt updates the PR title after a push", () => {
   const prompt = initialPrompt({ task: "Implement feature X", maxSteps: 10, pr: 42 });
-  expect(prompt).toContain("It updates the PR title in place so that it describes the same head.");
+  expect(prompt).toContain("the worker updates the PR body and title in place.");
+  expect(prompt).toContain(
+    "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head.",
+  );
+});
+
+// Usefulness: verifies acceptance #2422: the reviewer docs state that an incomplete body or title is
+// a blocker, and that a missing minor detail goes in Notes. The core doc test does not reach them.
+test("the reviewer docs state the PR body completeness check", async () => {
+  const texts = [
+    [
+      "reviewer-evidence.md",
+      await readFile(join(referenceSectionsDir, "reviewer-evidence.md"), "utf8"),
+    ],
+    ["role.md", await readFile(join(repoRoot, "docs/reference/role.md"), "utf8")],
+  ];
+  for (const [name, raw] of texts) {
+    const text = raw.replace(/\s+/g, " ");
+    expectRule(text, /leaves out the main change/i, /blocker/i);
+    expectRule(text, /missing minor detail/i, /Notes/);
+    expect(text, name).toContain("leaves out the main change");
+  }
+  expect(texts[0][1].replace(/\s+/g, " ")).toMatch(/wording or style finding/i);
 });
 
 // Usefulness: verifies the reviewer-sandbox reference states the write prohibition, so a reader

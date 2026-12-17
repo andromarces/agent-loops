@@ -2311,6 +2311,88 @@ test("an unpushed or absent branch keeps the aborted failure", async () => {
   }
 });
 
+// Usefulness: a worker result that carries both refusedModel and a main work tree change takes
+// the owner stop before the worker fallback, with or without a usable fallback, and the manifest
+// holds the refused model. Not redundant: no other test combines the two fields.
+test("a refused worker result with a main work tree change stops before the fallback", async () => {
+  for (const fallbackWorkerModel of ["p/m2", undefined]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      worker: "opencode",
+      workerModel: "p/m1",
+      ...(fallbackWorkerModel === undefined ? {} : { fallbackWorkerModel }),
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const stopped = mainWorkTreeAbort({
+      steps: 2,
+      workerRefusalModel: "p/m1",
+      refusalMainWorkTreeChanged: [".mcp.json"],
+    });
+    try {
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git: scriptedGitReads(),
+          notifier: noNotify,
+          spawn: stopped.spawn,
+          installSignal: false,
+        },
+      });
+      expect(stopped.calls).toHaveLength(1);
+      expect(summary.loops[0]).toMatchObject({
+        status: "needs-owner",
+        reason: "main-work-tree-changed",
+      });
+      expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m1"]);
+    } finally {
+      await cleanupRepo(repo);
+    }
+  }
+});
+
+// Usefulness: when the clean-and-pushed gate refuses the stop of a refused worker result with a
+// main work tree change, the loop keeps the aborted failure and starts no fallback child, while
+// the manifest still holds the refused model. Not redundant: no other test covers this gate for a
+// refused result.
+test("a refused worker result with a main work tree change keeps the aborted failure when the gate refuses", async () => {
+  for (const reads of [{ status: " M src/app.mjs\n" }, { remote: "d".repeat(40) }]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const stopped = mainWorkTreeAbort({
+      steps: 2,
+      workerRefusalModel: "p/m1",
+      refusalMainWorkTreeChanged: [".mcp.json"],
+    });
+    try {
+      const { summary } = await runBatch({
+        prepared,
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          git: scriptedGitReads(reads),
+          notifier: noNotify,
+          spawn: stopped.spawn,
+          installSignal: false,
+        },
+      });
+      expect(stopped.calls).toHaveLength(1);
+      expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+      expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m1"]);
+    } finally {
+      await cleanupRepo(repo);
+    }
+  }
+});
+
 // Usefulness: the check reads the work tree path that the checkpoint recorded, without resolving or
 // rewriting it, so a Windows 8.3 short temporary name and a macOS resolved /private/var path both
 // reach Git as recorded. Not redundant: no other case compares a recorded work tree path.
