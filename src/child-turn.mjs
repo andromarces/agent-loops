@@ -47,6 +47,25 @@ import { bodyEditRulesNeeded, workerPrompt } from "./prompts/worker.mjs";
 // Default time bound of the whole post-turn shared Git read, which takes no turn signal.
 const SHARED_GIT_READ_BOUND_MS = 10_000;
 
+// Characters that JSON.stringify leaves literal and that could break or forge a log line.
+const LOG_KEY_SPECIAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * Quotes one unknown key for a warning line. JSON.stringify escapes quotes, backslashes, and the
+ * ASCII control range; each remaining control, format, line, or paragraph character becomes a
+ * visible code-point escape so a name cannot break or forge a log line.
+ * @param {string} key
+ * @returns {string}
+ */
+function logQuotedUnknownKey(key) {
+  return JSON.stringify(key).replace(LOG_KEY_SPECIAL, (character) => {
+    const codePoint = character.codePointAt(0);
+    return codePoint <= 0xffff
+      ? `\\u${codePoint.toString(16).padStart(4, "0")}`
+      : `\\u{${codePoint.toString(16)}}`;
+  });
+}
+
 // Task of the preamble-only worker turn that follows a replaced conversation.
 const PREAMBLE_ONLY_TASK =
   "No task this turn. Reply with the single word OK and change nothing. The rules above apply to every later turn.";
@@ -781,10 +800,10 @@ export async function runChild(options) {
         `${roleName}: the report record lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
       );
     }
-    if (reportUnknownKeys.length > 0) {
-      logWarn(
-        `${roleName}: the report record has unknown ${reportUnknownKeys.length === 1 ? "key" : "keys"} ${reportUnknownKeys.map((key) => JSON.stringify(key)).join(", ")}`,
-      );
+    // One warning line per unknown key keeps the general 300-character log bound from dropping
+    // names when a record carries several unknown keys.
+    for (const key of reportUnknownKeys) {
+      logWarn(`${roleName}: the report record has an unknown key ${logQuotedUnknownKey(key)}`);
     }
     // A parsed report names each label that points outside the block. The parent can then ask for
     // that result. The worker keeps its exception, and the reviewer names

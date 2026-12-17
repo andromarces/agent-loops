@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
+import { redactJsonReplacer, redactTokenUrls } from "../../src/lib/redact.mjs";
 import {
   acceptanceFailure,
   copiedTaskReportRecordLabels,
@@ -144,7 +145,7 @@ test("two unknown keys are both named", () => {
 // Usefulness: verifies a child-written unknown key is bounded to 64 code units with a visible cut
 // mark and splits no surrogate pair, so it cannot fill the envelope or send an invalid string.
 test("a long unknown key is bounded without splitting a surrogate pair", () => {
-  const key = `${"a".repeat(60)}\u{1F600}${"b".repeat(20)}`;
+  const key = `${"a".repeat(58)}\u{1F600}${"b".repeat(20)}`;
   const parsed = parseReportRecord(
     record({ conclusion: "done", why: "tests pass", blockers: "none", [key]: "value" }),
   );
@@ -153,10 +154,36 @@ test("a long unknown key is bounded without splitting a surrogate pair", () => {
   const [name] = parsed.unknownKeys;
   expect(name.length).toBeLessThanOrEqual(64);
   expect(name).not.toBe(key);
-  expect(name.endsWith("...") || name.endsWith("…")).toBe(true);
+  expect(name.endsWith("[...]")).toBe(true);
   expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)).toBe(
     false,
   );
+});
+
+// Usefulness: verifies a token URL in a key is masked before every cut position, so no token
+// fragment reaches the envelope and the later JSON replacer leaves the bounded name unchanged.
+test("a token URL in an unknown key is masked before every cut position", () => {
+  const token = "FAKETOKEN2428SECRET";
+  const url = `https://raw.githubusercontent.com?token=${token}&ref=main`;
+  const fragments = Array.from({ length: token.length - 3 }, (_, index) =>
+    token.slice(index, index + 4),
+  );
+  for (let prefix = 0; prefix <= 60; prefix++) {
+    const key = `${"a".repeat(prefix)}${url} ${"b".repeat(20)}`;
+    const parsed = parseReportRecord(
+      record({ conclusion: "done", why: "tests pass", blockers: "none", [key]: "x" }),
+    );
+    expect(parsed.unknownKeys, `prefix ${prefix}`).toHaveLength(1);
+    const [name] = parsed.unknownKeys;
+    expect(name.length, `prefix ${prefix}`).toBeLessThanOrEqual(64);
+    for (const fragment of fragments) {
+      expect(name, `prefix ${prefix} fragment ${fragment}`).not.toContain(fragment);
+    }
+    expect(redactTokenUrls(name), `prefix ${prefix}`).toBe(name);
+    const jsonName = JSON.parse(JSON.stringify(name, redactJsonReplacer));
+    expect(jsonName.length, `prefix ${prefix}`).toBeLessThanOrEqual(64);
+    expect(jsonName, `prefix ${prefix}`).toBe(name);
+  }
 });
 
 // Usefulness: verifies a secret-named environment value inside a long unknown key is redacted

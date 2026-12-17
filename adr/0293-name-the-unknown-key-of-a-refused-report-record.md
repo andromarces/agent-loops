@@ -16,11 +16,11 @@ An interactive worker turn ended with `status: "ok"`, `report: null`, and no `re
 
 ## Decision
 
-1. **Add one key-name diagnostic field.** `parseReportRecord` returns `unknownKeys` on every return path, as `[]` when there is none, computed from the same `allowed` set that refuses the record, so the two cannot disagree. `runChild` carries `reportUnknownKeys` on the result when it is non-empty and logs one `logWarn` line beside the missing-label line. `dispatchPayload` passes the field into the interactive envelope beside `reportMissingLabels`, and the headless `resultPrompt` passes it through `turnResultFields`. `parseTaskReportRecord` keeps its behavior. The field is a diagnostic only and changes no accept, refusal, charge, or repair behavior.
+1. **Add one key-name diagnostic field.** `parseReportRecord` returns `unknownKeys` on every return path, as `[]` when there is none, computed from the same `allowed` set that refuses the record, so the two cannot disagree. `runChild` carries `reportUnknownKeys` on the result when it is non-empty and logs one `logWarn` line for each unknown key beside the missing-label line. `dispatchPayload` passes the field into the interactive envelope beside `reportMissingLabels`, and the headless `resultPrompt` passes it through `turnResultFields`. `parseTaskReportRecord` keeps its behavior. The field is a diagnostic only and changes no accept, refusal, charge, or repair behavior.
 
 2. **Name every unknown key under any other refusal.** The list names each unknown key even when another refusal also applies to the same parsed object, such as a missing required key or a duplicated key, as `missingLabels` does. `verdict` is an unknown key in a worker record and an allowed key in a reviewer record.
 
-3. **Bound and redact each key name.** Each listed name is at most 64 UTF-16 code units in total, with a visible cut mark when cut, and the cut splits no surrogate pair. `redactEnvSecrets` runs on the name before the cut, because a cut inside a secret value leaves a part that the later exact-value redaction of the envelope and log does not match. The field never includes the value of the key. The number of keys has no cap, because `raw` already carries the response in the same envelope. The log line quotes each name with `JSON.stringify`, so a newline or a control character cannot break or forge a line.
+3. **Bound and redact each key name.** Each listed name is at most 64 UTF-16 code units in total, with a visible cut mark when cut, and the cut splits no surrogate pair. `redactTokenUrls(redactEnvSecrets(name))` runs on the name before the cut, so secret-named environment values and `raw.githubusercontent.com` token values leave no part that later exact-value redaction cannot match. The cut mark is `[...]`: its `[` is outside the `TOKEN_PARAM` value class, so a cut directly after `token=` stays unchanged when `redactJsonReplacer` runs on the envelope JSON. The field never includes the value of the key. The number of keys has no cap, because `raw` already carries the response in the same envelope. Each warning line quotes its key with `JSON.stringify`, then replaces every remaining character that matches `/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu` with a visible code-point escape (`\uXXXX` for the BMP and `\u{...}` above it), so a newline, control, format, line-separator, or paragraph-separator character cannot break or forge a line. Each warning line still passes through `logWarn` and keeps its general 300-character bound.
 
 4. **Name `notes` for open questions.** The worker prompt states that an open question goes in `notes`. `jsonReportBlock` stays unchanged because the reviewer prompt also reads it.
 
@@ -31,7 +31,7 @@ An interactive worker turn ended with `status: "ok"`, `report: null`, and no `re
 ## Consequences
 
 - The envelope and log name each unknown key without response text, so the parent can state the correct cause in the follow-up turn.
-- An unknown key name is bounded and redacted before its cut.
+- An unknown key name is redacted for secret-named environment values and token URLs before its cut.
 - A worker prompt names `notes` for an open question, so a child does not invent a `questions` key.
 - The accept gate, the step charge, the null-report behavior, and the absent repair turn keep their behavior.
 - A general reason field stays absent for the other refusal causes.
@@ -53,6 +53,8 @@ Andro Marces
 - [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md), decision 3
 - [ADR 0134](0134-detect-a-worker-report-label-outside-the-closing-block.md)
 - [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md)
+- [ADR 0275](0275-redact-download-token-urls-from-child-output.md)
+- [ADR 0017](0017-run-the-operator-test-command-before-each-reviewer-turn.md)
 - Code: `parseReportRecord` in `src/lib/report-record.mjs`, `runChild` in `src/child-turn.mjs`, `dispatchPayload` in `src/role/dispatch.mjs`, `resultPrompt` in `src/prompts/orchestrator.mjs`, and `workerPrompt` in `src/prompts/worker.mjs`
 - Tests: `tests/lib/report-record.test.mjs`, `tests/role/dispatch.reports.test.mjs`, `tests/prompts/orchestrator.test.mjs`, and `tests/prompts/worker.test.mjs`
 - [ADR Index](README.md)

@@ -642,11 +642,11 @@ test("worker dispatch omits reportMissingLabels for a parsed report", async () =
   expect(result.payload).not.toHaveProperty("reportMissingLabels");
 });
 
-// Usefulness: verifies a worker envelope with an unknown report key names the key beside a null
-// report and the not-run outcome, and its log line quotes a newline in the key (issue #2428).
-test("worker dispatch names an unknown report key and quotes it in the log", async () => {
+// Usefulness: verifies a worker envelope keeps the exact unknown key while each log line escapes
+// control, format, and line-separator characters into one physical warning line (issue #2428).
+test("worker dispatch names an unknown report key and escapes it in the log", async () => {
   const repo = await newCleanRepo();
-  const key = "open\nquestion";
+  const key = "open\u0085\u009b\u2028\u2029\nquestion";
   const reply =
     "```agent-loop-report\n" +
     JSON.stringify({
@@ -669,10 +669,52 @@ test("worker dispatch names an unknown report key and quotes it in the log", asy
     expect(result.payload.reportRepairOutcome).toBe("not-run");
     const warnings = errorSpy.mock.calls
       .map((call) => call.join(" "))
-      .filter((line) => line.includes(JSON.stringify(key)));
+      .filter((line) => line.includes("unknown key") || line.includes("unknown keys"));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).not.toContain(key);
-    expect(warnings[0].split("\n")).toHaveLength(1);
+    const warning = warnings[0];
+    for (const character of ["\u0085", "\u009b", "\u2028", "\u2029", "\n"]) {
+      expect(warning).not.toContain(character);
+    }
+    expect(warning).toContain("\\u0085");
+    expect(warning).toContain("\\u009b");
+    expect(warning).toContain("\\u2028");
+    expect(warning).toContain("\\u2029");
+    expect(warning).toContain("\\n");
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+// Usefulness: verifies five long unknown keys each get a named envelope entry and a separate
+// warning line, because one bounded line would drop some names (issue #2428).
+test("worker dispatch warns once for each of five long unknown keys", async () => {
+  const repo = await newCleanRepo();
+  const keys = ["alpha", "bravo", "charlie", "delta", "echo"].map(
+    (name) => `${name}-${"q".repeat(60 - name.length - 1)}`,
+  );
+  const recordValue = { conclusion: "done", why: "tests pass", blockers: "none" };
+  for (const key of keys) recordValue[key] = "x";
+  const reply = `\`\`\`agent-loop-report\n${JSON.stringify(recordValue)}\n\`\`\``;
+  const worker = recordingAdapter([async () => reply]);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      agents: { fake1: worker, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload.report).toBeNull();
+    expect(result.payload.reportUnknownKeys).toEqual(keys);
+    const warnings = errorSpy.mock.calls
+      .map((call) => call.join(" "))
+      .filter((line) => line.includes("unknown key") || line.includes("unknown keys"));
+    expect(warnings).toHaveLength(5);
+    for (const key of keys) {
+      expect(
+        warnings.some((line) => line.includes(JSON.stringify(key))),
+        key,
+      ).toBe(true);
+    }
   } finally {
     errorSpy.mockRestore();
   }

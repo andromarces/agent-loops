@@ -1,5 +1,5 @@
 import { isJsonObject } from "./json.mjs";
-import { redactEnvSecrets } from "./redact.mjs";
+import { redactEnvSecrets, redactTokenUrls } from "./redact.mjs";
 import {
   fencedLines,
   hasQuotedText,
@@ -31,7 +31,9 @@ const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
 
 // Upper bound, in UTF-16 code units, on one unknown-key name in a diagnostic (issue #2428).
 const UNKNOWN_KEY_LIMIT = 64;
-const UNKNOWN_KEY_CUT = "...";
+// Use `[...]` rather than `...`: `[` is outside the `TOKEN_PARAM` value class, so a cut directly
+// after `token=` stays unchanged by the later `redactJsonReplacer`.
+const UNKNOWN_KEY_CUT = "[...]";
 
 // The checkbox prefix that the Markdown hidden-Verdict check strips before it reads a Verdict line.
 const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
@@ -338,14 +340,15 @@ function reportValue(value, key) {
 }
 
 /**
- * One unknown key name for the diagnostic. Secret-named environment values are redacted before the
- * cut, the name is bounded to `UNKNOWN_KEY_LIMIT` code units with a cut mark, and the cut splits no
- * surrogate pair. The key value is never read.
+ * One unknown key name for the diagnostic. Secret-named environment values and
+ * `raw.githubusercontent.com` token URLs are redacted before the cut, the name is bounded to
+ * `UNKNOWN_KEY_LIMIT` code units with a cut mark, and the cut splits no surrogate pair. The key
+ * value is never read.
  * @param {string} key
  * @returns {string}
  */
 function boundedUnknownKey(key) {
-  const redacted = redactEnvSecrets(key);
+  const redacted = redactTokenUrls(redactEnvSecrets(key));
   if (redacted.length <= UNKNOWN_KEY_LIMIT) {
     return redacted;
   }
@@ -444,7 +447,7 @@ function competingVerdictsAgree(response, verdict) {
  * its verdict, and a competing Verdict line in the response must agree with it (decision 4).
  * `missingLabels` names each required label that a parsed JSON object lacks, and `unknownKeys`
  * names each key outside the role's allowed set, so the caller can tell the parent what the record
- * needs without response text. A key name is bounded and redacted. `allowTrailingText` is for an
+ * needs without response text. A key name is redacted and bounded. `allowTrailingText` is for an
  * init task that holds instructions after its record; a child response keeps the last-text rule.
  * @param {string} response
  * @param {{ reviewer?: boolean, allowTrailingText?: boolean }} [options]
