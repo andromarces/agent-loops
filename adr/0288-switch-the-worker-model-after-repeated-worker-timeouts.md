@@ -19,11 +19,20 @@ The replaced part is decision 6's notification event list, which gains the secon
 in a row in a loop's streak. The notifier mechanics and every other decision, consequence, and
 acceptance check stay in force.
 
+This ADR also partially supersedes
+[ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
+The replaced rule is decision 7's rule that only a loop's own final-aborted worker refusal, or its
+own final-aborted no-route turn, grants fallback to a loop with an earlier attempt. Its own two
+consecutive worker timeouts in the running child also switch that loop to the fallback model,
+with no abort. Every other rule of decision 7 and every other decision, consequence, and
+alternative of ADR 0274 stays in force.
+
 No rule of [ADR 0026](0026-detect-a-changed-resolved-model-on-continue-from.md),
 [ADR 0127](0127-notify-when-only-owner-merges-remain.md),
 [ADR 0219](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md),
-[ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md), or
-[ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md) changes.
+or [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md) changes. ADR 0276
+decision 7 extends the final-aborted no-route fallback and stays in force; the running-child
+timeout switch adds a separate condition and reuses its existing fallback fields.
 
 ## Date
 
@@ -43,7 +52,7 @@ and the owner chose a fallback model by setting the flag.
 ## Decision
 
 1. **Count worker timeouts in the headless run.** `src/runtime.mjs` counts worker turns that end
-   by the turn timeout, in a row, in one headless process. The limit is one constant, 2. Any
+   by the turn timeout, in a row, in one headless process. The limit is one exported constant, 2. Any
    worker result that is not a timeout resets the count, whatever its status. A worker model
    switch resets it. A new attempt starts at 0. A reviewer turn neither counts nor resets. The
    child-turn result carries the structured `timedOut: true` mark, never the error text. The
@@ -54,10 +63,15 @@ and the owner chose a fallback model by setting the flag.
    it is set, differs from the current worker model under the shared comparison, and no step
    limit condition stops the turn. It starts a new worker session, keeps the worker CLI and
    effort, and keeps the reviewer and orchestrator sessions, steps, branch, and pull request. It
-   clears every session-bound worker field that `restoreSessions` clears for a changed role, and
-   records the model change in `modelChanges`. The transcript `roles.worker.model` names the
-   fallback, so a later `batch resume` or `--continue-from` continues on it with no new
-   exception. A run without the flag changes no model or session.
+   clears every session-bound worker field that `restoreSessions` clears for a changed role, sets
+   the worker prompt-byte sum to 0 through `settleSessionPromptBytes` (ADR 0255), and records the
+   model change in `modelChanges`. After the result event, the switch awaits the model-change
+   callback; `src/cli.mjs` records the change and writes the transcript there, so a hard kill
+   leaves the fallback model, a null worker session, the change record, and the note mark on
+   disk before the timeout report. Only a switch adds that write, and a failed write warns as
+   other transcript writes do. The transcript `roles.worker.model` names the fallback, so a later
+   `batch resume` or `--continue-from` continues on it with no new exception. A run without the
+   flag changes no model or session.
 3. **Order with the other stops.** A timed-out result that carries a non-empty
    `mainWorkTreeChanged` does not switch: the owner stop of
    [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) and
@@ -66,8 +80,11 @@ and the owner chose a fallback model by setting the flag.
 4. **Tell the worker and orchestrator.** The first turn of the new worker session gets the init
    task as any new session does and one short code-injected note: the work tree can hold
    uncommitted edits of the timed-out turns, and the worker reads `git status` and `git diff`
-   first and keeps and finishes them. The note uses the existing `workerNote` route and does not
-   lose a pending operator worker note. The orchestrator gets one on-demand result-prompt line
+   first and keeps and finishes them. The note uses the existing `workerNote` route. Its mark
+   lives on the worker role record, `restoreSessions` carries it to a continued run, and it clears
+   only after a worker turn that received the note returns. A pending operator worker note joins
+   the timeout note; an operator note that a worker turn already received is not replayed on the
+   new session. The orchestrator gets one on-demand result-prompt line
    only on the result that caused the switch: the next worker turn is a new session on another
    model, so its prompt must be self-contained. Every other prompt keeps its exact bytes.
 5. **Pass the fallback to the child.** The headless command accepts
@@ -75,9 +92,11 @@ and the owner chose a fallback model by setting the flag.
    and OpenCode variant and effort checks as the batch flag. The batch passes it only when its
    `--fallback-worker-model` is set, is not refused, differs from the model that child launches
    with, and the item is not review-only.
-6. **Tell the owner in every batch.** At each count of 2 or more, the headless child reports the
-   loop's count and whether it switched to the supervisor at that moment over its Node IPC
-   channel. The supervisor validates the message shape and ignores anything else. It prints
+6. **Tell the owner in every batch.** The child emits the timed-out turn's result event first,
+   then applies a switch and awaits the transcript write, then sends the timeout report at that
+   moment over its Node IPC channel. At each count of 2 or more, it reports the loop's count and
+   whether it switched to the supervisor. The supervisor validates the message shape and ignores
+   anything else. It prints
    `issue <n>: <count> worker timeouts in a row; continuing with the fallback worker model <model>`
    or `issue <n>: <count> worker timeouts in a row; the worker model is unchanged`, and sends one
    desktop notification per streak at count 2. Without a fallback this report is the whole action
@@ -94,8 +113,11 @@ and the owner chose a fallback model by setting the flag.
 - A repeated worker timeout either switches to the set fallback with a new worker session, or
   tells the owner with one progress line and one notification at count 2. The owner can be away.
 - A timed-out worker turn charges its step as before; the switch spends no extra step.
-- The transcript records the worker model in use after the switch, and `modelChanges` records
-  the change in the existing shape.
+- The transcript records the worker model in use after the switch, the null worker session, the
+  pending timeout note mark, and the zero prompt-byte sum before the report; `modelChanges`
+  records the change in the existing shape.
+- A continuation from that transcript starts the next worker turn with the timeout note once,
+  and a consumed operator worker note is not replayed on the new session.
 - A new worker session gets the init task and the uncommitted-edits note, and the orchestrator
   gets one prompt rule only on the switch result.
 - A variable timeout does not move other loops, queued items, or the refused-model set.
@@ -125,7 +147,10 @@ Andro Marces
 - [PR #2444: Switch the worker model after repeated worker timeouts](https://github.com/andromarces/agent-loops/pull/2444)
 - [ADR 0106: Run several issue loops in one foreground batch](0106-foreground-batch-scheduling.md)
 - [ADR 0110: Release batch loop slots on owner decisions, resume after merges, and notify](0110-release-batch-slots-on-owner-decisions.md)
+- [ADR 0229: Resume a task replacement that stopped a worker turn with uncommitted edits](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
+- [ADR 0255: Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0282: Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md)
 - Implementation: `src/runtime.mjs`, `src/child-turn.mjs`, `src/prompts/orchestrator.mjs`, `src/lib/continuation.mjs`, `src/lib/args.mjs`, `src/lib/worker-timeout-report.mjs`, `src/cli.mjs`, `src/batch/worker.mjs`, `src/batch/launch.mjs`, `src/batch/supervisor.mjs`
 - Tests: `tests/runtime.test.mjs`, `tests/prompts/orchestrator.test.mjs`, `tests/lib/continuation.test.mjs`, `tests/cli.args.test.mjs`, `tests/role/dispatch.test.mjs`, `tests/batch/worker.test.mjs`, `tests/batch/worker.cancel.test.mjs`, `tests/batch/supervisor.notifications.test.mjs`

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -34,6 +35,7 @@ vi.mock("execa", async (importOriginal) => {
 
 import { execa } from "execa";
 import { main } from "../src/cli.mjs";
+import { ExecError } from "../src/lib/exec.mjs";
 import { printHelp } from "../src/help.mjs";
 import { setLogsToStderr } from "../src/lib/log.mjs";
 import { parseRoleArgs } from "../src/role/index.mjs";
@@ -146,6 +148,169 @@ test("successful finish run writes transcript with exitCode 0", async () => {
     expect(transcript.error).toBeNull();
     // One orchestrator CLI call, its validated finish action, then the gate record (#393).
     expect(transcript.events.map((event) => event.type)).toEqual(["invocation", "action", "gate"]);
+  });
+});
+
+// Usefulness: a worker timeout switch writes the changed transcript before the IPC report, also
+// when the transcript is inside the work tree, and a continuation receives the timeout note once.
+test("a worker timeout switch writes the transcript before the report and continues with the note", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    const continuedPath = `${repo}-continued.json`;
+    const timeoutNote =
+      "The work tree can hold uncommitted edits from the timed-out turns. Read `git status` and `git diff` first, and keep and finish them.";
+    const seen = [];
+    const originalSend = process.send;
+    const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
+    process.send = (message, callback) => {
+      const transcript = JSON.parse(readFileSync(transcriptPath, "utf8"));
+      seen.push({ message, transcript });
+      if (typeof callback === "function") callback(null);
+    };
+    Object.defineProperty(process, "connected", {
+      value: true,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      let orchestratorCalls = 0;
+      const firstAgents = {
+        codex: {
+          async run() {
+            orchestratorCalls += 1;
+            if (orchestratorCalls <= 2) {
+              return JSON.stringify({
+                action: "run_worker",
+                prompt: `Worker turn ${orchestratorCalls}`,
+              });
+            }
+            return JSON.stringify({ action: "abort", reason: "stop after the report" });
+          },
+        },
+        claude: {
+          async run() {
+            throw new ExecError("timeout", { timedOut: true });
+          },
+        },
+        agy: {
+          async run() {
+            return "reviewer ok";
+          },
+        },
+      };
+      await main(
+        [
+          "--orchestrator",
+          "codex",
+          "--worker",
+          "claude",
+          "--reviewer",
+          "agy",
+          "--task",
+          "Timeout task",
+          "--cwd",
+          repo,
+          "--transcript",
+          transcriptPath,
+          "--worker-model",
+          "primary",
+          "--fallback-worker-model",
+          "fallback",
+          "--max-steps",
+          "5",
+        ],
+        firstAgents,
+      );
+      expect(process.exitCode).toBe(1);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].message).toEqual({
+        type: "worker-timeouts",
+        count: 2,
+        fallbackWorkerModel: "fallback",
+      });
+      const saved = seen[0].transcript;
+      expect(saved.roles.worker).toMatchObject({
+        model: "fallback",
+        sessionId: null,
+        timeoutWorkerNotePending: true,
+        sessionPromptBytes: 0,
+      });
+      expect(saved.modelChanges).toEqual([
+        { role: "worker", from: "primary", to: "fallback", at: expect.any(String) },
+      ]);
+      const savedWorkerResults = saved.events.filter(
+        (event) => event.type === "result" && event.role === "worker",
+      );
+      expect(savedWorkerResults).toHaveLength(2);
+      expect(savedWorkerResults.at(-1).result.timedOut).toBe(true);
+
+      let continuationCalls = 0;
+      let continuedWorkerPrompt = null;
+      const secondAgents = {
+        codex: {
+          async run() {
+            continuationCalls += 1;
+            if (continuationCalls === 1) {
+              return JSON.stringify({
+                action: "run_worker",
+                prompt: "Finish the work after the switch.",
+              });
+            }
+            return JSON.stringify({
+              action: "finish",
+              summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+            });
+          },
+        },
+        claude: {
+          async run(state, prompt) {
+            continuedWorkerPrompt = prompt;
+            state.sessionId ??= "continued-worker-session";
+            return "Conclusion: done\nWhy: ok\nBlockers: none";
+          },
+        },
+        agy: {
+          async run() {
+            return "reviewer ok";
+          },
+        },
+      };
+      await main(
+        [
+          "--orchestrator",
+          "codex",
+          "--worker",
+          "claude",
+          "--reviewer",
+          "agy",
+          "--task",
+          "Timeout task",
+          "--cwd",
+          repo,
+          "--continue-from",
+          transcriptPath,
+          "--transcript",
+          continuedPath,
+          "--worker-model",
+          "fallback",
+          "--max-steps",
+          "5",
+        ],
+        secondAgents,
+      );
+      expect(process.exitCode).toBe(0);
+      expect(continuedWorkerPrompt).toContain(timeoutNote);
+      expect(continuedWorkerPrompt.split(timeoutNote)).toHaveLength(2);
+      const continued = JSON.parse(await readFile(continuedPath, "utf8"));
+      expect(continued.roles.worker.model).toBe("fallback");
+      expect(continued.roles.worker.timeoutWorkerNotePending).toBeUndefined();
+      await removePath(continuedPath);
+    } finally {
+      if (originalSend === undefined) delete process.send;
+      else process.send = originalSend;
+      if (originalConnected === undefined) delete process.connected;
+      else Object.defineProperty(process, "connected", originalConnected);
+      await removePath(continuedPath);
+    }
   });
 });
 

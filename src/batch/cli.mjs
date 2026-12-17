@@ -124,7 +124,8 @@ a worker turn with transient no-route continues with the fallback too, unless a 
 change is reported or the fallback is refused at the final read; it records no refused model, so
 each fresh item still starts with the primary model. Only an item with no earlier
 attempt starts with the fallback after that refusal, or is skipped when the selected model is
-refused; a started loop changes only after its own refusal or no-route abort. The setting and
+refused; a started loop changes only after its own refusal or no-route abort, or when its
+running child switches after repeated worker timeouts. The setting and
 refused models survive batch resume. The child also switches the worker model, with a new worker
 session, after two worker turns in a row end by --timeout when a usable fallback is passed; a
 timeout records no refused model and changes no other loop. The batch prints one progress line

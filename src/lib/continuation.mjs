@@ -54,6 +54,8 @@ export async function readContinuation(path) {
       (earlier.sessionId !== null && typeof earlier.sessionId !== "string") ||
       (earlier.sessionUnconfirmed !== undefined &&
         typeof earlier.sessionUnconfirmed !== "boolean") ||
+      (earlier.timeoutWorkerNotePending !== undefined &&
+        typeof earlier.timeoutWorkerNotePending !== "boolean") ||
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
@@ -431,6 +433,7 @@ export function clearChangedRoleSession(role) {
   delete role.conversationReplaced;
   delete role.pendingFullRules;
   delete role.bodyEditRulesPending;
+  delete role.timeoutWorkerNotePending;
   delete role.taskSentTo;
   delete role.resolvedModel;
   delete role.resolvedModelSource;
@@ -538,6 +541,13 @@ export function restoreSessions(roles, earlier, cwd) {
       earlier.roles[role].taskSentTo === roles[role].sessionId
     ) {
       roles[role].taskSentTo = roles[role].sessionId;
+    }
+    // The pending timeout note belongs to the next worker turn, even when that turn starts a new
+    // session with no id yet. A continuation carries the mark so the first worker turn gets it.
+    if (role === "worker" && earlier.roles[role].timeoutWorkerNotePending === true) {
+      roles[role].timeoutWorkerNotePending = true;
+    } else {
+      delete roles[role].timeoutWorkerNotePending;
     }
     // A model id or null (unresolved) carries over; an absent or malformed value is "not reported".
     const resolved = earlier.roles[role].resolvedModel;

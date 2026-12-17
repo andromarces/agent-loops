@@ -354,6 +354,7 @@ async function runTimeoutCase({
   orchestratorReplies,
   fallbackWorkerModel = null,
   maxSteps = 8,
+  workerNote = null,
   cwd,
   cleanup,
 }) {
@@ -375,6 +376,7 @@ async function runTimeoutCase({
       timeout: 10,
       copyLocalFiles: false,
       fallbackWorkerModel,
+      workerNote,
       onModelChange: (role, from, to, at) => modelChanges.push({ role, from, to, at }),
       onWorkerTimeouts: (report) => reports.push(report),
       onEvent: (event) => events.push(event),
@@ -442,7 +444,12 @@ test("two worker timeouts switch the model and start a new worker session", asyn
       model: "primary",
     });
     expect(state.worker.calls[2]).toMatchObject({ sessionId: null, model: "fallback" });
-    expect(state.worker.calls[2].state).toMatchObject({ sessionId: null, model: "fallback" });
+    expect(state.worker.calls[2].state).toMatchObject({
+      sessionId: null,
+      model: "fallback",
+      timeoutWorkerNotePending: true,
+    });
+    expect(state.roles.worker.timeoutWorkerNotePending).toBeUndefined();
     for (const key of [
       "sessionUnconfirmed",
       "conversationReplaced",
@@ -474,6 +481,160 @@ test("two worker timeouts switch the model and start a new worker session", asyn
     expect(state.orchestrator.recorded[3].prompt).not.toContain(
       "next worker turn is a new session on another model",
     );
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: the switch awaits the model-change write before it reports the streak, and the
+// role record carries the pending timeout note and a zero prompt-byte sum at the write.
+test("the timeout switch awaits the model change write before reporting", async () => {
+  const repo = await cleanRepo();
+  const order = [];
+  const reports = [];
+  let written = null;
+  const worker = trackingWorker([timeoutError, timeoutError, CHILD_REPORT]);
+  const orchestrator = scripted([
+    workAction("one"),
+    workAction("two"),
+    workAction("three"),
+    WORKER_TIMEOUT_FINISH,
+  ]);
+  const roles = {
+    orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+    worker: { kind: "work", model: "primary", effort: "high", sessionId: null },
+    reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+  };
+  try {
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd: repo,
+      maxSteps: 8,
+      timeout: 10,
+      copyLocalFiles: false,
+      fallbackWorkerModel: "fallback",
+      onEvent: (event) => {
+        if (event.type === "result" && event.role === "worker") {
+          order.push("result-" + event.stepsUsed);
+        }
+      },
+      onModelChange: async (role, from, to) => {
+        order.push("change-start");
+        written = {
+          role,
+          from,
+          to,
+          model: roles.worker.model,
+          sessionId: roles.worker.sessionId,
+          sessionPromptBytes: roles.worker.sessionPromptBytes,
+          timeoutWorkerNotePending: roles.worker.timeoutWorkerNotePending,
+        };
+        await Promise.resolve();
+        order.push("change-done");
+      },
+      onWorkerTimeouts: (report) => {
+        order.push("report");
+        reports.push(report);
+      },
+      roles,
+      agents: {
+        orch: orchestrator,
+        work: worker,
+        rev: scripted([CHILD_REPORT]),
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(order.slice(0, 5)).toEqual([
+      "result-1",
+      "result-2",
+      "change-start",
+      "change-done",
+      "report",
+    ]);
+    expect(reports).toEqual([{ count: 2, fallbackWorkerModel: "fallback" }]);
+    expect(written).toEqual({
+      role: "worker",
+      from: "primary",
+      to: "fallback",
+      model: "fallback",
+      sessionId: null,
+      sessionPromptBytes: 0,
+      timeoutWorkerNotePending: true,
+    });
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a consumed worker note is not replayed on the new worker session after the switch,
+// while turn 3 receives only the timeout note.
+test("a consumed worker note is not replayed on the new worker session", async () => {
+  const repo = await cleanRepo();
+  const operatorNote = "The operator note belongs to the first worker turn.";
+  const state = await runTimeoutCase({
+    cwd: repo,
+    fallbackWorkerModel: "fallback",
+    workerNote: operatorNote,
+    workerReplies: [timeoutError, timeoutError, CHILD_REPORT],
+    orchestratorReplies: [
+      workAction("one"),
+      workAction("two"),
+      workAction("three"),
+      WORKER_TIMEOUT_FINISH,
+    ],
+  });
+  try {
+    expect(state.result.exitCode).toBe(0);
+    expect(state.worker.calls[0].prompt).toContain(operatorNote);
+    expect(state.worker.calls[1].prompt).not.toContain(operatorNote);
+    expect(state.worker.calls[2].prompt).not.toContain(operatorNote);
+    expect(state.worker.calls[2].prompt).toContain(TIMEOUT_NOTE);
+    expect(state.worker.calls[2].prompt.split(TIMEOUT_NOTE)).toHaveLength(2);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: a pending timeout note joins a pending operator note on the first worker turn and
+// clears only after that worker turn returns.
+test("a pending timeout note joins a pending operator note once", async () => {
+  const repo = await cleanRepo();
+  const operatorNote = "The operator note belongs to this first worker turn.";
+  try {
+    const worker = trackingWorker([CHILD_REPORT, CHILD_REPORT]);
+    const orchestrator = scripted([workAction("one"), workAction("two"), WORKER_TIMEOUT_FINISH]);
+    const roles = {
+      orchestrator: { kind: "orch", model: null, effort: null, sessionId: null },
+      worker: {
+        kind: "work",
+        model: "fallback",
+        effort: "high",
+        sessionId: null,
+        timeoutWorkerNotePending: true,
+      },
+      reviewer: { kind: "rev", model: null, effort: null, sessionId: null },
+    };
+    const result = await runLoop({
+      task: "Task 2435",
+      cwd: repo,
+      maxSteps: 8,
+      timeout: 10,
+      copyLocalFiles: false,
+      workerNote: operatorNote,
+      roles,
+      agents: {
+        orch: orchestrator,
+        work: worker,
+        rev: scripted([CHILD_REPORT]),
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(worker.calls[0].prompt).toContain(operatorNote);
+    expect(worker.calls[0].prompt).toContain(TIMEOUT_NOTE);
+    expect(worker.calls[0].prompt.split(TIMEOUT_NOTE)).toHaveLength(2);
+    expect(worker.calls[1].prompt).not.toContain(operatorNote);
+    expect(worker.calls[1].prompt).not.toContain(TIMEOUT_NOTE);
+    expect(roles.worker.timeoutWorkerNotePending).toBeUndefined();
   } finally {
     await removePath(repo);
   }

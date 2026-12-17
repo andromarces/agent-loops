@@ -8,7 +8,7 @@ import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
-import { parseWorkerTimeoutReport } from "../lib/worker-timeout-report.mjs";
+import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
@@ -740,7 +740,7 @@ export function createLoopLauncher({
           },
         );
       }
-      if (report.count === 2) {
+      if (report.count === WORKER_TIMEOUT_LIMIT) {
         Promise.resolve(
           notify({
             kind: "worker-timeout",

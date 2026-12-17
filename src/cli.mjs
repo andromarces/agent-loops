@@ -622,8 +622,10 @@ export async function main(
           task: options.task,
           workerNote: options.workerNote,
           fallbackWorkerModel: options.fallbackWorkerModel,
-          onModelChange: (role, from, to, at) =>
-            recordModelChange(transcriptData, role, from, to, at),
+          onModelChange: async (role, from, to, at) => {
+            recordModelChange(transcriptData, role, from, to, at);
+            await writeTranscript();
+          },
           onWorkerTimeouts: sendWorkerTimeoutReport,
           cwd: options.cwd,
           maxSteps: options.maxSteps,

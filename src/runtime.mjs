@@ -1,6 +1,7 @@
 import { defaultAgents } from "./agents/index.mjs";
 import { sameModel } from "./lib/agent-kinds.mjs";
 import { clearChangedRoleSession } from "./lib/continuation.mjs";
+import { WORKER_TIMEOUT_LIMIT } from "./lib/worker-timeout-report.mjs";
 import {
   byteLength,
   clearRoleSession,
@@ -50,9 +51,7 @@ import { initialPrompt, planModeRetryPrompt, resultPrompt } from "./prompts/orch
  */
 export const UNRESOLVED_COMPARE_EXIT = 4;
 
-// The worker timeout limit and the note that the first turn of the new worker session carries
-// after a switch (ADR 0288).
-const WORKER_TIMEOUT_LIMIT = 2;
+// The note that the first turn of the new worker session carries after a switch (ADR 0288).
 const WORKER_TIMEOUT_NOTE =
   "The work tree can hold uncommitted edits from the timed-out turns. Read `git status` and `git diff` first, and keep and finish them.";
 
@@ -129,7 +128,8 @@ function isRetryablePlanModeAbort(action, { orchestratorTurns, orchestratorKind 
  * The batch passes the uncommitted state of a work tree that a task replacement stopped.
  * `fallbackWorkerModel`: the worker model selected after two timed-out worker turns in a row.
  * It keeps the worker CLI and effort and starts a new worker session; null keeps the model.
- * `onModelChange(role, from, to, at)` records a worker model switch.
+ * `onModelChange(role, from, to, at)` records a worker model switch and is awaited before the
+ * timeout report; the CLI writes the transcript there.
  * `onWorkerTimeouts({ count, fallbackWorkerModel })` reports each timeout count of two or more.
  * `reviewerSandbox`: the mode of a Codex reviewer turn: `none` (default, runs
  * `danger-full-access`), `read-only`, or `workspace-write` with network off. A
@@ -189,7 +189,6 @@ export async function runLoop(options) {
 
   const { orchestrator, worker, reviewer } = roles;
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
-  let timeoutWorkerNotePending = false;
   let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
@@ -460,12 +459,13 @@ export async function runLoop(options) {
     const isWorkerDispatch = action.action === "run_worker";
     const targetRole = isWorkerDispatch ? worker : reviewer;
     const roleName = isWorkerDispatch ? "worker" : "reviewer";
-    const sendWorkerNote = isWorkerDispatch && (workerNotePending || timeoutWorkerNotePending);
+    const sendWorkerNote =
+      isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
     const pendingWorkerNotes = [];
     if (workerNotePending && typeof workerNote === "string" && workerNote.trim() !== "") {
       pendingWorkerNotes.push(workerNote);
     }
-    if (timeoutWorkerNotePending) pendingWorkerNotes.push(WORKER_TIMEOUT_NOTE);
+    if (worker.timeoutWorkerNotePending === true) pendingWorkerNotes.push(WORKER_TIMEOUT_NOTE);
     let workerModelSwitched = false;
 
     let result;
@@ -522,8 +522,14 @@ export async function runLoop(options) {
     }
     if (sendWorkerNote) {
       workerNotePending = false;
-      timeoutWorkerNotePending = false;
+      delete worker.timeoutWorkerNotePending;
     }
+    if (result.status === "ok" && result.report) {
+      targetRole.lastReport = checkpointReport(result.report);
+      targetRole.lastReportAt = new Date().toISOString();
+      latestChildReport = result.report;
+    }
+    onEvent({ type: "result", role: roleName, result, stepsUsed });
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
@@ -547,9 +553,9 @@ export async function runLoop(options) {
           const at = new Date().toISOString();
           worker.model = fallback;
           clearChangedRoleSession(worker);
-          onModelChange?.("worker", from, fallback, at);
-          timeoutWorkerNotePending = true;
-          if (typeof workerNote === "string" && workerNote.trim() !== "") workerNotePending = true;
+          settleSessionPromptBytes(worker, 0);
+          worker.timeoutWorkerNotePending = true;
+          await onModelChange?.("worker", from, fallback, at);
           workerModelSwitched = true;
           switched = fallback;
           workerTimeoutStreak = 0;
@@ -561,12 +567,6 @@ export async function runLoop(options) {
         workerTimeoutStreak = 0;
       }
     }
-    if (result.status === "ok" && result.report) {
-      targetRole.lastReport = checkpointReport(result.report);
-      targetRole.lastReportAt = new Date().toISOString();
-      latestChildReport = result.report;
-    }
-    onEvent({ type: "result", role: roleName, result, stepsUsed });
 
     // Set whatever the turn returned: a reviewer turn that ended in a handled error
     // is still the report a `review-only` finish records. The replay of a

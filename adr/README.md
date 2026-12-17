@@ -218,7 +218,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0271 — [Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) — accepted
 - 0272 — [Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) — accepted
 - 0273 — [Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md) — accepted
-- 0274 — [Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) — partially-superseded — Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Partially superseded by [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md).
+- 0274 — [Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md) — partially-superseded — Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md). Partially superseded by [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md). Partially superseded by [ADR 0288](0288-switch-the-worker-model-after-repeated-worker-timeouts.md).
 - 0275 — [Redact download-token URLs from child output](0275-redact-download-token-urls-from-child-output.md) — accepted
 - 0276 — [Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md) — accepted
 - 0277 — [Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md) — accepted
