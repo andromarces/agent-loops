@@ -38,6 +38,18 @@ function ownStartTimeOnce() {
   return ownStamp;
 }
 
+/**
+ * Returns the stale-claim rule of one batch and item: this batch's own dead claim, or a dead claim
+ * whose owner loop checkpoint is `failed`.
+ */
+export function staleClaimRule({ runsRoot, batchId, issue }) {
+  return async (record) => {
+    if (record.batchId === batchId) return true;
+    const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
+    return owner?.status === "failed";
+  };
+}
+
 /** One line of the failure text, without the child argument list, for a loop reason. */
 function spawnFailureText(error) {
   const cause = error?.cause?.message ?? error?.originalMessage ?? error?.message;
@@ -283,13 +295,7 @@ export function createLoopLauncher({
             pid: process.pid,
             startTime: await ownStartTimeOnce(),
           },
-          {
-            onStale: async (record) => {
-              if (record.batchId === batchId) return true;
-              const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
-              return owner?.status === "failed";
-            },
-          },
+          { onStale: staleClaimRule({ runsRoot, batchId, issue }) },
         );
     if (!claimResult.acquired) {
       // A setup retry that loses the claim stays failed with reason setup-failed. It writes no

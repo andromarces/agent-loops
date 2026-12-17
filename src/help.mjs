@@ -182,7 +182,10 @@ Subcommands:
                                 task-<id>. Accepts --reason <text>, --keep-claim (default),
                                 and --release-claim. The two claim flags cannot be combined.
                                 The stopped loop keeps its work tree, branch, and pull
-                                request; the checkpoint records its reason and claim.
+                                request; the checkpoint records its reason and claim. On an
+                                item already stopped, --release-claim releases only its kept
+                                claim and changes only claimState; --reason keeps the stored
+                                reason.
   agent-loop batch set-task     Replace the task text of a queued, waiting, paused, or
                                 running item. Requires --batch <id>, --item <item id>, and
                                 exactly one of --task <text> or --task-file <path>. A
@@ -194,7 +197,10 @@ Subcommands:
                                 It deletes only the batch store, after every loop is terminal
                                 and no pending decision, live claim or reclaimable stale claim
                                 of this batch, live supervisor or lock, or work-tree root keeps
-                                it. A running, interrupted, needs-owner,
+                                it. A dead claim of this batch keeps the store for a failed
+                                loop, and for a stopped loop until agent-loop batch stop
+                                --batch <id> --item <item> --release-claim releases it. A
+                                running, interrupted, needs-owner,
                                 paused, or otherwise unfinished batch keeps the store and
                                 exits 1 with the reason. A linked batches or store directory is
                                 refused with exit 1. A failed rename keeps the store; run the

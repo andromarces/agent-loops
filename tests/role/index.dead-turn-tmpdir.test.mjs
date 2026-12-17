@@ -292,40 +292,120 @@ async function readTurnLiveness(
   settleDeadline,
   { now = () => performance.now(), probe = processStartTime } = {},
 ) {
-  const cache = startTimeCache({
+  // One single-use cache for all three roles, with a per-role wrapper that records what its call got.
+  const outcomesByKey = new Map();
+  let active;
+  const record = (state, outcome) => {
+    state.outcome = outcome;
+    outcomesByKey.set(state.key, { ...outcome });
+  };
+  const shared = startTimeCache({
     probe: (pid) => {
-      const timeoutMs = Math.floor(deadline - now()) - LIVENESS_SETTLE_RESERVE_MS;
+      const state = active;
+      state.ran = true;
+      const launchedAt = now();
+      const timeoutMs = Math.floor(deadline - launchedAt) - LIVENESS_SETTLE_RESERVE_MS;
       if (timeoutMs < 1) {
+        record(state, { status: "no-budget", stamp: null });
         return null;
       }
-      return probe(pid, { timeoutMs });
+      let pending;
+      try {
+        pending = probe(pid, { timeoutMs });
+      } catch (error) {
+        record(state, {
+          status: "error",
+          stamp: null,
+          returnedAt: now(),
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+      return Promise.resolve(pending).then(
+        (stamp) => {
+          const valid = typeof stamp === "string" && stamp.length > 0;
+          record(state, {
+            status: valid ? "stamp" : "empty",
+            stamp: valid ? stamp : null,
+            returnedAt: now(),
+          });
+          return stamp;
+        },
+        (error) => {
+          record(state, {
+            status: "error",
+            stamp: null,
+            returnedAt: now(),
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
+        },
+      );
     },
     monotonic: now,
   });
+  const roleCache = () => {
+    const outcome = { status: "not-probed" };
+    const cache = {
+      async probe(pid, recorded) {
+        const state = { key: `${pid}\u0000${recorded}`, ran: false };
+        active = state;
+        try {
+          const stamp = await shared.probe(pid, recorded);
+          if (state.ran) {
+            Object.assign(outcome, state.outcome);
+          } else {
+            const cached = outcomesByKey.get(state.key);
+            if (cached !== undefined) Object.assign(outcome, cached);
+          }
+          return stamp;
+        } catch (error) {
+          if (state.ran && state.outcome !== undefined) Object.assign(outcome, state.outcome);
+          throw error;
+        }
+      },
+      forget(pid) {
+        shared.forget(pid);
+      },
+    };
+    return { cache, outcome };
+  };
+  const lockRead = roleCache();
+  const childRead = roleCache();
+  const fakeRead = roleCache();
   const [lock, childAlive, fakeAlive] = await Promise.all([
     readLiveness(
-      lockHeld(lockFile, cache),
+      lockHeld(lockFile, lockRead.cache),
       deadline,
       `the state lock read for pid ${lockPid ?? "none"}`,
       settleDeadline,
       now,
     ),
     readLiveness(
-      ownerAlive(child, cache),
+      ownerAlive(child, childRead.cache),
       deadline,
       `the child liveness read for pid ${child.pid}`,
       settleDeadline,
       now,
     ),
     readLiveness(
-      ownerAlive(fake, cache),
+      ownerAlive(fake, fakeRead.cache),
       deadline,
       `the fake codex liveness read for pid ${fake.pid}`,
       settleDeadline,
       now,
     ),
   ]);
-  return { lock, child: childAlive, fake: fakeAlive };
+  return {
+    lock,
+    child: childAlive,
+    fake: fakeAlive,
+    probes: {
+      lock: { ...lockRead.outcome },
+      child: { ...childRead.outcome },
+      fake: { ...fakeRead.outcome },
+    },
+  };
 }
 
 /**
@@ -357,7 +437,7 @@ function liveBelow(rootPid, table, childStartTime) {
 }
 
 const PROCESS_TABLE_READ =
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}},Name | ConvertTo-Json -Compress";
+  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{Name='CreationSeconds';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeSeconds()}},@{Name='CreationMillis';Expression={[DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()}},Name | ConvertTo-Json -Compress";
 
 /**
  * Maps one reader outcome and its output to `{ value }` or `{ error }`. As the product's
@@ -382,13 +462,21 @@ function descendantReadResult(outcome, stdout, rootPid, childStartTime) {
   } catch {
     return { error: "the process-table read returned output that is not JSON" };
   }
-  const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
-    pid: Number(row?.ProcessId),
-    ppid: Number(row?.ParentProcessId),
-    created: row?.CreationSeconds ?? null,
-    name: String(row?.Name ?? ""),
-  }));
-  return { value: liveBelow(rootPid, rows, childStartTime) };
+  const rows = (Array.isArray(parsed) ? parsed : [parsed]).map((row) => {
+    const millis = Number(row?.CreationMillis);
+    return {
+      pid: Number(row?.ProcessId),
+      ppid: Number(row?.ParentProcessId),
+      created: row?.CreationSeconds ?? null,
+      createdMs:
+        row?.CreationMillis !== null && row?.CreationMillis !== undefined && Number.isFinite(millis)
+          ? millis
+          : null,
+      name: String(row?.Name ?? ""),
+    };
+  });
+  const row = rows.find((entry) => entry.pid === rootPid) ?? null;
+  return { value: liveBelow(rootPid, rows, childStartTime), row };
 }
 
 /**
@@ -477,12 +565,119 @@ function readBelow(
   };
 }
 
+// One role's start-time probe history from the wait, or a note that it was not recorded.
+function describeProbe(role, source, read) {
+  const probe = source?.[role];
+  if (probe === undefined) return "start-time probe not recorded";
+  const status = probe.finalStatus ?? probe.status;
+  const lastStamp =
+    typeof probe.lastStamp === "string"
+      ? probe.lastStamp
+      : status === "stamp" && typeof probe.stamp === "string"
+        ? probe.stamp
+        : undefined;
+  const parts = [];
+  if (lastStamp !== undefined) {
+    const returnedAtMs = probe.lastStampReturnedAtMs;
+    const when = Number.isFinite(returnedAtMs)
+      ? `returned ${Math.round(returnedAtMs)} ms after the wait start`
+      : "returned at an unrecorded time";
+    parts.push(`last probe stamp ${lastStamp} ${when}`);
+  } else {
+    parts.push("no start-time probe returned a stamp");
+  }
+  const probeOutcome =
+    status === "no-budget"
+      ? "no probe budget left"
+      : status === "empty"
+        ? "returned nothing"
+        : status === "stamp"
+          ? `returned stamp ${probe.finalStamp ?? probe.stamp ?? "unknown"}`
+          : status === "error"
+            ? `failed (${probe.finalError ?? probe.error ?? "unknown"})`
+            : status === "not-probed"
+              ? "no start-time probe ran"
+              : "not recorded";
+  if (read?.error !== undefined) {
+    parts.push(`final liveness read did not finish (${read.error})`);
+    parts.push(`probe outcome: ${probeOutcome}`);
+    return parts.join("; ");
+  }
+  if (read?.value === true) {
+    if (status === "no-budget") {
+      parts.push("final read pid-only (no probe budget left)");
+    } else if (status === "empty") {
+      parts.push("final read pid-only (probe returned nothing)");
+    } else if (status === "stamp") {
+      parts.push(`final read probed (stamp ${probe.finalStamp ?? probe.stamp ?? "unknown"})`);
+    } else if (status === "not-probed") {
+      parts.push("final read alive; no start-time probe ran");
+    } else {
+      parts.push(`final read alive; probe outcome: ${probeOutcome}`);
+    }
+    return parts.join("; ");
+  }
+  if (read?.value === false) {
+    parts.push("final read gone");
+    parts.push(`probe outcome: ${probeOutcome}`);
+    return parts.join("; ");
+  }
+  parts.push("final liveness read not recorded");
+  parts.push(`probe outcome: ${probeOutcome}`);
+  return parts.join("; ");
+}
+
+// One process-table read outcome, without its observation time.
+function describeTableResult(turn, result) {
+  if (result.timedOut === true) {
+    return `unreadable (${result.error ?? "the process-table read timed out"})`;
+  }
+  if (result.error !== undefined) return `unreadable (${result.error})`;
+  if (result.row === null) return `no row for pid ${turn.child.pid}`;
+  if (result.row === undefined) return "row not recorded";
+  const { row } = result;
+  const name = row.name || "unknown";
+  const ppid = Number.isFinite(row.ppid) ? row.ppid : "unknown";
+  const created = Number.isFinite(row.createdMs)
+    ? `${new Date(row.createdMs).toISOString()} (${row.createdMs} ms)`
+    : row.created !== null && row.created !== undefined
+      ? `${row.created} s`
+      : "unknown";
+  return `pid ${row.pid} name ${name}, parent pid ${ppid}, creation ${created}`;
+}
+
+// A process-table snapshot with its own read time relative to the wait start.
+function describeTableSnapshot(turn, snapshot) {
+  const label = snapshot.earlier === true ? "earlier process table read" : "process table read";
+  const when = Number.isFinite(snapshot.atMs)
+    ? `${Math.round(snapshot.atMs)} ms after the wait start`
+    : "at an unrecorded time";
+  return `${label} ${when}: ${describeTableResult(turn, snapshot.result)}`;
+}
+
+// The fresh read, why it could not start, and any earlier snapshot, each with its read time.
+function describeTableDiagnostic(turn, diagnostic) {
+  if (diagnostic === undefined) return null;
+  const parts = [];
+  if (diagnostic.noFresh !== undefined) {
+    const when = Number.isFinite(diagnostic.atMs)
+      ? ` at ${Math.round(diagnostic.atMs)} ms after the wait start`
+      : "";
+    parts.push(`no fresh process table read could start${when}: ${diagnostic.noFresh}`);
+  }
+  for (const snapshot of diagnostic.snapshots ?? []) {
+    parts.push(describeTableSnapshot(turn, snapshot));
+  }
+  return parts.length === 0 ? null : parts.join("; ");
+}
+
 // The pids, recorded start times, liveness reads, and elapsed time of a killed-turn failure.
 function describeTurn(
   { turnDir, lockPid, lockStartTime, child, fake, identityMs },
   reads,
   dispatcherExited,
   elapsedMs,
+  diagnostics = {},
 ) {
   const status = (read) =>
     read === undefined
@@ -503,11 +698,14 @@ function describeTurn(
             ? `alive (pid ${read.value.pid} ${read.value.name})`
             : "gone";
   const identityRead = identityMs === undefined ? "not recorded" : `${Math.round(identityMs)} ms`;
+  const probes = diagnostics.probes ?? reads?.waitProbes;
+  const probeNote = (role) =>
+    probes === undefined ? "" : ` [${describeProbe(role, probes, reads?.[role])}]`;
   return (
     `the turn directory is ${existsSync(turnDir) ? "present" : "absent"} ${Math.round(elapsedMs)} ms after the kill; ` +
-    `at the wait, state lock owner pid ${lockPid ?? "none"} (start time ${lockStartTime ?? "unknown"}) ${status(reads?.lock)}; ` +
-    `child pid ${child.pid} (start time ${child.startTime ?? "unknown"}) ${status(reads?.child)}; ` +
-    `fake codex pid ${fake.pid} (start time ${fake.startTime ?? "unknown"}, identity read ${identityRead}) ${status(reads?.fake)}; ` +
+    `at the wait, state lock owner pid ${lockPid ?? "none"} (recorded start time ${lockStartTime ?? "unknown"}) ${status(reads?.lock)}${probeNote("lock")}; ` +
+    `child pid ${child.pid} (recorded start time ${child.startTime ?? "unknown"}) ${status(reads?.child)}${probeNote("child")}; ` +
+    `fake codex pid ${fake.pid} (recorded start time ${fake.startTime ?? "unknown"}, identity read ${identityRead}) ${status(reads?.fake)}${probeNote("fake")}; ` +
     `dispatcher ${dispatcherExited ? "exited" : "not exited"}; ` +
     `descendants ${descendant(reads?.below)}` +
     (reads?.belowIncomplete ? "; a later descendant read did not settle" : "")
@@ -554,7 +752,6 @@ async function waitForKilledTurn(
   const effectiveBoundMs = Math.min(boundMs, budgetMs);
   const startedAt = now();
   const deadline = startedAt + effectiveBoundMs;
-  const elapsed = () => now() - startedAt;
   const windowsBelow = platform === "win32" ? below : null;
   const reserveMs = platform === "win32" ? descendantReserveMs : 0;
   const launchMs = platform === "win32" ? descendantLaunchMs : 0;
@@ -563,7 +760,171 @@ async function waitForKilledTurn(
   const caseDeadline = startedAt + budgetMs;
   let last;
   let lastCompletedBelow;
+  let lastCompletedBelowAtMs;
+  let lastBelowRead;
   let belowDeadline;
+  const probeDiagnostics = { lock: {}, child: {}, fake: {} };
+  let probeDataSeen = false;
+  const updateProbeDiagnostics = (read) => {
+    const probes = read?.probes;
+    if (probes === undefined) return;
+    for (const role of ["lock", "child", "fake"]) {
+      const probe = probes[role];
+      if (probe === undefined) continue;
+      probeDataSeen = true;
+      const entry = probeDiagnostics[role];
+      const returnedAtMs =
+        typeof probe.returnedAt === "number" ? probe.returnedAt - startedAt : undefined;
+      if (probe.status === "stamp" && typeof probe.stamp === "string") {
+        entry.lastStamp = probe.stamp;
+        entry.lastStampReturnedAtMs = returnedAtMs;
+      }
+      entry.finalStatus = probe.status;
+      entry.finalStamp = typeof probe.stamp === "string" ? probe.stamp : null;
+      if (probe.error !== undefined) entry.finalError = probe.error;
+    }
+  };
+  const snapshotProbes = () => {
+    if (!probeDataSeen) return undefined;
+    return {
+      lock: { ...probeDiagnostics.lock },
+      child: { ...probeDiagnostics.child },
+      fake: { ...probeDiagnostics.fake },
+    };
+  };
+  const decorateLast = (value) => {
+    const probes = snapshotProbes();
+    return probes === undefined ? value : { ...value, waitProbes: probes };
+  };
+  const earlierSnapshots = () =>
+    lastCompletedBelow === undefined
+      ? []
+      : [{ result: lastCompletedBelow, atMs: lastCompletedBelowAtMs, earlier: true }];
+  const noFreshDiagnostic = (noFresh, atMs) => ({
+    noFresh,
+    atMs,
+    snapshots: earlierSnapshots(),
+  });
+  // On a failed wait, read the process table once more for the recorded child's row, inside the
+  // case deadline and its kill and settlement reserves. A failed read is reported, never thrown.
+  // A descendant-phase failure reports the read that just ended and starts no second read.
+  const readFailureTable = async (descendant, elapsedMs) => {
+    if (platform !== "win32") return undefined;
+    if (descendant) {
+      if (lastBelowRead === undefined) return undefined;
+      const snapshots = [{ result: lastBelowRead.result, atMs: lastBelowRead.atMs }];
+      if (lastBelowRead.incomplete === true && lastCompletedBelow !== undefined) {
+        snapshots.push({
+          result: lastCompletedBelow,
+          atMs: lastCompletedBelowAtMs,
+          earlier: true,
+        });
+      }
+      return { snapshots };
+    }
+    if (windowsBelow === null) {
+      return noFreshDiagnostic("no process-table reader is configured", elapsedMs);
+    }
+    const readAt = now();
+    const readAtMs = readAt - startedAt;
+    const remainingMs = caseDeadline - readAt;
+    const readBudgetMs = Math.min(descendantBoundMs, remainingMs);
+    if (readBudgetMs <= reserveMs + launchMs) {
+      return noFreshDiagnostic(
+        `no process-table read could start inside the case deadline (${Math.round(Math.max(0, remainingMs))} ms remained)`,
+        readAtMs,
+      );
+    }
+    const readTimeoutMs = readBudgetMs - reserveMs - launchMs;
+    if (readTimeoutMs < Math.max(1, descendantMinReadMs)) {
+      return noFreshDiagnostic(
+        `no process-table read could settle inside the case deadline (${Math.round(remainingMs)} ms remained)`,
+        readAtMs,
+      );
+    }
+    let reader;
+    try {
+      reader = windowsBelow(turn, readAt + readTimeoutMs, now);
+    } catch (error) {
+      return {
+        snapshots: [
+          {
+            result: { error: error instanceof Error ? error.message : String(error) },
+            atMs: now() - startedAt,
+          },
+        ],
+      };
+    }
+    const timedOutDiagnostic = (error, snapshotAtMs) => ({
+      snapshots: [{ result: { timedOut: true, error }, atMs: snapshotAtMs }],
+    });
+    let settled = false;
+    let result;
+    let settledAt;
+    const pending = Promise.resolve(reader.result).then(
+      (value) => {
+        settled = true;
+        result = value;
+        settledAt = now();
+      },
+      (error) => {
+        settled = true;
+        result = { error: error instanceof Error ? error.message : String(error) };
+        settledAt = now();
+      },
+    );
+    await Promise.resolve();
+    while (!settled && now() < caseDeadline) {
+      await sleep(Math.min(DESCENDANT_POLL_MS, Math.max(0, caseDeadline - now())));
+    }
+    if (!settled) {
+      reader.stop?.();
+      const waitMs = caseDeadline - now();
+      const inTime =
+        waitMs > 0
+          ? await within(pending, waitMs, "the process-table read").then(
+              () => true,
+              () => false,
+            )
+          : false;
+      if (!inTime) {
+        reader.detach?.();
+        return timedOutDiagnostic(
+          "the process-table read did not settle inside the case deadline",
+          now() - startedAt,
+        );
+      }
+    }
+    if (reader.timedOut === true || (settledAt !== undefined && settledAt > caseDeadline)) {
+      const snapshotAtMs = settledAt === undefined ? now() - startedAt : settledAt - startedAt;
+      return timedOutDiagnostic(
+        "the process-table read timed out inside the case deadline",
+        snapshotAtMs,
+      );
+    }
+    return { snapshots: [{ result, atMs: settledAt - startedAt }] };
+  };
+  const failure = async (reason, { descendant = false } = {}) => {
+    const elapsedMs = now() - startedAt;
+    const dispatcher = dispatcherExited();
+    const probes = snapshotProbes();
+    const base = describeTurn(turn, last, dispatcher, elapsedMs, { probes });
+    let diagnostic;
+    try {
+      diagnostic = await readFailureTable(descendant, elapsedMs);
+    } catch (error) {
+      diagnostic = {
+        snapshots: [
+          {
+            result: { error: error instanceof Error ? error.message : String(error) },
+            atMs: now() - startedAt,
+          },
+        ],
+      };
+    }
+    const tableText = describeTableDiagnostic(turn, diagnostic);
+    return new Error(`${tableText === null ? base : `${base}; ${tableText}`}; ${reason}`);
+  };
   // The liveness gate starts at the fixed bound. A descendant phase can outlast its last read, so
   // after that phase the gate reads the rule again with a fresh copy of the same bound, still capped
   // by the phase deadline and the case budget: the lock rule is read once more before it resolves.
@@ -571,8 +932,6 @@ async function waitForKilledTurn(
   let livenessBoundMs = effectiveBoundMs;
   let recheckLiveness = false;
   let descendantPhase = false;
-  const stopped = (reason) =>
-    new Error(`${describeTurn(turn, last, dispatcherExited(), elapsed())}; ${reason}`);
 
   for (;;) {
     if (!descendantPhase) {
@@ -580,16 +939,20 @@ async function waitForKilledTurn(
       // read a zero or negative bound after the admission check passed.
       const sampledAt = now();
       if (sampledAt >= livenessDeadline) {
-        throw stopped(`the wait reached its ${livenessBoundMs} ms bound before the turn was gone`);
+        throw await failure(
+          `the wait reached its ${livenessBoundMs} ms bound before the turn was gone`,
+        );
       }
-      last = await reads(turn, livenessDeadline, caseDeadline, { now });
+      const readResult = await reads(turn, livenessDeadline, caseDeadline, { now });
+      updateProbeDiagnostics(readResult);
+      last = readResult;
       if (lastCompletedBelow !== undefined) {
         last = { ...last, below: lastCompletedBelow };
       }
       const finishedAt = now();
       // The wait fails a liveness read that finishes after its bound, whether or not it read gone.
       if (finishedAt > livenessDeadline) {
-        throw stopped(`the wait passed after its ${livenessBoundMs} ms bound`);
+        throw await failure(`the wait passed after its ${livenessBoundMs} ms bound`);
       }
       const gone =
         dispatcherExited() &&
@@ -598,19 +961,19 @@ async function waitForKilledTurn(
         (!waitForFake || last.fake.value === false);
       if (!gone) {
         if (finishedAt >= livenessDeadline) {
-          throw stopped("the killed turn still reads as live");
+          throw await failure("the killed turn still reads as live");
         }
         await sleep(Math.min(pollMs, Math.max(0, livenessDeadline - now())));
         continue;
       }
       if (recheckLiveness) {
-        return last;
+        return decorateLast(last);
       }
       if (windowsBelow === null) {
         if (now() <= livenessDeadline) {
-          return last;
+          return decorateLast(last);
         }
-        throw stopped(`the wait passed after its ${livenessBoundMs} ms bound`);
+        throw await failure(`the wait passed after its ${livenessBoundMs} ms bound`);
       }
       if (belowDeadline === undefined) {
         belowDeadline = Math.min(caseDeadline, finishedAt + descendantBoundMs);
@@ -622,36 +985,40 @@ async function waitForKilledTurn(
     const sampledAt = now();
     const remainingMs = belowDeadline - sampledAt;
     if (remainingMs <= reserveMs) {
-      throw stopped(
+      throw await failure(
         `the wait reached its ${descendantBoundMs} ms descendant read bound before the read`,
+        { descendant: true },
       );
     }
     const readTimeoutMs = remainingMs - reserveMs - launchMs;
     if (readTimeoutMs < descendantMinReadMs) {
-      throw stopped(
+      throw await failure(
         `the wait has ${Math.round(remainingMs)} ms left of its ${descendantBoundMs} ms descendant read bound and no read can settle inside it`,
+        { descendant: true },
       );
     }
     let reader;
     try {
       reader = windowsBelow(turn, sampledAt + readTimeoutMs, now);
     } catch (error) {
-      last = {
-        ...last,
-        below: { error: error instanceof Error ? error.message : String(error) },
-      };
-      throw stopped("the descendant read failed");
+      const errorResult = { error: error instanceof Error ? error.message : String(error) };
+      lastBelowRead = { result: errorResult, atMs: now() - startedAt, incomplete: false };
+      last = { ...last, below: errorResult };
+      throw await failure("the descendant read failed", { descendant: true });
     }
     let settled = false;
     let result;
+    let resultAtMs;
     const pending = Promise.resolve(reader.result).then(
       (value) => {
         settled = true;
         result = value;
+        resultAtMs = now() - startedAt;
       },
       (error) => {
         settled = true;
         result = { error: error instanceof Error ? error.message : String(error) };
+        resultAtMs = now() - startedAt;
       },
     );
     // Let a reader that already settled settle before the wait decides that it is late.
@@ -675,33 +1042,61 @@ async function waitForKilledTurn(
           : false;
       if (!inTime) {
         reader.detach?.();
+        const timedOutResult = { timedOut: true, error: "the read did not settle" };
+        lastBelowRead = {
+          result: timedOutResult,
+          atMs: now() - startedAt,
+          incomplete: lastCompletedBelow !== undefined,
+        };
         last = {
           ...last,
-          below: lastCompletedBelow ?? { timedOut: true, error: "the read did not settle" },
+          below: lastCompletedBelow ?? timedOutResult,
           belowIncomplete: lastCompletedBelow !== undefined,
         };
-        throw stopped("the descendant read did not settle before its bound");
+        throw await failure("the descendant read did not settle before its bound", {
+          descendant: true,
+        });
       }
+      const timedOutResult = { timedOut: true, error: "read timed out" };
+      lastBelowRead = {
+        result: timedOutResult,
+        atMs: resultAtMs ?? now() - startedAt,
+        incomplete: lastCompletedBelow !== undefined,
+      };
       last = {
         ...last,
-        below: lastCompletedBelow ?? { timedOut: true, error: "read timed out" },
+        below: lastCompletedBelow ?? timedOutResult,
         belowIncomplete: lastCompletedBelow !== undefined,
       };
-      throw stopped("the descendant read timed out");
+      throw await failure("the descendant read timed out", { descendant: true });
     }
     if (reader.timedOut === true) {
+      const timedOutResult = { timedOut: true, error: "read timed out" };
+      lastBelowRead = {
+        result: timedOutResult,
+        atMs: resultAtMs ?? now() - startedAt,
+        incomplete: lastCompletedBelow !== undefined,
+      };
       last = {
         ...last,
-        below: lastCompletedBelow ?? { timedOut: true, error: "read timed out" },
+        below: lastCompletedBelow ?? timedOutResult,
         belowIncomplete: lastCompletedBelow !== undefined,
       };
-      throw stopped("the descendant read timed out");
+      throw await failure("the descendant read timed out", { descendant: true });
     }
     lastCompletedBelow = result;
+    lastCompletedBelowAtMs = resultAtMs ?? now() - startedAt;
+    lastBelowRead = {
+      result,
+      atMs: lastCompletedBelowAtMs,
+      incomplete: false,
+    };
     last = { ...last, below: result, belowIncomplete: false };
     if (result.error !== undefined || result.value !== null) {
       if (now() >= belowDeadline) {
-        throw stopped("the killed turn still has a process below the recorded child");
+        throw await failure("the killed turn still has a process below the recorded child", {
+          descendant: true,
+        });
       }
       await sleep(Math.min(pollMs, Math.max(0, belowDeadline - now())));
       continue;
@@ -883,6 +1278,51 @@ const nextCall = (repo, tmpRoot) => {
   return executeRoleCommand(withRepo(dispatchArgv(), repo), { ...basicDeps(), stdin: stdinPrompt });
 };
 
+const RECOVERY_STDERR_MAX_CHARS = 8192;
+const RECOVERY_WARNING_LINE_MAX_CHARS = 300;
+const RECOVERY_WARNING_LINES_MAX = 8;
+
+// The recovery call's stderr warning lines, bounded, for a failure message.
+function describeRecovery(recovered) {
+  if (recovered === undefined) return "recovery call stderr not recorded";
+  const stderr = typeof recovered.stderr === "string" ? recovered.stderr : "";
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /\bwarn:/i.test(line))
+    .map((line) =>
+      line.length > RECOVERY_WARNING_LINE_MAX_CHARS
+        ? `${line.slice(0, RECOVERY_WARNING_LINE_MAX_CHARS)}...`
+        : line,
+    );
+  const kept = lines.slice(-RECOVERY_WARNING_LINES_MAX);
+  const omitted = lines.length - kept.length;
+  const notes = [];
+  if (recovered.stderrTruncated === true) {
+    notes.push(`stderr bounded to last ${RECOVERY_STDERR_MAX_CHARS} chars`);
+  }
+  if (omitted > 0) notes.push(`${omitted} earlier warning line(s) omitted`);
+  const suffix = notes.length === 0 ? "" : ` (${notes.join("; ")})`;
+  return kept.length === 0
+    ? `recovery call had no warning lines${suffix}`
+    : `recovery call warnings: ${kept.join(" | ")}${suffix}`;
+}
+
+// Adds the recovery call's warning lines to a failure detail after the call ran.
+function failureDetail(baseDetail, recovered) {
+  return recovered === undefined ? baseDetail : `${baseDetail}; ${describeRecovery(recovered)}`;
+}
+
+// Prepends a failure detail to an error once, preserving the original error and message.
+function withFailureDetail(error, detail) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) {
+    if (!message.includes(detail)) error.message = `${detail}; ${message}`;
+    return error;
+  }
+  return new Error(`${detail}; ${message}`);
+}
+
 // Runs the recovery as the real CLI in its own process, so the test can end it at the budget and
 // await its close or error inside the remaining case budget. The child writes state, so no
 // test-side timeout leaves it running. Its timer starts before the spawn, and its post-kill wait
@@ -910,11 +1350,19 @@ async function recoveryCall(
   const expired = new Promise((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true }), budgetMs);
   });
+  let stdout = "";
+  let stderr = "";
+  let stderrTruncated = false;
+  const withStderr = (error) => {
+    error.stderr = stderr;
+    error.stderrTruncated = stderrTruncated;
+    return error;
+  };
   let child;
   try {
     child = spawnChild(process.execPath, ["--input-type=module", "-e", runner, "--", ...args], {
       cwd: repo,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, TMPDIR: tmpRoot, TEMP: tmpRoot, TMP: tmpRoot },
     });
   } catch (error) {
@@ -923,10 +1371,19 @@ async function recoveryCall(
       `the recovery call could not start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  let stdout = "";
   child.stdout?.setEncoding?.("utf8");
   child.stdout?.on?.("data", (chunk) => {
     stdout += chunk;
+  });
+  child.stderr?.setEncoding?.("utf8");
+  child.stderr?.on?.("data", (chunk) => {
+    const next = stderr + String(chunk);
+    if (next.length > RECOVERY_STDERR_MAX_CHARS) {
+      stderr = next.slice(-RECOVERY_STDERR_MAX_CHARS);
+      stderrTruncated = true;
+    } else {
+      stderr = next;
+    }
   });
   // A failed launch emits `error` and may never emit `close`, so both settle the helper.
   let settle;
@@ -948,20 +1405,29 @@ async function recoveryCall(
       const waitMs = settleAfterKill();
       if (waitMs <= 0) {
         child.unref?.();
-        throw new Error("the recovery call did not settle inside its case deadline");
+        throw withStderr(new Error("the recovery call did not settle inside its case deadline"));
       }
       await within(done, waitMs, "the recovery call").catch(() => {
         child.unref?.();
-        throw new Error("the recovery call did not settle inside its case deadline");
+        throw withStderr(new Error("the recovery call did not settle inside its case deadline"));
       });
-      return { timedOut: true, code: null, stdout };
+      return { timedOut: true, code: null, stdout, stderr, stderrTruncated };
     }
     if (result.error !== undefined) {
-      throw new Error(
-        `the recovery call could not start: ${result.error instanceof Error ? result.error.message : String(result.error)}`,
+      throw withStderr(
+        new Error(
+          `the recovery call could not start: ${result.error instanceof Error ? result.error.message : String(result.error)}`,
+        ),
       );
     }
-    return { timedOut: false, code: result.code, signal: result.signal, stdout };
+    return {
+      timedOut: false,
+      code: result.code,
+      signal: result.signal,
+      stdout,
+      stderr,
+      stderrTruncated,
+    };
   } finally {
     clearTimeout(timer);
     if (!killed && child.exitCode === null && child.signalCode === null) {
@@ -1070,15 +1536,11 @@ test(
     });
     // Every failure past the kill reports the pids, the liveness reads, and the time from the kill
     // to the check (issue #2042).
-    const check = () => diagnose();
+    let recovered;
+    const check = () => failureDetail(diagnose(), recovered);
     const withCheck = (error) => {
-      const detail = check();
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof Error) {
-        if (!message.includes(detail)) error.message = `${detail}; ${message}`;
-        return error;
-      }
-      return new Error(`${detail}; ${message}`);
+      if (recovered === undefined && error?.stderr !== undefined) recovered = error;
+      return withFailureDetail(error, check());
     };
     try {
       expect(existsSync(turnDir), check()).toBe(true);
@@ -1089,7 +1551,7 @@ test(
       if (recoveryBudget <= 0) {
         throw new Error("the recovery budget is exhausted");
       }
-      const recovered = await recoveryCall(repo, tmpRoot, recoveryBudget);
+      recovered = await recoveryCall(repo, tmpRoot, recoveryBudget);
       if (recovered.timedOut) {
         throw new Error(`the recovery call did not finish within ${recoveryBudget} ms`);
       }
@@ -2172,6 +2634,573 @@ test("the dead-turn wait keeps the 5 s bound on a non-Windows platform", async (
   expect(clock).toBe(4300);
 });
 
+// Usefulness: verifies issue #2437 acceptance 1, that a failed wait reports the last real
+// start-time stamp with its read time and whether the final read was pid-only and why.
+// In-process: real liveness reads use a fake clock and an injected probe; no process is started.
+test("the dead-turn wait reports the last real stamp and a pid-only final read", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-probe-"));
+  scratches.push(dir);
+  const lockFile = join(dir, "state.lock");
+  await writeFile(
+    lockFile,
+    JSON.stringify({ pid: process.pid, startTime: "win32-creation:1000", nonce: "wait-probe" }),
+    "utf8",
+  );
+  const dead = await deadPid();
+  const probeTurn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile,
+    lockPid: process.pid,
+    lockStartTime: "win32-creation:1000",
+    child: { pid: dead, startTime: "unused" },
+    fake: { pid: dead, startTime: "unused" },
+    identityMs: 12,
+  };
+  const runWait = async (firstStamp, secondStamp, pollMs) => {
+    let clock = 0;
+    const probe = vi.fn().mockResolvedValueOnce(firstStamp).mockResolvedValue(secondStamp);
+    const reads = (turn, deadline, settleDeadline, { now }) =>
+      readTurnLiveness(turn, deadline, settleDeadline, { now, probe });
+    const failure = await waitForKilledTurn(probeTurn, {
+      dispatcherExited: () => true,
+      boundMs: 5000,
+      pollMs,
+      reads,
+      platform: "darwin",
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    }).catch((error) => error);
+    return { failure, probe };
+  };
+
+  const noBudget = await runWait("win32-creation:1000", "win32-creation:1000", 4500);
+  expect(noBudget.failure).toBeInstanceOf(Error);
+  expect(noBudget.probe).toHaveBeenCalledTimes(1);
+  expect(noBudget.failure.message).toContain("(recorded start time win32-creation:1000)");
+  expect(noBudget.failure.message).toContain(
+    "last probe stamp win32-creation:1000 returned 0 ms after the wait start",
+  );
+  expect(noBudget.failure.message).toContain("final read pid-only (no probe budget left)");
+
+  const empty = await runWait("win32-creation:1000", null, 3999);
+  expect(empty.failure).toBeInstanceOf(Error);
+  expect(empty.probe).toHaveBeenCalledTimes(2);
+  expect(empty.failure.message).toContain("last probe stamp win32-creation:1000 returned 0 ms");
+  expect(empty.failure.message).toContain("final read pid-only (probe returned nothing)");
+});
+
+// Usefulness: verifies issue #2437 review finding 2, that a probe's reported time is its return time, not its launch time.
+// In-process: real liveness reads use a fake clock and an injected probe that returns after launching; no process is started.
+test("the dead-turn wait prints the time a start-time probe returned", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-probe-return-"));
+  scratches.push(dir);
+  const lockFile = join(dir, "state.lock");
+  await writeFile(
+    lockFile,
+    JSON.stringify({ pid: process.pid, startTime: "win32-creation:1000", nonce: "probe-return" }),
+    "utf8",
+  );
+  const dead = await deadPid();
+  let clock = 0;
+  const probe = vi.fn(async () => {
+    clock += 150;
+    return "win32-creation:1000";
+  });
+  const reads = (turn, deadline, settleDeadline, { now }) =>
+    readTurnLiveness(turn, deadline, settleDeadline, { now, probe });
+  const probeTurn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile,
+    lockPid: process.pid,
+    lockStartTime: "win32-creation:1000",
+    child: { pid: dead, startTime: "unused" },
+    fake: { pid: dead, startTime: "unused" },
+    identityMs: 12,
+  };
+  const failure = await waitForKilledTurn(probeTurn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 4500,
+    reads,
+    platform: "darwin",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "last probe stamp win32-creation:1000 returned 150 ms after the wait start",
+  );
+});
+
+// Usefulness: verifies issue #2437 review finding 3, that a timed-out child liveness read with a late null probe is not reported as pid-only.
+// In-process: the child liveness timer wins the race, then the settlement-bound clock sample releases an injected pending probe with null; no process is started.
+test("a timed-out child liveness read with a late null probe is not reported as pid-only", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-timeout-"));
+  scratches.push(dir);
+  const dead = await deadPid();
+  let resolveProbe;
+  const probe = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        resolveProbe = resolve;
+      }),
+  );
+  // now() calls: lock read bound, probe launch, child read bound, fake read bound,
+  // settlement bound (releases the probe), probe return.
+  const times = [0, 0, 4990, 0, 10, 150];
+  let sample = 0;
+  let released = false;
+  const now = () => {
+    const index = sample++;
+    const value = times[Math.min(index, times.length - 1)];
+    if (index === 4) {
+      released = true;
+      resolveProbe(null);
+    }
+    return value;
+  };
+  const turn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile: join(dir, "missing.lock"),
+    lockPid: undefined,
+    lockStartTime: undefined,
+    child: { pid: process.pid, startTime: "win32-creation:1000" },
+    fake: { pid: dead, startTime: "unused" },
+    identityMs: 12,
+  };
+  const result = await readTurnLiveness(turn, 5000, 60_000, { now, probe });
+
+  expect(released).toBe(true);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(result.child.error).toContain("did not finish within 10 ms");
+  expect(result.probes.child.status).toBe("empty");
+
+  let clock = 0;
+  const failure = await waitForKilledTurn(turn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 5000,
+    reads: async () => result,
+    platform: "darwin",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).not.toContain("pid-only");
+  expect(failure.message).toContain("final liveness read did not finish");
+  expect(failure.message).toContain("probe outcome: returned nothing");
+});
+
+// Usefulness: verifies issue #2437 review finding 1, that each role keeps its own probe outcome for a shared pid and an unprobed role says no probe ran.
+// In-process: real liveness reads use an injected probe and a live shared pid; no process is started.
+test("the dead-turn liveness read attributes each role's probe outcome for a shared pid", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-shared-pid-"));
+  scratches.push(dir);
+  const lockFile = join(dir, "state.lock");
+  await writeFile(lockFile, JSON.stringify({ pid: process.pid, nonce: "shared-pid" }), "utf8");
+  const probe = vi.fn().mockResolvedValueOnce("win32-creation:2000").mockResolvedValue(null);
+  const turn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile,
+    lockPid: process.pid,
+    lockStartTime: undefined,
+    child: { pid: process.pid, startTime: "win32-creation:1000" },
+    fake: { pid: process.pid, startTime: "win32-creation:1000" },
+    identityMs: 12,
+  };
+
+  let clock = 0;
+  const result = await readTurnLiveness(turn, 5000, 60_000, {
+    now: () => clock,
+    probe,
+  });
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(result.lock).toEqual({ value: true });
+  expect(result.child).toEqual({ value: false });
+  expect(result.fake).toEqual({ value: true });
+  expect(result.probes.lock.status).toBe("not-probed");
+  expect(result.probes.child.status).toBe("stamp");
+  expect(result.probes.fake.status).toBe("empty");
+
+  const failure = await waitForKilledTurn(turn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 5000,
+    reads: async () => result,
+    platform: "darwin",
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    `child pid ${process.pid} (recorded start time win32-creation:1000) gone`,
+  );
+  expect(failure.message).toContain("last probe stamp win32-creation:2000 returned");
+  expect(failure.message).toContain("final read pid-only (probe returned nothing)");
+  expect(failure.message).toContain("final read alive; no start-time probe ran");
+});
+
+// Usefulness: verifies issue #2437 review finding 1, that a stamped lock owner and child sharing a pid reuse one shared-cache probe and both report its stamp and return time.
+// In-process: injected clock and probe resolve the child read before the lock file read reaches the cache; no process is started.
+test("a stamped lock owner and child sharing a pid reuse the shared cache stamp", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-shared-cache-"));
+  scratches.push(dir);
+  const lockFile = join(dir, "state.lock");
+  await writeFile(
+    lockFile,
+    JSON.stringify({ pid: process.pid, startTime: "win32-creation:1000", nonce: "shared-cache" }),
+    "utf8",
+  );
+  let clock = 0;
+  const probe = vi.fn(async () => {
+    clock = 150;
+    return "win32-creation:1000";
+  });
+  const turn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile,
+    lockPid: process.pid,
+    lockStartTime: "win32-creation:1000",
+    child: { pid: process.pid, startTime: "win32-creation:1000" },
+    fake: { pid: await deadPid(), startTime: "unused" },
+    identityMs: 12,
+  };
+
+  const result = await readTurnLiveness(turn, 5000, 60_000, {
+    now: () => clock,
+    probe,
+  });
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(probe).toHaveBeenCalledWith(process.pid, {
+    timeoutMs: 5000 - 0 - LIVENESS_SETTLE_RESERVE_MS,
+  });
+  expect(result.lock).toEqual({ value: true });
+  expect(result.child).toEqual({ value: true });
+  expect(result.probes.lock).toEqual({
+    status: "stamp",
+    stamp: "win32-creation:1000",
+    returnedAt: 150,
+  });
+  expect(result.probes.child).toEqual(result.probes.lock);
+
+  let waitClock = 0;
+  const failure = await waitForKilledTurn(turn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 5000,
+    reads: async () => result,
+    platform: "darwin",
+    now: () => waitClock,
+    sleep: async (ms) => {
+      waitClock += ms;
+    },
+  }).catch((error) => error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(
+    failure.message.match(
+      /last probe stamp win32-creation:1000 returned 150 ms after the wait start/g,
+    ),
+  ).toHaveLength(2);
+});
+
+// A failed wait whose diagnostic process-table read returns `tableResult`, with the diagnostic
+// read's kill time. In-process: injected reads, clock, and table result; no process is started.
+async function failedWaitWithTable(tableResult) {
+  let clock = 0;
+  let killAt;
+  const reads = async () => ({
+    lock: { value: true },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = (_turn, at) => {
+    killAt = at;
+    return completedBelow(tableResult);
+  };
+  const failure = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 100,
+    budgetMs: 1000,
+    pollMs: 100,
+    reads,
+    below,
+    platform: "win32",
+    descendantReserveMs: 100,
+    descendantLaunchMs: 100,
+    descendantMinReadMs: 10,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+  return { failure, killAt };
+}
+
+// Usefulness: verifies issue #2437 acceptance 1, that a failed wait reports the recorded child's
+// process-table row with name, parent pid, and sub-second creation time.
+// In-process: the table reader returns one parsed row; no process is started.
+test("the dead-turn wait reports the child's process-table row at a failed wait", async () => {
+  const createdMs = 1797473722123;
+  const rows = JSON.stringify([
+    {
+      ProcessId: 999,
+      ParentProcessId: 1,
+      CreationSeconds: 1797473700,
+      CreationMillis: 1797473700000,
+      Name: "other.exe",
+    },
+    {
+      ProcessId: 2345,
+      ParentProcessId: 4321,
+      CreationSeconds: 1797473722,
+      CreationMillis: createdMs,
+      Name: "cmd.exe",
+    },
+  ]);
+  const { failure, killAt } = await failedWaitWithTable(
+    descendantReadResult(
+      { code: 0, signal: null },
+      rows,
+      waitTurn.child.pid,
+      waitTurn.child.startTime,
+    ),
+  );
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "process table read 100 ms after the wait start: pid 2345 name cmd.exe",
+  );
+  expect(failure.message).toContain("parent pid 4321");
+  expect(failure.message).toContain(new Date(createdMs).toISOString());
+  expect(failure.message).toContain("the wait reached its 100 ms bound before the turn was gone");
+  expect(killAt).toBeLessThanOrEqual(1000 - 100 - 100);
+});
+
+// Usefulness: verifies issue #2437 acceptance 1, that a failed wait says when the process table
+// has no row for the recorded child pid.
+// In-process: the table reader returns rows without the child pid; no process is started.
+test("the dead-turn wait reports a missing process-table row at a failed wait", async () => {
+  const rows = JSON.stringify([
+    {
+      ProcessId: 999,
+      ParentProcessId: 1,
+      CreationSeconds: 1797473700,
+      CreationMillis: 1797473700000,
+      Name: "other.exe",
+    },
+  ]);
+  const { failure } = await failedWaitWithTable(
+    descendantReadResult(
+      { code: 0, signal: null },
+      rows,
+      waitTurn.child.pid,
+      waitTurn.child.startTime,
+    ),
+  );
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "process table read 100 ms after the wait start: no row for pid 2345",
+  );
+  expect(failure.message).toContain("the wait reached its 100 ms bound before the turn was gone");
+});
+
+// Usefulness: verifies issue #2437 acceptance 1, that an unreadable process table is reported as
+// unreadable and never hides the original wait failure.
+// In-process: the table reader returns a nonzero exit; no process is started.
+test("the dead-turn wait reports an unreadable process table at a failed wait", async () => {
+  const { failure } = await failedWaitWithTable(
+    descendantReadResult(
+      { code: 1, signal: null },
+      "",
+      waitTurn.child.pid,
+      waitTurn.child.startTime,
+    ),
+  );
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain("process table read 100 ms after the wait start: unreadable");
+  expect(failure.message).toContain("the process-table read exited with code 1");
+  expect(failure.message).toContain("the wait reached its 100 ms bound before the turn was gone");
+});
+
+// A wait whose first liveness read is gone, whose descendant read has no row, and whose recheck reads the child alive.
+// In-process: injected reads, clock, and table results; no process is started.
+async function recheckFailureAfterDescendant({ budgetMs = 30_000, freshResult } = {}) {
+  let clock = 0;
+  let livenessCalls = 0;
+  let belowCalls = 0;
+  const staleRows = JSON.stringify([
+    {
+      ProcessId: 999,
+      ParentProcessId: 1,
+      CreationSeconds: 1797473700,
+      CreationMillis: 1797473700000,
+      Name: "other.exe",
+    },
+  ]);
+  const staleResult = descendantReadResult(
+    { code: 0, signal: null },
+    staleRows,
+    waitTurn.child.pid,
+    waitTurn.child.startTime,
+  );
+  const freshRows = JSON.stringify([
+    {
+      ProcessId: 2345,
+      ParentProcessId: 4321,
+      CreationSeconds: 1797473722,
+      CreationMillis: 1797473722123,
+      Name: "cmd.exe",
+    },
+  ]);
+  const freshRead =
+    freshResult ??
+    descendantReadResult(
+      { code: 0, signal: null },
+      freshRows,
+      waitTurn.child.pid,
+      waitTurn.child.startTime,
+    );
+  const reads = async () => {
+    livenessCalls += 1;
+    if (livenessCalls === 1) {
+      return { lock: { value: false }, child: { value: false }, fake: { value: false } };
+    }
+    clock = 5000;
+    return { lock: { value: false }, child: { value: true }, fake: { value: false } };
+  };
+  const below = () => {
+    belowCalls += 1;
+    return completedBelow(belowCalls === 1 ? staleResult : freshRead);
+  };
+  const failure = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    budgetMs,
+    pollMs: 10,
+    reads,
+    below,
+    platform: "win32",
+    descendantReserveMs: 100,
+    descendantLaunchMs: 100,
+    descendantMinReadMs: 10,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  }).catch((error) => error);
+  return { failure, belowCalls };
+}
+
+// Usefulness: verifies issue #2437 review finding 1, that a recheck failure takes a fresh process-table row with its own read time instead of reusing the older no-row table.
+// In-process: injected reads and table results drive the recheck failure and fresh read; no process is started.
+test("a recheck failure after a completed descendant read reports a fresh process-table row", async () => {
+  const { failure, belowCalls } = await recheckFailureAfterDescendant();
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "process table read 5000 ms after the wait start: pid 2345 name cmd.exe",
+  );
+  expect(failure.message).toContain("parent pid 4321");
+  expect(failure.message).not.toContain("no row for pid 2345");
+  expect(failure.message).not.toContain("process table at failure");
+  expect(belowCalls).toBe(2);
+});
+
+// Usefulness: verifies issue #2437 review finding 1, that without fresh-read budget a recheck failure reports no fresh read and labels the older table earlier with its time.
+// In-process: injected reads and table results exhaust the case deadline at the recheck; no process is started.
+test("a recheck failure without fresh-read budget reports the earlier snapshot", async () => {
+  const { failure, belowCalls } = await recheckFailureAfterDescendant({ budgetMs: 5000 });
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain("no fresh process table read could start");
+  expect(failure.message).toContain(
+    "earlier process table read 0 ms after the wait start: no row for pid 2345",
+  );
+  expect(failure.message).not.toContain("process table at failure");
+  expect(belowCalls).toBe(1);
+});
+
+// Usefulness: verifies issue #2437 review finding 2, that a diagnostic table settling after the case deadline is reported timed out with its time and no row.
+// In-process: injected reads, clock, and table result settle 50 ms past the case deadline; no process is started.
+test("a diagnostic process table read that settles after the case deadline is reported as timed out", async () => {
+  let clock = 0;
+  let belowCalls = 0;
+  let resolveTable;
+  const rows = JSON.stringify([
+    {
+      ProcessId: 2345,
+      ParentProcessId: 4321,
+      CreationSeconds: 1797473722,
+      CreationMillis: 1797473722123,
+      Name: "cmd.exe",
+    },
+  ]);
+  const tableResult = descendantReadResult(
+    { code: 0, signal: null },
+    rows,
+    waitTurn.child.pid,
+    waitTurn.child.startTime,
+  );
+  const reads = async () => ({
+    lock: { value: true },
+    child: { value: false },
+    fake: { value: false },
+  });
+  const below = () => {
+    belowCalls += 1;
+    return {
+      result: new Promise((resolve) => {
+        resolveTable = resolve;
+      }),
+      stop: async () => {},
+      detach: () => {},
+    };
+  };
+  const failure = await waitForKilledTurn(waitTurn, {
+    dispatcherExited: () => true,
+    boundMs: 100,
+    budgetMs: 1000,
+    pollMs: 100,
+    reads,
+    below,
+    platform: "win32",
+    descendantReserveMs: 100,
+    descendantLaunchMs: 100,
+    descendantMinReadMs: 10,
+    now: () => clock,
+    sleep: async (ms) => {
+      if (belowCalls > 0 && clock < 1000) {
+        clock = 1050;
+        resolveTable(tableResult);
+        await Promise.resolve();
+        return;
+      }
+      clock += ms;
+    },
+  }).catch((error) => error);
+
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure.message).toContain(
+    "process table read 1050 ms after the wait start: unreadable (the process-table read timed out inside the case deadline)",
+  );
+  expect(failure.message).not.toContain("cmd.exe");
+  expect(failure.message).toContain("the wait reached its 100 ms bound before the turn was gone");
+  expect(belowCalls).toBe(1);
+});
+
 // Usefulness: verifies issue #2170, that a recovery timer delivered late still fails at or before
 // the case deadline instead of granting a fresh settlement window. Not redundant: no other case
 // drives a recovery settlement that cannot start inside the case.
@@ -2197,6 +3226,40 @@ test("the recovery call fails at its case deadline when its timer is late", asyn
   expect(outcome).toBeInstanceOf(Error);
   expect(outcome.message).toContain("did not settle inside its case deadline");
 });
+// Usefulness: verifies issue #2437 review finding 4, that a rejected recovery call keeps its deadline error and captured warning for the failure detail.
+// In-process: a fake child emits one warning and never settles before the late timer; no process is started.
+test("a rejected recovery call keeps its deadline error and captured warning", async () => {
+  const child = new EventEmitter();
+  child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+  child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = vi.fn();
+  const warning =
+    "[agent-loop] warn: turn temporary directory kept, a child of the dead turn may still run (pid 2345): C:\\tmp\\al-dead";
+  const spawnChild = () => {
+    process.nextTick(() => child.stderr.emit("data", `${warning}\n`));
+    return child;
+  };
+  let calls = 0;
+
+  const error = await recoveryCall("unused", "unused", 30, {
+    spawnChild,
+    now: () => (calls++ === 0 ? 0 : 1050),
+  }).catch((caught) => caught);
+
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).toBe("the recovery call did not settle inside its case deadline");
+  expect(error.stderr).toContain(warning);
+  const carried = withFailureDetail(
+    error,
+    failureDetail("the turn directory is absent after the kill", error),
+  );
+  expect(carried).toBe(error);
+  expect(carried.message).toContain("the recovery call did not settle inside its case deadline");
+  expect(carried.message).toContain(warning);
+});
+
 // Usefulness: verifies issue #2042, that a recovery process which fails to launch settles at once
 // with the launch error, so the case reports the pids, liveness, identity read, and elapsed time
 // instead of an outer timeout. Not redundant: no other case fails a launch.
@@ -2218,6 +3281,39 @@ test("a recovery launch failure settles with its error", async () => {
     /the recovery call could not start: spawn EAGAIN/,
   );
   expect(child.kill).toHaveBeenCalled();
+});
+
+// Usefulness: verifies issue #2437 acceptance 1, that the recovery call's stderr warning text
+// reaches every later failure message.
+// In-process: a fake child emits one warning line and exits; no process is started.
+test("the recovery call keeps its stderr warning lines for a later failure", async () => {
+  const child = new EventEmitter();
+  child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+  child.stderr = Object.assign(new EventEmitter(), { setEncoding() {} });
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = vi.fn();
+  const warning =
+    "[agent-loop] warn: turn temporary directory kept, a child of the dead turn may still run (pid 2345): C:\\tmp\\al-dead";
+  const spawnChild = () => {
+    process.nextTick(() => {
+      child.stderr.emit("data", `${warning}\n`);
+      child.stdout.emit("data", '{"error":"interrupted"}\n');
+      child.exitCode = 1;
+      child.signalCode = null;
+      child.emit("close", 1, null);
+    });
+    return child;
+  };
+
+  const recovered = await recoveryCall("unused", "unused", 1000, { spawnChild });
+  expect(recovered.stderr).toContain(warning);
+  const failed = withFailureDetail(
+    new Error("expected exit code 1 to be 0"),
+    failureDetail("the turn directory is absent after the kill", recovered),
+  );
+  expect(failed.message).toContain("the turn directory is absent after the kill");
+  expect(failed.message).toContain(warning);
 });
 
 // Usefulness: verifies issue #1207 acceptance 2, that a recorded directory which is already gone
