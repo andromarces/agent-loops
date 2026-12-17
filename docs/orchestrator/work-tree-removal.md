@@ -4,7 +4,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## Terminal state signals
 
-A `finish` or `abort` envelope with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run `active`. When a dispatch envelope holds no `lifecycle`, read the state file, as [Work tree ownership](../orchestrator-instructions.md#work-tree-ownership) states.
+A `finish` or `abort` envelope with `status: "ok"` carries `lifecycle: "finished"` or `lifecycle: "aborted"`. A refused `finish` or `abort` prints `status: "error"` and no `lifecycle`, and the run keeps its lifecycle, `active` or `interrupted`. A dispatch that halts the run (reviewer mutation or snapshot error) also prints no `lifecycle`, as does a child error that leaves the run `active`. When a dispatch envelope with `status: "error"` leaves the lifecycle of an existing run uncertain, read the state file, as [Work tree ownership](../orchestrator-instructions.md#work-tree-ownership) states.
 
 ## Removal steps
 
