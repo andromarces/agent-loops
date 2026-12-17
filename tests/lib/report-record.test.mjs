@@ -282,6 +282,26 @@ test("outsideReportRecordLabels keeps the worker exception and refuses it for a 
   expect(outsideReportRecordLabels(response, report, { exception: false })).toEqual(["Why"]);
 });
 
+// Usefulness: verifies a label that says its result is "quoted above" is named outside the exception and kept inside it (#2432).
+test("outsideReportRecordLabels names a label whose result is quoted above", () => {
+  const value = "The final text of lines 10, 20 and 30 is quoted above.";
+  const plain = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: value,
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual(["Why"]);
+
+  const quoted = `> quoted evidence\n${record({
+    conclusion: "done",
+    why: value,
+    blockers: "none",
+  })}`;
+  const quotedReport = parseReportRecord(quoted).report;
+  expect(outsideReportRecordLabels(quoted, quotedReport)).toEqual([]);
+  expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
+});
+
 // Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task
 // stays the fallback until removal (ADR 0190, decision 9).
 test("copiedTaskReportRecordLabels compares a task record and falls back to Markdown", () => {
