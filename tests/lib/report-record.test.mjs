@@ -301,6 +301,8 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "The error is quoted above verbatim.",
     "The error is _quoted above_.",
     "The error is quoted _above_.",
+    "A `run` error is quoted above.",
+    'The "no such file" error is quoted above in full.',
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -346,6 +348,9 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
     "The vendor quoted above **our** budget.",
     "The regression test exercises `quoted above` in both roles.",
     'The regression test exercises "quoted above" in both roles.',
+    "The unit test covers `quoted above in full`.",
+    'The unit test covers "quoted above in full".',
+    "The unit test covers “quoted above in full”.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
