@@ -642,6 +642,124 @@ test("worker dispatch omits reportMissingLabels for a parsed report", async () =
   expect(result.payload).not.toHaveProperty("reportMissingLabels");
 });
 
+// Usefulness: verifies a worker envelope keeps the exact unknown key while each log line escapes
+// control, format, and line-separator characters into one physical warning line (issue #2428).
+test("worker dispatch names an unknown report key and escapes it in the log", async () => {
+  const repo = await newCleanRepo();
+  const key = "open\u0085\u009b\u2028\u2029\nquestion";
+  const reply =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "done",
+      why: "tests pass",
+      blockers: "none",
+      [key]: "not a key name",
+    }) +
+    "\n```";
+  const worker = recordingAdapter([async () => reply]);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      agents: { fake1: worker, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload.report).toBeNull();
+    expect(result.payload.reportUnknownKeys).toEqual([key]);
+    expect(result.payload.reportRepairOutcome).toBe("not-run");
+    const warnings = errorSpy.mock.calls
+      .map((call) => call.join(" "))
+      .filter((line) => line.includes("unknown key") || line.includes("unknown keys"));
+    expect(warnings).toHaveLength(1);
+    const warning = warnings[0];
+    for (const character of ["\u0085", "\u009b", "\u2028", "\u2029", "\n"]) {
+      expect(warning).not.toContain(character);
+    }
+    expect(warning).toContain("\\u0085");
+    expect(warning).toContain("\\u009b");
+    expect(warning).toContain("\\u2028");
+    expect(warning).toContain("\\u2029");
+    expect(warning).toContain("\\n");
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+// Usefulness: verifies five long unknown keys each get a named envelope entry and a separate
+// warning line, because one bounded line would drop some names (issue #2428).
+test("worker dispatch warns once for each of five long unknown keys", async () => {
+  const repo = await newCleanRepo();
+  const keys = ["alpha", "bravo", "charlie", "delta", "echo"].map(
+    (name) => `${name}-${"q".repeat(60 - name.length - 1)}`,
+  );
+  const recordValue = { conclusion: "done", why: "tests pass", blockers: "none" };
+  for (const key of keys) recordValue[key] = "x";
+  const reply = `\`\`\`agent-loop-report\n${JSON.stringify(recordValue)}\n\`\`\``;
+  const worker = recordingAdapter([async () => reply]);
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      agents: { fake1: worker, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.payload.report).toBeNull();
+    expect(result.payload.reportUnknownKeys).toEqual(keys);
+    const warnings = errorSpy.mock.calls
+      .map((call) => call.join(" "))
+      .filter((line) => line.includes("unknown key") || line.includes("unknown keys"));
+    expect(warnings).toHaveLength(5);
+    for (const key of keys) {
+      expect(
+        warnings.some((line) => line.includes(JSON.stringify(key))),
+        key,
+      ).toBe(true);
+    }
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+// Usefulness: verifies a reviewer envelope with an unknown report key names the key beside a null
+// report and the not-run outcome, so the reviewer path is covered too (issue #2428).
+test("reviewer dispatch names an unknown report key", async () => {
+  const repo = await newCleanRepo();
+  const reply =
+    "```agent-loop-report\n" +
+    JSON.stringify({
+      conclusion: "done",
+      why: "tests pass",
+      blockers: "none",
+      checks: "npm test",
+      verdict: "accept",
+      questions: ["what next"],
+    }) +
+    "\n```";
+  const reviewer = recordingAdapter([async () => reply]);
+  await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), basicDeps());
+  const result = await executeRoleCommand(withRepo(dispatchArgv([], "reviewer"), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: reviewer },
+    stdin: stdinPrompt,
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.payload.report).toBeNull();
+  expect(result.payload.reportUnknownKeys).toEqual(["questions"]);
+  expect(result.payload.reportRepairOutcome).toBe("not-run");
+});
+
+// Usefulness: verifies a parsed report carries no unknown-key diagnostic, so a valid turn stays
+// clean in both the envelope and the state file (issue #2428).
+test("worker dispatch omits reportUnknownKeys for a parsed report", async () => {
+  const repo = await newCleanRepo();
+  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents: { fake1: recordingAdapter([]), fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  });
+  expect(result.payload.report).not.toBeNull();
+  expect(result.payload).not.toHaveProperty("reportUnknownKeys");
+  expect((await readRepoState(repo)).lastResult).not.toHaveProperty("reportUnknownKeys");
+});
+
 // Usefulness: verifies a worker envelope with no outside pointer carries no label field (issue
 // #1907).
 test("worker dispatch omits reportOutsideBlockLabels for a report with no pointer", async () => {

@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { supportedAgents } from "../agents/index.mjs";
-import { agentHas, normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
+import { agentHas, normalizeAgent } from "../lib/agent-kinds.mjs";
 import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
 import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import {
   DEFAULT_SETUP_TIMEOUT,
   DEFAULT_TIMEOUT,
+  fallbackWorkerModelError,
   initRefusal,
   openCodeOptionsError,
   readNonNegativeInt,
@@ -227,18 +228,13 @@ function refuseUnusableFallbackWorker(options) {
       `--fallback-worker-model is not supported for --worker ${options.worker}: the ${kind} adapter reports no refused model.`,
     );
   }
-  if (sameModel(kind, options.fallbackWorkerModel, options.workerModel)) {
-    throw usage("The fallback worker model must differ from the worker model.");
-  }
-  if (
-    kind === "opencode" &&
-    options.workerEffort !== null &&
-    options.fallbackWorkerModel.includes("#")
-  ) {
-    throw usage(
-      `--fallback-worker-model "${options.fallbackWorkerModel}" already contains a variant and cannot be combined with --worker-effort.`,
-    );
-  }
+  const refusal = fallbackWorkerModelError({
+    kind,
+    workerModel: options.workerModel,
+    workerEffort: options.workerEffort,
+    fallbackWorkerModel: options.fallbackWorkerModel,
+  });
+  if (refusal) throw usage(refusal);
 }
 
 /**

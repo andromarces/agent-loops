@@ -579,7 +579,10 @@ async function recordResult(
 ) {
   state.lifecycle = lifecycle;
   const at = new Date().toISOString();
-  state.lastResult = { ...result, at };
+  // A timeout mark stays out of the stored role state, whose bytes keep their earlier shape.
+  const storedResult = { ...result, at };
+  delete storedResult.timedOut;
+  state.lastResult = storedResult;
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
   if (result.status === "ok" && result.report) {
@@ -1095,6 +1098,10 @@ function dispatchPayload(roleName, result) {
     // text, which stays in `raw`.
     ...(result.reportMissingLabels?.length > 0
       ? { reportMissingLabels: result.reportMissingLabels }
+      : {}),
+    // The unknown keys that refused a null report, by key name only; the response stays in `raw`.
+    ...(result.reportUnknownKeys?.length > 0
+      ? { reportUnknownKeys: result.reportUnknownKeys }
       : {}),
     // A null report names why its one repair turn did not recover it. The field holds one outcome
     // word, never response text.

@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { readableErrorText, readProp } from "./error-message.mjs";
-import { normalizeAgent } from "./agent-kinds.mjs";
+import { normalizeAgent, sameModel } from "./agent-kinds.mjs";
 import { REVIEW_ONLY_PR_REFUSAL } from "./gate-refusal.mjs";
 
 const defaultError = (message) => new Error(message);
@@ -266,6 +266,31 @@ export function openCodeOptionsError(role, kind, model, effort) {
 
   if (effort && model?.includes("#")) {
     return `--${role}-model "${model}" already contains a variant and cannot be combined with --${role}-effort.`;
+  }
+  return null;
+}
+
+/**
+ * Refuses a fallback worker model that equals the worker model or conflicts with the OpenCode
+ * worker effort pair. Both the headless flag and the batch flag use this shared check.
+ * @returns {string | null} the refusal, or null when the pair is valid
+ */
+export function fallbackWorkerModelError({
+  kind,
+  workerModel,
+  workerEffort = null,
+  fallbackWorkerModel,
+}) {
+  if (fallbackWorkerModel === null) return null;
+  if (sameModel(kind, fallbackWorkerModel, workerModel)) {
+    return "The fallback worker model must differ from the worker model.";
+  }
+  if (
+    normalizeAgent(kind) === "opencode" &&
+    workerEffort !== null &&
+    fallbackWorkerModel.includes("#")
+  ) {
+    return `--fallback-worker-model "${fallbackWorkerModel}" already contains a variant and cannot be combined with --worker-effort.`;
   }
   return null;
 }

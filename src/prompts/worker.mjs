@@ -27,6 +27,11 @@ import {
 const commitLinkRule =
   "Link an issue only in the pull request body or the Development panel. Never put a closing keyword, such as `Closes`, `Fixes`, or `Resolves`, in a commit message.";
 
+// A shell can leave a typed escape unexpanded, and a message cannot be amended without a
+// force-push after the push.
+const commitMessageRule =
+  "Write a commit message of more than one line with `git commit -F <file>`, or with one `-m` for each paragraph. Never type `\\n` for a line break. After each commit and before the push, read the message back with `git log -1 --format=%B`, and amend it if it holds `\\n` text in place of a line break.";
+
 const prBodyRule = `After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. ${PR_BODY_WHOLE_CHANGE} Add no revision log to the body or to a comment. ${PR_BODY_SCOPE}`;
 
 // The resumed delta holds one short form of the body rule. It renders on every resumed turn whose
@@ -137,6 +142,7 @@ const prTurnRules = (options, bodyEdit) => [
   ...(bodyEdit ? bodyEditRules(options) : []),
   closingIssuesRule,
   commitLinkRule,
+  commitMessageRule,
   stageOnlyNeededPathsRule,
 ];
 
@@ -282,7 +288,7 @@ Your role:
 - ${programTargetRule}
 - ${foreignCheckoutEditRule}
 - Report what changed, what was verified, and state any disagreements with evidence.
-- State every result the parent needs, such as findings, drafts, decisions, and open questions, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.
+- State every result the parent needs, such as findings, drafts, decisions, and open questions in \`notes\`, inside the report record, in full in its field. The one exception is quoted or multi-paragraph text, which goes before the record with one field that refers to it. The report-record rule below states it. Never refer to any other text outside the record, for example "the decisions above". The parent reads only the record.
 - Start no background watcher, Monitor, or poller. Wait for each result in the foreground.
 - ${tmpdirRule({ platform })}
 - ${tempRemovalRule("work tree", " A PR body file in the system temporary directory is one example.", { turnDirectory: true })}

@@ -1,6 +1,15 @@
 # Work tree setup details
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you create the work tree when the repository has no remote or the run is on an existing pull request, and when `extensions.worktreeConfig` is on.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you create the work tree, including for a repository with no remote, on an existing pull request, or with `extensions.worktreeConfig` on.
+
+Create the work tree with no upstream:
+
+```bash
+git worktree add --no-track -b <branch> <work tree> origin/<default>
+```
+
+The worker sets the upstream to its own remote branch on the first push, with
+`git push -u origin <branch>`.
 
 With `extensions.worktreeConfig` on, `git config --worktree push.default matching`
 sets the value for one work tree only. That value overrides the repository

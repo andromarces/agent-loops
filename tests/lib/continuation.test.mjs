@@ -1301,6 +1301,37 @@ test("restoreSessions refuses a worker model change after a capacity or connecti
   }
 });
 
+// Usefulness: a transcript whose worker switched to the fallback model after repeated timeouts
+// continues on that fallback model, so the recorded roles.worker.model is the model to match.
+test("restoreSessions continues on the fallback worker model recorded after a switch", () => {
+  const earlier = transcript();
+  earlier.roles.worker = {
+    kind: "opencode",
+    model: "p/fallback",
+    effort: "high",
+    sessionId: "w-new",
+    resolvedModel: null,
+  };
+  const next = roles({
+    worker: { kind: "opencode", model: "p/fallback", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(next.worker).toMatchObject({
+    kind: "opencode",
+    model: "p/fallback",
+    effort: "high",
+    sessionId: "w-new",
+  });
+  expect(changes).toBeNull();
+
+  const primary = roles({
+    worker: { kind: "opencode", model: "p/primary", effort: "high", sessionId: null },
+  });
+  expect(() => restoreSessions(primary, earlier, CWD)).toThrow(
+    'worker model was "p/fallback" in the earlier run, not "p/primary"',
+  );
+});
+
 // Usefulness: verifies a later worker turn without the no-route class closes the continuation
 // exception, so only the latest worker turn decides.
 test("restoreSessions refuses a worker model change after a later turn has no no-route class", () => {
@@ -1398,4 +1429,38 @@ test("restoreSessions refuses a worker model change after a canceled worker turn
   expect(() => restoreSessions(next, earlier, CWD)).toThrow(
     'worker model was "p/m1" in the earlier run, not "p/m2"',
   );
+});
+
+// Usefulness: a transcript saved at a timeout switch keeps the pending timeout note mark for the
+// continued worker session even when that session has no id yet.
+test("restoreSessions carries the pending timeout worker note mark without a session", () => {
+  const earlier = transcript();
+  earlier.roles.worker = {
+    kind: "claude",
+    model: "fallback",
+    effort: "high",
+    sessionId: null,
+    timeoutWorkerNotePending: true,
+    sessionPromptBytes: 0,
+  };
+  const next = roles({
+    worker: { kind: "claude", model: "fallback", effort: "high", sessionId: null },
+  });
+  const changes = restoreSessions(next, earlier, CWD);
+  expect(changes).toBeNull();
+  expect(next.worker).toMatchObject({
+    kind: "claude",
+    model: "fallback",
+    effort: "high",
+    sessionId: null,
+    timeoutWorkerNotePending: true,
+  });
+});
+
+// Usefulness: a malformed timeout worker note mark is refused, so a crafted transcript cannot
+// reach the worker note route with another type.
+test("readContinuation rejects a malformed timeout worker note mark", async () => {
+  const bad = transcript();
+  bad.roles.worker.timeoutWorkerNotePending = "yes";
+  await expect(readJson(bad)).rejects.toThrow("invalid worker role");
 });

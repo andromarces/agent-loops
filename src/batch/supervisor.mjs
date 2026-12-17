@@ -2406,6 +2406,23 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     ).manifest;
   }
 
+  // Records the fallback model that a running child switched to after repeated worker timeouts.
+  // A terminal or another attempt's checkpoint is never changed, and an unchanged value writes
+  // nothing (ADR 0288).
+  const recordWorkerFallback = async (issue, attempt, model) => {
+    let next = null;
+    const changed = await updateLoop(runsRoot, id, issue, (current) => {
+      if (current.status !== "running" || current.attempts !== attempt) return current;
+      if (current.fallbackWorkerUsed === true && current.fallbackWorkerModel === model) {
+        return current;
+      }
+      next = { ...current, fallbackWorkerUsed: true, fallbackWorkerModel: model };
+      return next;
+    });
+    if (changed && next !== null) loops.set(issue, storedValue(next));
+    return changed;
+  };
+
   const launcher = createLoopLauncher({
     runsRoot,
     batchId: id,
@@ -2441,6 +2458,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     refreshRefusedWorkerModels,
     isWorkerModelRefused,
     isFallbackWorkerModel,
+    recordWorkerFallback,
     cleanupSkippedWorkTree: (loop) => cleanupWorkTree({ manifest, loop, runsRoot, gh }),
   });
 

@@ -941,3 +941,97 @@ test("a canceled worker turn carries the in-turn main work tree change", async (
   expect(error).toMatchObject({ isCanceled: true });
   expect(failedTurnEvidence(error).mainWorkTreeChangedInTurn).toEqual(["init.txt"]);
 });
+
+// Usefulness: verifies requirement "a root-level pnpm probe file that a worker turn creates and
+// removes carries no in-turn field" (issue #2431). The watch wait proves the turn saw the file.
+test("a worker turn that creates and removes a pnpm probe file reports nothing in the turn", async () => {
+  const probe = join(tree.main, "_tmp_65396_17580554");
+  let watchHandle;
+  const result = await turn(
+    async () => {
+      await vi.waitFor(
+        async () => {
+          await writeFile(probe, "probe\n");
+          expect(watchHandle.seenFileCount()).toBeGreaterThan(0);
+        },
+        { timeout: 5_000 },
+      );
+      await rm(probe);
+    },
+    tree.linked,
+    (handle) => {
+      watchHandle = handle;
+    },
+  );
+  expect(result).not.toHaveProperty("mainWorkTreeChangedInTurn");
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies requirement "other created and removed paths stay reported" (issue #2431).
+// A nested probe name and a near miss prove the exception stays root-level and exact.
+test("a worker turn reports other created and removed paths beside the pnpm probe exception", async () => {
+  await mkdir(join(tree.main, "sub"));
+  const paths = ["notes.txt", "sub/_tmp_65396_17580554", "_tmp_65396_1758055"];
+  let watchHandle;
+  const result = await turn(
+    async () => {
+      await vi.waitFor(
+        async () => {
+          for (const path of paths) await writeFile(join(tree.main, path), "created\n");
+          expect(watchHandle.seenFileCount()).toBeGreaterThanOrEqual(paths.length);
+        },
+        { timeout: 5_000 },
+      );
+      for (const path of paths) await rm(join(tree.main, path));
+    },
+    tree.linked,
+    (handle) => {
+      watchHandle = handle;
+    },
+  );
+  expect(result.mainWorkTreeChangedInTurn).toEqual([
+    "_tmp_65396_1758055",
+    "notes.txt",
+    "sub/_tmp_65396_17580554",
+  ]);
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
+// Usefulness: verifies requirement "a created pnpm probe file that remains at the turn end stays
+// in mainWorkTreeChanged" (issue #2431). It also covers a pre-turn probe file removed by the turn.
+test("a created pnpm probe file left at the turn end stays in the end field", async () => {
+  const removed = join(tree.main, "_tmp_65396_17580555");
+  const kept = join(tree.main, "_tmp_65396_17580556");
+  await writeFile(removed, "before\n");
+  let watchHandle;
+  const result = await turn(
+    async () => {
+      await rm(removed);
+      await vi.waitFor(
+        async () => {
+          await writeFile(kept, "kept\n");
+          expect(watchHandle.seenFileCount()).toBeGreaterThan(0);
+        },
+        { timeout: 5_000 },
+      );
+    },
+    tree.linked,
+    (handle) => {
+      watchHandle = handle;
+    },
+  );
+  expect(result.mainWorkTreeChanged).toEqual(["_tmp_65396_17580555", "_tmp_65396_17580556"]);
+  expect(result).not.toHaveProperty("mainWorkTreeChangedInTurn");
+});
+
+// Usefulness: the probe exception depends on absence at the turn end, not the name (issue #2431).
+test("a worker turn that restores a pnpm probe-named file reports it in the turn", async () => {
+  const path = "_tmp_65396_17580557";
+  await writeFile(join(tree.main, path), "probe\n");
+  const hold = heldWrite({ path, written: "changed\n", restore: "probe\n" });
+  await hold.seen;
+  hold.release();
+  const result = await hold.run;
+  expect(result.mainWorkTreeChangedInTurn).toEqual([path]);
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});

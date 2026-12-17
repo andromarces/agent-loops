@@ -137,9 +137,14 @@ async function claimBlocker(runsRoot, manifest) {
   for (const key of stale) {
     // Claim acquisition reclaims a dead claim only from the failed checkpoint of the batch that
     // names it. Deleting that checkpoint first would leave a claim the next batch cannot prove
-    // stale, so a stale claim keeps the store only for a failed loop checkpoint.
+    // stale, so a stale claim keeps the store for a failed loop checkpoint. A stopped loop's dead
+    // claim is released only by the explicit stop release command, because removal deletes no
+    // claim (ADR 0285).
     const loop = await readLoop(runsRoot, manifest.id, key);
     if (loop?.status === "failed") return `the stale claim of item ${key} names this batch`;
+    if (loop?.status === "stopped") {
+      return `item ${key} keeps a dead claim for a stopped loop; release it with: agent-loop batch stop --batch ${manifest.id} --item ${key} --release-claim`;
+    }
   }
   return null;
 }
@@ -388,10 +393,10 @@ async function finishOrMissing({ paths, id, store, tombstone, deps }) {
 
 /**
  * Removes one finished batch store. Only a `completed` or `failed` batch whose loops are all
- * terminal, with no pending decision, live claim, live supervisor, or remaining work-tree root, is
- * removable; any other state keeps the store. The store is renamed to a tombstone first, so a
- * failed delete leaves a retryable path. The store directory is the only path removed, and no link
- * is followed.
+ * terminal, with no pending decision, live claim, reclaimable stale claim of a failed loop, kept
+ * dead claim of a stopped loop, live supervisor, or remaining work-tree root, is removable; any
+ * other state keeps the store. The store is renamed to a tombstone first, so a failed delete
+ * leaves a retryable path. The store directory is the only path removed, and no link is followed.
  * `deps` injects the guard, lock helpers, rename, and link-safe delete for an in-process test.
  * @param {{ runsRoot: string, id: string, deps?: object }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}
