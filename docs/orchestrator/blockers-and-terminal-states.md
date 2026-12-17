@@ -1,6 +1,6 @@
 # Blockers and terminal states
 
-Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted, a step limit stops it, a CLI refuses a role model, or you run `declare-pr`.
+Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model; `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`, or `refusal`; or abort a refused `--cwd`.
 
 - Blocker or `interrupted` lifecycle: call
   `agent-loop role abort --cwd "<work tree>" --reason "<explanation>"` and
@@ -25,6 +25,16 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - `halted` lifecycle (reviewer mutation or snapshot error): the run is already
   terminal and the subcommand rejects further operations, including `abort`.
   Report the failure and the modified paths from the envelope, then stop.
+
+## Abort over a refused `--cwd`
+
+`abort` reads only the state file. It ends the run over a work tree that is gone or is not a Git work tree. It
+writes nothing inside that path. It needs a non-terminal run at that path. A
+path with no run state is refused with `No run state for <path>`. A terminal
+run is refused with `Run is already <lifecycle>.`. Neither is a command to
+run there. A maintainer who recreates the work tree starts a new run there. A
+run over an aborted work tree is not resumed. The state file names the work
+tree, not the work in it.
 
 ## Dispatch error replies
 
