@@ -366,7 +366,6 @@ agent-loop role abort --cwd "<work tree>" \
   --reason "<work tree>: --cwd must be inside a Git work tree"
 ```
 
-
 ## Reference sections
 
 The files below hold the rules that most turns do not need. Read a file in full when its
