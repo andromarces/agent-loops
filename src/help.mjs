@@ -105,7 +105,8 @@ Subcommands:
                                 becomes a pr item, and an issue becomes an issue item.
                                 Also requires --orchestrator, --worker, --reviewer,
                                 --loops <1-64>, and --max-steps. Accepts --base,
-                                --work-tree-root, --task-template, --require-specification,
+                                --work-tree-root, --skip-adr <n>, --task-template,
+                                --require-specification,
                                 --setup-cmd, --setup-timeout, --test-cmd,
                                 --test-cmd-timeout, --timeout, --reviewer-sandbox,
                                 --reviewer-workspace-write, --report-format json,

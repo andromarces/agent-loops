@@ -100,13 +100,15 @@ fetches a fork head into a temporary ref unique to the call. A failed or unstabl
 fork head read, or a temporary ref that cannot be removed is a refusal before any state
 write. A canceled read keeps the cancel, so SIGINT exits 130. It stores the number as
 adrNumber in the frozen item and the loop checkpoint, so resume and set-task keep it and
-status shows it. The loop task ends with one rule line that names the reserved number and
-asks for that ADR only.
+status shows it. --skip-adr <n> is repeatable and steps over each listed number without raising
+the highest; it applies only at start, and resume keeps the stored numbers. The loop task ends
+with one rule line that names the reserved number and asks for that ADR only.
 An issue keeps its own branch and eligibility. A pull request runs on its head branch in
 every mode and is skipped before launch when that head moved or it is closed. A task runs
 on branch batch/<batch id>/task-<id> in work tree task-<id>, and in work-first or
 review-first it delivers through a pull request with no closing keyword.
-Settings: --base, --work-tree-root, --task-template, --require-specification, --trial-merge,
+Settings: --base, --work-tree-root, --skip-adr <n> (repeatable), --task-template,
+--require-specification, --trial-merge,
 --trial-merge-all, --setup-cmd, --setup-timeout, --test-cmd, --test-cmd-timeout, --timeout,
 --reviewer-sandbox, --reviewer-workspace-write, --report-format json (default json),
 --worker-no-shell, --worker-no-browser, the --<role>-model and --<role>-effort flags,

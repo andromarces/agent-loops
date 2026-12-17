@@ -247,6 +247,7 @@ export function parseBatchArgs(argv) {
   const options = {
     repo: null,
     issues: [],
+    skipAdr: [],
     items: null,
     itemsFile: null,
     fromAudit: null,
@@ -303,6 +304,9 @@ export function parseBatchArgs(argv) {
           options.issues.push(number);
           break;
         }
+        case "--skip-adr":
+          options.skipAdr.push(readPositiveInt(flag, read(flag), usage));
+          break;
         case "--items-file":
           options.itemsFile = readPath(flag);
           break;

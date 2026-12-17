@@ -222,6 +222,43 @@ test("two loops get distinct numbers above every remote branch", async () => {
   ]);
 });
 
+// Usefulness: a skipped number gets no loop, a skipped next free number is stepped over, a
+// consecutive or later skipped number is stepped over, and a skipped number does not raise the
+// highest. Not redundant: no other reservation case passes skipAdr.
+test("a skipped number is not assigned and does not raise the highest", async () => {
+  const items = [1, 2, 3].map((number) => ({
+    kind: "issue",
+    number,
+    key: number,
+    mode: "work-first",
+    task: null,
+  }));
+  const gitRun = async (args) => {
+    if (args[0] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "for-each-ref") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "ls-tree") {
+      return { exitCode: 0, stdout: "adr/0001-first.md\0adr/0009-nine.md\0", stderr: "" };
+    }
+    throw new Error(`unexpected git ${args[0]}`);
+  };
+  const nextFree = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [10], gitRun });
+  expect([...nextFree.values()]).toEqual([11]);
+  const consecutive = await reserve({
+    repo,
+    base,
+    items: items.slice(0, 2),
+    skipAdr: [10, 11],
+    gitRun,
+  });
+  expect([...consecutive.values()]).toEqual([12, 13]);
+  const later = await reserve({ repo, base, items, skipAdr: [11], gitRun });
+  expect([...later.values()]).toEqual([10, 12, 13]);
+  const above = await reserve({ repo, base, items, skipAdr: [20], gitRun });
+  expect([...above.values()]).toEqual([10, 11, 12]);
+  const below = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [5], gitRun });
+  expect([...below.values()]).toEqual([10]);
+});
+
 // Usefulness: two loops of one start launch with distinct numbers above the remote branches, and
 // each child task holds its own reservation line. Not redundant: the reservation case above does
 // not run a start, and the resume case does not reserve from the repository.
@@ -552,6 +589,79 @@ test("a resumed loop launches the stored number", async () => {
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
     await run.catch(() => {});
+  }
+});
+
+// Usefulness: a real start forwards the skip list so the loop takes the number after the skipped
+// one, and a resume with no skip list keeps the stored number and reserves nothing. Not redundant:
+// the reservation case does not exercise supervisor forwarding or the stored state of a resume.
+test("a start skips the next free number and a resume keeps the stored number", async () => {
+  const preparedRun = await preparedFor({ main: repo, base }, [1], { skipAdr: [10] });
+  const runsRoot = join(preparedRun.workTreeRoot, "runs");
+  const first = childDouble({ hold: true, summary: SUMMARY, steps: 1 });
+  const second = childDouble({ summary: SUMMARY, steps: 1 });
+  const controller = new AbortController();
+  let start = null;
+  let resumed = null;
+  try {
+    start = runBatch({
+      prepared: preparedRun,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...startGitDeps,
+        reserveAdrNumbers,
+        notifier: noNotify,
+        spawn: first.spawn,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    const firstCall = await Promise.race([
+      waitForLaunch(first),
+      start.then(
+        (result) => {
+          throw new Error(
+            `the start settled before launch with exit ${result.exitCode} and status ${result.summary?.status}.`,
+          );
+        },
+        (error) => {
+          throw error;
+        },
+      ),
+    ]);
+    const firstTask = firstCall.args[firstCall.args.indexOf("--task") + 1];
+    expect(firstTask).toContain("Reserved ADR number: 0011.");
+    controller.abort();
+    const started = await start;
+    expect(started.summary.status).toBe("interrupted");
+    expect((await readManifest(runsRoot, preparedRun.id)).items[0].adrNumber).toBe(11);
+    expect((await readLoop(runsRoot, preparedRun.id, 1)).adrNumber).toBe(11);
+
+    resumed = runBatch({
+      prepared: { ...preparedRun, resume: true, skipAdr: undefined },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...startGitDeps,
+        reserveAdrNumbers: async () => {
+          throw new Error("a resume must not reserve an ADR number");
+        },
+        notifier: noNotify,
+        spawn: second.spawn,
+        installSignal: false,
+      },
+    });
+    const result = await resumed;
+    expect(result.summary.loops[0].adrNumber).toBe(11);
+    const resumedTask = second.calls[0].args[second.calls[0].args.indexOf("--task") + 1];
+    expect(resumedTask).toContain("Reserved ADR number: 0011.");
+  } finally {
+    controller.abort();
+    for (const gate of first.pending) gate.resolve({ exitCode: 0 });
+    for (const gate of second.pending) gate.resolve({ exitCode: 0 });
+    if (start !== null) await start.catch(() => {});
+    if (resumed !== null) await resumed.catch(() => {});
   }
 });
 

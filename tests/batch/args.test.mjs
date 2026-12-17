@@ -72,6 +72,30 @@ test("a loop count outside 1 to 64 is a usage error", () => {
   );
 });
 
+// Usefulness: --skip-adr is repeatable and accepts a zero-padded number, defaults to empty, and
+// refuses a missing, zero, negative, or non-numeric value. Not redundant: no other setting test
+// covers a repeatable numeric list.
+test("--skip-adr parses repeated and zero-padded values, defaults to empty, and refuses invalid ones", () => {
+  expect(parseBatchArgs(BASE).skipAdr).toEqual([]);
+  const options = parseBatchArgs([
+    ...BASE,
+    "--skip-adr",
+    "0008",
+    "--skip-adr",
+    "12",
+    "--skip-adr",
+    "8",
+  ]);
+  expect(options.skipAdr).toEqual([8, 12, 8]);
+  expect(() => parseBatchArgs([...BASE, "--skip-adr"])).toThrow("--skip-adr");
+  for (const value of ["0", "-1", "abc"]) {
+    expect(() => parseBatchArgs([...BASE, "--skip-adr", value])).toThrow(/--skip-adr/);
+  }
+  expect(() => parseBatchArgs([...BASE, "--skip-adr", "0"])).toThrow(
+    "--skip-adr must be a positive integer.",
+  );
+});
+
 // Usefulness: a bad step budget is refused before any store or child exists.
 test("an invalid --max-steps is a usage error", () => {
   expect(() => parseBatchArgs([...BASE].map((v) => (v === "10" ? "0" : v)))).toThrow(
@@ -399,6 +423,8 @@ test("every documented setting parses", () => {
     "120",
     "--timeout",
     "60",
+    "--skip-adr",
+    "8",
     "--reviewer-sandbox",
     "read-only",
     "--worker-model",
@@ -416,6 +442,7 @@ test("every documented setting parses", () => {
   expect(options.taskTemplate).toBe("{issue} {title} {branch} {repo}");
   expect(options.workerModel).toBe("claude-sonnet-5-5");
   expect(options.reviewerSandbox).toBe("read-only");
+  expect(options.skipAdr).toEqual([8]);
   expect(options.trialMerge).toBe(true);
 });
 
