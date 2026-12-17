@@ -236,6 +236,9 @@ const MODEL_REFUSAL_RULE =
 const NO_ROUTE_RULE =
   "- A worker turn ended with a no-route failure: send the same turn again at most two times, then abort and name the no-route failure in the reason.";
 
+const TRANSIENT_DIRTY_WORK_TREE_RULE =
+  "- A worker turn ended transiently with a dirty work tree: when the turn is sent again, tell the worker to read `git status` and `git diff` first, then keep and finish the uncommitted edits.";
+
 // The report follow-up rule of the json record.
 // A json run states the tagged record.
 // The prompt never carries the rules of another format (ADR 0257).
@@ -290,6 +293,13 @@ function resultFieldRules(result, mode) {
     !carriesField(result.mainWorkTreeChanged)
   )
     rules.push(NO_ROUTE_RULE);
+  if (
+    result.role === "worker" &&
+    carriesField(result.transient) &&
+    result.workTree?.clean === false &&
+    !carriesField(result.mainWorkTreeChanged)
+  )
+    rules.push(TRANSIENT_DIRTY_WORK_TREE_RULE);
   return rules;
 }
 

@@ -618,8 +618,8 @@ test("opencode drops a usage total that overflows on a non-zero exit", async () 
 });
 
 // The provider error that opencode v0.0.0-dev-466 streamed for a 529 from a local probe server
-// (issue #1017). The stream carries the provider HTTP status, and a 503 reports a generic
-// service failure, so only 529 counts. No live provider reply confirmed it.
+// (issue #1017). The stream carries the provider HTTP status. A 503 is marked as capacity too,
+// whatever its message says (issue #2421). No live provider reply confirmed the mark.
 const CAPACITY_ERROR = {
   type: "provider.internal",
   message: "Overloaded",
@@ -650,15 +650,20 @@ test("opencode marks a provider capacity failure transient", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
-// Usefulness: verifies a provider 503 "Service unavailable" stays unmarked (issue #1017): only the sourced 529 status is a capacity failure.
-test("opencode does not mark a provider 503 failure transient", async () => {
+// Usefulness: verifies a terminal provider.internal 503 is marked capacity whatever its message
+// says, so a parent retries a temporary unavailability without reading the error text (issue
+// #2421). The recorded message names authentication, and the status, not the text, decides.
+test.each([
+  ["the recorded authentication wording", "Account authentication is unavailable"],
+  ["a generic service wording", "Service unavailable"],
+])("opencode marks a provider.internal 503 as capacity for %s", async (_name, message) => {
   vi.mocked(exec).mockRejectedValueOnce(
-    failedTurn(errorEvent({ ...CAPACITY_ERROR, message: "Service unavailable", status: 503 })),
+    failedTurn(errorEvent({ ...CAPACITY_ERROR, message, status: 503 })),
   );
 
   const caught = await runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
 
-  expect(caught.transient).toBeUndefined();
+  expect(caught.transient).toBe("capacity");
 });
 
 // Usefulness: verifies requirement "consecutive capacity failures stay marked" (issue #1017): the last error event decides, so two capacity events still mark the turn.
@@ -683,6 +688,20 @@ test.each([
   [
     "an auth failure",
     errorEvent({ type: "provider.auth", message: CAPACITY_TEXT, status: 401 }),
+    {},
+  ],
+  [
+    "an auth failure with the recorded 503 message",
+    errorEvent({
+      type: "provider.auth",
+      message: "Account authentication is unavailable",
+      status: 401,
+    }),
+    {},
+  ],
+  [
+    "a 503 on another error type",
+    errorEvent({ type: "provider.auth", message: "Service unavailable", status: 503 }),
     {},
   ],
   ["the wording in response text", textEvent(`the provider said ${CAPACITY_TEXT}`), {}],
