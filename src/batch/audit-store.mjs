@@ -12,6 +12,7 @@ import {
   gitOrThrow,
   identityEqual,
   pathIdentity,
+  probeLog,
   readRegisteredWorkTrees,
   readWorkTreeGitState,
   removeWorkTree,
@@ -188,8 +189,7 @@ export async function createAuditWorkTree({ repo, revision, workTree }) {
  * that stat is detected.
  */
 export async function readAuditCheckout(workTree, revision, { runner } = {}) {
-  const state = await readWorkTreeGitState(workTree, runner === undefined ? {} : { runner });
-  return checkoutState(state, revision);
+  return readCheckoutResult(workTree, revision, runner === undefined ? {} : { runner });
 }
 
 /**
@@ -198,11 +198,63 @@ export async function readAuditCheckout(workTree, revision, { runner } = {}) {
  * because Git hashes a file whose stat does not match the index.
  */
 export async function readAuditCheckoutAfterReview(workTree, revision, { runner } = {}) {
-  const state = await readWorkTreeGitState(workTree, {
+  return readCheckoutResult(workTree, revision, {
     ...(runner === undefined ? {} : { runner }),
     env: { GIT_OPTIONAL_LOCKS: "0" },
   });
-  return checkoutState(state, revision);
+}
+
+function probeRead(read) {
+  return {
+    exitCode: read.exitCode,
+    timedOut: read.timedOut === true,
+    durationMs: read.durationMs ?? null,
+    stdoutBytes: Buffer.byteLength(String(read.stdout ?? "")),
+    stderrBytes: Buffer.byteLength(String(read.stderr ?? "")),
+    stderr: String(read.stderr ?? ""),
+  };
+}
+
+function probeReads(state) {
+  return {
+    branch: probeRead(state.branch),
+    head: probeRead(state.head),
+    status: probeRead(state.status),
+  };
+}
+
+function probeCheckout(workTree, state, checkout) {
+  if (!process.env.AUDIT_PROBE_LOG || checkout.kind === "frozen") return;
+  probeLog({
+    type: "audit-checkout",
+    workTree,
+    result: checkout.kind,
+    ...(checkout.kind === "dirty"
+      ? { paths: checkout.paths, porcelain: String(state.status.stdout).split(/\r?\n/) }
+      : {}),
+    ...(checkout.kind === "changed-head"
+      ? { headCommit: checkout.head, revision: checkout.revision }
+      : {}),
+    reads: probeReads(state),
+  });
+}
+
+async function readCheckoutResult(workTree, revision, options) {
+  const state = await readWorkTreeGitState(workTree, options);
+  const checkout = checkoutState(state, revision);
+  probeCheckout(workTree, state, checkout);
+  if (checkout.kind === "failed" && process.env.AUDIT_PROBE_LOG) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const secondState = await readWorkTreeGitState(workTree, options);
+    probeLog({
+      type: "audit-checkout-diagnostic",
+      workTree,
+      first: checkout.kind,
+      second: checkoutState(secondState, revision).kind,
+      reads: probeReads(secondState),
+    });
+  }
+  return checkout;
 }
 
 function checkoutState(state, revision) {
