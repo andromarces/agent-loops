@@ -579,7 +579,10 @@ async function recordResult(
 ) {
   state.lifecycle = lifecycle;
   const at = new Date().toISOString();
-  state.lastResult = { ...result, at };
+  // A timeout mark stays out of the stored role state, whose bytes keep their earlier shape.
+  const storedResult = { ...result, at };
+  delete storedResult.timedOut;
+  state.lastResult = storedResult;
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
   if (result.status === "ok" && result.report) {

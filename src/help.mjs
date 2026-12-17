@@ -143,7 +143,8 @@ Subcommands:
                                 Only an item with no earlier attempt starts with the fallback after
                                 that refusal, or is skipped when the selected model is refused. A
                                 started loop changes only after its own refusal or no-route
-                                abort, and the setting and refused models survive batch resume. When no fallback is set or
+                                abort, or when its running child switches after repeated worker
+                                timeouts, and the setting and refused models survive batch resume. When no fallback is set or
                                 the fallback is refused too, the failed loop names the refused
                                 model and fresh queued items that run a worker end skipped naming
                                 the unavailable model; review-only items still launch.
@@ -431,6 +432,7 @@ Options:
   --orchestrator-effort <level> Thinking effort passed to the orchestrator CLI. Optional.
   --worker-model <model>        Model passed to the worker CLI. Optional.
   --worker-effort <level>       Thinking effort passed to the worker CLI. Optional.
+  --fallback-worker-model <model> ${wrapHelp("Model the worker switches to, with a new worker session, after two worker turns in a row end by --timeout. Keeps the worker CLI and effort, must differ from --worker-model, and follows the OpenCode variant and effort checks. A timeout records no refused model. Without it the run changes no model or session.")}
   --worker-no-shell             ${wrapHelp(`Deny the built-in tools of every worker turn that let the model run a program or command of its choice, or that trigger an operator-configured command, through the worker CLI's own flag or config. A tool whose only helper is a fixed program the CLI chooses keeps its access, and so do the file read and edit tools and the MCP connector tools; a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
   --worker-no-browser           ${wrapHelp(`Deny the browser access of every worker turn through the worker CLI's own flag or config: a built-in tool that fetches a URL or searches the web, and a browser automation tool that the CLI ships or enables. The file read and edit tools and the MCP connector tools keep their access, and a reviewer turn keeps its own guard. Accepted for --worker claude, copilot, and opencode; codex, agy, and any other worker CLI are refused before any turn, because the runtime cannot prove their denial. For Claude Code it denies WebFetch and WebSearch and switches off Claude in Chrome; for Copilot CLI it excludes web_fetch, web_search, fetch_copilot_cli_documentation, and the 7 tools of the built-in Browser Use and Computer Use plugins; an operator MCP server keeps its other tools, but a tool whose model-facing name equals one of the excluded built-in names is excluded too, because the CLI cannot tell them apart. It combines with --worker-no-shell. The transcript records the policy, a --continue-from run keeps the stored value, and a continuation that names the flag on a run that stored none is refused.`)}
   --reviewer-model <model>      Model passed to the reviewer CLI. Optional.

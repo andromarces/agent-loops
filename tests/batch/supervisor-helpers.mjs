@@ -337,7 +337,7 @@ export function childDouble({
 } = {}) {
   const calls = [];
   const pending = [];
-  const spawn = async ({ args, cwd, logPath }) => {
+  const spawn = async ({ args, cwd, logPath, onMessage }) => {
     const transcript = valueAfter(args, "--transcript");
     const gate = hold ? deferred() : null;
     const written = deferred();
@@ -349,6 +349,7 @@ export function childDouble({
       maxSteps: valueAfter(args, "--max-steps"),
       gate,
       written: written.promise,
+      send: (message) => onMessage?.(message),
     };
     calls.push(call);
     // The gate is reachable in the same step as its call, before any awaited transcript write.

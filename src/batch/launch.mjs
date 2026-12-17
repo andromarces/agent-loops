@@ -8,6 +8,7 @@ import { processStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
+import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
 import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
@@ -101,6 +102,7 @@ export function createLoopLauncher({
   refreshRefusedWorkerModels = async () => {},
   isWorkerModelRefused = () => false,
   isFallbackWorkerModel = () => false,
+  recordWorkerFallback = async () => false,
   cleanupSkippedWorkTree = null,
 }) {
   // The repository of the last open pull request read saves one `repo view` per launch.
@@ -710,6 +712,9 @@ export function createLoopLauncher({
     }
     const fallbackReviewerUsed = resume.reviewer !== undefined || loop.fallbackUsed === true;
     const fallbackWorker = loop.fallbackWorkerUsed === true || isFallbackWorkerModel(workerModel);
+    const fallbackRefused =
+      typeof prepared.fallbackWorkerModel === "string" &&
+      isWorkerModelRefused(prepared.fallbackWorkerModel);
     const args = childArguments({
       prepared,
       loop,
@@ -720,7 +725,37 @@ export function createLoopLauncher({
       compareHead,
       workerModel,
       reviewerSelection: selectedReviewer,
+      fallbackWorkerModelRefused: fallbackRefused,
     });
+    let reportOpen = true;
+    const onChildMessage = (message) => {
+      if (!reportOpen) return;
+      const report = parseWorkerTimeoutReport(message);
+      if (report === null) return;
+      const detail =
+        report.fallbackWorkerModel === null
+          ? "the worker model is unchanged"
+          : `continuing with the fallback worker model ${report.fallbackWorkerModel}`;
+      progress(`issue ${issue}: ${report.count} worker timeouts in a row; ${detail}`);
+      if (report.fallbackWorkerModel !== null) {
+        Promise.resolve(recordWorkerFallback(issue, attempt, report.fallbackWorkerModel)).catch(
+          (err) => {
+            logError(
+              `issue ${issue}: the worker timeout fallback was not recorded: ${err?.message ?? err}`,
+            );
+          },
+        );
+      }
+      if (report.count === WORKER_TIMEOUT_LIMIT) {
+        Promise.resolve(
+          notify({
+            kind: "worker-timeout",
+            title: "Batch worker timeouts",
+            text: `Batch ${batchId} issue ${issue} has ${report.count} worker timeouts in a row; ${detail}.`,
+          }),
+        ).catch(() => {});
+      }
+    };
     let child;
     try {
       child = await spawnHeadless({
@@ -728,6 +763,7 @@ export function createLoopLauncher({
         cwd: loop.workTree.path,
         logPath,
         cancelFile,
+        onMessage: onChildMessage,
         deps,
       });
     } catch (err) {
@@ -737,6 +773,14 @@ export function createLoopLauncher({
       logError(`issue ${issue}: failed (child-error: ${text})`);
       return false;
     }
+    child.done.then(
+      () => {
+        reportOpen = false;
+      },
+      () => {
+        reportOpen = false;
+      },
+    );
     // Register a spawned child before any control is applied. A control that arrived during the
     // spawn window therefore takes the normal intent -> cancel -> settle path, so the attempt is
     // charged, the transcript is read, and the claim is released only after the child exits.

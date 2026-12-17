@@ -54,6 +54,8 @@ export async function readContinuation(path) {
       (earlier.sessionId !== null && typeof earlier.sessionId !== "string") ||
       (earlier.sessionUnconfirmed !== undefined &&
         typeof earlier.sessionUnconfirmed !== "boolean") ||
+      (earlier.timeoutWorkerNotePending !== undefined &&
+        typeof earlier.timeoutWorkerNotePending !== "boolean") ||
       (earlier.conversationReplaced !== undefined &&
         typeof earlier.conversationReplaced !== "boolean") ||
       (earlier.pendingFullRules !== undefined && typeof earlier.pendingFullRules !== "boolean") ||
@@ -421,6 +423,26 @@ async function applySessionRecord(path, bytes, transcript) {
 }
 
 /**
+ * Clears every session-bound field of a role that a model or CLI change starts in a new session.
+ * The role keeps its kind, model, and effort; the caller sets any new values.
+ * @param {object} role role state to clear
+ */
+export function clearChangedRoleSession(role) {
+  role.sessionId = null;
+  delete role.sessionUnconfirmed;
+  delete role.conversationReplaced;
+  delete role.pendingFullRules;
+  delete role.bodyEditRulesPending;
+  delete role.timeoutWorkerNotePending;
+  delete role.taskSentTo;
+  delete role.resolvedModel;
+  delete role.resolvedModelSource;
+  delete role.sessionPromptBytes;
+  delete role.lastReport;
+  delete role.lastReportAt;
+}
+
+/**
  * Copies the earlier session ids onto the new roles after checking that each session can resume.
  * The role kind, recorded model, recorded effort, and work tree must equal the earlier run's.
  * A session id is valid only for the CLI that created it, and a provider keeps a session per
@@ -487,17 +509,7 @@ export function restoreSessions(roles, earlier, cwd) {
     // A changed reviewer or worker starts a new session, so no id, mark, task record, or resolved
     // model of the refused CLI reaches it.
     if (changedRoles.has(role)) {
-      roles[role].sessionId = null;
-      delete roles[role].sessionUnconfirmed;
-      delete roles[role].conversationReplaced;
-      delete roles[role].pendingFullRules;
-      delete roles[role].bodyEditRulesPending;
-      delete roles[role].taskSentTo;
-      delete roles[role].resolvedModel;
-      delete roles[role].resolvedModelSource;
-      delete roles[role].sessionPromptBytes;
-      delete roles[role].lastReport;
-      delete roles[role].lastReportAt;
+      clearChangedRoleSession(roles[role]);
       continue;
     }
     roles[role].sessionId = earlier.roles[role].sessionId;
@@ -529,6 +541,13 @@ export function restoreSessions(roles, earlier, cwd) {
       earlier.roles[role].taskSentTo === roles[role].sessionId
     ) {
       roles[role].taskSentTo = roles[role].sessionId;
+    }
+    // The pending timeout note belongs to the next worker turn, even when that turn starts a new
+    // session with no id yet. A continuation carries the mark so the first worker turn gets it.
+    if (role === "worker" && earlier.roles[role].timeoutWorkerNotePending === true) {
+      roles[role].timeoutWorkerNotePending = true;
+    } else {
+      delete roles[role].timeoutWorkerNotePending;
     }
     // A model id or null (unresolved) carries over; an absent or malformed value is "not reported".
     const resolved = earlier.roles[role].resolvedModel;
