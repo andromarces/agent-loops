@@ -234,6 +234,8 @@ jobs:
       fail-fast: false
       matrix:
         probe: [1, 2, 3, 4, 5, 6]
+    env:
+      AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-mixed-${{ matrix.probe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -254,8 +256,6 @@ jobs:
           wevtutil sl Security /ms:268435456 | Out-Null
           exit 0
       - name: Repeat the shard with two dense readers for about 22 minutes
-        env:
-          AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-mixed-${{ matrix.probe }}
         run: node scripts/audit-checkout-probe.mjs mixed --readers 2 --minutes 22
 
   windows-shard-probe:
@@ -266,6 +266,8 @@ jobs:
       fail-fast: false
       matrix:
         probe: [1, 2]
+    env:
+      AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-shard-${{ matrix.probe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,6 +288,4 @@ jobs:
           wevtutil sl Security /ms:268435456 | Out-Null
           exit 0
       - name: Repeat the shard for about 22 minutes
-        env:
-          AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-shard-${{ matrix.probe }}
         run: node scripts/audit-checkout-probe.mjs shard --minutes 22
