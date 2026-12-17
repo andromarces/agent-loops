@@ -303,6 +303,7 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "The error is quoted _above_.",
     "A `run` error is quoted above.",
     'The "no such file" error is quoted above in full.',
+    "A literal backtick (`` ` ``) breaks it. Parser output is quoted above. Reproduce with `vp test`.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -351,6 +352,7 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
     "The unit test covers `quoted above in full`.",
     'The unit test covers "quoted above in full".',
     "The unit test covers “quoted above in full”.",
+    "The unit test covers `` a `run` error is quoted above in full ``.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",

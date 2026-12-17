@@ -12,8 +12,8 @@ const ABOVE_VERB_POINTER =
 // A word that starts a comparison, such as `quoted above budget`, stays out.
 const ABOVE_QUOTED_POINTER =
   /(?<![\p{L}\p{N}])quoted\s+(?:it\s+)?[*_]*above(?=[*_]*(?:\s*(?:$|[.,;:!?()}\]—–])|\s+-\s|\s+(?:as|for|from|in|verbatim|with)(?![\p{L}\p{N}\p{Pd}])))/iu;
-// Inline-code and double-quoted spans are mentions; two backticks keep surrounding words apart.
-const MENTION_SPAN = /`+[^`]*`+|"[^"]*"|\u201c[^\u201c\u201d]*\u201d/g;
+// Inline-code and double-quoted spans are mentions; a code span closes with a matching backtick run, and two backticks keep words apart.
+const MENTION_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|"[^"]*"|\u201c[^\u201c\u201d]*\u201d/g;
 const CLOSING_BLOCK_POINTER = /\b(?:above|before|earlier in)\s+(?:the\s+)?closing\s+block\b/iu;
 
 // A value that names a report label or `Verdict` points inside the same report.
