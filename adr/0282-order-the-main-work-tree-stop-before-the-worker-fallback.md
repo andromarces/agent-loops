@@ -8,13 +8,14 @@ accepted
 
 This ADR partially supersedes
 [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
-The replaced part is decision 7's rule that a loop whose final attempt aborted on a worker turn
-with `refusedModel` continues with the fallback worker model. For a refused result that also
-reports a main work tree change, the owner stop of
+The replaced parts are decision 7's rule that a loop whose final attempt aborted on a worker turn
+with `refusedModel` continues with the fallback worker model, and part of decision 9. For a
+refused result that also reports a main work tree change, the owner stop of
 [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) now comes first.
 After an owner `resume`, the loop continues with the fallback model, or fails when no usable
-fallback exists. ADR 0274 decision 9 stays in force: that failure reason names the refused
-configured model.
+fallback exists. A stop gate that refuses keeps `failed` with reason `aborted`, not a reason
+that names the refused model. After an owner `resume` with no usable fallback, decision 9's
+reason that names the refused model still applies.
 
 This ADR partially supersedes
 [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md).
@@ -78,6 +79,7 @@ Andro Marces
 ## Links
 
 - [Issue #2420: Let the main work tree owner stop come before the fallback worker model after a model refusal](https://github.com/andromarces/agent-loops/issues/2420)
+- [PR #2430: Order the main work tree owner stop before the worker fallback](https://github.com/andromarces/agent-loops/pull/2430)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md)

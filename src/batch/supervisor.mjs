@@ -2236,21 +2236,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
             detail: reason,
           });
           return;
-        } else {
-          // The accounting guard refused the fallback with no owner answer, so keep the
-          // recorded-exit failure.
-          await finishFailure(
-            issue,
-            loop,
-            abort === null ? `exit-${recordedExit.exitCode}` : "aborted",
-            {
-              stepsUsed,
-              remainingSteps,
-              transcript,
-              ...(abort === null ? {} : { detail: abortDetail(abort.reason) }),
-            },
-          );
-          return;
         }
       }
       const selectedFallback = selectedReviewerFallback || attemptWorkerFallback !== null;

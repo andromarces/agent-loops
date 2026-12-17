@@ -1,4 +1,13 @@
-import { lstat, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -108,9 +117,28 @@ function pushedGitReads({ status = "", head = "c0ffee", remote = "c0ffee" } = {}
   };
 }
 
+// Every durable file of one batch store, with its modification time and size. Lock files and
+// owner lease files are excluded, because a live process rewrites them.
+async function storeSnapshot(runsRoot, id) {
+  const snapshot = new Map();
+  const walk = async (dir, prefix) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name === "supervisors") continue;
+        await walk(join(dir, entry.name), `${prefix}${entry.name}/`);
+      } else if (!entry.name.endsWith(".lock")) {
+        const info = await stat(join(dir, entry.name), { bigint: true });
+        snapshot.set(`${prefix}${entry.name}`, `${info.mtimeNs}:${info.size}`);
+      }
+    }
+  };
+  await walk(batchPaths(runsRoot).batchDir(id), "");
+  return snapshot;
+}
+
 // One stored loop whose recorded exit is a worker refusal that also reports a main work tree
 // change, before any owner stop was recorded.
-async function storedRefusedMainWorkTree(prepared) {
+async function storedRefusedMainWorkTree(prepared, { refused = [] } = {}) {
   const runsRoot = join(prepared.workTreeRoot, "runs");
   const paths = batchPaths(runsRoot);
   const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
@@ -120,6 +148,7 @@ async function storedRefusedMainWorkTree(prepared) {
     prepared.fallbackWorkerModel === null || prepared.fallbackWorkerModel === undefined
       ? {}
       : { fallbackWorkerModel: prepared.fallbackWorkerModel },
+    refused.length === 0 ? {} : { refusedWorkerModels: refused },
   );
   const loop = {
     ...queuedLoop(paths, prepared.id, item, 10),
@@ -1370,9 +1399,9 @@ test("a fallback refused after the owner decision starts no child", async () => 
   }
 });
 
-// Usefulness: a repeated resume of the unchanged pending state writes no store file, so an
-// already recorded refusal or decision is never rewritten. Not redundant: no other test compares
-// the store bytes of a pending decision.
+// Usefulness: a repeated resume of the unchanged pending state rewrites no durable store file,
+// decision files included. Not redundant: the decisions test covers only an unanswered decision,
+// and this state also holds a refused worker record.
 test("a repeated resume of the unchanged pending state writes nothing", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1], {
@@ -1381,40 +1410,28 @@ test("a repeated resume of the unchanged pending state writes nothing", async ()
     workerModel: "p/m1",
     fallbackWorkerModel: "p/m2",
   });
-  const { runsRoot } = await storedRefusedMainWorkTree(prepared);
+  const { runsRoot } = await storedRefusedMainWorkTree(prepared, { refused: ["p/m1"] });
   const child = childDouble();
+  const resume = () =>
+    runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        git: pushedGitReads(),
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
   try {
-    await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        git: pushedGitReads(),
-        notifier: noNotify,
-        spawn: child.spawn,
-        installSignal: false,
-      },
-    });
+    await resume();
     expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("needs-owner");
-    const loopFile = batchPaths(runsRoot).loop(prepared.id, 1);
-    const manifestFile = batchPaths(runsRoot).manifest(prepared.id);
-    const beforeLoop = await stat(loopFile, { bigint: true });
-    const beforeManifest = await stat(manifestFile, { bigint: true });
-    await runBatch({
-      prepared: { ...prepared, resume: true },
-      runsRoot,
-      gh: fakeGh(),
-      deps: {
-        ...fakeGitDeps,
-        git: pushedGitReads(),
-        notifier: noNotify,
-        spawn: child.spawn,
-        installSignal: false,
-      },
-    });
-    expect((await stat(loopFile, { bigint: true })).mtimeNs).toBe(beforeLoop.mtimeNs);
-    expect((await stat(manifestFile, { bigint: true })).mtimeNs).toBe(beforeManifest.mtimeNs);
+    expect((await readManifest(runsRoot, prepared.id)).refusedWorkerModels).toEqual(["p/m1"]);
+    const before = await storeSnapshot(runsRoot, prepared.id);
+    await resume();
+    expect(await storeSnapshot(runsRoot, prepared.id)).toEqual(before);
   } finally {
     await cleanupRepo(repo);
   }
