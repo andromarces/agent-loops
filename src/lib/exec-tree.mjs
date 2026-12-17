@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { logDebug, logWarn } from "./log.mjs";
@@ -333,32 +334,42 @@ export function endCommandTrees() {
   return ended;
 }
 
-// Delay and cap of the SIGTERM re-send that follows the tree walk on a parent signal.
-const SIGTERM_RESEND_MS = 20;
-const SIGTERM_RESEND_LIMIT = 50;
-
-// A SIGTERM listener keeps signal-exit from re-sending the signal while other listeners exist.
-// This listener walks the trees, removes itself, and re-sends SIGTERM. The parent still ends by
-// SIGTERM, and the walk is synchronous and bounded. A re-sent signal is dispatched on a later
-// loop turn, and a pending signal does not hold the loop open. The timer sends again until the
-// signal ends this process, so an emptied loop never swallows the signal.
+// Probe-only timing of the tree end and the re-send. The descriptor opens before the walk, so the
+// write after the re-send is one small synchronous write. AGENT_LOOP_PROBE_FORCE_BLOCK_MS holds the
+// handler between the two samples, for the forced-order arm.
 function onParentSigTerm() {
+  const timingFile = process.env.AGENT_LOOP_PROBE_TREE_TIMING_FILE;
+  let timingFd;
+  if (timingFile) {
+    try {
+      timingFd = openSync(timingFile, "w");
+    } catch {
+      timingFd = undefined;
+    }
+  }
   try {
     endCommandTrees();
   } catch (error) {
     logWarn(`process tree end failed on SIGTERM: ${error?.code ?? error?.message}`);
   }
+  const treeEndedAt = performance.now();
   process.removeListener("SIGTERM", onParentSigTerm);
-  let sent = 0;
-  const resend = setInterval(() => {
-    if (sent === SIGTERM_RESEND_LIMIT) {
-      clearInterval(resend);
-      return;
+  const blockMs = Number(process.env.AGENT_LOOP_PROBE_FORCE_BLOCK_MS ?? 0);
+  if (blockMs > 0) {
+    const until = performance.now() + blockMs;
+    while (performance.now() < until) {
+      // Probe-only synchronous block between the tree end and the re-send.
     }
-    sent += 1;
-    process.kill(process.pid, "SIGTERM");
-  }, SIGTERM_RESEND_MS);
+  }
   process.kill(process.pid, "SIGTERM");
+  const resentAt = performance.now();
+  if (timingFd !== undefined) {
+    writeSync(
+      timingFd,
+      `${JSON.stringify({ treeEndedAt, resentAt, treeEndToResendMs: resentAt - treeEndedAt })}\n`,
+    );
+    closeSync(timingFd);
+  }
 }
 
 function killTree(subprocess) {
