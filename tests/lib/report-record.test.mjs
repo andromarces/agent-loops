@@ -293,6 +293,24 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   })}`;
   expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual(["Why"]);
 
+  for (const pointer of [
+    "The error is **quoted above**.",
+    "The error is quoted **above**.",
+    "The error is quoted above (lines 10-20).",
+    "The error is quoted above - 3 lines.",
+    "The error is quoted above verbatim.",
+  ]) {
+    const response = `One plain paragraph.\n\n${record({
+      conclusion: "done",
+      why: pointer,
+      blockers: "none",
+    })}`;
+    expect(
+      outsideReportRecordLabels(response, parseReportRecord(response).report),
+      pointer,
+    ).toEqual(["Why"]);
+  }
+
   const full = `One plain paragraph.\n\n${record({
     conclusion: "done",
     why: "The final text of lines 10, 20 and 30 is quoted above in full.",
@@ -320,6 +338,22 @@ test("outsideReportRecordMatch keeps a quoted-above comparison out", () => {
   })}`;
   expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual([]);
 
+  for (const comparison of [
+    "Vendor A quoted above and Vendor B below our target price.",
+    "The vendor quoted above in-house estimates.",
+    "The vendor quoted above **our** budget.",
+  ]) {
+    const response = `One plain paragraph.\n\n${record({
+      conclusion: "done",
+      why: comparison,
+      blockers: "none",
+    })}`;
+    expect(
+      outsideReportRecordLabels(response, parseReportRecord(response).report),
+      comparison,
+    ).toEqual([]);
+  }
+
   const quoted = `> quoted evidence\n${record({
     conclusion: "done",
     why: "The offer is shown above",
@@ -328,6 +362,18 @@ test("outsideReportRecordMatch keeps a quoted-above comparison out", () => {
   })}`;
   const parsed = parseReportRecord(quoted).report;
   expect(outsideReportRecordMatch(quoted, parsed)).toEqual({ labels: [], exception: true });
+
+  const vendor = `> quoted evidence\n${record({
+    conclusion: "done",
+    why: "The offer is shown above",
+    blockers: "none",
+    notes: "Vendor A quoted above and Vendor B below our target price.",
+  })}`;
+  const vendorReport = parseReportRecord(vendor).report;
+  expect(outsideReportRecordMatch(vendor, vendorReport)).toEqual({
+    labels: [],
+    exception: true,
+  });
 });
 
 // Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task
