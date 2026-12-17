@@ -998,6 +998,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         repo: prepared.repo,
         base: prepared.base,
         items: startItems,
+        skipAdr: prepared.skipAdr ?? [],
         gh,
         signal: controller.signal,
         ...(deps.gitRun === undefined ? {} : { gitRun: deps.gitRun }),

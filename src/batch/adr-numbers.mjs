@@ -1,5 +1,6 @@
 // The ADR number reservation of one batch launch (adr/0217-reserve-the-adr-number-of-each-batch-loop.md,
-// adr/0220-count-the-adr-numbers-of-fork-pull-request-heads.md). It fetches origin, reads the base
+// adr/0220-count-the-adr-numbers-of-fork-pull-request-heads.md,
+// adr/0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md). It fetches origin, reads the base
 // tree, every remote-tracking branch of origin, and every open pull request head from a fork, and
 // assigns the next number to each item that can create an ADR. The batch stores each number, so a
 // resume keeps it.
@@ -285,7 +286,10 @@ async function forkAdrFiles(gh, repo, gitRun, signal) {
  * remote-tracking refs. A fork head is fetched into a temporary ref that is removed on every exit
  * path. A same-repository pull request is read through its origin branch and gets no extra read. A
  * canceled list or fork-head read keeps its cancel class, so a SIGINT still exits 130. The
- * optional `signal` stops a new fork read, and it reaches every Git child. A failed fetch, ref
+ * optional `signal` stops a new fork read, and it reaches every Git child. The optional
+ * `skipAdr` list holds numbers to leave unused: each assigned number advances past every listed
+ * number, consecutive ones included, without raising the highest; a number at or below the highest
+ * has no effect. A failed fetch, ref
  * list, tree read, repository location, list read, or temporary-ref removal throws a usage error
  * that names the read, before any state write, and holds no raw stderr or absolute path. A failed
  * removal after a cancel logs one warning that names the leftover ref and keeps the cancel. A
@@ -300,6 +304,7 @@ export async function reserveAdrNumbers({
   gitRun = git,
   gh = null,
   signal = null,
+  skipAdr = [],
 }) {
   const reservable = items.filter(canReserve);
   if (reservable.length === 0) return new Map();
@@ -356,10 +361,13 @@ export async function reserveAdrNumbers({
     }
   }
 
+  const skipped = new Set(skipAdr);
   const numbers = new Map();
   let next = highest;
   for (const item of reservable) {
-    next += 1;
+    do {
+      next += 1;
+    } while (skipped.has(next));
     numbers.set(item.key, next);
   }
   return numbers;

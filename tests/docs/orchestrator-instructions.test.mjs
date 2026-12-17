@@ -2244,6 +2244,8 @@ test("the shared-artifact rule covers a sequential identifier that concurrent ru
   expectRule(section, /changelog release version/i, /sequential identifier/i);
   expectRule(section, /changelog entry/i, /reserve the version/i, /worker prompt/i);
   expectRule(section, /existing unreleased heading/i);
+  expectRule(section, /open issue reserves/i, /count/i);
+  expectRule(section, /--skip-adr <n>/, /issue body/i);
   const core = (await readFile(instructionsPath, "utf8")).replace(/\s+/g, " ");
   expectRule(core, /sequential identifier/i, /ADR number/);
   expect(core).toContain("](orchestrator/shared-tracking-artifacts.md)");

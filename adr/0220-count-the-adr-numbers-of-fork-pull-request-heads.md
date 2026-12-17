@@ -15,8 +15,9 @@ These parts are replaced:
   every remote-tracking branch of `origin`.
 - The consequence sentence "A pull request head in a fork is not counted."
 
-Decision 1's ADR-only scope, decision 2's fetch, storage, ordering, and failure rules, decisions 3
-to 7, and acceptance checks 2 to 10 stay in force.
+Decision 1's ADR-only scope, decision 2's fetch, storage, and failure rules, decisions 3 to 7,
+and acceptance checks 2 to 10 stay in force. ADR 0294 later replaces decision 2's assignment
+ordering rule.
 
 ## Date
 

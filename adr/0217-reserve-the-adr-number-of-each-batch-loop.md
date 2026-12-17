@@ -7,14 +7,17 @@ partially-superseded
 Decision 2's read of the highest ADR number on the base branch and on every remote-tracking
 branch of `origin`, and acceptance check 1, are superseded by
 [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md). Consequence 3's sentence
-"A pull request head in a fork is not counted." is replaced. Decision 1's ADR-only scope stays in
-force, and ADR 0220 records why the orchestrator rule covers the other sequential identifiers.
-Decision 2's fetch, storage, ordering, and failure rules, decisions 3 to 7, and acceptance checks
-2 to 10 stay in force.
+"A pull request head in a fork is not counted." is replaced. Decision 2's assignment ordering rule
+is superseded by [ADR 0294](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md).
+Decision 1's ADR-only scope stays in force, and ADR 0220 records why the orchestrator rule covers
+the other sequential identifiers. Decision 2's fetch, storage, and failure rules, decisions 3 to 7,
+and acceptance checks 2 to 10 stay in force.
 
 ## Superseded by
 
-[adr/0220-count-the-adr-numbers-of-fork-pull-request-heads.md](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) partially supersedes this ADR. The replaced parts are decision 2's read scope and acceptance check 1. A fork pull request head is now fetched through `refs/pull/<n>/head` and counted, and the complete open pull request list is a new read. A same-repository pull request keeps the origin-branch reading. Decision 1, decision 2's fetch, storage, ordering, and failure rules, decisions 3 to 7, and acceptance checks 2 to 10 stay in force.
+[adr/0220-count-the-adr-numbers-of-fork-pull-request-heads.md](0220-count-the-adr-numbers-of-fork-pull-request-heads.md) partially supersedes this ADR. The replaced parts are decision 2's read scope and acceptance check 1. A fork pull request head is now fetched through `refs/pull/<n>/head` and counted, and the complete open pull request list is a new read. A same-repository pull request keeps the origin-branch reading.
+
+[adr/0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) partially supersedes this ADR. The replaced part is decision 2's assignment ordering rule: a batch now advances to the next number above the highest and steps over each `--skip-adr` number without raising the highest. Decision 1, decision 2's fetch, storage, and failure rules, decisions 3 to 7, and acceptance checks 2 to 10 stay in force.
 
 ## Date
 
@@ -54,9 +57,10 @@ checkpoint and the frozen item list, so a reservation must survive that replacem
    It then reads the highest ADR number on the base branch and on every remote-tracking branch
    of `origin`. Superseded by
    [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md): an open pull request head
-   from a fork is fetched through `refs/pull/<n>/head` and counted too. It assigns `max + 1`,
-   `max + 2`, ... in launch order, one number for each
-   such item. A pull request item and a `review-only` item get none, and a batch with no such
+   from a fork is fetched through `refs/pull/<n>/head` and counted too. Its assignment rule is
+   replaced by [ADR 0294](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md):
+   it advances to the next number above the highest and steps over each `--skip-adr` number, in
+   launch order, one number for each such item. A pull request item and a `review-only` item get none, and a batch with no such
    item reads nothing. The fetch writes only `refs/remotes/origin/*`: it disables the
    configured refspec mappings, does not recurse into submodules, and leaves `FETCH_HEAD`
    unchanged. The existing batch base
