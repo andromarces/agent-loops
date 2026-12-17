@@ -39,6 +39,7 @@ Andro Marces
 ## Links
 
 - [Issue #2431](https://github.com/andromarces/agent-loops/issues/2431)
+- [Pull request #2445](https://github.com/andromarces/agent-loops/pull/2445)
 - [ADR 0080](0080-report-a-main-work-tree-change-inside-a-turn-window.md) (decision 2 partially superseded)
 - [ADR 0086](0086-leave-out-a-read-only-access-whose-modification-time-predates-the-turn-window.md)
 - [ADR 0100](0100-arm-the-main-work-tree-watch-before-the-child-turn.md)
