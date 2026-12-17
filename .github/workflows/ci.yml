@@ -223,17 +223,17 @@ jobs:
             exit 1
           fi
 
-  # Temporary probe for issue #2419. Dense jobs read the real audit checkout
-  # functions on unchanged work trees. Repeat jobs run the two recorded test
-  # files in parallel. Revert this job and its instrumentation after the probe.
-  windows-dense-probe:
+  # Temporary probe for issue #2419. It repeats Windows shard 4/5 and records
+  # every non-frozen audit checkout read. Revert this job and its
+  # instrumentation after the probe.
+  windows-audit-probe:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        probe: [1, 2, 3, 4]
+        probe: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -244,26 +244,38 @@ jobs:
           node-version: 26
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
-      - name: Dense audit checkout reads for about 20 minutes
-        run: node scripts/audit-checkout-probe.mjs dense --workers 6 --minutes 20 ${{ matrix.probe <= 2 && '--trace' || '' }}
-
-  windows-repeat-probe:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        probe: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - name: Install dependencies
-        uses: ./.github/actions/install-dependencies
-      - name: Repeat the audit and shared-git tests for about 20 minutes
-        run: node scripts/audit-checkout-probe.mjs repeat --workers 2 --minutes 20
+      - name: Repeat shard 4/5 for about 22 minutes
+        shell: pwsh
+        env:
+          AUDIT_PROBE_LOG: ${{ runner.temp }}\audit-probe-${{ matrix.probe }}.log
+        run: |
+          $ErrorActionPreference = "Continue"
+          $deadline = (Get-Date).AddMinutes(22)
+          $iterations = 0
+          $failed = @()
+          while ((Get-Date) -lt $deadline) {
+            $iterations++
+            $file = Join-Path $env:RUNNER_TEMP "shard-${{ matrix.probe }}-$iterations.log"
+            pnpm exec vp test run --shard=4/5 *>&1 | Tee-Object -FilePath $file
+            if ($LASTEXITCODE -ne 0) { $failed += $file }
+          }
+          Write-Output "probe ${{ matrix.probe }}: $iterations iteration(s), $($failed.Count) failed iteration(s)"
+          Write-Output "Checkout changes that the tests make on purpose:"
+          @(
+            "a reviewer that changes the checkout stops for the owner and leaves the file",
+            "a reviewer that moves the checkout revision stops for the owner",
+            "a resume stops for the owner when the checkout moved",
+            "approve does not feed a saved result from a changed checkout",
+            "setup that changes the checkout stops for the owner and launches no reviewer",
+            "a resume stops for the owner when setup restores a same-size change at the cached timestamp"
+          ) | ForEach-Object { Write-Output "  - $_" }
+          foreach ($file in $failed) {
+            Write-Output "--- failed iteration $file"
+            Select-String -Path $file -Pattern "FAIL |AssertionError|× " | ForEach-Object { $_.Line }
+          }
+          Write-Output "--- instrumentation log"
+          if (Test-Path $env:AUDIT_PROBE_LOG) {
+            Get-Content $env:AUDIT_PROBE_LOG
+          } else {
+            Write-Output "no instrumentation log"
+          }
