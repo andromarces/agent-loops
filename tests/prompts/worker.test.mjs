@@ -551,24 +551,16 @@ test("first worker turn names /tmp as the literal system temporary path", () => 
   expect(prompt).not.toContain("%TEMP%");
 });
 
+// The full PR body rule of a first worker turn, shared by the two tests below.
+const FULL_PR_BODY_RULE =
+  "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head. A fix turn adds to or corrects that description, and never replaces it with the fix. Use no words that refer to an earlier head, such as `now` or `back to`. Add no revision log to the body or to a comment. The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
+
 // Usefulness: verifies requirement "a worker updates the PR body after a push to a branch with an open
 // pull request" (issue #1002): without it the body describes the first head, not the head the reviewer
 // accepts, and the rule bars a revision log so the body stays a description, not a diary.
 test("first worker turn tells the worker to update the PR body after a push", () => {
   const prompt = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(prompt).toContain(
-    "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place.",
-  );
-  expect(prompt).toContain(
-    "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head.",
-  );
-  expect(prompt).toContain(
-    "A fix turn adds to or corrects that description, and never replaces it with the fix.",
-  );
-  expect(prompt).toContain(
-    "Use no words that refer to an earlier head, such as `now` or `back to`.",
-  );
-  expect(prompt).toContain("Add no revision log to the body or to a comment.");
+  expect(prompt).toContain(FULL_PR_BODY_RULE);
 });
 
 // Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115) on the first turn and its absence from the resumed delta.
@@ -582,14 +574,16 @@ test("the first worker turn bars local-only details from the PR body", () => {
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 
-// Usefulness: verifies requirement "the first worker turn carries the PR body update rule" (issue #1002) and the delta omits it.
+// Usefulness: verifies requirement "the first worker turn carries the PR body update rule" (issue #1002) and that the delta omits the full rule with the gate closed and open.
 test("the first worker turn carries the PR body update rule", () => {
-  const rule =
-    "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place.";
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(first).toContain(rule);
+  expect(first).toContain(FULL_PR_BODY_RULE);
   const resumed = workerPrompt("fix the reviewer finding", false).replace(/\s+/g, " ");
-  expect(resumed).not.toContain(rule);
+  expect(resumed).not.toContain(FULL_PR_BODY_RULE);
+  const resumedPr = workerPrompt("fix the reviewer finding", false, null, {}, null, {
+    pr: 42,
+  }).replace(/\s+/g, " ");
+  expect(resumedPr).not.toContain(FULL_PR_BODY_RULE);
   expect(resumed).toContain("The first-turn rules still hold.");
 });
 

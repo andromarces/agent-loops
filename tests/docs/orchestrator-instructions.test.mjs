@@ -357,15 +357,10 @@ const SHARED_PARENT_RULES = [
   // and adds no revision log.
   (text) => expectRule(text, /no revision log/i, /body/i, /comment/i),
   (text) =>
-    expectRule(text, /after each push/i, /open PR/i, /updates the PR body and title in place/i),
+    expectRule(text, /after each push/i, /open PR/i, /updates? the PR body and title in place/i),
   (text) => expectRule(text, /whole change/i, /base branch/i, /no earlier head/i),
-  (text) =>
-    expectRule(
-      text,
-      /fix turn/i,
-      /adds to or corrects/i,
-      /never (?:replacing|replaces) it with the fix/i,
-    ),
+  (text) => expectRule(text, /fix turn/i, /adds to or corrects/i, /never[^.]*fix/i),
+  (text) => expectRule(text, /no words? (?:that )?refer/i, /earlier head/i, /now/, /back to/),
   // Issue #1115: the PR body holds only committed or published state and no local-only detail.
   (text) =>
     expectRule(
