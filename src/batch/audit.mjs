@@ -17,6 +17,7 @@ import {
   auditPaths,
   auditSummary,
   checkoutIsFrozen,
+  checkoutStopReason,
   createAuditWorkTree,
   readAudit,
   readAuditCheckout,
@@ -463,19 +464,20 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     const readCheckoutAfterReview = deps.readCheckoutAfterReview ?? readAuditCheckoutAfterReview;
 
     const ensureFrozenCheckout = async () => {
-      const checkout = await readCheckout(state.workTree.path);
-      if (!checkoutIsFrozen(checkout, state.revision)) {
+      const checkout = await readCheckout(state.workTree.path, state.revision);
+      if (checkout.kind === "failed") {
+        throw new Pause("checkout-read-failed", checkoutStopReason(checkout));
+      }
+      if (!checkoutIsFrozen(checkout)) {
+        const reason = checkoutStopReason(checkout);
         state = {
           ...discardSavedFindings(state),
           status: "needs-owner",
           pauseReason: "work-tree-changed",
-          reason: "the audit checkout no longer holds the frozen revision",
+          reason,
         };
         await writeState(runsRoot, state);
-        throw new NeedsOwner(
-          "work-tree-changed",
-          "the audit checkout no longer holds the frozen revision",
-        );
+        throw new NeedsOwner("work-tree-changed", reason);
       }
       if (!savedFindingsAreBound(state)) {
         state = discardSavedFindings(state);
@@ -541,12 +543,12 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         if (findings === null) {
           throw new Error("the reviewer returned no valid findings document");
         }
-        const after = await readCheckoutAfterReview(state.workTree.path);
-        if (!checkoutIsFrozen(after, state.revision)) {
-          throw new NeedsOwner(
-            "work-tree-changed",
-            "the reviewer changed the audited revision or left the work tree dirty",
-          );
+        const after = await readCheckoutAfterReview(state.workTree.path, state.revision);
+        if (after.kind === "failed") {
+          throw new Pause("checkout-read-failed", checkoutStopReason(after));
+        }
+        if (!checkoutIsFrozen(after)) {
+          throw new NeedsOwner("work-tree-changed", checkoutStopReason(after));
         }
         state = withReviewer(state, reviewer.index, {
           status: "succeeded",
@@ -883,7 +885,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     if (state === null) throw err;
     if (err?.isCanceled || signal?.aborted) {
       const interrupted = {
-        ...state,
+        ...(err?.needsOwner ? discardSavedFindings(state) : state),
         status: "interrupted",
         pauseReason: "interrupted",
         reason: "interrupted by SIGINT",

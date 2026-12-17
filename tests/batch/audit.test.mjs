@@ -276,8 +276,9 @@ test("a reviewer that changes the checkout stops for the owner and leaves the fi
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("needs-owner");
-  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("needs-owner");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("work-tree-changed");
+  expect(summary.reason).toContain("1 changed path");
   expect(summary.reviewers[0].status).toBe("failed");
   expect(summary.reviewers[1].status).toBe("pending");
   expect(summary.issues).toEqual([]);
@@ -373,16 +374,251 @@ test("a reviewer that moves the checkout revision stops for the owner", async ()
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("needs-owner");
-  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("needs-owner");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("work-tree-changed");
+  const moved = (await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout;
+  expect(summary.reason).toContain(moved);
+  expect(summary.reason).not.toContain("changed path");
   expect(summary.reviewers[0].status).toBe("failed");
   expect(summary.reviewers[1].status).toBe("pending");
   expect(summary.issues).toEqual([]);
   expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
-  expect((await git(["rev-parse", "HEAD"], prepared.workTree.path)).stdout).not.toBe(
-    prepared.revision,
+  expect(moved).not.toBe(prepared.revision);
+});
+
+// Usefulness: a failed post-reviewer Git read is named as a read failure, not as a reviewer
+// change, and it starts no later reviewer, consolidation, or create.
+test("a failed post-reviewer read pauses and starts no later reviewer", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: {
+      claude: fenced({ findings: [{ title: "Kept", body: "Body", evidence: "" }] }),
+      agy: fenced({ findings: [] }),
+    },
+  });
+  const { exitCode, summary, stderr } = await runAuditCaptured({
+    prepared,
+    runsRoot,
+    gh: gh.gh,
+    deps: {
+      ...depsWith(prepared.workTree),
+      runTurn: turns.runTurn,
+      readCheckout: async () => ({ kind: "frozen" }),
+      readCheckoutAfterReview: async () => ({
+        kind: "failed",
+        head: { exitCode: 1, timedOut: false },
+        status: { exitCode: 0, timedOut: false },
+      }),
+    },
+  });
+
+  expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
+  expect(summary.reason).toContain("git rev-parse HEAD exit 1");
+  expect(summary.reason).toContain("git status --porcelain exit 0");
+  expect(summary.reviewers[0].status).toBe("failed");
+  expect(summary.reviewers[0].error).toContain("checkout read failed");
+  expect(summary.reviewers[1].status).toBe("pending");
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+  expect(turns.calls.some((call) => call.roleName === "worker")).toBe(false);
+  expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
+});
+
+// Usefulness: a reviewer whose post-turn read failed is not succeeded, so a resume runs it again.
+test("a resume reruns a reviewer after a failed post-reviewer read", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const turns = fakeTurns({
+    reviewers: { claude: fenced({ findings: [] }), agy: fenced({ findings: [] }) },
+  });
+  let afterReads = 0;
+  const deps = {
+    ...depsWith(prepared.workTree),
+    runTurn: turns.runTurn,
+    readCheckout: async () => ({ kind: "frozen" }),
+    readCheckoutAfterReview: async () =>
+      afterReads++ === 0
+        ? {
+            kind: "failed",
+            head: { exitCode: 1, timedOut: false },
+            status: { exitCode: 0, timedOut: false },
+          }
+        : { kind: "frozen" },
+  };
+
+  const first = await runAuditCaptured({ prepared, runsRoot, gh: gh.gh, deps });
+  expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
+  expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+    "checkout-read-failed",
   );
+  expect(first.summary.reviewers[0].status).toBe("failed");
+
+  const second = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(0);
+  expect(
+    turns.calls.filter((call) => call.roleName === "reviewer" && call.kind === "claude"),
+  ).toHaveLength(2);
+});
+
+// Usefulness: a failed checkout read keeps the saved findings, and a later frozen read resumes.
+test("a failed read keeps saved findings and a later frozen read continues", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, { reviewerTwo: new Error("failed") });
+  const gh = fakeGh();
+  const turns = fakeTurns({ reviewers: { agy: fenced({ findings: [] }) } });
+  let reads = 0;
+  const deps = {
+    ...depsWith(prepared.workTree),
+    runTurn: turns.runTurn,
+    readCheckoutAfterReview: async () => ({ kind: "frozen" }),
+    readCheckout: async () =>
+      reads++ === 0
+        ? {
+            kind: "failed",
+            head: { exitCode: 1, timedOut: false },
+            status: { exitCode: 1, timedOut: false },
+          }
+        : { kind: "frozen" },
+  };
+
+  const first = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
+  expect(first.summary.status, failureMessage(first.summary, first.stderr)).toBe("paused");
+  expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+    "checkout-read-failed",
+  );
+  expect(first.summary.reviewers[0].status).toBe("succeeded");
+  expect(first.summary.reviewers[0].findings).toBe(1);
+  expect(turns.calls).toHaveLength(0);
+  expect((await readAudit(runsRoot, prepared.id)).reviewers[0].findings).toHaveLength(1);
+
+  const second = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: gh.gh,
+    deps,
+  });
+  expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(0);
+  expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
+});
+
+// Usefulness: a cancel during a failed read is an interruption that keeps the saved findings
+// and the approval, because no change was proven.
+test("a cancel during a failed read keeps saved findings and approval", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, {
+    reviewerTwo: new Error("failed"),
+    approvedPartial: true,
+    approvedRevision: prepared.revision,
+    approvedFailed: [1],
+  });
+  const abort = new AbortController();
+  const result = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: abort.signal,
+    deps: {
+      readCheckout: async () => {
+        abort.abort(new Error("stopped in the read"));
+        return {
+          kind: "failed",
+          head: { exitCode: 1, timedOut: false },
+          status: { exitCode: 1, timedOut: false },
+        };
+      },
+    },
+  });
+
+  expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
+  expect(result.summary.status).toBe("interrupted");
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.approvedPartial).toBe(true);
+  expect(stored.reviewers[0].findings).toHaveLength(1);
+});
+
+// Usefulness: a canceled run that proved a change at the entry read still discards the saved
+// findings and the approval, so a later run cannot use them after the owner restores.
+test("a cancel at the entry read with a proven change discards findings and approval", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, {
+    reviewerTwo: new Error("failed"),
+    approvedPartial: true,
+    approvedRevision: prepared.revision,
+    approvedFailed: [1],
+  });
+  const abort = new AbortController();
+  const result = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: abort.signal,
+    deps: {
+      readCheckout: async () => {
+        abort.abort(new Error("stopped in the read"));
+        return { kind: "changed-head", head: "f".repeat(40), revision: prepared.revision };
+      },
+    },
+  });
+
+  expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
+  expect(result.summary.status).toBe("interrupted");
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.approvedPartial).toBe(false);
+  expect(stored.reviewers[0].findings).toHaveLength(0);
+});
+
+// Usefulness: a canceled run that proved a change after a reviewer turn still discards the saved
+// findings and a stale approval, because the change is proven before the cancel is handled.
+test("a cancel at the post-reviewer read with a proven change discards findings", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  await pausedAudit(prepared, {
+    reviewerTwo: new Error("failed"),
+    approvedPartial: true,
+    approvedRevision: prepared.revision,
+    approvedFailed: [0],
+  });
+  const abort = new AbortController();
+  const turns = fakeTurns({ reviewers: { agy: fenced({ findings: [] }) } });
+  const result = await runAuditCaptured({
+    prepared: { ...prepared, mode: "resume" },
+    runsRoot,
+    gh: fakeGh().gh,
+    signal: abort.signal,
+    deps: {
+      runTurn: turns.runTurn,
+      readCheckout: async () => ({ kind: "frozen" }),
+      readCheckoutAfterReview: async () => {
+        abort.abort(new Error("stopped in the read"));
+        return { kind: "changed-head", head: "f".repeat(40), revision: prepared.revision };
+      },
+    },
+  });
+
+  expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(130);
+  expect(result.summary.status).toBe("interrupted");
+  const stored = await readAudit(runsRoot, prepared.id);
+  expect(stored.approvedPartial).toBe(false);
+  expect(stored.reviewers[0].findings).toHaveLength(0);
 });
 
 async function pausedAudit(
@@ -489,8 +725,10 @@ test("a resume stops for the owner when the checkout moved", async () => {
   });
 
   expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
-  expect(first.summary.status).toBe("needs-owner");
-  expect(first.summary.pauseReason).toBe("work-tree-changed");
+  expect(first.summary.status, failureMessage(first.summary, first.stderr)).toBe("needs-owner");
+  expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+    "work-tree-changed",
+  );
   expect(first.summary.issues).toEqual([]);
   expect(blocked.calls).toHaveLength(0);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
@@ -539,7 +777,7 @@ test("approve does not feed a saved result from a changed checkout", async () =>
   });
 
   expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
-  expect(first.summary.status).toBe("needs-owner");
+  expect(first.summary.status, failureMessage(first.summary, first.stderr)).toBe("needs-owner");
   expect(first.summary.approvedPartial).toBe(false);
   expect(first.summary.issues).toEqual([]);
   expect(blocked.calls).toHaveLength(0);
@@ -592,8 +830,8 @@ test("a snapshot failure stops the audit before the next reviewer", async () => 
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("snapshot-failed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("snapshot-failed");
   expect(summary.reviewers[0].status).toBe("failed");
   expect(summary.reviewers[1].status).toBe("pending");
   expect(summary.issues).toEqual([]);
@@ -621,8 +859,8 @@ test("setup that changes the checkout stops for the owner and launches no review
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("needs-owner");
-  expect(summary.pauseReason).toBe("work-tree-changed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("needs-owner");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("work-tree-changed");
   expect(turns.calls).toHaveLength(0);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
   expect(await readFile(join(prepared.workTree.path, "init.txt"), "utf8")).toBe("changed");
@@ -677,8 +915,10 @@ test("a resume stops for the owner when setup restores a same-size change at the
   });
 
   expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(1);
-  expect(second.summary.status).toBe("needs-owner");
-  expect(second.summary.pauseReason).toBe("work-tree-changed");
+  expect(second.summary.status, failureMessage(second.summary, second.stderr)).toBe("needs-owner");
+  expect(second.summary.pauseReason, failureMessage(second.summary, second.stderr)).toBe(
+    "work-tree-changed",
+  );
   expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(0);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
   expect(await readFile(tracked)).toEqual(changed);
@@ -705,8 +945,8 @@ test("an approval bound to another failed set is discarded", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("audit-failed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("audit-failed");
   expect(summary.approvedPartial).toBe(false);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
   expect(turns.calls.filter((call) => call.roleName === "reviewer")).toHaveLength(1);
@@ -733,8 +973,8 @@ test("an approval bound to another revision is discarded", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("audit-failed");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("audit-failed");
   expect(summary.approvedPartial).toBe(false);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
@@ -747,7 +987,7 @@ describe("bounded audit reads", () => {
 
   const isolated = (name) => ({ ...prepared, workTreeRoot: join(prepared.workTreeRoot, name) });
   const runsRootOf = (scoped) => join(scoped.workTreeRoot, "runs");
-  const frozenCheckout = async () => ({ head: prepared.revision, clean: true });
+  const frozenCheckout = async () => ({ kind: "frozen" });
   const replyOnAbort =
     (reply) =>
     (args, cwd, options = {}) =>
@@ -768,7 +1008,9 @@ describe("bounded audit reads", () => {
       deps: { ...depsWith(scoped.workTree), ghTimeoutMs: 20, readCheckout: frozenCheckout },
     });
     expect(result.exitCode, failureMessage(result.summary, result.stderr)).toBe(1);
-    expect(result.summary.pauseReason).toBe("issue-read-failed");
+    expect(result.summary.pauseReason, failureMessage(result.summary, result.stderr)).toBe(
+      "issue-read-failed",
+    );
   });
 
   // Usefulness: a create that reports success after the run abort ends the audit interrupted.
@@ -895,13 +1137,13 @@ test("a failed issue creation logs one error line", async () => {
   const errors = [];
   const spy = vi.spyOn(console, "error").mockImplementation((line) => errors.push(String(line)));
   try {
-    const { summary } = await runAuditCaptured({
+    const { summary, stderr } = await runAuditCaptured({
       prepared,
       runsRoot,
       gh: failingGh,
-      deps: { readCheckout: async () => ({ head: revision, clean: true }) },
+      deps: { readCheckout: async () => ({ kind: "frozen" }) },
     });
-    expect(summary.pauseReason).toBe("issue-create-failed");
+    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("issue-create-failed");
     const failures = errors.filter((line) => line.includes("issue creation failed"));
     expect(failures).toHaveLength(1);
     expect(failures[0].startsWith("[agent-loop] error: ")).toBe(true);
@@ -1092,8 +1334,10 @@ test("a failed audit creates no issue until a resume succeeds", async () => {
     deps: { ...depsWith(prepared.workTree), runTurn: failed.runTurn },
   });
   expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
-  expect(first.summary.status).toBe("paused");
-  expect(first.summary.pauseReason).toBe("audit-failed");
+  expect(first.summary.status, failureMessage(first.summary, first.stderr)).toBe("paused");
+  expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+    "audit-failed",
+  );
   expect(failed.calls.some((call) => call.roleName === "worker")).toBe(false);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 
@@ -1181,7 +1425,9 @@ test("a repeated approval writes nothing to the audit file", async () => {
       deps: { ...depsWith(prepared.workTree), execBounded: failingSetup },
     });
     expect(first.exitCode, failureMessage(first.summary, first.stderr)).toBe(1);
-    expect(first.summary.pauseReason).toBe("setup-failed");
+    expect(first.summary.pauseReason, failureMessage(first.summary, first.stderr)).toBe(
+      "setup-failed",
+    );
     expect(first.summary.approvedPartial).toBe(true);
     const before = await readFile(file, "utf8");
     const old = 1_700_000_000;
@@ -1197,7 +1443,9 @@ test("a repeated approval writes nothing to the audit file", async () => {
     });
 
     expect(second.exitCode, failureMessage(second.summary, second.stderr)).toBe(1);
-    expect(second.summary.pauseReason).toBe("setup-failed");
+    expect(second.summary.pauseReason, failureMessage(second.summary, second.stderr)).toBe(
+      "setup-failed",
+    );
     expect(await readFile(file, "utf8")).toBe(before);
     expect((await stat(file)).mtimeMs).toBe(pinned);
   } finally {
@@ -1272,8 +1520,8 @@ test("an unknown existing issue pauses the consolidation", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
@@ -1337,7 +1585,7 @@ test("an issue read at the page limit pauses before consolidation", async () => 
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.pauseReason).toBe("issue-read-incomplete");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("issue-read-incomplete");
   expect(turns.calls.filter((call) => call.roleName === "worker")).toHaveLength(0);
 });
 
@@ -1756,8 +2004,8 @@ test("a phase-2a match outside the linked-row group pauses", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
@@ -1843,8 +2091,8 @@ test("a doubled match id in one reply pauses before creation", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
@@ -2113,8 +2361,10 @@ test("a dropped or doubled phase-two source id pauses before creation", async ()
     });
 
     expect(exitCode, name + " " + failureMessage(summary, stderr)).toBe(1);
-    expect(summary.status, name).toBe("paused");
-    expect(summary.pauseReason, name).toBe("consolidation-invalid");
+    expect(summary.status, name + " " + failureMessage(summary, stderr)).toBe("paused");
+    expect(summary.pauseReason, name + " " + failureMessage(summary, stderr)).toBe(
+      "consolidation-invalid",
+    );
     expect(
       gh.calls.some((args) => args[1] === "create"),
       name,
@@ -2592,8 +2842,8 @@ test("a phase-2b existingIssue outside the snapshot pauses", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
@@ -2630,7 +2880,7 @@ test("a phase-2b reply over the 100-finding cap pauses", async () => {
   });
 
   expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-  expect(summary.status).toBe("paused");
-  expect(summary.pauseReason).toBe("consolidation-invalid");
+  expect(summary.status, failureMessage(summary, stderr)).toBe("paused");
+  expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("consolidation-invalid");
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });

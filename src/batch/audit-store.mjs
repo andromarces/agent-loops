@@ -181,30 +181,102 @@ export async function createAuditWorkTree({ repo, revision, workTree }) {
 }
 
 /**
- * The HEAD and clean state of an audit checkout. Returns null when Git cannot read it, so a caller
- * fails closed instead of treating an unreadable checkout as clean. The read refreshes the index
- * and saves the current file stat, so a later same-size change at that stat is detected.
+ * One checkout read result. `kind` is `frozen`, `failed`, `changed-head`, or `dirty`.
+ * A failed read keeps the exit code and timeout of each deciding Git command.
+ * A proven change wins over a failed read, so a failed read never hides one.
+ * The read refreshes the index and saves the current file stat, so a later same-size change at
+ * that stat is detected.
  */
-export async function readAuditCheckout(workTree) {
-  return checkoutState(await readWorkTreeGitState(workTree));
+export async function readAuditCheckout(workTree, revision, { runner } = {}) {
+  const state = await readWorkTreeGitState(workTree, runner === undefined ? {} : { runner });
+  return checkoutState(state, revision);
 }
 
 /**
- * The HEAD and clean state after a reviewer turn. It takes no optional Git lock, so a blocked
- * index rewrite on Windows cannot read as a dirty checkout. A real content change is still
- * detected, because Git hashes a file whose stat does not match the index.
+ * The same result after a reviewer turn. It takes no optional Git lock, so a blocked index
+ * rewrite on Windows cannot read as a dirty checkout. A real content change is still detected,
+ * because Git hashes a file whose stat does not match the index.
  */
-export async function readAuditCheckoutAfterReview(workTree) {
-  return checkoutState(await readWorkTreeGitState(workTree, { env: { GIT_OPTIONAL_LOCKS: "0" } }));
+export async function readAuditCheckoutAfterReview(workTree, revision, { runner } = {}) {
+  const state = await readWorkTreeGitState(workTree, {
+    ...(runner === undefined ? {} : { runner }),
+    env: { GIT_OPTIONAL_LOCKS: "0" },
+  });
+  return checkoutState(state, revision);
 }
 
-function checkoutState(state) {
-  if (state.head.exitCode !== 0 || state.status.exitCode !== 0) return null;
-  return { head: state.head.stdout, clean: state.status.stdout === "" };
+function checkoutState(state, revision) {
+  const head = readResult(state.head);
+  const status = readResult(state.status);
+  const headExit = state.head.exitCode === 0;
+  const statusExit = state.status.exitCode === 0;
+  const headOk = headExit && state.head.stdout !== "";
+  const statusOk = statusExit;
+  // A proven change wins over a failed read, even when the other command failed.
+  if (headExit && state.head.stdout !== "" && state.head.stdout !== revision) {
+    return { kind: "changed-head", head: state.head.stdout, revision };
+  }
+  if (statusExit && state.status.stdout !== "") {
+    return { kind: "dirty", paths: countPorcelainPaths(state.status.stdout) };
+  }
+  const timedOut = state.head.timedOut === true || state.status.timedOut === true;
+  if (!headOk || !statusOk || timedOut) {
+    return {
+      kind: "failed",
+      head: {
+        ...head,
+        ...(headExit && state.head.stdout === "" ? { empty: true } : {}),
+      },
+      status,
+    };
+  }
+  return { kind: "frozen" };
 }
 
-export function checkoutIsFrozen(checkout, revision) {
-  return checkout !== null && checkout.head === revision && checkout.clean === true;
+function readResult(read) {
+  return {
+    exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
+    timedOut: read.timedOut === true,
+  };
+}
+
+function countPorcelainPaths(stdout) {
+  return String(stdout)
+    .split(/\r?\n/)
+    .filter((line) => line !== "").length;
+}
+
+export function checkoutIsFrozen(checkout) {
+  return checkout?.kind === "frozen";
+}
+
+/**
+ * The stop text of one checkout result. It names only exit codes, timeouts, commit ids, and
+ * counts, never file content, path names, or raw Git stderr.
+ */
+export function checkoutStopReason(checkout) {
+  if (checkout?.kind === "changed-head") {
+    return `the audit checkout HEAD is ${checkout.head}, not the frozen ${checkout.revision}`;
+  }
+  if (checkout?.kind === "dirty") {
+    const noun = checkout.paths === 1 ? "path" : "paths";
+    return `the audit checkout has ${checkout.paths} changed ${noun}`;
+  }
+  if (checkout?.kind === "failed") {
+    return `the audit checkout read failed: ${describeRead("git rev-parse HEAD", checkout.head)}; ${describeRead("git status --porcelain", checkout.status)}`;
+  }
+  return "the audit checkout read returned no result";
+}
+
+function describeRead(command, read) {
+  const code =
+    read?.exitCode === null || read?.exitCode === undefined
+      ? "no exit code"
+      : `exit ${read.exitCode}`;
+  const notes = [];
+  if (read?.timedOut) notes.push("timeout");
+  if (read?.empty) notes.push("no commit id");
+  return `${command} ${code}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
 }
 /** A finished audit is the only removable state: the frozen set exists and no write is open. */
 function removalBlocker(state) {
@@ -274,12 +346,10 @@ async function auditWorkTreeBlocker(
   if (own.length !== 1) return "the path is not the registered audit work tree";
   if (own[0].locked) return "the work tree is locked by a live run";
 
-  const reads = await readWorkTreeGitState(workTree.path, { runner: runGit });
-  if (reads.head.exitCode !== 0 || reads.head.stdout !== state.revision) {
-    return "the recorded revision is not checked out";
-  }
-  if (reads.status.exitCode !== 0 || reads.status.stdout !== "")
-    return "the work tree is not clean";
+  const checkout = await readAuditCheckout(workTree.path, state.revision, { runner: runGit });
+  if (checkout.kind === "failed") return checkoutStopReason(checkout);
+  if (checkout.kind === "changed-head") return "the recorded revision is not checked out";
+  if (checkout.kind === "dirty") return "the work tree is not clean";
   return null;
 }
 
