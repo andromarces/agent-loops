@@ -223,17 +223,19 @@ jobs:
             exit 1
           fi
 
-  # Temporary probe for issue #2419. Dense jobs read the real audit checkout
-  # functions on unchanged work trees. Repeat jobs run the two recorded test
-  # files in parallel. Revert this job and its instrumentation after the probe.
-  windows-dense-probe:
+  # Temporary probe for issue #2419. Six jobs repeat Windows shard 4/5 beside
+  # two dense audit checkout readers. Two jobs run the shard alone. Revert
+  # this job and its instrumentation after the probe.
+  windows-mixed-probe:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        probe: [1, 2, 3, 4]
+        probe: [1, 2, 3, 4, 5, 6]
+    env:
+      AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-mixed-${{ matrix.probe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -244,17 +246,28 @@ jobs:
           node-version: 26
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
-      - name: Dense audit checkout reads for about 20 minutes
-        run: node scripts/audit-checkout-probe.mjs dense --workers 6 --minutes 20 ${{ matrix.probe <= 2 && '--trace' || '' }}
+      - name: Prepare the probe environment
+        shell: pwsh
+        run: |
+          $hook = [System.Uri]::new((Resolve-Path scripts/probe-hook.mjs).Path).AbsoluteUri
+          "NODE_OPTIONS=--import=$hook" | Out-File -FilePath $env:GITHUB_ENV -Append
+          auditpol /set /subcategory:"Process Creation" /success:enable | Out-Null
+          auditpol /set /subcategory:"Process Termination" /success:enable | Out-Null
+          wevtutil sl Security /ms:268435456 | Out-Null
+          exit 0
+      - name: Repeat the shard with two dense readers for about 22 minutes
+        run: node scripts/audit-checkout-probe.mjs mixed --readers 2 --minutes 22
 
-  windows-repeat-probe:
+  windows-shard-probe:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        probe: [1, 2, 3, 4]
+        probe: [1, 2]
+    env:
+      AUDIT_PROBE_LOG_DIR: ${{ runner.temp }}\probe-logs-shard-${{ matrix.probe }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,5 +278,14 @@ jobs:
           node-version: 26
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
-      - name: Repeat the audit and shared-git tests for about 20 minutes
-        run: node scripts/audit-checkout-probe.mjs repeat --workers 2 --minutes 20
+      - name: Prepare the probe environment
+        shell: pwsh
+        run: |
+          $hook = [System.Uri]::new((Resolve-Path scripts/probe-hook.mjs).Path).AbsoluteUri
+          "NODE_OPTIONS=--import=$hook" | Out-File -FilePath $env:GITHUB_ENV -Append
+          auditpol /set /subcategory:"Process Creation" /success:enable | Out-Null
+          auditpol /set /subcategory:"Process Termination" /success:enable | Out-Null
+          wevtutil sl Security /ms:268435456 | Out-Null
+          exit 0
+      - name: Repeat the shard for about 22 minutes
+        run: node scripts/audit-checkout-probe.mjs shard --minutes 22

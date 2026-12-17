@@ -1,7 +1,7 @@
 // Temporary probe for issue #2419. It is added by a probe commit and removed by its revert.
-// Dense mode reads the real audit checkout functions on unchanged work trees. Repeat mode runs
-// the two recorded test files in parallel. Every record goes to a log outside the checkout.
-import { execFileSync, spawn } from "node:child_process";
+// Dense mode reads the real audit checkout functions on unchanged work trees. Mixed and shard
+// modes repeat the full Windows shard, and mixed mode runs dense readers beside it.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   createWriteStream,
@@ -32,10 +32,31 @@ const value = (name, fallback) => {
   const index = process.argv.indexOf(name);
   return index === -1 ? fallback : process.argv[index + 1];
 };
-const flag = (name) => process.argv.includes(name);
+const logDir = () => process.env.AUDIT_PROBE_LOG_DIR ?? tmpdir();
 
 function runGit(args, cwd) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function makeCheckout(workers) {
+  const root = mkdtempSync(join(tmpdir(), "audit-mixed-"));
+  const repo = join(root, "repo");
+  mkdirSync(repo, { recursive: true });
+  runGit(["init", "-q"], repo);
+  runGit(["config", "user.name", "probe"], repo);
+  runGit(["config", "user.email", "probe@example.com"], repo);
+  runGit(["config", "core.autocrlf", "false"], repo);
+  writeFileSync(join(repo, "init.txt"), "init\n");
+  runGit(["add", "init.txt"], repo);
+  runGit(["commit", "-q", "-m", "init"], repo);
+  const revision = runGit(["rev-parse", "HEAD"], repo).trim();
+  const workTrees = [];
+  for (let index = 0; index < workers; index += 1) {
+    const workTree = join(root, `wt-${index}`);
+    runGit(["worktree", "add", "--detach", workTree, revision], repo);
+    workTrees.push(workTree);
+  }
+  return { root, revision, workTrees };
 }
 
 function readDetail(result) {
@@ -101,128 +122,145 @@ async function denseWorker(workTree, revision, deadline) {
 async function dense() {
   const workers = Number(value("--workers", "6"));
   const minutes = Number(value("--minutes", "20"));
-  const trace = flag("--trace");
-  const root = mkdtempSync(join(tmpdir(), "audit-dense-"));
-  const repo = join(root, "repo");
-  const logs = join(root, "logs");
-  const traces = join(root, "traces");
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(logs, { recursive: true });
-  mkdirSync(traces, { recursive: true });
-  runGit(["init", "-q"], repo);
-  runGit(["config", "user.name", "probe"], repo);
-  runGit(["config", "user.email", "probe@example.com"], repo);
-  runGit(["config", "core.autocrlf", "false"], repo);
-  writeFileSync(join(repo, "init.txt"), "init\n");
-  runGit(["add", "init.txt"], repo);
-  runGit(["commit", "-q", "-m", "init"], repo);
-  const revision = runGit(["rev-parse", "HEAD"], repo).trim();
+  const trace = process.argv.includes("--trace");
+  const { revision, workTrees } = makeCheckout(workers);
   const deadline = Date.now() + minutes * 60_000;
-  const children = [];
-  for (let index = 0; index < workers; index += 1) {
-    const workTree = join(root, `wt-${index}`);
-    runGit(["worktree", "add", "--detach", workTree, revision], repo);
-    const log = join(logs, `worker-${index}.log`);
+  const children = workTrees.map((workTree) => {
     const child = spawn(
       process.execPath,
       [script, "dense-worker", workTree, revision, String(deadline)],
       {
-        env: {
-          ...process.env,
-          AUDIT_PROBE_LOG: log,
-          AUDIT_PROBE_TRACE: trace ? "1" : "0",
-          AUDIT_PROBE_TRACE_DIR: traces,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, AUDIT_PROBE_TRACE: trace ? "1" : "0" },
+        stdio: ["ignore", "ignore", "ignore"],
       },
     );
-    const out = createWriteStream(join(logs, `worker-${index}.out.log`));
-    child.stdout.pipe(out);
-    child.stderr.pipe(out);
-    children.push(new Promise((resolve) => child.on("close", resolve)));
-  }
+    return new Promise((resolve) => child.on("close", resolve));
+  });
   await Promise.all(children);
-  summarize(logs);
+  summarize();
 }
 
-async function repeatWorker(deadline, id) {
-  let rounds = 0;
+function runOnce(logFile, extraArgs) {
+  return new Promise((resolve) => {
+    const out = createWriteStream(logFile);
+    const child = spawn("pnpm", ["exec", "vp", "test", "run", ...extraArgs], {
+      cwd: process.cwd(),
+      env: process.env,
+      shell: process.platform === "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.pipe(out);
+    child.stderr.pipe(out);
+    child.on("error", (err) => out.end(() => resolve(`spawn error: ${err.message}`)));
+    child.on("close", (code) => out.end(() => resolve(code ?? 1)));
+  });
+}
+
+function recordTestFailure(roundLog, round, exitCode) {
+  if (!existsSync(roundLog)) return;
+  const lines = readFileSync(roundLog, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => /FAIL |AssertionError|× |Test Files|Tests /.test(line))
+    .slice(0, 80);
+  record({ type: "test-failure", round, exitCode, lines });
+}
+
+async function loopShard(deadline) {
+  const rounds = join(logDir(), "rounds");
+  mkdirSync(rounds, { recursive: true });
+  let round = 0;
   while (Date.now() < deadline) {
-    rounds += 1;
-    const roundLog = join(tmpdir(), `audit-round-${process.pid}-${rounds}.log`);
-    const code = await runTestOnce(roundLog);
-    if (code !== 0) {
-      const text = existsSync(roundLog) ? readFileSync(roundLog, "utf8") : "";
-      const lines = text
-        .split(/\r?\n/)
-        .filter((line) => /FAIL |AssertionError|× |Test Files|Tests /.test(line))
-        .slice(0, 80);
-      record({ type: "test-failure", worker: id, round: rounds, exitCode: code, lines });
-    }
+    round += 1;
+    const roundLog = join(rounds, `shard-${process.pid}-${round}.log`);
+    const exitCode = await runOnce(roundLog, ["--shard=4/5"]);
+    record({ type: "shard-round", round, exitCode });
+    if (exitCode !== 0) recordTestFailure(roundLog, round, exitCode);
     try {
       unlinkSync(roundLog);
     } catch {
       // A missing round log changes no result.
     }
   }
-  record({ type: "worker-summary", mode: "repeat", worker: id, rounds });
+  return round;
 }
 
-function runTestOnce(logFile) {
-  return new Promise((resolve) => {
-    const out = createWriteStream(logFile);
-    const child = spawn(
-      "pnpm",
-      [
-        "exec",
-        "vp",
-        "test",
-        "run",
-        "tests/batch/audit.test.mjs",
-        "tests/lib/evidence/shared-git.test.mjs",
-      ],
-      {
-        cwd: process.cwd(),
-        env: process.env,
-        shell: process.platform === "win32",
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    child.stdout.pipe(out);
-    child.stderr.pipe(out);
-    child.on("error", (err) => {
-      out.end(() => resolve(`spawn error: ${err.message}`));
-    });
-    child.on("close", (code) => {
-      out.end(() => resolve(code ?? 1));
-    });
-  });
-}
-
-async function repeat() {
-  const workers = Number(value("--workers", "2"));
-  const minutes = Number(value("--minutes", "20"));
-  const root = mkdtempSync(join(tmpdir(), "audit-repeat-"));
-  const logs = join(root, "logs");
-  mkdirSync(logs, { recursive: true });
+async function mixed() {
+  const readers = Number(value("--readers", "2"));
+  const minutes = Number(value("--minutes", "22"));
+  const { revision, workTrees } = makeCheckout(readers);
   const deadline = Date.now() + minutes * 60_000;
-  const children = [];
-  for (let index = 0; index < workers; index += 1) {
+  const children = workTrees.map((workTree) => {
     const child = spawn(
       process.execPath,
-      [script, "repeat-worker", String(deadline), String(index)],
+      [script, "dense-worker", workTree, revision, String(deadline)],
       {
-        env: { ...process.env, AUDIT_PROBE_LOG: join(logs, `repeat-${index}.log`) },
-        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, AUDIT_PROBE_TRACE: "0" },
+        stdio: ["ignore", "ignore", "ignore"],
       },
     );
-    children.push(new Promise((resolve) => child.on("close", resolve)));
-  }
+    return new Promise((resolve) => child.on("close", resolve));
+  });
+  const rounds = await loopShard(deadline);
   await Promise.all(children);
-  summarize(logs);
+  record({ type: "probe-summary", mode: "mixed", rounds });
+  summarize();
 }
 
-function summarize(dir) {
+async function shard() {
+  const minutes = Number(value("--minutes", "22"));
+  const rounds = await loopShard(Date.now() + minutes * 60_000);
+  record({ type: "probe-summary", mode: "shard", rounds });
+  summarize();
+}
+
+function securityWindow(anchorMs) {
+  if (process.platform !== "win32") return { skipped: "not Windows" };
+  const script = `$ErrorActionPreference="Continue"
+$start=[datetime]::UnixEpoch.AddMilliseconds(${anchorMs - 5000})
+$end=[datetime]::UnixEpoch.AddMilliseconds(${anchorMs + 5000})
+try {
+  Get-WinEvent -FilterHashtable @{LogName="Security"; Id=4688,4689; StartTime=$start; EndTime=$end} -ErrorAction Stop | ForEach-Object {
+    $x=[xml]$_.ToXml()
+    $d=@{}
+    foreach ($item in $x.Event.EventData.Data) { $d[$item.Name]=$item."#text" }
+    $new=$d["NewProcessName"]
+    $proc=$d["ProcessName"]
+    if (($new -match "git\\.exe|taskkill\\.exe|node\\.exe") -or ($proc -match "git\\.exe|taskkill\\.exe|node\\.exe")) {
+      [pscustomobject]@{id=$_.Id; time=$_.TimeCreated.ToString("o"); newPid=$d["NewProcessId"]; parentPid=$d["ProcessId"]; newName=$new; status=$d["Status"]} | ConvertTo-Json -Compress
+    }
+  }
+} catch { Write-Output ("security read failed: " + $_.Exception.Message) }`;
+  try {
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { encoding: "utf8", timeout: 20_000 },
+    );
+    if (result.error) return { error: String(result.error.message ?? result.error) };
+    return {
+      exitCode: result.status,
+      lines: String(result.stdout ?? "")
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .slice(0, 40),
+      stderr: String(result.stderr ?? "").slice(0, 1000),
+    };
+  } catch (err) {
+    return { error: String(err?.message ?? err) };
+  }
+}
+
+function normalAnswer(args, exitCode) {
+  if (exitCode !== 1) return false;
+  const [first, second] = args ?? [];
+  if (first === "merge-base" && second === "--is-ancestor") return true;
+  if (first === "config" && (args.includes("--get") || args.includes("--get-all"))) return true;
+  if (first === "rev-parse" && args.includes("--verify")) return true;
+  return false;
+}
+
+function summarize() {
+  const dir = logDir();
   const records = [];
   for (const name of readdirSync(dir)) {
     if (!name.endsWith(".log")) continue;
@@ -240,19 +278,28 @@ function summarize(dir) {
   const results = {};
   const diagnostics = new Map();
   const tests = new Map();
-  const raw = [];
+  const gitFailures = [];
+  const gitChildren = [];
+  const kills = [];
+  const taskkills = [];
+  let rounds = 0;
   for (const entry of records) {
     if (entry.type === "git-call-counts") {
       for (const [command, count] of Object.entries(entry.counts ?? {})) {
         calls[command] = (calls[command] ?? 0) + count;
       }
     } else if (entry.type === "git-failure") {
-      const key = `${entry.args?.[0]} exit ${entry.exitCode}`;
-      failures[key] = (failures[key] ?? 0) + 1;
-      raw.push(entry);
+      failures[`${entry.args?.[0]} exit ${entry.exitCode}`] =
+        (failures[`${entry.args?.[0]} exit ${entry.exitCode}`] ?? 0) + 1;
+      gitFailures.push(entry);
+    } else if (entry.type === "git-child") {
+      gitChildren.push(entry);
+    } else if (entry.type === "kill") {
+      kills.push(entry);
+    } else if (entry.type === "taskkill") {
+      taskkills.push(entry);
     } else if (entry.type === "read-result") {
       results[entry.result] = (results[entry.result] ?? 0) + 1;
-      raw.push(entry);
     } else if (entry.type === "read-diagnostic") {
       const key = `${entry.delay}ms`;
       const item = diagnostics.get(key) ?? { frozen: 0, total: 0 };
@@ -264,10 +311,49 @@ function summarize(dir) {
         const match = /FAIL (.*)/.exec(line);
         if (match) tests.set(match[1].trim(), (tests.get(match[1].trim()) ?? 0) + 1);
       }
-      raw.push(entry);
+    } else if (entry.type === "shard-round") {
+      rounds += 1;
     }
   }
+  const silent = gitFailures.filter(
+    (entry) =>
+      !normalAnswer(entry.args, entry.exitCode) &&
+      (entry.stdoutBytes ?? 0) === 0 &&
+      (entry.stderrBytes ?? 0) === 0,
+  );
+  const joined = [];
+  let matched = 0;
+  for (const failure of silent) {
+    const at = Date.parse(failure.at);
+    const child = gitChildren.find(
+      (entry) =>
+        JSON.stringify(entry.args) === JSON.stringify(failure.args) &&
+        Math.abs((entry.endedAt ?? 0) - at) <= 5000,
+    );
+    const anchor = child?.endedAt ?? at;
+    const nearKills = kills.filter((entry) => {
+      const killAt = Date.parse(entry.at);
+      return killAt <= anchor && anchor - killAt <= 5000;
+    });
+    const nearTaskkills = taskkills.filter((entry) => {
+      const killAt = Date.parse(entry.at);
+      const namesPid =
+        child?.gitPid !== undefined && child?.gitPid !== null
+          ? `${entry.stdout}${entry.stderr}`.includes(String(child.gitPid))
+          : false;
+      return namesPid || (killAt <= anchor && anchor - killAt <= 5000);
+    });
+    if (nearKills.length > 0 || nearTaskkills.length > 0) matched += 1;
+    joined.push({
+      failure,
+      child: child ?? null,
+      kills: nearKills,
+      taskkills: nearTaskkills,
+      ...(joined.length < 5 ? { security: securityWindow(anchor) } : {}),
+    });
+  }
   console.log("=== probe summary ===");
+  console.log("shard rounds:", rounds);
   console.log("git calls by command:", JSON.stringify(calls));
   console.log("git failures by command and exit:", JSON.stringify(failures));
   console.log("reads by result:", JSON.stringify(results));
@@ -280,20 +366,43 @@ function summarize(dir) {
     ),
   );
   console.log("failed tests:", JSON.stringify(Object.fromEntries(tests)));
-  console.log("=== raw records, capped at 200 ===");
-  for (const entry of raw.slice(0, 200)) console.log(JSON.stringify(entry));
+  console.log(
+    "kills by source:",
+    JSON.stringify(
+      kills.reduce((out, entry) => {
+        out[entry.source] = (out[entry.source] ?? 0) + 1;
+        return out;
+      }, {}),
+    ),
+  );
+  console.log(
+    "kills whose target had already exited:",
+    kills.filter((entry) => entry.targetSeenExited === true).length,
+  );
+  console.log(
+    "silent Git failures by exit code:",
+    JSON.stringify(
+      silent.reduce((out, entry) => {
+        out[entry.exitCode] = (out[entry.exitCode] ?? 0) + 1;
+        return out;
+      }, {}),
+    ),
+  );
+  console.log("silent Git failures that match a kill:", matched);
+  console.log("=== joined records, capped at 100 ===");
+  for (const item of joined.slice(0, 100)) console.log(JSON.stringify(item));
 }
 
 const mode = process.argv[2];
 if (mode === "dense") await dense();
-else if (mode === "dense-worker") {
+else if (mode === "dense-worker")
   await denseWorker(process.argv[3], process.argv[4], Number(process.argv[5]));
-} else if (mode === "repeat") await repeat();
-else if (mode === "repeat-worker") {
-  await repeatWorker(Number(process.argv[3]), Number(process.argv[4]));
-} else {
+else if (mode === "mixed") await mixed();
+else if (mode === "shard") await shard();
+else if (mode === "summarize") summarize();
+else {
   console.error(
-    "usage: audit-checkout-probe.mjs dense|repeat [--workers n] [--minutes n] [--trace]",
+    "usage: audit-checkout-probe.mjs dense|mixed|shard [--workers n] [--readers n] [--minutes n] [--trace]",
   );
   process.exit(2);
 }
