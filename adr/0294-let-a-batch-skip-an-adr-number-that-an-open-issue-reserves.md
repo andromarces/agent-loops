@@ -49,6 +49,7 @@ Andro Marces
 ## Links
 
 - [Issue #2426: Let a batch skip an ADR number that an open issue reserves](https://github.com/andromarces/agent-loops/issues/2426)
+- [PR #2448: Let a batch skip an ADR number that an open issue reserves](https://github.com/andromarces/agent-loops/pull/2448)
 - [ADR 0217: Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md)
 - [ADR 0220: Count the ADR numbers of fork pull request heads](0220-count-the-adr-numbers-of-fork-pull-request-heads.md)
 - Implementation: `src/batch/args.mjs`, `src/batch/supervisor.mjs`, `src/batch/adr-numbers.mjs`
