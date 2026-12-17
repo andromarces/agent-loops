@@ -8,7 +8,9 @@ Partially superseded by [ADR 0086: Leave out a read-only access whose modificati
 
 Partially superseded by [ADR 0100: Arm the main work tree watch before the child turn](0100-arm-the-main-work-tree-watch-before-the-child-turn.md). It replaces decision 1's start rule with a start rule that waits for the watch `ready` promise before the child call.
 
-Decision 2, decision 3's rule, decisions 4 to 8, and every other consequence remain in force. A path that still differs stays in `mainWorkTreeChanged` only.
+Partially superseded by [ADR 0291: Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md). It narrows decision 2's scope to leave out a root-level pnpm probe file that is absent at the turn end.
+
+Decision 2 with the exception that ADR 0291 states, decision 3's rule, decisions 4 to 8, and every other consequence remain in force. A path that still differs stays in `mainWorkTreeChanged` only.
 
 ## Date
 

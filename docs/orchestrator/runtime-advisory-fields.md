@@ -15,6 +15,10 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - A watch, read, or bound failure reports no field, so the absent field proves nothing.
 - At the turn end the watch closes first, then drains the queue and settlement under a 1000 ms deadline.
 
+## `mainWorkTreeChangedInTurn`
+
+- A root-level `_tmp_<pid>_<8 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that still exists after the turn stays in `mainWorkTreeChanged`.
+
 ## `localSourceChangedInTurn`
 
 Read [Local files copied into the work tree](local-files-copy.md) for the copied-source rules.
