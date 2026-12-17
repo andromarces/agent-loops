@@ -17,8 +17,10 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
   --max-steps <count>
 ```
 
-- `--timeout <seconds>` bounds each child turn. It is fixed at init and defaults to 3600. Set it at init to fit the longest turn that the task names. In a started
-  run, split a longer command over several turns.
+- `--timeout <seconds>` bounds each child CLI call. It is fixed at init and
+  defaults to 3600. `0` sets no bound. At init, fit it to the longest turn that
+  the task names. In a started run, split a command that exceeds the bound over
+  several turns.
 - The first role matches the mode: `worker` in `work-first`, `reviewer` in
   `review-first` and `review-only`. The subcommand refuses only `--role worker`
   in `review-only`. It accepts either role at a `review-first` init.
