@@ -136,12 +136,13 @@ A task is PR work when its change is delivered on a pull request. For PR work,
 name the PR branch in the worker prompt: the worker commits and pushes there,
 and the reviewed head is that head. The run supplies the PR number, and the head commit comes from that PR.
 
-After each push with an open PR, update the PR body and title in place. Both
-describe the whole change against the base branch for a reader who saw no earlier
-head. A fix turn adds to or corrects it, never only the fix. No word refers to an
-earlier head ("now", "back to"). No revision log in the body or comment.
-The body describes only committed or published repository state and names no
-untracked file, local-only change, local probe, or machine-specific path.
+After each push with an open PR, the worker updates the PR body and title in
+place. Both describe the whole change against the base branch, for a reader who
+saw no earlier head. A fix turn adds to or corrects that description, and never
+replaces it. No word refers to an earlier head ("now", "back to"). The worker
+adds no revision log to the body or a comment. The body describes only the
+committed or published repository state and names no untracked file, local-only
+change, local probe, or machine-specific path.
 
 Apply these parent rules:
 
