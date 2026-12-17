@@ -2622,6 +2622,7 @@ test("the shared tracking reference names the body-diff command", async () => {
   ).toBeGreaterThanOrEqual(0);
   const rule = text.slice(start, text.indexOf("## Sequential identifiers", start));
   expect(rule).toContain("body-diff");
+  expect(rule).toContain("The worker runs the `body-diff` command before the write.");
   expect(rule).toContain(
     "A restore runs only after a re-read that passed the check. It re-adds only the items that the first read held and that valid re-read lacks.",
   );
