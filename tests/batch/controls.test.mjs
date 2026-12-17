@@ -27,6 +27,7 @@ import {
 import { releaseOwnedLock, tryStateLock } from "../../src/lib/state-lock.mjs";
 import { createLoopWorkTree, git } from "../../src/batch/git.mjs";
 import { reconcileLoop } from "../../src/batch/reconcile.mjs";
+import { staleClaimRule } from "../../src/batch/launch.mjs";
 import { runBatch } from "../../src/batch/supervisor.mjs";
 import { setLogsToStderr } from "../../src/lib/log.mjs";
 import { pollUntil } from "../wait-helpers.mjs";
@@ -3166,12 +3167,6 @@ async function writeReleaseClaim(paths, issue, { batchId, pid }) {
   return { file, text };
 }
 
-const productionStaleRule = (runsRoot, batchId, issue) => async (record) => {
-  if (record.batchId === batchId) return true;
-  const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
-  return owner?.status === "failed";
-};
-
 async function releaseStoreListing(root) {
   const entries = [];
   async function walk(dir, prefix) {
@@ -3208,7 +3203,7 @@ test("a kept claim of a stopped loop blocks a later batch until the release comm
       "rk",
       1,
       { batchId: "b2", pid: process.pid },
-      { onStale: productionStaleRule(root, "b2", 1) },
+      { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue: 1 }) },
     );
     expect(before).toMatchObject({ acquired: false, held: true, stale: true, owner: "b1" });
     expect(await readFile(claim.file, "utf8")).toBe(claim.text);
@@ -3232,7 +3227,7 @@ test("a kept claim of a stopped loop blocks a later batch until the release comm
       "rk",
       1,
       { batchId: "b2", pid: process.pid },
-      { onStale: productionStaleRule(root, "b2", 1) },
+      { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue: 1 }) },
     );
     expect(after.acquired).toBe(true);
     expect(after.record.batchId).toBe("b2");
