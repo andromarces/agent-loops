@@ -172,12 +172,12 @@ shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the
 request, and keeps the stored reason; --reason does not change it, and the JSON output reports the
 stored reason. On such a loop, --release-claim exits 2 and writes nothing when a live supervisor
 holds the batch, a malformed control request is present (the message names the read problem and
-path), the claim of this batch has a live owner, the claim is unparseable, or another batch holds
-the claim and \`claimState\` is not \`released\`. A valid leftover control request is consumed
-after the release and never changes its outcome. A repeated release exits 0 and writes nothing,
-or removes only a leftover valid request. Another ended status, or \`stopped\` without
---release-claim, exits 2. The default reason is "stopped by owner". A queued, waiting, or paused
-loop is marked stopped before it launches.
+path), the claim of this batch has a live owner, or the claim is unparseable. A claim of another
+batch counts as no claim of this batch and stays untouched, live or dead. A valid leftover
+control request is consumed after the release and never changes its outcome. A repeated release
+exits 0 and writes nothing, or removes only a leftover valid request. Another ended status, or
+\`stopped\` without --release-claim, exits 2. The default reason is "stopped by owner". A queued,
+waiting, or paused loop is marked stopped before it launches.
 \`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
 --task-file are mutually exclusive, and a missing or blank text is refused. A running loop's child
 is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
@@ -481,9 +481,8 @@ async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
             if (!removed) {
               throw usage(`The claim of item ${item} was not released.`);
             }
-          } else if (current.claimState !== "released") {
-            throw usage(`Item ${item} is claimed by batch ${claim.record.batchId}.`);
           }
+          // A claim of another batch proves this batch's claim is gone and is left untouched.
         }
         if (current.claimState !== "released") {
           await updateLoop(

@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced part is decision 1's sentence `It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that the first checkpoint read already shows as `stopped` also takes the command, which releases only the kept claim under the control gate, consumes a valid leftover control request, refuses a malformed one, uses no queued-item fallback, and changes only `claimState`. Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The replaced parts are decision 1's sentence `It works on a running, queued, waiting, or paused loop.`: with `--release-claim`, a loop that the first checkpoint read already shows as `stopped` also takes the command, which releases only the kept claim under the control gate, consumes a valid leftover control request, refuses a malformed one, uses no queued-item fallback, and changes only `claimState`; and decision 4's sentence `A repeated command then creates a new request.`, only for that release-only command on a stopped loop, which creates no control request. Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force; a first stop that loses the race still gets that refusal, and the owner repeats the command. Every other decision stays in force.
 
 ## Superseded by
 
@@ -12,8 +12,9 @@ Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop 
 partially supersedes this ADR. Decision 1's sentence
 `It works on a running, queued, waiting, or paused loop.` now also admits an already `stopped`
 loop with `--release-claim`; that path consumes a valid leftover control request and changes
-only `claimState`. Decision 4's in-gate refusal of a loop that became terminal while it waited
-stays in force.
+only `claimState`. Decision 4's sentence `A repeated command then creates a new request.` is
+replaced only for the release-only command on a stopped loop, which creates no control request.
+Decision 4's in-gate refusal of a loop that became terminal while it waited stays in force.
 
 ## Supersedes
 
@@ -119,12 +120,14 @@ the same cancel, exit, transcript, claim, and checkpoint path; the attempt is ne
 the claim is never released before the child exits. When no child is live, it applies the outcome to the
 checkpoint directly. A control command that finds no live child applies the change directly under the short control
 gate and removes its request. Inside that gate it re-reads the checkpoint, uses the queued-item
-fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited.
-A direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
+fallback when no checkpoint exists yet, and refuses a loop that became terminal while it waited. A
+direct stop of a stale running checkpoint reads the PR declared in a readable transcript. A loop
 whose per-loop ownership lock another live process holds is left to that owner.
 
 The supervisor removes a request after it applies it. A repeated command then creates a new
-request. A stop request for an already stopped loop is consumed without a second write. A replaced
+request. Superseded in part by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md):
+the release-only command on a stopped loop creates no control request. A stop request for an
+already stopped loop is consumed without a second write. A replaced
 loop is queued only after the control file and the per-loop ownership lock are gone. A transient
 Windows sharing failure on either unlink is retried; a persistent failure keeps the recoverable
 control file or lock on disk and finishes the batch as unfinished, never as completed with exit 0.

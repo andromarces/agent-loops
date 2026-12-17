@@ -393,10 +393,10 @@ async function finishOrMissing({ paths, id, store, tombstone, deps }) {
 
 /**
  * Removes one finished batch store. Only a `completed` or `failed` batch whose loops are all
- * terminal, with no pending decision, live claim, reclaimable stale claim of a failed or stopped
- * loop, live supervisor, or remaining work-tree root, is removable; any other state keeps the
- * store. The store is renamed to a tombstone first, so a failed delete leaves a retryable path.
- * The store directory is the only path removed, and no link is followed.
+ * terminal, with no pending decision, live claim, reclaimable stale claim of a failed loop, kept
+ * dead claim of a stopped loop, live supervisor, or remaining work-tree root, is removable; any
+ * other state keeps the store. The store is renamed to a tombstone first, so a failed delete
+ * leaves a retryable path. The store directory is the only path removed, and no link is followed.
  * `deps` injects the guard, lock helpers, rename, and link-safe delete for an in-process test.
  * @param {{ runsRoot: string, id: string, deps?: object }} options
  * @returns {Promise<{ exitCode: number, summary: object }>}
