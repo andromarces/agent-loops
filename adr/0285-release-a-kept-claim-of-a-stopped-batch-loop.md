@@ -16,20 +16,21 @@ consequence, and acceptance check of ADR 0204 stays in force.
 
 This ADR partially supersedes
 [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md).
-The replaced part is decision 2's claim condition, acceptance check 6, and the consequence about
-a dead claim whose checkpoint is not `failed`, as amended: a dead claim of this batch whose loop
-checkpoint is `stopped` also keeps the store, and the reason names the full command
-`agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other decision,
-acceptance check, consequence, and alternative of ADR 0205 stays in force, including decision 5's
-rule that removal deletes no claim.
+The replaced part is decision 2's claim condition and acceptance check 6, as amended: a dead
+claim of this batch whose loop checkpoint is `stopped` also keeps the store, and the reason names
+the full command `agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other
+decision, acceptance check, consequence, and alternative of ADR 0205 stays in force, including
+decision 5's rule that removal deletes no claim.
 
 This ADR partially supersedes
 [ADR 0218: Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md).
 The replaced parts are decision 6's rule that a dead claim of this batch keeps the store only when
 its loop checkpoint is `failed` and that a dead claim whose checkpoint is not `failed` is not a
-keep reason, and acceptance check 7's dead-claim wording. A dead claim of this batch for a
-`stopped` loop keeps the store with the reason that names the release command. Every other part
-of ADR 0218 stays in force.
+keep reason, acceptance check 7's dead-claim wording, and the consequence that a completed batch
+with a dead claim whose checkpoint is not `failed` is removed again when the other removal
+conditions hold. A dead claim of this batch for a `stopped` loop keeps the store with the reason
+that names the release command, so that consequence does not apply to it. Every other part of
+ADR 0218 stays in force.
 
 ## Date
 
@@ -58,8 +59,12 @@ with `claimed by batch <old id>` and the owner had to delete the claim file by h
    fallback.
 
 3. **Outcome inside the gate.** A live supervisor of the batch refuses with exit 2 and writes
-   nothing. A claim of this batch with a live owner refuses with exit 2 and keeps the claim and
-   checkpoint. An unparseable claim refuses with exit 2 and stays. A dead claim of this batch is
+   nothing. A pending control request of the item, valid or malformed, refuses with exit 2 and
+   keeps the claim, checkpoint, and request. A valid request uses `A control request is already
+   pending for item <item>.` and names `agent-loop batch resume --batch <id>` as clearing it; a
+   malformed request names the read problem. A claim of this batch with a live owner refuses with
+   exit 2 and keeps the claim and checkpoint. An unparseable claim refuses with exit 2 and stays.
+   A dead claim of this batch is
    removed first, only if the file still holds the text the liveness check read, and then the
    checkpoint records `claimState: "released"`. With no claim file and `claimState: "kept"`,
    only `claimState: "released"` is written. With no claim of this batch and `claimState`
@@ -101,14 +106,17 @@ with `claimed by batch <old id>` and the owner had to delete the claim file by h
 7. `batch remove` keeps a store with a dead claim of a `stopped` loop, and its reason names the
    exact release command; the release then lets removal succeed.
 8. An ended loop of another status still refuses `--release-claim`.
+9. A pending control request, valid or malformed, refuses the release and keeps the claim,
+   checkpoint, and request. A resume clears the leftover request of a stopped item, and the
+   release then succeeds.
 
 ## Consequences
 
 - An owner can release a stopped loop's kept claim without deleting a file by hand, and a later
   batch can then acquire the item through the existing stale rule.
 - A live batch still owns every checkpoint and claim transition; an offline release changes only
-  `claimState` and refuses a live claim, an unreadable claim, or a foreign claim that the
-  checkpoint does not already mark released.
+  `claimState` and refuses a pending control request, a live claim, an unparseable claim, or a
+  foreign claim that the checkpoint does not already mark released.
 - A repeated release costs no write.
 - A stopped loop's store stays until the owner runs the named release command and then removes
   the store.

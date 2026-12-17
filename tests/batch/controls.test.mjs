@@ -48,11 +48,11 @@ import {
   waitForStatus,
 } from "./supervisor-helpers.mjs";
 
-async function runQuiet(argv) {
+async function runQuiet(argv, options) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
-    const code = await runBatchMain(argv);
+    const code = await runBatchMain(argv, options);
     return {
       code,
       out: log.mock.calls.map((call) => call.join(" ")).join("\n"),
@@ -3147,8 +3147,8 @@ const stoppedReleaseLoop = (paths, manifest, item, overrides = {}) => ({
   ...overrides,
 });
 
-async function writeReleaseClaim(paths, issue, { batchId, pid }) {
-  const file = paths.claim("rk", issue);
+async function writeReleaseClaim(paths, issue, { batchId, pid, repoKey = "rk" }) {
+  const file = paths.claim(repoKey, issue);
   await mkdir(dirname(file), { recursive: true });
   const text = `${JSON.stringify(
     {
@@ -3165,6 +3165,52 @@ async function writeReleaseClaim(paths, issue, { batchId, pid }) {
   )}\n`;
   await writeFile(file, text);
   return { file, text };
+}
+
+function preparedReleaseManifest(prepared) {
+  return {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: prepared.issues,
+    items: prepared.issues.map((key) => ({
+      kind: "issue",
+      number: key,
+      key,
+      mode: "work-first",
+      task: null,
+    })),
+    skipped: [],
+    status: "paused",
+    completionNotified: false,
+    settings: {
+      loops: prepared.loops,
+      maxSteps: prepared.maxSteps,
+      taskTemplate: prepared.taskTemplate,
+      requireSpecification: prepared.requireSpecification === true,
+      trialMerge: prepared.trialMerge === true,
+      ...(prepared.trialMergeAll === true ? { trialMergeAll: true } : {}),
+      setupCmd: prepared.setupCmd,
+      setupTimeout: prepared.setupTimeout,
+      testCmd: prepared.testCmd,
+      testCmdTimeout: prepared.testCmdTimeout,
+      timeout: prepared.timeout,
+      reviewerSandbox: prepared.reviewerSandbox,
+      reportFormat: prepared.reportFormat,
+      workerNoShell: prepared.workerNoShell === true,
+      workerNoBrowser: prepared.workerNoBrowser === true,
+      roles: prepared.roles,
+      ...(prepared.fallbackReviewer === null || prepared.fallbackReviewer === undefined
+        ? {}
+        : { fallbackReviewer: prepared.fallbackReviewer }),
+      ...(prepared.fallbackWorkerModel === null || prepared.fallbackWorkerModel === undefined
+        ? {}
+        : { fallbackWorkerModel: prepared.fallbackWorkerModel }),
+    },
+  };
 }
 
 async function releaseStoreListing(root) {
@@ -3455,6 +3501,151 @@ test("an ended loop of another status still refuses release-claim", async () => 
     expect(stoppedResult.code).toBe(2);
     expect(stoppedResult.err).toContain("already ended as stopped");
     expect(await readFile(paths.loop("b1", 2), "utf8")).toBe(stoppedText);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a pending control request refuses the stopped release and keeps every file, then
+// batch resume clears the request and the release succeeds. Not redundant: it checks the advice.
+test("a pending control request refuses a stopped release until resume clears it", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = preparedReleaseManifest(prepared);
+  const loop = stoppedReleaseLoop(paths, manifest, 1, { reason: "interrupted stop" });
+  const claim = await writeReleaseClaim(paths, 1, {
+    batchId: prepared.id,
+    pid: await deadPid(),
+    repoKey: prepared.repoKey,
+  });
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    const requestText = await readFile(paths.control(prepared.id, 1), "utf8");
+    const checkpointText = await readFile(paths.loop(prepared.id, 1), "utf8");
+    const refused = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("A control request is already pending for item 1.");
+    expect(refused.err).toContain(`agent-loop batch resume --batch ${prepared.id}`);
+    expect(await readFile(paths.control(prepared.id, 1), "utf8")).toBe(requestText);
+    expect(await readFile(paths.loop(prepared.id, 1), "utf8")).toBe(checkpointText);
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
+    const released = await withRunsRoot(runsRoot, () =>
+      runQuiet(["stop", "--batch", prepared.id, "--item", "1", "--release-claim"]),
+    );
+    expect(released.code).toBe(0);
+    expect(JSON.parse(released.out).reason).toBe("interrupted stop");
+    await expect(stat(claim.file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await readLoop(runsRoot, prepared.id, 1)).claimState).toBe("released");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a malformed pending control request refuses the stopped release, names the read
+// problem, and leaves the request, claim, and checkpoint unchanged. Not redundant: valid is apart.
+test("a malformed pending control request refuses a stopped release", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-bad-request-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    await mkdir(dirname(paths.control("b1", 1)), { recursive: true });
+    const requestText = "{ not json\n";
+    await writeFile(paths.control("b1", 1), requestText);
+    const checkpointText = await readFile(paths.loop("b1", 1), "utf8");
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("not valid JSON");
+    expect(result.err).toContain(paths.control("b1", 1));
+    expect(await readFile(paths.control("b1", 1), "utf8")).toBe(requestText);
+    expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(checkpointText);
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a store removed after the first checkpoint read and before the gate exits 2 as an
+// unknown batch and stays absent. Not redundant: no other test removes the store in that window.
+test("a release reports No batch when removal wins before the gate", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-removed-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1);
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"], {
+        deps: {
+          beforeReleaseGate: async () => {
+            await removePath(paths.batchDir("b1"));
+          },
+        },
+      }),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("No batch b1.");
+    await expect(stat(paths.batchDir("b1"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an unparseable claim refuses the stopped release with the word unparseable and
+// keeps the claim and checkpoint. Not redundant: a filesystem read error stays an ordinary failure.
+test("an unparseable claim refuses a stopped release as unparseable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-release-unparseable-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const loop = stoppedReleaseLoop(paths, manifest, 1);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const claimText = "{ not json\n";
+    await writeFile(claim.file, claimText);
+    const checkpointText = await readFile(paths.loop("b1", 1), "utf8");
+    const result = await withRunsRoot(root, () =>
+      runQuiet(["stop", "--batch", "b1", "--item", "1", "--release-claim"]),
+    );
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("unparseable");
+    expect(result.err).not.toContain("unreadable");
+    expect(await readFile(claim.file, "utf8")).toBe(claimText);
+    expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(checkpointText);
   } finally {
     await removePath(root);
   }

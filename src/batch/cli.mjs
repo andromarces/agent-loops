@@ -41,6 +41,7 @@ import {
   CONTROL_TERMINAL,
   createControlRequest,
   isItemId,
+  readControlRequest,
   removeControlRequest,
   STOP_REASON,
   supervisorLive,
@@ -170,10 +171,12 @@ shows: an issue number, pr-<n>, or task-<id>. The default --keep-claim keeps the
 \`stopped\`, --release-claim releases only its kept claim, changes only claimState, creates no
 request, and keeps the stored reason; --reason does not change it, and the JSON output reports the
 stored reason. On such a loop, --release-claim exits 2 and writes nothing when a live supervisor
-holds the batch, the claim of this batch has a live owner, the claim is unreadable, or another
-batch holds the claim and \`claimState\` is not \`released\`. A repeated release exits 0 and writes
-nothing. Another ended status, or \`stopped\` without --release-claim, exits 2. The default reason
-is "stopped by owner". A queued, waiting, or paused loop is marked stopped before it launches.
+holds the batch, a control request is pending (a valid one names batch resume --batch <id> to
+clear it; a malformed one names the read problem), the claim of this batch has a live owner, the
+claim is unparseable, or another batch holds the claim and \`claimState\` is not \`released\`.
+A repeated release exits 0 and writes nothing. Another ended status, or \`stopped\` without
+--release-claim, exits 2. The default reason is "stopped by owner". A queued, waiting, or paused
+loop is marked stopped before it launches.
 \`batch set-task\` replaces the task text of a queued, waiting, paused, or running item. --task and
 --task-file are mutually exclusive, and a missing or blank text is refused. A running loop's child
 is stopped alone, and the loop returns to the queue with the new text and its remaining steps. The
@@ -434,58 +437,79 @@ async function applyControlOffline({ runsRoot, manifest, item, request }) {
 
 // Releases only the kept claim of an already stopped loop. A live batch owns every transition, so a
 // live supervisor lease refuses. The path creates no control request, never recreates a removed
-// store, and re-reads the checkpoint and claim inside the gate.
-async function releaseStoppedClaim({ runsRoot, manifest, item }) {
+// store, and re-reads the checkpoint and claim inside the gate. A store removed before the gate
+// maps the gate's missing-parent error to the unknown-batch usage error.
+async function releaseStoppedClaim({ runsRoot, manifest, item, deps = {} }) {
   const paths = batchPaths(runsRoot);
-  const reason = await withControlGate(
-    { paths, batchId: manifest.id },
-    async () => {
-      if (await supervisorLive({ paths, batchId: manifest.id })) {
-        throw usage(`A live supervisor holds batch ${manifest.id}.`);
-      }
-      const current = await readLoop(runsRoot, manifest.id, item);
-      if (current === null) {
-        throw usage(`No loop for item ${item} in batch ${manifest.id}.`);
-      }
-      if (current.status !== "stopped") {
-        throw usage(`Item ${item} is ${current.status}, not stopped.`);
-      }
-      const claim = await readClaim(runsRoot, manifest.repoKey, item);
-      if (claim.exists) {
-        if (!claim.parsed) {
-          throw usage(`The claim of item ${item} is unreadable.`);
+  await deps.beforeReleaseGate?.();
+  let entered = false;
+  let reason;
+  try {
+    reason = await withControlGate(
+      { paths, batchId: manifest.id },
+      async () => {
+        entered = true;
+        if (await supervisorLive({ paths, batchId: manifest.id })) {
+          throw usage(`A live supervisor holds batch ${manifest.id}.`);
         }
-        if (claim.record.batchId === manifest.id) {
-          if (claim.live) {
-            throw usage(`Item ${item} holds a live claim.`);
+        const pending = await readControlRequest({ paths, batchId: manifest.id, item });
+        if (pending !== null) {
+          if (!pending.ok) {
+            throw usage(`The control request of item ${item} cannot be read: ${pending.reason}`);
           }
-          const removed = await removeClaimText(paths.claim(manifest.repoKey, item), claim.text);
-          if (!removed) {
-            throw usage(`The claim of item ${item} was not released.`);
+          throw usage(
+            `A control request is already pending for item ${item}. Run agent-loop batch resume --batch ${manifest.id} to clear it.`,
+          );
+        }
+        const current = await readLoop(runsRoot, manifest.id, item);
+        if (current === null) {
+          throw usage(`No loop for item ${item} in batch ${manifest.id}.`);
+        }
+        if (current.status !== "stopped") {
+          throw usage(`Item ${item} is ${current.status}, not stopped.`);
+        }
+        const claim = await readClaim(runsRoot, manifest.repoKey, item);
+        if (claim.exists) {
+          if (!claim.parsed) {
+            throw usage(`The claim of item ${item} is unparseable.`);
           }
-        } else {
-          if (current.claimState !== "released") {
-            throw usage(`Item ${item} is claimed by batch ${claim.record.batchId}.`);
+          if (claim.record.batchId === manifest.id) {
+            if (claim.live) {
+              throw usage(`Item ${item} holds a live claim.`);
+            }
+            const removed = await removeClaimText(paths.claim(manifest.repoKey, item), claim.text);
+            if (!removed) {
+              throw usage(`The claim of item ${item} was not released.`);
+            }
+          } else {
+            if (current.claimState !== "released") {
+              throw usage(`Item ${item} is claimed by batch ${claim.record.batchId}.`);
+            }
+            return current.reason ?? null;
           }
+        } else if (current.claimState === "released") {
           return current.reason ?? null;
         }
-      } else if (current.claimState === "released") {
+        if (current.claimState !== "released") {
+          await updateLoop(
+            runsRoot,
+            manifest.id,
+            item,
+            (loop) =>
+              loop.claimState === "released" ? undefined : { ...loop, claimState: "released" },
+            { createParent: false },
+          );
+        }
         return current.reason ?? null;
-      }
-      if (current.claimState !== "released") {
-        await updateLoop(
-          runsRoot,
-          manifest.id,
-          item,
-          (loop) =>
-            loop.claimState === "released" ? undefined : { ...loop, claimState: "released" },
-          { createParent: false },
-        );
-      }
-      return current.reason ?? null;
-    },
-    { createParent: false },
-  );
+      },
+      { createParent: false },
+    );
+  } catch (err) {
+    if (!entered && (err?.code === "ENOENT" || err?.lockParentMissing)) {
+      throw usage(`No batch ${manifest.id}.`);
+    }
+    throw err;
+  }
   console.log(
     JSON.stringify(
       {
@@ -502,7 +526,7 @@ async function releaseStoppedClaim({ runsRoot, manifest, item }) {
   );
 }
 
-async function runStopCommand(argv, runsRoot) {
+async function runStopCommand(argv, runsRoot, deps = {}) {
   const values = readStopArgs(argv);
   if (values.help) {
     console.log(BATCH_USAGE);
@@ -516,7 +540,7 @@ async function runStopCommand(argv, runsRoot) {
     allowStoppedRelease: releaseClaim,
   });
   if (releaseClaim && loop.status === "stopped") {
-    await releaseStoppedClaim({ runsRoot, manifest, item });
+    await releaseStoppedClaim({ runsRoot, manifest, item, deps });
     return 0;
   }
   const request = {
@@ -799,7 +823,7 @@ async function runAuditMain(argv, runsRoot) {
  * @param {{ holdSleep?: boolean }} [options] a real CLI process passes true for start and resume
  * @returns {Promise<number>} the process exit code
  */
-export async function runBatchMain(argv, { holdSleep = false } = {}) {
+export async function runBatchMain(argv, { holdSleep = false, deps = {} } = {}) {
   setLogsToStderr(true);
   const command = argv[0];
   if (command === undefined || command === "--help" || command === "-h") {
@@ -887,7 +911,7 @@ export async function runBatchMain(argv, { holdSleep = false } = {}) {
       return 0;
     }
     if (command === "stop") {
-      return await runStopCommand(argv.slice(1), runsRoot);
+      return await runStopCommand(argv.slice(1), runsRoot, deps);
     }
     if (command === "set-task") {
       return await runSetTaskCommand(argv.slice(1), runsRoot);

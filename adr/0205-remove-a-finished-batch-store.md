@@ -14,7 +14,7 @@ Partially superseded by [ADR 0218: Accept a failed batch status in batch remove]
 
 Every other decision, acceptance check, consequence, and alternative stays in force.
 
-Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The superseded parts are decision 2's claim condition, acceptance check 6, and the consequence about a dead claim whose checkpoint is not `failed`, as amended by ADR 0218. A dead claim of this batch whose loop checkpoint is `stopped` also keeps the store, and the reason names the full command `agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other decision, acceptance check, consequence, and alternative stays in force, including decision 5's rule that removal deletes no claim.
+Partially superseded by [ADR 0285: Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md). The superseded parts are decision 2's claim condition and acceptance check 6, as amended by ADR 0218. A dead claim of this batch whose loop checkpoint is `stopped` also keeps the store, and the reason names the full command `agent-loop batch stop --batch <id> --item <item> --release-claim`. Every other decision, acceptance check, consequence, and alternative stays in force, including decision 5's rule that removal deletes no claim.
 
 ## Superseded by
 
