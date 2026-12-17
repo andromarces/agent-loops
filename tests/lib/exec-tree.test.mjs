@@ -393,7 +393,7 @@ async function startSigTermParent(execOptions = { treeEnd: true }) {
 // A second SIGTERM watcher ends in the first signal dispatch, so no watcher reads the re-sent
 // signal. This test models a signal-exit unload before the loop dispatches that signal.
 // Usefulness: acceptance (#1886) — a re-sent SIGTERM ends the parent when the loop empties. Not
-// redundant: the other case holds a live tree handle through the signal.
+// redundant: the other case can pass when the handler sends the signal only once.
 test.skipIf(IS_WINDOWS)(
   "a re-sent SIGTERM ends the parent after the last signal watcher ends",
   async () => {
