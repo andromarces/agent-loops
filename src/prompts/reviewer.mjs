@@ -45,10 +45,11 @@ const prCondition = (pr) =>
     : "When the task or this prompt names a pull request";
 
 // A false claim in the body outlives an accepted note, because the orchestrator does not forward an
-// accepted note to the worker. The check reads the claims, not the style, and it keeps the body
-// scope that the worker prompt applies.
+// accepted note to the worker. A body that leaves out the main change fails the same way, even when
+// each claim in it is true. The check reads the claims and the coverage, not the style, and it keeps
+// the body scope that the worker prompt applies.
 const prBodyCheckRule = (condition) =>
-  `${condition}, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. A wording or style finding goes in \`Notes\`.`;
+  `${condition}, check that each claim in the pull request body matches the reviewed head. Check the pull request title against the reviewed head the same way. ${PR_BODY_SCOPE} Report a claim in the body or the title that the reviewed head contradicts as a blocker. Report a body or a title that leaves out the main change of the pull request as a blocker. A missing minor detail goes in \`Notes\`, as a wording or style finding does.`;
 
 // The number and repository of a named PR. A bare number keeps the older shape, which has no
 // repository.

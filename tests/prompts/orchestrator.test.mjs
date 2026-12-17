@@ -1116,12 +1116,16 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   expect(prLead(reviewOnly)).toContain("Apply these parent rules:");
   expect(prLead(reviewOnly)).not.toContain("After each push");
   expect(prLead(reviewOnly)).not.toContain("updates the PR body");
+  expect(prLead(reviewOnly)).not.toContain("saw no earlier head");
   expect(prLead(reviewOnly)).not.toContain(
     "The body describes only the committed or published repository state",
   );
   for (const prompt of others) {
     expect(prLead(prompt)).toContain("After each push");
-    expect(prLead(prompt)).toContain("updates the PR body");
+    expect(prLead(prompt)).toContain("updates the PR body and title in place");
+    expect(prLead(prompt)).toContain(
+      "Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head.",
+    );
     expect(prLead(prompt)).toContain(
       "The body describes only the committed or published repository state",
     );
