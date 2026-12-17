@@ -54,7 +54,7 @@ Andro Marces
 - [ADR 0134](0134-detect-a-worker-report-label-outside-the-closing-block.md)
 - [ADR 0137](0137-name-a-report-value-copied-from-the-init-task.md)
 - [ADR 0275](0275-redact-download-token-urls-from-child-output.md)
-- [ADR 0017](0017-run-the-operator-test-command-before-each-reviewer-turn.md)
+- [ADR 0017](0017-run-a-test-command-before-each-reviewer-turn.md)
 - Code: `parseReportRecord` in `src/lib/report-record.mjs`, `runChild` in `src/child-turn.mjs`, `dispatchPayload` in `src/role/dispatch.mjs`, `resultPrompt` in `src/prompts/orchestrator.mjs`, and `workerPrompt` in `src/prompts/worker.mjs`
 - Tests: `tests/lib/report-record.test.mjs`, `tests/role/dispatch.reports.test.mjs`, `tests/prompts/orchestrator.test.mjs`, and `tests/prompts/worker.test.mjs`
 - [ADR Index](README.md)
