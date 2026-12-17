@@ -1047,13 +1047,13 @@ test("a failed issue creation logs one error line", async () => {
   const errors = [];
   const spy = vi.spyOn(console, "error").mockImplementation((line) => errors.push(String(line)));
   try {
-    const { summary } = await runAuditCaptured({
+    const { summary, stderr } = await runAuditCaptured({
       prepared,
       runsRoot,
       gh: failingGh,
       deps: { readCheckout: async () => ({ kind: "frozen" }) },
     });
-    expect(summary.pauseReason).toBe("issue-create-failed");
+    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("issue-create-failed");
     const failures = errors.filter((line) => line.includes("issue creation failed"));
     expect(failures).toHaveLength(1);
     expect(failures[0].startsWith("[agent-loop] error: ")).toBe(true);

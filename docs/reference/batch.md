@@ -274,11 +274,11 @@ The reviewer turn uses the audit reviewer prompt with its read-only, scratch, sa
 
 After each reviewer turn the runtime reads the work tree HEAD and `git status --porcelain`. The post-reviewer read takes no optional Git lock, so it never rewrites the index. The reads before a reviewer keep the index refresh, so a same-size content change at a cached file stat is still detected.
 
-A changed HEAD or a non-empty status fails that audit and stops the run as `needs-owner` with reason `work-tree-changed`. The reason names the changed HEAD, or the count of changed paths.
+A changed HEAD or a non-empty status fails that audit and stops the run as `needs-owner` with reason `work-tree-changed`. The reason names the changed HEAD, or the count of changed paths. The owner restores the checkout and then runs `batch audit resume`.
 
-A failed read stops the run as `paused` with reason `checkout-read-failed`. Its reason names the exit code of each deciding Git command. It keeps the saved findings, starts no later reviewer, and runs no consolidation or creation.
+A failed read stops the run as `paused` with reason `checkout-read-failed`. Its reason names the exit code of each deciding Git command. It keeps the saved findings and runs no consolidation or creation. The owner runs `batch audit resume`, which reads the checkout again.
 
-No later reviewer runs, and the runtime deletes or restores nothing. A fatal snapshot failure stops the run before another reviewer. The owner restores the checkout and runs `batch audit resume`. A resume reads the checkout again. It reuses a saved result only when it names the current revision. Otherwise the reviewer runs again.
+After either stop, no later reviewer runs, and the runtime deletes or restores nothing. A fatal snapshot failure stops the run before another reviewer. A resume reuses a saved result only when it names the current revision. Otherwise the reviewer runs again, including the reviewer of a failed post-reviewer read.
 
 Each reviewer returns a fenced JSON document with a `findings` array of `title`, `body`, and `evidence` entries. A turn that fails, returns no string, or returns no valid document is a failed audit. No consolidation and no issue starts until every requested audit succeeds.
 
