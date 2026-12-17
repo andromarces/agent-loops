@@ -225,3 +225,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0280 — [State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md) — accepted
 - 0282 — [Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) — accepted
 - 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted
+- 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted

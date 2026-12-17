@@ -1,4 +1,5 @@
 import { isJsonObject } from "./json.mjs";
+import { redactEnvSecrets } from "./redact.mjs";
 import {
   fencedLines,
   hasQuotedText,
@@ -27,6 +28,10 @@ const RECORD_LABELS = [
 
 // A task value that a correct report can also hold, so it names no copied label.
 const NON_SPECIFIC_VALUE = /^(?:none|n\/a)\.?$/i;
+
+// Upper bound, in UTF-16 code units, on one unknown-key name in a diagnostic (issue #2428).
+const UNKNOWN_KEY_LIMIT = 64;
+const UNKNOWN_KEY_CUT = "...";
 
 // The checkbox prefix that the Markdown hidden-Verdict check strips before it reads a Verdict line.
 const CHECKBOX_ITEM = /^(?:\s*(?:[-*+]\s+|\d+[.)]\s+)?)\[[ xX]\]\s*/;
@@ -332,6 +337,26 @@ function reportValue(value, key) {
   return { value: parts.join("; ") };
 }
 
+/**
+ * One unknown key name for the diagnostic. Secret-named environment values are redacted before the
+ * cut, the name is bounded to `UNKNOWN_KEY_LIMIT` code units with a cut mark, and the cut splits no
+ * surrogate pair. The key value is never read.
+ * @param {string} key
+ * @returns {string}
+ */
+function boundedUnknownKey(key) {
+  const redacted = redactEnvSecrets(key);
+  if (redacted.length <= UNKNOWN_KEY_LIMIT) {
+    return redacted;
+  }
+  let end = UNKNOWN_KEY_LIMIT - UNKNOWN_KEY_CUT.length;
+  const code = redacted.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) {
+    end -= 1;
+  }
+  return `${redacted.slice(0, end)}${UNKNOWN_KEY_CUT}`;
+}
+
 /** True when the object carries a value for the required label, with an empty `blockers` array counted. */
 function holdsRequired(value, key) {
   const raw = value[key];
@@ -417,56 +442,60 @@ function competingVerdictsAgree(response, verdict) {
  * the closing fence, invalid JSON, a duplicated key, an unknown key, a value of another type, or a
  * schema refusal yields a null report (ADR 0190 decisions 2 and 3). A reviewer record also supplies
  * its verdict, and a competing Verdict line in the response must agree with it (decision 4).
- * `missingLabels` names each required label that a parsed JSON object lacks, so the caller can tell
- * the parent what the record needs without response text. `allowTrailingText` is for an init task
- * that holds instructions after its record; a child response keeps the last-text rule.
+ * `missingLabels` names each required label that a parsed JSON object lacks, and `unknownKeys`
+ * names each key outside the role's allowed set, so the caller can tell the parent what the record
+ * needs without response text. A key name is bounded and redacted. `allowTrailingText` is for an
+ * init task that holds instructions after its record; a child response keeps the last-text rule.
  * @param {string} response
  * @param {{ reviewer?: boolean, allowTrailingText?: boolean }} [options]
- * @returns {{ report: object | null, verdict: "accept" | "reject" | null, missingLabels: string[] }}
+ * @returns {{ report: object | null, verdict: "accept" | "reject" | null, missingLabels: string[], unknownKeys: string[] }}
  */
 export function parseReportRecord(response, { reviewer = false, allowTrailingText = false } = {}) {
   const body = extractReportRecord(response, { allowTrailingText });
   if (body === null) {
-    return { report: null, verdict: null, missingLabels: [] };
+    return { report: null, verdict: null, missingLabels: [], unknownKeys: [] };
   }
   let value;
   try {
     value = JSON.parse(body);
   } catch {
-    return { report: null, verdict: null, missingLabels: [] };
+    return { report: null, verdict: null, missingLabels: [], unknownKeys: [] };
   }
   if (!isJsonObject(value)) {
-    return { report: null, verdict: null, missingLabels: [] };
+    return { report: null, verdict: null, missingLabels: [], unknownKeys: [] };
   }
   const missingLabels = missingLabelsOf(value, reviewer);
   const allowed = new Set([...REPORT_KEYS, ...(reviewer ? ["verdict"] : [])]);
-  if (hasDuplicateJsonKeys(body) || Object.keys(value).some((key) => !allowed.has(key))) {
-    return { report: null, verdict: null, missingLabels };
+  const unknownKeys = Object.keys(value)
+    .filter((key) => !allowed.has(key))
+    .map(boundedUnknownKey);
+  if (hasDuplicateJsonKeys(body) || unknownKeys.length > 0) {
+    return { report: null, verdict: null, missingLabels, unknownKeys };
   }
   const report = {};
   for (const [key] of REQUIRED_LABELS) {
     const read = reportValue(value[key], key);
     if (read.refused) {
-      return { report: null, verdict: null, missingLabels };
+      return { report: null, verdict: null, missingLabels, unknownKeys };
     }
     report[key] = read.value;
   }
   for (const key of OPTIONAL_KEYS) {
     const read = reportValue(value[key], key);
     if (read.refused) {
-      return { report: null, verdict: null, missingLabels };
+      return { report: null, verdict: null, missingLabels, unknownKeys };
     }
     report[key] = read.value;
   }
   if (!reviewer) {
-    return { report, verdict: null, missingLabels };
+    return { report, verdict: null, missingLabels, unknownKeys };
   }
   const verdict = value.verdict;
   if (verdict !== "accept" && verdict !== "reject") {
-    return { report: null, verdict: null, missingLabels };
+    return { report: null, verdict: null, missingLabels, unknownKeys };
   }
   if (!competingVerdictsAgree(response, verdict)) {
-    return { report: null, verdict: null, missingLabels };
+    return { report: null, verdict: null, missingLabels, unknownKeys };
   }
-  return { report, verdict, missingLabels };
+  return { report, verdict, missingLabels, unknownKeys };
 }

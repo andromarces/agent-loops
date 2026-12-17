@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   acceptanceFailure,
   copiedTaskReportRecordLabels,
@@ -40,6 +40,7 @@ test("a valid worker record parses to the report values", () => {
   });
   expect(parsed.verdict).toBeNull();
   expect(parsed.missingLabels).toEqual([]);
+  expect(parsed.unknownKeys).toEqual([]);
 });
 
 // Usefulness: verifies a reviewer record keeps its verdict beside the report, which the accept gate
@@ -97,6 +98,98 @@ test("an unknown key yields a null report", () => {
   );
 
   expect(parsed.report).toBeNull();
+});
+
+// Usefulness: verifies a refused record names each unknown key, and a reviewer verdict is allowed,
+// so the parent names the cause instead of guessing from raw.
+test("an unknown key is named and a reviewer verdict is allowed", () => {
+  const worker = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", verdict: "accept" }),
+  );
+  const reviewer = parseReportRecord(REVIEWER, { reviewer: true });
+
+  expect(worker.report).toBeNull();
+  expect(worker.unknownKeys).toEqual(["verdict"]);
+  expect(reviewer.report).not.toBeNull();
+  expect(reviewer.unknownKeys).toEqual([]);
+});
+
+// Usefulness: verifies unknown-key names appear beside missing labels when both refusals apply,
+// because a missing label alone would name the wrong cause.
+test("an unknown key beside a missing required key names both", () => {
+  const parsed = parseReportRecord(record({ conclusion: "done", extra: "x" }));
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.missingLabels).toEqual(["Why", "Blockers"]);
+  expect(parsed.unknownKeys).toEqual(["extra"]);
+});
+
+// Usefulness: verifies every unknown key is named, because the parent asks for each unknown key
+// to move under an allowed key.
+test("two unknown keys are both named", () => {
+  const parsed = parseReportRecord(
+    record({
+      conclusion: "done",
+      why: "tests pass",
+      blockers: "none",
+      questions: ["what next"],
+      extra: "x",
+    }),
+  );
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.unknownKeys).toEqual(["questions", "extra"]);
+});
+
+// Usefulness: verifies a child-written unknown key is bounded to 64 code units with a visible cut
+// mark and splits no surrogate pair, so it cannot fill the envelope or send an invalid string.
+test("a long unknown key is bounded without splitting a surrogate pair", () => {
+  const key = `${"a".repeat(60)}\u{1F600}${"b".repeat(20)}`;
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", [key]: "value" }),
+  );
+
+  expect(parsed.unknownKeys).toHaveLength(1);
+  const [name] = parsed.unknownKeys;
+  expect(name.length).toBeLessThanOrEqual(64);
+  expect(name).not.toBe(key);
+  expect(name.endsWith("...") || name.endsWith("…")).toBe(true);
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)).toBe(
+    false,
+  );
+});
+
+// Usefulness: verifies a secret-named environment value inside a long unknown key is redacted
+// before the cut, so no part of the value reaches the envelope field.
+test("a secret value across the key cut leaves no part in the name", () => {
+  const value = "zzsecretvalue2428";
+  vi.stubEnv("AGENT_UNKNOWN_KEY_TOKEN", value);
+  try {
+    const key = `${"a".repeat(52)}${value}${"b".repeat(30)}`;
+    const parsed = parseReportRecord(
+      record({ conclusion: "done", why: "tests pass", blockers: "none", [key]: "x" }),
+    );
+
+    expect(parsed.unknownKeys).toHaveLength(1);
+    const [name] = parsed.unknownKeys;
+    expect(name.length).toBeLessThanOrEqual(64);
+    expect(name).not.toContain("zzsecret");
+    expect(name).not.toContain("value2428");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+// Usefulness: verifies the unknown-key diagnostic holds key names only and no value text, because
+// the field is a diagnostic rather than a second copy of the response.
+test("an unknown key field holds no value text", () => {
+  const marker = "UNKNOWN-KEY-VALUE-MARKER-2428";
+  const parsed = parseReportRecord(
+    record({ conclusion: "done", why: "tests pass", blockers: "none", questions: [marker] }),
+  );
+
+  expect(parsed.unknownKeys).toEqual(["questions"]);
+  expect(JSON.stringify(parsed)).not.toContain(marker);
 });
 
 // Usefulness: verifies a duplicated key at the top level is refused from the raw text, because

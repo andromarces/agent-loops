@@ -190,6 +190,7 @@ export function knownRunPr({
  * @returns {Promise<
  *   { role: string, status: "ok", response: string, report: object | null,
  *     verdict?: "accept" | "reject" | null, reportMissingLabels?: string[],
+ *     reportUnknownKeys?: string[],
  *     reportRepairOutcome?: "not-run" | "failed" | "null" | "mismatched",
  *     reportOutsideBlockLabels?: string[], reportCopiedTaskLabels?: string[],
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
@@ -772,11 +773,17 @@ export async function runChild(options) {
     report = parsed.report;
     const verdict = isReviewer ? parsed.verdict : null;
     const reportMissingLabels = parsed.missingLabels;
+    const reportUnknownKeys = parsed.unknownKeys;
     // An unreadable record takes no repair turn: the parent reads `raw` and dispatches another
     // turn of the same role.
     if (reportMissingLabels.length > 0) {
       logWarn(
         `${roleName}: the report record lacks ${reportMissingLabels.length === 1 ? "the required label" : "the required labels"} ${reportMissingLabels.join(", ")}`,
+      );
+    }
+    if (reportUnknownKeys.length > 0) {
+      logWarn(
+        `${roleName}: the report record has unknown ${reportUnknownKeys.length === 1 ? "key" : "keys"} ${reportUnknownKeys.map((key) => JSON.stringify(key)).join(", ")}`,
       );
     }
     // A parsed report names each label that points outside the block. The parent can then ask for
@@ -821,6 +828,8 @@ export async function runChild(options) {
       report,
       ...(isReviewer ? { verdict } : {}),
       ...(reportMissingLabels.length > 0 ? { reportMissingLabels } : {}),
+      // The field holds unknown key names only, never response text.
+      ...(reportUnknownKeys.length > 0 ? { reportUnknownKeys } : {}),
       // A null report takes no repair turn. The field holds one outcome word, never response text.
       ...(report === null ? { reportRepairOutcome: "not-run" } : {}),
       // The field holds label names only, never response text.

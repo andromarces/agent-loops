@@ -104,8 +104,7 @@ Example reviewer envelope:
 
 - A null record takes no repair turn, leaves `report` null and `raw` with the response, and
   the report is not accepted. A missing
-  required key adds `reportMissingLabels`, which names each and holds no
-  response text. A missing or non-string adapter response ends `status: "error"`, not
+  required key adds `reportMissingLabels`. An unknown key adds `reportUnknownKeys`. Each holds no response text. A missing or non-string adapter response ends `status: "error"`, not
   `ok` with `report: null`.
   - A null record carries `reportRepairOutcome: "not-run"` and `raw`.
   - A `report: null` envelope gets a `role dispatch` turn of the same role
