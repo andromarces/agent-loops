@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0217](0217-reserve-the-adr-number-of-each-batch-loop.md) decision 2's assignment rule. The replaced rule assigns `max + 1`, `max + 2`, ... in launch order. The batch now advances to the next number above the highest and steps over each number passed with `--skip-adr`, in launch order, one number for each reservable item. A skipped number does not raise the highest. Decision 1, decision 2's fetch, storage, and failure rules, decisions 3 to 7, and acceptance checks 1 to 10 stay in force. The fork-head read that ADR 0220 adds stays in force.
+This ADR partially supersedes [ADR 0217](0217-reserve-the-adr-number-of-each-batch-loop.md) decision 2's assignment rule. The replaced rule assigns `max + 1`, `max + 2`, ... in launch order. The batch now advances to the next number above the highest and steps over each number passed with `--skip-adr`, in launch order, one number for each reservable item. A skipped number does not raise the highest. Decision 1, decision 2's fetch, storage, and failure rules, decisions 3 to 7, and acceptance checks 2 to 10 stay in force. ADR 0220's replacement of acceptance check 1 stays in force as far as the assigned numbers sit above the highest; with the skip option they still do. The fork-head read that ADR 0220 adds stays in force.
 
 ## Date
 

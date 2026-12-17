@@ -233,15 +233,29 @@ test("a skipped number is not assigned and does not raise the highest", async ()
     mode: "work-first",
     task: null,
   }));
-  const nextFree = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [10] });
+  const gitRun = async (args) => {
+    if (args[0] === "fetch") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "for-each-ref") return { exitCode: 0, stdout: "", stderr: "" };
+    if (args[0] === "ls-tree") {
+      return { exitCode: 0, stdout: "adr/0001-first.md\0adr/0009-nine.md\0", stderr: "" };
+    }
+    throw new Error(`unexpected git ${args[0]}`);
+  };
+  const nextFree = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [10], gitRun });
   expect([...nextFree.values()]).toEqual([11]);
-  const consecutive = await reserve({ repo, base, items: items.slice(0, 2), skipAdr: [10, 11] });
+  const consecutive = await reserve({
+    repo,
+    base,
+    items: items.slice(0, 2),
+    skipAdr: [10, 11],
+    gitRun,
+  });
   expect([...consecutive.values()]).toEqual([12, 13]);
-  const later = await reserve({ repo, base, items, skipAdr: [11] });
+  const later = await reserve({ repo, base, items, skipAdr: [11], gitRun });
   expect([...later.values()]).toEqual([10, 12, 13]);
-  const above = await reserve({ repo, base, items, skipAdr: [20] });
+  const above = await reserve({ repo, base, items, skipAdr: [20], gitRun });
   expect([...above.values()]).toEqual([10, 11, 12]);
-  const below = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [5] });
+  const below = await reserve({ repo, base, items: items.slice(0, 1), skipAdr: [5], gitRun });
   expect([...below.values()]).toEqual([10]);
 });
 
@@ -585,13 +599,12 @@ test("a start skips the next free number and a resume keeps the stored number", 
   const preparedRun = await preparedFor({ main: repo, base }, [1], { skipAdr: [10] });
   const runsRoot = join(preparedRun.workTreeRoot, "runs");
   const first = childDouble({ hold: true, summary: SUMMARY, steps: 1 });
+  const second = childDouble({ summary: SUMMARY, steps: 1 });
   const controller = new AbortController();
-  let markLaunched;
-  const launched = new Promise((resolve) => {
-    markLaunched = resolve;
-  });
+  let start = null;
+  let resumed = null;
   try {
-    const start = runBatch({
+    start = runBatch({
       prepared: preparedRun,
       runsRoot,
       gh: fakeGh(),
@@ -599,17 +612,24 @@ test("a start skips the next free number and a resume keeps the stored number", 
         ...startGitDeps,
         reserveAdrNumbers,
         notifier: noNotify,
-        spawn: async (options) => {
-          const child = await first.spawn(options);
-          markLaunched();
-          return child;
-        },
+        spawn: first.spawn,
         installSignal: false,
         signal: controller.signal,
       },
     });
-    await launched;
-    const firstCall = first.calls[0];
+    const firstCall = await Promise.race([
+      waitForLaunch(first),
+      start.then(
+        (result) => {
+          throw new Error(
+            `the start settled before launch with exit ${result.exitCode} and status ${result.summary?.status}.`,
+          );
+        },
+        (error) => {
+          throw error;
+        },
+      ),
+    ]);
     const firstTask = firstCall.args[firstCall.args.indexOf("--task") + 1];
     expect(firstTask).toContain("Reserved ADR number: 0011.");
     controller.abort();
@@ -618,8 +638,7 @@ test("a start skips the next free number and a resume keeps the stored number", 
     expect((await readManifest(runsRoot, preparedRun.id)).items[0].adrNumber).toBe(11);
     expect((await readLoop(runsRoot, preparedRun.id, 1)).adrNumber).toBe(11);
 
-    const second = childDouble({ summary: SUMMARY, steps: 1 });
-    const resumed = await runBatch({
+    resumed = runBatch({
       prepared: { ...preparedRun, resume: true, skipAdr: undefined },
       runsRoot,
       gh: fakeGh(),
@@ -633,11 +652,16 @@ test("a start skips the next free number and a resume keeps the stored number", 
         installSignal: false,
       },
     });
-    expect(resumed.summary.loops[0].adrNumber).toBe(11);
+    const result = await resumed;
+    expect(result.summary.loops[0].adrNumber).toBe(11);
     const resumedTask = second.calls[0].args[second.calls[0].args.indexOf("--task") + 1];
     expect(resumedTask).toContain("Reserved ADR number: 0011.");
   } finally {
+    controller.abort();
     for (const gate of first.pending) gate.resolve({ exitCode: 0 });
+    for (const gate of second.pending) gate.resolve({ exitCode: 0 });
+    if (start !== null) await start.catch(() => {});
+    if (resumed !== null) await resumed.catch(() => {});
   }
 });
 
