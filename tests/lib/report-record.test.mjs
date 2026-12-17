@@ -5,6 +5,7 @@ import {
   hasDuplicateJsonKeys,
   hasReportRecordAttempt,
   outsideReportRecordLabels,
+  outsideReportRecordMatch,
   parseReportRecord,
 } from "../../src/lib/report-record.mjs";
 
@@ -292,6 +293,13 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   })}`;
   expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual(["Why"]);
 
+  const full = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: "The final text of lines 10, 20 and 30 is quoted above in full.",
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(full, parseReportRecord(full).report)).toEqual(["Why"]);
+
   const quoted = `> quoted evidence\n${record({
     conclusion: "done",
     why: value,
@@ -300,6 +308,26 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   const quotedReport = parseReportRecord(quoted).report;
   expect(outsideReportRecordLabels(quoted, quotedReport)).toEqual([]);
   expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
+});
+
+// Usefulness: verifies a quoted-above comparison is no outside pointer and does not cancel the worker exception (#2432).
+test("outsideReportRecordMatch keeps a quoted-above comparison out", () => {
+  const runner = "The managed runner was quoted above our budget at $240 per month";
+  const plain = `One plain paragraph.\n\n${record({
+    conclusion: "done",
+    why: runner,
+    blockers: "none",
+  })}`;
+  expect(outsideReportRecordLabels(plain, parseReportRecord(plain).report)).toEqual([]);
+
+  const quoted = `> quoted evidence\n${record({
+    conclusion: "done",
+    why: "The offer is shown above",
+    blockers: "none",
+    notes: runner,
+  })}`;
+  const parsed = parseReportRecord(quoted).report;
+  expect(outsideReportRecordMatch(quoted, parsed)).toEqual({ labels: [], exception: true });
 });
 
 // Usefulness: verifies a task tagged record supplies the comparison values, and a Markdown task

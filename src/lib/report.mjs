@@ -8,7 +8,10 @@ const LABEL_OR_VERDICT = "Conclusion|Why|Blockers|Checks|Notes|Deferred|Verdict"
 const ABOVE_NOUN_POINTER =
   /\b(?:the|this|that|these|those)\s+(?:[\p{L}\p{N}`*_-]+\s+){0,4}above(?=\s*(?:$|[.,;:!?)}\]—–]))/iu;
 const ABOVE_VERB_POINTER =
-  /\b(?:see|as|stated|described|shown|explained|listed|noted|given|written|quoted)\s+(?:it\s+)?above\b/iu;
+  /\b(?:see|as|stated|described|shown|explained|listed|noted|given|written)\s+(?:it\s+)?above\b/iu;
+// A word that starts a comparison, such as `quoted above budget`, stays out.
+const ABOVE_QUOTED_POINTER =
+  /\bquoted\s+(?:it\s+)?above\b(?=\s*(?:$|[.,;:!?)}\]—–])|\s+(?:and|as|for|from|in|with)\s+)/iu;
 const CLOSING_BLOCK_POINTER = /\b(?:above|before|earlier in)\s+(?:the\s+)?closing\s+block\b/iu;
 
 // A value that names a report label or `Verdict` points inside the same report.
@@ -50,8 +53,8 @@ export function pointsOutsideBlock(value) {
   if (typeof value !== "string" || NAMED_LABEL_POINTER.test(value)) {
     return false;
   }
-  return [ABOVE_NOUN_POINTER, ABOVE_VERB_POINTER, CLOSING_BLOCK_POINTER].some((pattern) =>
-    pattern.test(value),
+  return [ABOVE_NOUN_POINTER, ABOVE_VERB_POINTER, ABOVE_QUOTED_POINTER, CLOSING_BLOCK_POINTER].some(
+    (pattern) => pattern.test(value),
   );
 }
 
