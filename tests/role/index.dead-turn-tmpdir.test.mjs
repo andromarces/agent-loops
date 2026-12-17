@@ -2738,15 +2738,32 @@ test("the dead-turn wait prints the time a start-time probe returned", async () 
 });
 
 // Usefulness: verifies issue #2437 review finding 3, that a timed-out child liveness read with a late null probe is not reported as pid-only.
-// In-process: a fake clock times out the child liveness read while the injected probe settles late with null; no process is started.
+// In-process: the child liveness timer wins the race, then the settlement-bound clock sample releases an injected pending probe with null; no process is started.
 test("a timed-out child liveness read with a late null probe is not reported as pid-only", async () => {
   const dir = await mkdtemp(join(tmpdir(), "wait-timeout-"));
   scratches.push(dir);
   const dead = await deadPid();
-  const probe = vi.fn(() => delay(60).then(() => null));
-  // now() calls: lock read bound, probe launch, child read bound, fake read bound, settlement bound, probe return.
+  let resolveProbe;
+  const probe = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        resolveProbe = resolve;
+      }),
+  );
+  // now() calls: lock read bound, probe launch, child read bound, fake read bound,
+  // settlement bound (releases the probe), probe return.
   const times = [0, 0, 4990, 0, 10, 150];
   let sample = 0;
+  let released = false;
+  const now = () => {
+    const index = sample++;
+    const value = times[Math.min(index, times.length - 1)];
+    if (index === 4) {
+      released = true;
+      resolveProbe(null);
+    }
+    return value;
+  };
   const turn = {
     turnDir: join(tmpdir(), "dead-turn-wait-absent"),
     lockFile: join(dir, "missing.lock"),
@@ -2756,11 +2773,9 @@ test("a timed-out child liveness read with a late null probe is not reported as 
     fake: { pid: dead, startTime: "unused" },
     identityMs: 12,
   };
-  const result = await readTurnLiveness(turn, 5000, 60_000, {
-    now: () => times[Math.min(sample++, times.length - 1)],
-    probe,
-  });
+  const result = await readTurnLiveness(turn, 5000, 60_000, { now, probe });
 
+  expect(released).toBe(true);
   expect(probe).toHaveBeenCalledTimes(1);
   expect(result.child.error).toContain("did not finish within 10 ms");
   expect(result.probes.child.status).toBe("empty");
