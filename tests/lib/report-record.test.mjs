@@ -328,8 +328,8 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
 });
 
-// Usefulness: verifies a quoted-above comparison is no outside pointer and does not cancel the worker exception (#2432).
-test("outsideReportRecordMatch keeps a quoted-above comparison out", () => {
+// Usefulness: verifies a quoted-above comparison or mention is no outside pointer and does not cancel the worker exception (#2432).
+test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out", () => {
   const runner = "The managed runner was quoted above our budget at $240 per month";
   const plain = `One plain paragraph.\n\n${record({
     conclusion: "done",
@@ -342,6 +342,8 @@ test("outsideReportRecordMatch keeps a quoted-above comparison out", () => {
     "Vendor A quoted above and Vendor B below our target price.",
     "The vendor quoted above in-house estimates.",
     "The vendor quoted above **our** budget.",
+    "The regression test exercises `quoted above` in both roles.",
+    'The regression test exercises "quoted above" in both roles.',
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
