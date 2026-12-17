@@ -292,57 +292,87 @@ async function readTurnLiveness(
   settleDeadline,
   { now = () => performance.now(), probe = processStartTime } = {},
 ) {
-  // One single-use cache per role, so a shared pid cannot attribute one role's probe to another.
-  const roleRead = () => {
-    const outcome = { status: "not-probed" };
-    const cache = startTimeCache({
-      probe: (pid) => {
-        const launchedAt = now();
-        const timeoutMs = Math.floor(deadline - launchedAt) - LIVENESS_SETTLE_RESERVE_MS;
-        if (timeoutMs < 1) {
-          Object.assign(outcome, { status: "no-budget", stamp: null });
-          return null;
-        }
-        let pending;
-        try {
-          pending = probe(pid, { timeoutMs });
-        } catch (error) {
-          Object.assign(outcome, {
+  // One single-use cache for all three roles, with a per-role wrapper that records what its call got.
+  const outcomesByKey = new Map();
+  let active;
+  const record = (state, outcome) => {
+    state.outcome = outcome;
+    outcomesByKey.set(state.key, { ...outcome });
+  };
+  const shared = startTimeCache({
+    probe: (pid) => {
+      const state = active;
+      state.ran = true;
+      const launchedAt = now();
+      const timeoutMs = Math.floor(deadline - launchedAt) - LIVENESS_SETTLE_RESERVE_MS;
+      if (timeoutMs < 1) {
+        record(state, { status: "no-budget", stamp: null });
+        return null;
+      }
+      let pending;
+      try {
+        pending = probe(pid, { timeoutMs });
+      } catch (error) {
+        record(state, {
+          status: "error",
+          stamp: null,
+          returnedAt: now(),
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
+      return Promise.resolve(pending).then(
+        (stamp) => {
+          const valid = typeof stamp === "string" && stamp.length > 0;
+          record(state, {
+            status: valid ? "stamp" : "empty",
+            stamp: valid ? stamp : null,
+            returnedAt: now(),
+          });
+          return stamp;
+        },
+        (error) => {
+          record(state, {
             status: "error",
             stamp: null,
             returnedAt: now(),
             error: error instanceof Error ? error.message : String(error),
           });
           throw error;
+        },
+      );
+    },
+    monotonic: now,
+  });
+  const roleCache = () => {
+    const outcome = { status: "not-probed" };
+    const cache = {
+      async probe(pid, recorded) {
+        const state = { key: `${pid}\u0000${recorded}`, ran: false };
+        active = state;
+        try {
+          const stamp = await shared.probe(pid, recorded);
+          if (state.ran) {
+            Object.assign(outcome, state.outcome);
+          } else {
+            const cached = outcomesByKey.get(state.key);
+            if (cached !== undefined) Object.assign(outcome, cached);
+          }
+          return stamp;
+        } catch (error) {
+          if (state.ran && state.outcome !== undefined) Object.assign(outcome, state.outcome);
+          throw error;
         }
-        return Promise.resolve(pending).then(
-          (stamp) => {
-            const valid = typeof stamp === "string" && stamp.length > 0;
-            Object.assign(outcome, {
-              status: valid ? "stamp" : "empty",
-              stamp: valid ? stamp : null,
-              returnedAt: now(),
-            });
-            return stamp;
-          },
-          (error) => {
-            Object.assign(outcome, {
-              status: "error",
-              stamp: null,
-              returnedAt: now(),
-              error: error instanceof Error ? error.message : String(error),
-            });
-            throw error;
-          },
-        );
       },
-      monotonic: now,
-    });
+      forget(pid) {
+        shared.forget(pid);
+      },
+    };
     return { cache, outcome };
   };
-  const lockRead = roleRead();
-  const childRead = roleRead();
-  const fakeRead = roleRead();
+  const lockRead = roleCache();
+  const childRead = roleCache();
+  const fakeRead = roleCache();
   const [lock, childAlive, fakeAlive] = await Promise.all([
     readLiveness(
       lockHeld(lockFile, lockRead.cache),
@@ -2772,7 +2802,11 @@ test("the dead-turn liveness read attributes each role's probe outcome for a sha
     identityMs: 12,
   };
 
-  const result = await readTurnLiveness(turn, 5000, 60_000, { probe });
+  let clock = 0;
+  const result = await readTurnLiveness(turn, 5000, 60_000, {
+    now: () => clock,
+    probe,
+  });
   expect(probe).toHaveBeenCalledTimes(2);
   expect(result.lock).toEqual({ value: true });
   expect(result.child).toEqual({ value: false });
@@ -2781,7 +2815,6 @@ test("the dead-turn liveness read attributes each role's probe outcome for a sha
   expect(result.probes.child.status).toBe("stamp");
   expect(result.probes.fake.status).toBe("empty");
 
-  let clock = 0;
   const failure = await waitForKilledTurn(turn, {
     dispatcherExited: () => true,
     boundMs: 5000,
@@ -2801,6 +2834,69 @@ test("the dead-turn liveness read attributes each role's probe outcome for a sha
   expect(failure.message).toContain("last probe stamp win32-creation:2000 returned");
   expect(failure.message).toContain("final read pid-only (probe returned nothing)");
   expect(failure.message).toContain("final read alive; no start-time probe ran");
+});
+
+// Usefulness: verifies issue #2437 review finding 1, that a stamped lock owner and child sharing a pid reuse one shared-cache probe and both report its stamp and return time.
+// In-process: injected clock and probe resolve the child read before the lock file read reaches the cache; no process is started.
+test("a stamped lock owner and child sharing a pid reuse the shared cache stamp", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "wait-shared-cache-"));
+  scratches.push(dir);
+  const lockFile = join(dir, "state.lock");
+  await writeFile(
+    lockFile,
+    JSON.stringify({ pid: process.pid, startTime: "win32-creation:1000", nonce: "shared-cache" }),
+    "utf8",
+  );
+  let clock = 0;
+  const probe = vi.fn(async () => {
+    clock = 150;
+    return "win32-creation:1000";
+  });
+  const turn = {
+    turnDir: join(tmpdir(), "dead-turn-wait-absent"),
+    lockFile,
+    lockPid: process.pid,
+    lockStartTime: "win32-creation:1000",
+    child: { pid: process.pid, startTime: "win32-creation:1000" },
+    fake: { pid: await deadPid(), startTime: "unused" },
+    identityMs: 12,
+  };
+
+  const result = await readTurnLiveness(turn, 5000, 60_000, {
+    now: () => clock,
+    probe,
+  });
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(probe).toHaveBeenCalledWith(process.pid, {
+    timeoutMs: 5000 - 0 - LIVENESS_SETTLE_RESERVE_MS,
+  });
+  expect(result.lock).toEqual({ value: true });
+  expect(result.child).toEqual({ value: true });
+  expect(result.probes.lock).toEqual({
+    status: "stamp",
+    stamp: "win32-creation:1000",
+    returnedAt: 150,
+  });
+  expect(result.probes.child).toEqual(result.probes.lock);
+
+  let waitClock = 0;
+  const failure = await waitForKilledTurn(turn, {
+    dispatcherExited: () => true,
+    boundMs: 5000,
+    pollMs: 5000,
+    reads: async () => result,
+    platform: "darwin",
+    now: () => waitClock,
+    sleep: async (ms) => {
+      waitClock += ms;
+    },
+  }).catch((error) => error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(
+    failure.message.match(
+      /last probe stamp win32-creation:1000 returned 150 ms after the wait start/g,
+    ),
+  ).toHaveLength(2);
 });
 
 // A failed wait whose diagnostic process-table read returns `tableResult`, with the diagnostic
