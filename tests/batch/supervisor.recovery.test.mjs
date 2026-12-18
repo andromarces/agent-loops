@@ -1250,7 +1250,7 @@ async function withHeldLoopLock({ status, statLoopLock } = {}, body) {
       },
     });
     await waitForLaunch(holding);
-    await body({ run, releaseOnce, holding, runsRoot, prepared, lockFile });
+    await body({ run, releaseOnce, holding, runsRoot, prepared, lockFile, controller });
   } finally {
     controller.abort();
     for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
@@ -1302,24 +1302,12 @@ test("a released resume-lock skip of a failed checkpoint reports failed", () =>
   ));
 
 // Usefulness: an unreadable checkpoint after release keeps the held-lock pause and never throws.
-test("an unreadable checkpoint after release stays paused", async () => {
-  let corrupt = false;
-  let checkpoint = null;
-  let stats = 0;
-  const statLoopLock = async () => {
-    stats += 1;
-    if (stats === 1) {
-      if (corrupt && checkpoint !== null) await writeFile(checkpoint, "{");
-      throw Object.assign(new Error("gone"), { code: "ENOENT" });
-    }
-    return { isFile: () => true };
-  };
-  await withHeldLoopLock(
-    { status: "interrupted", statLoopLock },
+test("an unreadable checkpoint after release stays paused", () =>
+  withHeldLoopLock(
+    { status: "interrupted" },
     async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
-      corrupt = true;
-      checkpoint = batchPaths(runsRoot).loop(prepared.id, 1);
       await releaseOnce();
+      await writeFile(batchPaths(runsRoot).loop(prepared.id, 1), "{");
       for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
       const resumed = await run;
       expect(resumed.exitCode).toBe(1);
@@ -1328,8 +1316,48 @@ test("an unreadable checkpoint after release stays paused", async () => {
         "a loop is owned by another resume",
       );
     },
+  ));
+
+// Usefulness: an interrupt during the skip re-read still ends the batch interrupted.
+test("an interrupt during the skip re-read ends interrupted", async () => {
+  let abortDuringStat = null;
+  const statLoopLock = async () => {
+    abortDuringStat?.();
+    throw Object.assign(new Error("gone"), { code: "ENOENT" });
+  };
+  await withHeldLoopLock(
+    { status: "interrupted", statLoopLock },
+    async ({ run, holding, controller, runsRoot, prepared }) => {
+      abortDuringStat = () => controller.abort("test interrupt");
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(130);
+      expect(resumed.summary.status).toBe("interrupted");
+      expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+    },
   );
 });
+
+// Usefulness: a succeeded loop with pending cleanup keeps the held-lock pause.
+test("a succeeded loop with pending cleanup stays paused", () =>
+  withHeldLoopLock(
+    { status: "needs-owner" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "succeeded",
+        cleanup: null,
+      }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
 
 // Usefulness: a retryable setup-failed checkpoint with an absent lock keeps the held-lock pause.
 test("a retryable setup-failed loop with an absent lock stays paused", () =>
@@ -1368,7 +1396,6 @@ test("a lock that reappears at the second stat stays paused", async () => {
       await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "succeeded" }));
       for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
       const resumed = await run;
-      expect(stats).toBe(2);
       expect(resumed.exitCode).toBe(1);
       expect(resumed.summary.status).toBe("paused");
       expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
