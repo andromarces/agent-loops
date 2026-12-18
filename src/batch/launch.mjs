@@ -21,6 +21,7 @@ import {
   setupFailureLine,
   setupFailureText,
   spawnHeadless,
+  taskIdentityDigest,
   taskTextFor,
   uncommittedWorkerNote,
 } from "./worker.mjs";
@@ -633,7 +634,8 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       workerRefusalEditsKept: false,
-      workerRefusalTaskDigest: null,
+      // The digest of the task this attempt runs, so a later refusal is bound to it.
+      workerRefusalTaskDigest: taskIdentityDigest(loop),
       attemptReviewer: selectedReviewer,
     });
     if (isStopped()) {
@@ -690,16 +692,27 @@ export function createLoopLauncher({
     // (ADR 0299 decision 6).
     if (resume.keptEditsClaim === true) {
       await deps.beforeKeptEditsAdmission?.(issue);
-      const claim = await readClaim(runsRoot, prepared.repoKey, issue);
-      const owned = claim.exists && claim.parsed && claim.record?.batchId === batchId;
+      const readAdmissionClaim = deps.readClaim ?? readClaim;
+      let claim = null;
+      let claimError = null;
+      try {
+        claim = await readAdmissionClaim(runsRoot, prepared.repoKey, issue);
+      } catch (err) {
+        claimError = err;
+      }
+      const owned =
+        claimError === null && claim.exists && claim.parsed && claim.record?.batchId === batchId;
       if (!owned) {
         await writeFormer();
         await markNeedsOwner(issue, "the claim is not held by this batch", {
-          evidence: claim.exists
-            ? claim.parsed
-              ? "the claim is held by another batch"
-              : "the claim could not be read"
-            : "the claim is not held by this batch",
+          evidence:
+            claimError !== null
+              ? `the claim could not be read: ${claimError.message}`
+              : claim.exists
+                ? claim.parsed
+                  ? "the claim is held by another batch"
+                  : "the claim could not be read"
+                : "the claim is not held by this batch",
         });
         return false;
       }

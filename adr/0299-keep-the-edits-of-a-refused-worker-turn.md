@@ -39,15 +39,18 @@ only that stop.
 
 ## Decision
 
-1. **Record one flag.** When the batch selects the worker fallback after an accounted refusal,
-   the loop checkpoint records `workerRefusalEditsKept: true`. Accounted keeps the existing guard
-   of ADR 0274 decision 8: the steps are readable and the transcript segment count equals the
-   attempt count. Its task identity, a digest of the task text and task source that the loop and
-   the frozen item hold, is recorded with the flag. The write happens only when the stored value
-   changes. Every other refusal path records nothing. The flag applies only when the refused
-   transcript segment belongs to the loop's current task: a recorded digest for another task
-   means a replacement happened, so the flag is not set and a stale one is cleared. If the
-   identity cannot be read, the flag is not set. A task replacement after that refusal keeps
+1. **Record the attempt identity, then one flag.** The selection checkpoint that starts an
+   attempt records `workerRefusalTaskDigest`, a digest of the task text and task source that
+   attempt runs, and clears `workerRefusalEditsKept`. When the batch selects the worker fallback
+   after an accounted refusal, the loop checkpoint records `workerRefusalEditsKept: true` only
+   when that recorded attempt digest exists and equals the digest of the loop's current task.
+   Accounted keeps the existing guard of ADR 0274 decision 8: the steps are readable and the
+   transcript segment count equals the attempt count. The flag write happens only when the
+   stored value changes. Every other refusal path records nothing. A missing recorded digest
+   (a legacy checkpoint or an interrupted write) and a task identity with no task text or source
+   fail closed: no flag, and main's `needs-owner`. The refused attempt's digest is never computed
+   from the current task. A recorded digest for another task means a replacement happened, so
+   the flag is not set and a stale one is cleared. A task replacement after that refusal keeps
    ADR 0229's behavior and records no flag for the former task, even when the kept transcript
    still shows the refusal.
 2. **Relax one clause, never the ownership proof.** Reconciliation accepts a dirty or untracked
@@ -76,10 +79,10 @@ only that stop.
    to this case. The task-replacement note stays for its own case.
 5. **One decision path, and no inheritance.** A later `resume` answer on an existing
    `needs-owner` decision for that loop reaches the same accepted path, because the flag lives in
-   the checkpoint. The launch carries it through a restored former checkpoint, and a new
-   attempt's selection checkpoint clears it. A `batch set-task` replacement also clears it in
-   the replacement checkpoint, so a new task never inherits the exception. The note has already
-   been delivered when either checkpoint clears it.
+   the checkpoint. The launch carries it through a restored former checkpoint. A new attempt's
+   selection checkpoint clears it and records that attempt's task digest. A `batch set-task`
+   replacement also clears it in the replacement checkpoint, so a new task never inherits the
+   exception. The note has already been delivered when a checkpoint clears it.
 6. **Ownership stays required.** The supervisor runs under the item ownership lock, not a
    batch-wide lock. Before the fallback launch uses the flag, one read-only claim read must show
    that the claim exists, parses, and names this batch. The batch id proves ownership even when a
@@ -88,7 +91,10 @@ only that stop.
    unparseable claim, or a missing claim records `needs-owner` and starts no child; it releases
    no claim and adds no retry or lock. The final admission point before spawn re-reads the claim,
    under the same item lock, after any pending stop is applied. A stop that released the claim, or
-   another batch that acquired it, starts no child there. A clean fallback runs no claim gate. An unaccounted
+   another batch that acquired it, starts no child there. A thrown or failed read at that point is
+   handled like a claim of another batch: the former checkpoint is restored, so attempts, steps,
+   and the flag stay as before, the loop records `needs-owner`, and no child starts. A clean
+   fallback runs no claim gate. An unaccounted
    refusal, an unreadable step count, a
    missing transcript, or a head that does not prove the recorded history keeps today's owner
    outcome. The main work tree stop of

@@ -1,4 +1,5 @@
 // The headless worker side of a batch: the child argv, the setup command, and the child process.
+import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -370,6 +371,17 @@ export async function spawnHeadless({
  */
 export const TASK_REPLACEMENT_UNCOMMITTED_RULE =
   "The work tree holds uncommitted edits from a turn under the replaced task. Check them against this task before you build on them.";
+
+/**
+ * The identity of the task that a loop attempt ran, from its task text and source. Returns null
+ * when neither is recorded, so a caller fails closed rather than hashing empty fields.
+ */
+export function taskIdentityDigest(loop) {
+  const text = loop?.taskText ?? loop?.task ?? null;
+  const source = loop?.taskSource ?? null;
+  if (text === null && source === null) return null;
+  return createHash("sha256").update(JSON.stringify({ text, source })).digest("hex");
+}
 
 /**
  * The line of a resumed attempt that keeps the uncommitted edits of a refused worker turn.

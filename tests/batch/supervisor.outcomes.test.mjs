@@ -27,7 +27,7 @@ import {
   updateManifest,
 } from "../../src/batch/store.mjs";
 import { newBatchId, runBatch } from "../../src/batch/supervisor.mjs";
-import { WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
+import { taskIdentityDigest, WORKER_REFUSAL_UNCOMMITTED_RULE } from "../../src/batch/worker.mjs";
 import {
   batchRepo,
   childDouble,
@@ -1211,6 +1211,208 @@ test("an offline task replacement after a refusal does not regain the kept-edits
     expect(fallback.calls).toHaveLength(1);
     expect(seen.workerRefusalEditsKept).not.toBe(true);
     expect(fallback.calls[0].args).not.toContain(WORKER_REFUSAL_UNCOMMITTED_RULE);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a refused attempt without a recorded task digest fails closed, so a replacement or
+// an interrupted checkpoint never reuses the former task's refusal. Not redundant: it covers the
+// three missing-identity cases in one stored-loop shape.
+test("a refused attempt without a recorded task digest fails closed", async () => {
+  const cases = [
+    {
+      name: "replacement after a digest-free stop",
+      patch: {
+        task: "Replacement task.",
+        taskText: "Replacement task.",
+        taskSource: { kind: "inline", name: null, at: "2026-12-18T00:00:00.000Z" },
+      },
+    },
+    { name: "interrupted refusal", patch: {} },
+    { name: "null task identity", patch: { task: null, taskText: null, taskSource: null } },
+  ];
+  for (const entry of cases) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      { refusedWorkerModels: ["p/m1"] },
+    );
+    const loop = {
+      ...queuedLoop(paths, prepared.id, item, 10),
+      status: "queued",
+      decisionAnswer: "resume",
+      attempts: 1,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      workTree: recordedWorkTree(prepared, 1),
+      task: "Work 1",
+      pid: null,
+      startTime: null,
+      ...entry.patch,
+    };
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await writeFile(
+      loop.transcript,
+      JSON.stringify({
+        roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          {
+            type: "result",
+            role: "worker",
+            stepsUsed: 1,
+            result: { role: "worker", status: "error", refusedModel: "p/m1" },
+          },
+          { type: "action", action: { action: "abort", reason: "worker model refused" } },
+          { type: "gate" },
+        ],
+        exitCode: 1,
+      }),
+    );
+    await acquireClaim(runsRoot, prepared.repoKey, 1, {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      pid: process.pid,
+    });
+    const child = childDouble({ exitCode: 0, steps: 1 });
+    let seen = null;
+    try {
+      await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          reconcileLoop: async ({ loop: current }) => {
+            seen = current;
+            return current.workerRefusalEditsKept === true
+              ? {
+                  status: "resume",
+                  reason: null,
+                  pr: null,
+                  uncommitted: true,
+                  uncommittedSource: "worker-refusal",
+                }
+              : {
+                  status: "needs-owner",
+                  reason: "the work tree holds uncommitted changes",
+                  pr: null,
+                };
+          },
+          notifier: noNotify,
+          spawn: child.spawn,
+          installSignal: false,
+        },
+      });
+      expect(seen.workerRefusalEditsKept).not.toBe(true);
+      expect(child.calls).toHaveLength(0);
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});
+
+// Usefulness: a thrown claim read at final admission restores the former checkpoint and starts no
+// child. Not redundant: the attempt count has already advanced when the read runs.
+test("a thrown claim read at final admission restores the checkpoint", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "queued",
+    decision: "stored-decision",
+    decisionAnswer: "resume",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: null,
+    startTime: null,
+  };
+  loop.workerRefusalTaskDigest = taskIdentityDigest(loop);
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const child = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({
+          status: "resume",
+          reason: null,
+          pr: null,
+          uncommitted: true,
+          uncommittedSource: "worker-refusal",
+        }),
+        readClaim: async () => {
+          throw new Error("injected claim read error");
+        },
+        notifier: noNotify,
+        spawn: child.spawn,
+        installSignal: false,
+      },
+    });
+    expect(child.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "needs-owner" });
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "needs-owner",
+      attempts: 1,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      workerRefusalEditsKept: true,
+    });
   } finally {
     await cleanupRepo();
   }

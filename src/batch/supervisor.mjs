@@ -1,6 +1,5 @@
 // The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It launches
 // one headless child per item, prints progress on stderr, and returns one summary for stdout.
-import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -87,7 +86,11 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
-import { selectionFromTranscriptData, uncommittedWorkerNote } from "./worker.mjs";
+import {
+  selectionFromTranscriptData,
+  taskIdentityDigest,
+  uncommittedWorkerNote,
+} from "./worker.mjs";
 import {
   applyStopControl,
   applyTaskControl,
@@ -1170,9 +1173,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   };
 
   // The reason that this batch does not own the claim of the loop, or null. It is one read-only
-  // claim read, with no retry or lock (ADR 0299 decision 6). This supervisor holds the batch lock,
-  // so a parsed claim with this batch id is ours even when a restart left the recorded writer pid
-  // dead. The launch path uses the same batch-id ownership rule for a kept claim.
+  // claim read, with no retry or lock (ADR 0299 decision 6). The supervisor runs under the item
+  // ownership lock, so a parsed claim with this batch id is ours even when a restart left the
+  // recorded writer pid dead. The launch path uses the same batch-id ownership rule for a kept
+  // claim.
   const keptEditsClaimReason = async (issue) => {
     let claim;
     try {
@@ -1186,17 +1190,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
-  // The identity of the loop's current task. A task replacement changes the text or its source,
-  // so a flag recorded for the former task no longer applies (ADR 0299).
-  const taskIdentityDigest = (loop) => {
-    const item = (manifest.items ?? []).find((entry) => entry.key === loop.issue) ?? null;
-    const identity = {
-      text: loop.taskText ?? loop.task ?? item?.taskText ?? item?.task ?? null,
-      source: loop.taskSource ?? item?.taskSource ?? null,
-    };
-    return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
-  };
-
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
   // when the checkpoint does not hold the flag for the current task (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
@@ -1204,15 +1197,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (loop.taskReplacementStopped === true) return loop;
     const digest = taskIdentityDigest(loop);
     const recorded = loop.workerRefusalTaskDigest ?? null;
-    if (loop.workerRefusalEditsKept === true && recorded === digest) return loop;
-    if (loop.workerRefusalEditsKept === true) {
-      await changeLoop(issue, { workerRefusalEditsKept: false });
-      return { ...loop, workerRefusalEditsKept: false };
+    // The refused attempt must carry a recorded digest of the task it ran, and that task must
+    // still be the current one. A missing digest or identity fails closed.
+    if (recorded === null || digest === null || recorded !== digest) {
+      if (loop.workerRefusalEditsKept === true) {
+        await changeLoop(issue, { workerRefusalEditsKept: false });
+        return { ...loop, workerRefusalEditsKept: false };
+      }
+      return loop;
     }
-    // A recorded digest for another task proves a replacement happened after the refusal.
-    if (recorded !== null && recorded !== digest) return loop;
-    await changeLoop(issue, { workerRefusalEditsKept: true, workerRefusalTaskDigest: digest });
-    return { ...loop, workerRefusalEditsKept: true, workerRefusalTaskDigest: digest };
+    if (loop.workerRefusalEditsKept === true) return loop;
+    await changeLoop(issue, { workerRefusalEditsKept: true });
+    return { ...loop, workerRefusalEditsKept: true };
   };
 
   // Owner controls read one exclusive request file per item. A running child is stopped through
