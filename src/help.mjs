@@ -135,7 +135,9 @@ Subcommands:
                                 A loop whose final attempt ends aborted on a worker turn with
                                 refusedModel records the configured transcript worker model as
                                 refused, with null for the CLI default, and continues with
-                                --fallback-worker-model on the same transcript and pull request.
+                                --fallback-worker-model on the same transcript, work tree,
+                                branch, and pull request. It keeps the uncommitted edits of the
+                                refused turn.
                                 A final aborted attempt ending on a worker turn with transient
                                 no-route continues with the fallback too, unless a main work
                                 tree change is reported or the fallback is refused at the

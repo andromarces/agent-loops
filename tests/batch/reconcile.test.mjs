@@ -548,6 +548,98 @@ test("a task replacement during a worker turn resumes with uncommitted edits", a
   });
 });
 
+// Usefulness: a worker model refusal that left edits in its owned work tree resumes on the
+// confirmed absent branch with those edits. Not redundant: it covers the refusal flag that the
+// task-replacement flag does not.
+test("a worker model refusal with uncommitted edits resumes on an absent branch", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, workerRefusalEditsKept: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({
+    status: "resume",
+    reason: null,
+    pr: null,
+    uncommitted: true,
+    uncommittedSource: "worker-refusal",
+  });
+});
+
+// Usefulness: a worker model refusal with an open pull request and a dirty work tree resumes
+// instead of repeating the clean-tree decision. Not redundant: it covers the open-PR path.
+test("a worker model refusal with an open pull request and uncommitted edits resumes", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, workerRefusalEditsKept: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [openPull] }),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({
+    status: "resume",
+    pr: 5,
+    uncommitted: true,
+    uncommittedSource: "worker-refusal",
+  });
+});
+
+// Usefulness: the refusal flag never skips the recorded-base ancestry clause. Not redundant: it
+// covers the clause beside the relaxed clean clause.
+test("a worker model refusal with another head names the base commit", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, workerRefusalEditsKept: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(OTHER, {
+        '["status","--porcelain"]': [0, " M file.txt"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("base commit");
+});
+
+// Usefulness: a refusal flag with an unreadable untracked read stays needs-owner. Not redundant:
+// the flag relaxes the dirty tree, never the status read.
+test("a worker model refusal with an unreadable status stays needs-owner", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, workerRefusalEditsKept: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies(),
+    deps: deps(
+      baseGit(HEAD, {
+        '["status","--porcelain"]': [0, ""],
+        '["status","--porcelain","--untracked-files=all"]': [1, "", "status failed"],
+        [fetchKey(BRANCH)]: [1, "", "couldn't find remote ref"],
+        '["ls-remote","--exit-code","--heads","origin","refs/heads/batch/1/7"]': [2, "", ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the work tree status could not be read");
+});
+
 // Usefulness: a replaced loop with uncommitted edits gets the warning on a branch that the worker
 // already pushed. Not redundant: the absent-branch case does not cover the pushed-branch path.
 test("a replaced loop on a pushed branch resumes with uncommitted edits", async () => {

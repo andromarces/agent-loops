@@ -318,12 +318,13 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     return owner("the merged pull request head lacks a local commit");
   }
 
-  // The new case adds a resume only when every clause holds. A loop that a task replacement stopped
-  // may keep the uncommitted edits of the stopped turn; another loop must be clean
-  // (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md, and
-  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md).
+  // The new case adds a resume only when every clause holds. A loop that a task replacement or a
+  // worker model refusal stopped may keep the uncommitted edits of that turn; another loop must be
+  // clean (adr/0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md,
+  // adr/0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md, and
+  // adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
   if (absenceConfirmed) {
-    const replacementStopped = loop.taskReplacementStopped === true;
+    const keptEdits = loop.taskReplacementStopped === true || loop.workerRefusalEditsKept === true;
     let resume = pulls.length === 0;
     let reason = null;
     if (pulls.length > 0) {
@@ -335,7 +336,7 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
       if (status.timedOut === true || status.exitCode !== 0) {
         reason = "the work tree status could not be read";
       } else if (!state.clean || status.stdout !== "") {
-        if (!replacementStopped) reason = "the work tree holds uncommitted changes";
+        if (!keptEdits) reason = "the work tree holds uncommitted changes";
       }
     }
     if (resume && reason === null) {
@@ -378,7 +379,11 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     if (remoteHead === null || remoteHead !== state.head) {
       return owner("the remote branch head differs from the local head");
     }
-    if (!state.clean) return owner("the work tree is not clean");
+    // A worker model refusal may keep the edits of the refused turn; another loop must be clean
+    // (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    if (!state.clean && loop.workerRefusalEditsKept !== true) {
+      return owner("the work tree is not clean");
+    }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
     // required-check gate for that pull request refuses every finish on an unreadable source.
     if (loop.pr == null && loop.prUndeclared != null) {
@@ -403,14 +408,18 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
 
 /**
  * Reconciles one loop and adds the shared uncommitted warning. Every resume path passes here, so a
- * task-replacement stop gets the warning on an absent branch, a pushed branch, an issue loop with
- * an open pull request, and a pull request item. The explicit untracked read is independent of
- * `status.showUntrackedFiles`, and no resume eligibility condition changes.
- * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true }>}
+ * task-replacement or worker-refusal stop gets the warning on an absent branch, a pushed branch, an
+ * issue loop with an open pull request, and a pull request item. The explicit untracked read is
+ * independent of `status.showUntrackedFiles`, and no resume eligibility condition changes.
+ * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" }>}
  */
 export async function reconcileLoop(options) {
   const result = await reconcileLoopCore(options);
-  if (result.status !== "resume" || options.loop?.taskReplacementStopped !== true) return result;
+  const taskReplacementStopped = options.loop?.taskReplacementStopped === true;
+  const workerRefusalEditsKept = options.loop?.workerRefusalEditsKept === true;
+  if (result.status !== "resume" || (!taskReplacementStopped && !workerRefusalEditsKept)) {
+    return result;
+  }
   const workTree = options.loop.workTree;
   if (!workTree?.path || typeof workTree.path !== "string") return result;
   const status = await asGit(options.deps ?? {})(
@@ -418,5 +427,10 @@ export async function reconcileLoop(options) {
     workTree.path,
   );
   const uncommitted = status.timedOut !== true && status.exitCode === 0 && status.stdout !== "";
-  return uncommitted ? { ...result, uncommitted: true } : result;
+  if (!uncommitted) return result;
+  return {
+    ...result,
+    uncommitted: true,
+    uncommittedSource: taskReplacementStopped ? "task-replacement" : "worker-refusal",
+  };
 }

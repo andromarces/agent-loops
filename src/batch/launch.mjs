@@ -21,8 +21,8 @@ import {
   setupFailureLine,
   setupFailureText,
   spawnHeadless,
-  TASK_REPLACEMENT_UNCOMMITTED_RULE,
   taskTextFor,
+  uncommittedWorkerNote,
 } from "./worker.mjs";
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
@@ -424,13 +424,12 @@ export function createLoopLauncher({
             transcriptSelection = selectionFromTranscriptData(read.data, prepared);
           }
         }
+        const workerNote = uncommittedWorkerNote(decision);
         freshRecovery = {
           continueFrom,
           pr: decision.pr ?? loop.pr,
           ...transcriptSelection,
-          ...(decision.uncommitted === true
-            ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE }
-            : {}),
+          ...(workerNote === null ? {} : { workerNote }),
         };
       }
     }
@@ -596,6 +595,7 @@ export function createLoopLauncher({
       decisionAnswer: loop.decisionAnswer,
       report: loop.report,
       taskReplacementStopped: loop.taskReplacementStopped,
+      workerRefusalEditsKept: loop.workerRefusalEditsKept,
       attempts: loop.attempts,
       attemptReviewer: loop.attemptReviewer,
       fallbackUsed: loop.fallbackUsed,
@@ -631,6 +631,7 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
       taskReplacementStopped: false,
+      workerRefusalEditsKept: false,
       attemptReviewer: selectedReviewer,
     });
     if (isStopped()) {
@@ -669,6 +670,7 @@ export function createLoopLauncher({
           taskText: current.taskText,
           taskSource: current.taskSource,
           taskReplacementStopped: current.taskReplacementStopped,
+          workerRefusalEditsKept: current.workerRefusalEditsKept,
           stepsUsed: current.stepsUsed,
           remainingSteps: current.remainingSteps,
         });

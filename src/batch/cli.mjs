@@ -128,7 +128,8 @@ relaunches that loop once on its own work tree and branch with the fallback revi
 normal reconcile and resume path. A second refusal, another abort, or no fallback keeps the failed
 loop. A final aborted attempt ending on a worker turn with refusedModel records the configured
 transcript worker model as refused, with null for the CLI default, and continues with
---fallback-worker-model on the same transcript and pull request. A main work tree change in
+--fallback-worker-model on the same transcript, work tree, branch, and pull request. It keeps the
+uncommitted edits of the refused turn. A main work tree change in
 that result takes the owner stop first. After a resume, the loop uses the fallback, or fails
 naming the refused model when none is usable. A final aborted attempt ending on
 a worker turn with transient no-route continues with the fallback too, unless a main work tree

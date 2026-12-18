@@ -85,7 +85,7 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
-import { selectionFromTranscriptData, TASK_REPLACEMENT_UNCOMMITTED_RULE } from "./worker.mjs";
+import { selectionFromTranscriptData, uncommittedWorkerNote } from "./worker.mjs";
 import {
   applyStopControl,
   applyTaskControl,
@@ -1167,6 +1167,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
+  // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
+  // when the checkpoint does not hold the flag yet (ADR 0299).
+  const keepWorkerRefusalEdits = async (issue, loop) => {
+    if (loop.workerRefusalEditsKept === true) return loop;
+    await changeLoop(issue, { workerRefusalEditsKept: true });
+    return { ...loop, workerRefusalEditsKept: true };
+  };
+
   // Owner controls read one exclusive request file per item. A running child is stopped through
   // its own handle, so the other loops keep running. A loop this process does not own is left to
   // its owning resume, and a request for a loop with no live child is applied here.
@@ -2218,6 +2226,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         };
       } else if (refusedWorkerModel !== null) {
         if (step === "fallback") {
+          loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
           const reason = workerModelRefusedReason(configuredModel);
           workerFallbackSelection = {
@@ -2310,6 +2319,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     const recordedPr = decision.pr ?? loop.pr;
+    const workerNote = uncommittedWorkerNote(decision);
     await changeLoop(issue, {
       stepsUsed,
       remainingSteps,
@@ -2330,7 +2340,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
-        ...(decision.uncommitted === true ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE } : {}),
+        ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
