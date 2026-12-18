@@ -23,8 +23,9 @@ import {
   setupFailureLine,
   setupFailureText,
   spawnHeadless,
-  TASK_REPLACEMENT_UNCOMMITTED_RULE,
+  taskIdentityDigest,
   taskTextFor,
+  uncommittedWorkerNote,
 } from "./worker.mjs";
 
 /** The branch refusals that skip a pull request item instead of failing the batch. */
@@ -447,13 +448,12 @@ export function createLoopLauncher({
             transcriptSelection = selectionFromTranscriptData(read.data, prepared);
           }
         }
+        const workerNote = uncommittedWorkerNote(decision);
         freshRecovery = {
           continueFrom,
           pr: decision.pr ?? loop.pr,
           ...transcriptSelection,
-          ...(decision.uncommitted === true
-            ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE }
-            : {}),
+          ...(workerNote === null ? {} : { workerNote }),
         };
       }
     }
@@ -619,6 +619,8 @@ export function createLoopLauncher({
       decisionAnswer: loop.decisionAnswer,
       report: loop.report,
       taskReplacementStopped: loop.taskReplacementStopped,
+      workerRefusalEditsKept: loop.workerRefusalEditsKept,
+      workerRefusalTaskDigest: loop.workerRefusalTaskDigest,
       attempts: loop.attempts,
       attemptReviewer: loop.attemptReviewer,
       fallbackUsed: loop.fallbackUsed,
@@ -654,6 +656,9 @@ export function createLoopLauncher({
       startTime: null,
       decisionAnswer: null,
       taskReplacementStopped: false,
+      workerRefusalEditsKept: false,
+      // The digest of the task this attempt runs, so a later refusal is bound to it.
+      workerRefusalTaskDigest: taskIdentityDigest(loop),
       attemptReviewer: selectedReviewer,
     });
     if (isStopped()) {
@@ -692,6 +697,8 @@ export function createLoopLauncher({
           taskText: current.taskText,
           taskSource: current.taskSource,
           taskReplacementStopped: current.taskReplacementStopped,
+          workerRefusalEditsKept: current.workerRefusalEditsKept,
+          workerRefusalTaskDigest: current.workerRefusalTaskDigest,
           stepsUsed: current.stepsUsed,
           remainingSteps: current.remainingSteps,
         });
@@ -702,6 +709,36 @@ export function createLoopLauncher({
       await writeFormer();
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
+    }
+    // The kept-edits launch re-checks its claim at the last admission point. A stop that released
+    // the claim, or another batch that acquired it after the earlier read, starts no child
+    // (ADR 0299 decision 6).
+    if (resume.keptEditsClaim === true) {
+      await deps.beforeKeptEditsAdmission?.(issue);
+      const readAdmissionClaim = deps.readClaim ?? readClaim;
+      let claim = null;
+      let claimError = null;
+      try {
+        claim = await readAdmissionClaim(runsRoot, prepared.repoKey, issue);
+      } catch (err) {
+        claimError = err;
+      }
+      const owned =
+        claimError === null && claim.exists && claim.parsed && claim.record?.batchId === batchId;
+      if (!owned) {
+        await writeFormer();
+        await markNeedsOwner(issue, "the claim is not held by this batch", {
+          evidence:
+            claimError !== null
+              ? `the claim could not be read: ${claimError.message}`
+              : claim.exists
+                ? claim.parsed
+                  ? "the claim is held by another batch"
+                  : "the claim could not be read"
+                : "the claim is not held by this batch",
+        });
+        return false;
+      }
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
     let workerModel;

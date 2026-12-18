@@ -348,6 +348,28 @@ test("a checkpoint update with no change writes nothing", async () => {
   }
 });
 
+// Usefulness: recording a kept-edits flag that the checkpoint already holds writes nothing, so a
+// repeated recovery is not a store write. Not redundant: it names the flag the refusal path sets.
+test("a repeated kept-edits flag writes nothing", async () => {
+  const root = await tempRoot();
+  try {
+    const kept = { ...loop(1), report: null, workerRefusalEditsKept: true };
+    await createBatchStore(root, manifest("b1"), [kept]);
+    const file = batchPaths(root).loop("b1", 1);
+    const before = await stat(file, { bigint: true });
+    const wrote = await updateLoop(root, "b1", 1, (value) => ({
+      ...value,
+      workerRefusalEditsKept: true,
+    }));
+    const after = await stat(file, { bigint: true });
+    expect(wrote).toBe(false);
+    expect(after.mtimeNs).toBe(before.mtimeNs);
+    expect(after.size).toBe(before.size);
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: the manifest is written only when a field changes.
 test("a manifest update with no change writes nothing", async () => {
   const root = await tempRoot();

@@ -76,6 +76,7 @@ import {
   batchPaths,
   createBatchStore,
   parseObject,
+  readClaim,
   readLoop,
   readManifest,
   readStoreText,
@@ -85,7 +86,11 @@ import {
 } from "./store.mjs";
 import { createWaitPolling, POLL_INTERVAL_MS } from "./wait-polling.mjs";
 import { createLoopLauncher, PR_BRANCH_REFUSALS } from "./launch.mjs";
-import { selectionFromTranscriptData, TASK_REPLACEMENT_UNCOMMITTED_RULE } from "./worker.mjs";
+import {
+  selectionFromTranscriptData,
+  taskIdentityDigest,
+  uncommittedWorkerNote,
+} from "./worker.mjs";
 import {
   applyStopControl,
   applyTaskControl,
@@ -1215,6 +1220,45 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
+  // The reason that this batch does not own the claim of the loop, or null. It is one read-only
+  // claim read, with no retry or lock (ADR 0299 decision 6). The supervisor runs under the item
+  // ownership lock, so a parsed claim with this batch id is ours even when a restart left the
+  // recorded writer pid dead. The launch path uses the same batch-id ownership rule for a kept
+  // claim.
+  const keptEditsClaimReason = async (issue) => {
+    let claim;
+    try {
+      claim = await readClaim(runsRoot, prepared.repoKey, issue);
+    } catch (err) {
+      return `the claim could not be read: ${err.message}`;
+    }
+    if (!claim.exists) return "the claim is not held by this batch";
+    if (!claim.parsed) return "the claim could not be read";
+    if (claim.record?.batchId !== id) return "the claim is held by another batch";
+    return null;
+  };
+
+  // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
+  // when the checkpoint does not hold the flag for the current task (ADR 0299).
+  const keepWorkerRefusalEdits = async (issue, loop) => {
+    // A task replacement keeps the ADR 0229 behavior for its kept edits, not this exception.
+    if (loop.taskReplacementStopped === true) return loop;
+    const digest = taskIdentityDigest(loop);
+    const recorded = loop.workerRefusalTaskDigest ?? null;
+    // The refused attempt must carry a recorded digest of the task it ran, and that task must
+    // still be the current one. A missing digest or identity fails closed.
+    if (recorded === null || digest === null || recorded !== digest) {
+      if (loop.workerRefusalEditsKept === true) {
+        await changeLoop(issue, { workerRefusalEditsKept: false });
+        return { ...loop, workerRefusalEditsKept: false };
+      }
+      return loop;
+    }
+    if (loop.workerRefusalEditsKept === true) return loop;
+    await changeLoop(issue, { workerRefusalEditsKept: true });
+    return { ...loop, workerRefusalEditsKept: true };
+  };
+
   // Owner controls read one exclusive request file per item. A running child is stopped through
   // its own handle, so the other loops keep running. A loop this process does not own is left to
   // its owning resume, and a request for a loop with no live child is applied here.
@@ -2266,6 +2310,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         };
       } else if (refusedWorkerModel !== null) {
         if (step === "fallback") {
+          loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
           const reason = workerModelRefusedReason(configuredModel);
           workerFallbackSelection = {
@@ -2358,6 +2403,19 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       return;
     }
     const recordedPr = decision.pr ?? loop.pr;
+    const workerNote = uncommittedWorkerNote(decision);
+    // Only a dirty resume that the kept-edits exception allows needs the claim proof. A clean
+    // fallback keeps the main behavior with no new gate (ADR 0299 decision 6).
+    if (decision.uncommittedSource === "worker-refusal") {
+      const claimReason = await keptEditsClaimReason(issue);
+      if (claimReason !== null) {
+        await markNeedsOwner(issue, claimReason, {
+          evidence: claimReason,
+          extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        });
+        return;
+      }
+    }
     await changeLoop(issue, {
       stepsUsed,
       remainingSteps,
@@ -2378,9 +2436,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       recovery: {
         continueFrom: loop.transcript,
         pr: decision.pr ?? loop.pr,
-        ...(decision.uncommitted === true ? { workerNote: TASK_REPLACEMENT_UNCOMMITTED_RULE } : {}),
+        ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
+        ...(decision.uncommittedSource === "worker-refusal" ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });
