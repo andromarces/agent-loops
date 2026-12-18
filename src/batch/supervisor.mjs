@@ -611,23 +611,36 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
-  // A skip remembers a lock that was held at one moment. It clears only when the lock file
-  // is proven absent and the persisted checkpoint is terminal. A malformed, unreadable, or
-  // erroring lock stays held, and so does every non-terminal checkpoint, so a released lock
-  // of a loop that can still run keeps the paused report
+  // A skip remembers a lock that was held at one moment. It clears only when the lock path is
+  // absent at both stats around a fresh checkpoint read, and that checkpoint is final: a status
+  // no resume can still act on. A malformed, unreadable, or erroring lock, a lock that
+  // reappears, a read failure, and every status a resume can act on keep the skip, so the batch
+  // stays paused with the held-lock reason
   // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+  const statLoopLock = deps.statLoopLock ?? ((file) => stat(file));
+  const lockPathAbsent = async (file) => {
+    try {
+      await statLoopLock(file);
+      return false;
+    } catch (err) {
+      return err?.code === "ENOENT";
+    }
+  };
   const dropFinishedLockSkips = async () => {
     // Deleting the current entry is safe while iterating a Set, and nothing is added here.
     for (const issue of lockSkipped) {
       const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+      if (!(await lockPathAbsent(file))) continue;
+      let loop;
       try {
-        await stat(file);
+        loop = await readLoop(runsRoot, id, issue);
+      } catch {
         continue;
-      } catch (err) {
-        if (err?.code !== "ENOENT") continue;
       }
-      const loop = await readLoop(runsRoot, id, issue);
-      if (loop === null || !terminal(loop.status)) continue;
+      if (loop === null || !terminal(loop.status) || isSetupRetry(loop)) continue;
+      if (!(await lockPathAbsent(file))) continue;
+      // The later status branches read this loop, so they must see the persisted one.
+      loops.set(issue, loop);
       lockSkipped.delete(issue);
     }
   };
@@ -636,38 +649,39 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // A resume after an answer reports the same status, summary, exit code, and one completion
   // notification.
   const finalizeBatch = async () => {
-    await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
-    else if (
-      lockSkipped.size > 0 ||
-      [...loops.values()].some((loop) => loop.status === "running")
-    ) {
-      status = "paused";
-      pausedReason ??= "a loop is owned by another resume";
-    } else if (
-      [...loops.values()].some((loop) => ["waiting", "needs-owner"].includes(loop.status))
-    ) {
-      status = "waiting";
-    } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
-      status = "failed";
-    } else if (
-      loopLocks.size > 0 ||
-      pendingRequeue.size > 0 ||
-      pendingControlCleanup.size > 0 ||
-      [...loops.values()].some((loop) => loop.status === "queued")
-    ) {
-      status = "paused";
-      pausedReason ??= "a replacement cleanup is incomplete";
-    } else {
-      const residualLock = await inspectResidualLoopLocks();
-      const residualControl = residualLock === null ? await inspectResidualControlFiles() : null;
-      const residual = residualLock ?? residualControl;
-      if (residual === null) status = "completed";
-      else {
+    else {
+      // The skip re-read runs only here, so an interruption or an existing pause keeps its
+      // precedence and never depends on a checkpoint read.
+      await dropFinishedLockSkips();
+      if (lockSkipped.size > 0 || [...loops.values()].some((loop) => loop.status === "running")) {
         status = "paused";
-        pausedReason ??= residual;
+        pausedReason ??= "a loop is owned by another resume";
+      } else if (
+        [...loops.values()].some((loop) => ["waiting", "needs-owner"].includes(loop.status))
+      ) {
+        status = "waiting";
+      } else if ([...loops.values()].some((loop) => loop.status === "failed")) {
+        status = "failed";
+      } else if (
+        loopLocks.size > 0 ||
+        pendingRequeue.size > 0 ||
+        pendingControlCleanup.size > 0 ||
+        [...loops.values()].some((loop) => loop.status === "queued")
+      ) {
+        status = "paused";
+        pausedReason ??= "a replacement cleanup is incomplete";
+      } else {
+        const residualLock = await inspectResidualLoopLocks();
+        const residualControl = residualLock === null ? await inspectResidualControlFiles() : null;
+        const residual = residualLock ?? residualControl;
+        if (residual === null) status = "completed";
+        else {
+          status = "paused";
+          pausedReason ??= residual;
+        }
       }
     }
     const storedTrialBefore = manifest.trialMergeGroups;
