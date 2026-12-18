@@ -1442,7 +1442,7 @@ test("a released resume-lock skip of a needs-owner loop stays paused", () =>
     },
   ));
 
-// Usefulness: an interrupt during the residual lock check ends the batch interrupted.
+// Usefulness: an interrupt during the residual lock check ends interrupted with no residual pause reason.
 test("an interrupt during the residual lock check ends interrupted", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
@@ -1463,7 +1463,7 @@ test("an interrupt during the residual lock check ends interrupted", async () =>
     await updateManifest(runsRoot, prepared.id, (value) => ({
       ...value,
       status: "paused",
-      pauseReason: "a batch-wide read failed",
+      pauseReason: null,
     }));
     // A crash left this lock on the finished loop, with an owner that is no real process.
     const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
@@ -1494,7 +1494,9 @@ test("an interrupt during the residual lock check ends interrupted", async () =>
     });
     expect(resumed.exitCode).toBe(130);
     expect(resumed.summary.status).toBe("interrupted");
-    expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+    const stored = await readManifest(runsRoot, prepared.id);
+    expect(stored.status).toBe("interrupted");
+    expect(stored.pauseReason ?? null).toBeNull();
   } finally {
     await cleanupRepo(repo);
   }

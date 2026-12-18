@@ -656,10 +656,12 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // A resume after an answer reports the same status, summary, exit code, and one completion
   // notification.
   const finalizeBatch = async () => {
-    // The skip re-read is the only await before the status decision, so its guard keeps an
-    // interruption or an existing pause from depending on a checkpoint read. The decision below
-    // re-checks both after the read, so an interrupt that lands during it still wins
+    // The status selection can await. Capture what an interrupt at entry would have left, so a
+    // later interrupt restores it instead of reporting a reason from a check it cut short
     // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+    const pausedReasonAtEntry = pausedReason;
+    const loopsAtEntry = new Map(loops);
+    const lockSkippedAtEntry = new Set(lockSkipped);
     if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
@@ -695,8 +697,16 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       }
     }
     // An interrupt can arrive during any await of the status selection, including the residual
-    // lock and control checks. It wins before the status is read or stored, as the top branch does.
-    if (interrupted) status = "interrupted";
+    // lock and control checks. It wins before the status is read or stored, and restores the state
+    // of the top branch so no reason of a cut-short check is stored beside it.
+    if (interrupted) {
+      status = "interrupted";
+      pausedReason = pausedReasonAtEntry;
+      loops.clear();
+      for (const [issue, loop] of loopsAtEntry) loops.set(issue, loop);
+      lockSkipped.clear();
+      for (const issue of lockSkippedAtEntry) lockSkipped.add(issue);
+    }
     const storedTrialBefore = manifest.trialMergeGroups;
     // The generation a finalizer read. A clear that lands while this command computes invalidates
     // the read, so its older report and status are never written
