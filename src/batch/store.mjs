@@ -278,10 +278,15 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
   };
   const text = `${JSON.stringify(full, null, 2)}\n`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (await createExclusive(file, text)) {
-      return { acquired: true, record: full };
+    // An existing claim takes the read path, so a retry writes no temporary file. A missing claim
+    // tries the exclusive create, and a creator that wins that race is read on the same path.
+    let current = await readClaim(runsRoot, repoKey, issue);
+    if (!current.exists) {
+      if (await createExclusive(file, text)) {
+        return { acquired: true, record: full };
+      }
+      current = await readClaim(runsRoot, repoKey, issue);
     }
-    const current = await readClaim(runsRoot, repoKey, issue);
     if (current.parsed && current.live === false && onStale && (await onStale(current.record))) {
       await removeClaimText(file, current.text);
       continue;

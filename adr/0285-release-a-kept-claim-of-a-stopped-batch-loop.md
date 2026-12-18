@@ -11,8 +11,8 @@ Partially superseded by [ADR 0297: Reclaim a dead batch claim whose owner store 
 [adr/0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md)
 partially supersedes this ADR. Decision 6's out-of-scope rule for a claim whose store an earlier
 version removed, and its sentence that the launch `onStale` rule does not change, are replaced. A
-later batch now reclaims a dead claim of another batch when the owner manifest read proves the
-store absent.
+later batch now reclaims a dead claim of another batch when the owner batch directory is absent by
+lstat ENOENT.
 
 ## Supersedes
 

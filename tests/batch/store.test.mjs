@@ -1,7 +1,17 @@
 import { mkdtemp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+// The write spy shows that a claim retry writes no temporary file. The mock applies to the whole
+// module, and every other file system call stays the real one.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    writeFile: vi.fn(async (...args) => await actual.writeFile(...args)),
+  };
+});
 import {
   acquireClaim,
   batchPaths,
@@ -151,6 +161,24 @@ test("a claim that changes between the stale read and the removal stays", async 
     );
     expect(result.acquired).toBe(false);
     expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("newer");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a retry against an existing claim takes the read path and writes no claim file or
+// temporary file. Not redundant: final bytes and mtime cannot show a transient temp write.
+test("a retry of an existing claim writes nothing", async () => {
+  const root = await tempRoot();
+  try {
+    const taken = await acquireClaim(root, REPO_KEY, 12, { batchId: "b1", pid: process.pid });
+    expect(taken.acquired).toBe(true);
+    const before = await readdir(batchPaths(root).claimDir(REPO_KEY));
+    vi.mocked(writeFile).mockClear();
+    const retry = await acquireClaim(root, REPO_KEY, 12, { batchId: "b2", pid: process.pid });
+    expect(retry.acquired).toBe(false);
+    expect(vi.mocked(writeFile)).not.toHaveBeenCalled();
+    expect(await readdir(batchPaths(root).claimDir(REPO_KEY))).toEqual(before);
   } finally {
     await removePath(root);
   }

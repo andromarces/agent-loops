@@ -2,6 +2,7 @@
 // checks eligibility, takes the claim, creates or verifies the work tree, and starts the child.
 // Every shared collection and every dependency is a parameter, so a launch holds no supervisor
 // closure. It reads no manifest and writes one loop checkpoint per step, as before.
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
 import { processStartTime } from "../lib/process-identity.mjs";
@@ -11,7 +12,8 @@ import { progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
-import { acquireClaim, readClaim, readLoop, readManifest, releaseClaim } from "./store.mjs";
+import { isBatchId } from "./remove.mjs";
+import { acquireClaim, batchPaths, readClaim, readLoop, releaseClaim } from "./store.mjs";
 import {
   childArguments,
   childPr,
@@ -40,9 +42,10 @@ function ownStartTimeOnce() {
 
 /**
  * Returns the stale-claim rule of one batch and item: this batch's own dead claim, a dead claim
- * whose owner loop checkpoint is `failed`, or a dead claim whose owner batch store is proven
- * absent. A claim of another item or repository, and an owner store read that is not a missing
- * manifest, is kept. `repo` is the repository of the acquired item, or null when unknown.
+ * whose owner loop checkpoint is `failed`, or a dead claim whose owner batch directory is absent
+ * by lstat ENOENT. A claim of another item or repository, an invalid owner batch id, and any
+ * other owner-store result is kept. `repo` is the repository of the acquired item, or null when
+ * unknown.
  */
 export function staleClaimRule({ runsRoot, batchId, issue, repo = null }) {
   return async (record) => {
@@ -56,16 +59,17 @@ export function staleClaimRule({ runsRoot, batchId, issue, repo = null }) {
       return false;
     }
     if (record.batchId === batchId) return true;
-    let manifest;
-    try {
-      manifest = await readManifest(runsRoot, record.batchId);
-    } catch {
-      // An unreadable or malformed owner store is not proof that the store is gone.
-      return false;
-    }
-    if (manifest === null) return true;
+    if (!isBatchId(record.batchId)) return false;
     const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
-    return owner?.status === "failed";
+    if (owner?.status === "failed") return true;
+    try {
+      await lstat(batchPaths(runsRoot).batchDir(record.batchId));
+    } catch (err) {
+      // Only a missing owner directory proves the store gone. A link, a file, a permission
+      // error, or any other read error keeps the claim.
+      return err?.code === "ENOENT";
+    }
+    return false;
   };
 }
 
