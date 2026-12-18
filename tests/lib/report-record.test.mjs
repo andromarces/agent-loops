@@ -403,7 +403,7 @@ test("outsideReportRecordLabels keeps the worker exception and refuses it for a 
   expect(outsideReportRecordLabels(response, report, { exception: false })).toEqual(["Why"]);
 });
 
-// Usefulness: verifies a label that says its result is "quoted above" is named outside the exception and kept inside it (#2432).
+// Usefulness: verifies a label that says its result is "quoted above", alone or before a coordinated predicate, is named outside the exception and kept inside it (#2432, #2453).
 test("outsideReportRecordLabels names a label whose result is quoted above", () => {
   const value = "The final text of lines 10, 20 and 30 is quoted above.";
   const plain = `One plain paragraph.\n\n${record({
@@ -424,6 +424,11 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "A `run` error is quoted above.",
     'The "no such file" error is quoted above in full.',
     "A literal backtick (`` ` ``) breaks it. Parser output is quoted above. Reproduce with `vp test`.",
+    "The result is quoted above and applies here.",
+    "The error is quoted above and matches the log.",
+    "The output is quoted above, and it shows the failure.",
+    "The result is quoted above but applies only here.",
+    "The result is quoted above so it applies here.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -443,17 +448,22 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   })}`;
   expect(outsideReportRecordLabels(full, parseReportRecord(full).report)).toEqual(["Why"]);
 
-  const quoted = `> quoted evidence\n${record({
-    conclusion: "done",
-    why: value,
-    blockers: "none",
-  })}`;
-  const quotedReport = parseReportRecord(quoted).report;
-  expect(outsideReportRecordLabels(quoted, quotedReport)).toEqual([]);
-  expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
+  for (const exceptionValue of [value, "The result is quoted above and applies here."]) {
+    const quoted = `> quoted evidence\n${record({
+      conclusion: "done",
+      why: exceptionValue,
+      blockers: "none",
+    })}`;
+    const quotedReport = parseReportRecord(quoted).report;
+    expect(outsideReportRecordLabels(quoted, quotedReport), exceptionValue).toEqual([]);
+    expect(
+      outsideReportRecordLabels(quoted, quotedReport, { exception: false }),
+      exceptionValue,
+    ).toEqual(["Why"]);
+  }
 });
 
-// Usefulness: verifies a quoted-above comparison or mention is no outside pointer and does not cancel the worker exception (#2432).
+// Usefulness: verifies a quoted-above comparison, a coordinated new subject, or a mention is no outside pointer and does not cancel the worker exception (#2432, #2453).
 test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out", () => {
   const runner = "The managed runner was quoted above our budget at $240 per month";
   const plain = `One plain paragraph.\n\n${record({
@@ -465,6 +475,12 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
 
   for (const comparison of [
     "Vendor A quoted above and Vendor B below our target price.",
+    "Vendor A quoted above, and Vendor B below our target price.",
+    "The result is quoted above and Vendor B is cheaper.",
+    "The result is quoted above our budget.",
+    "Bids were quoted above and below the threshold.",
+    "The unit test covers `quoted above and applies here`.",
+    'The unit test covers "quoted above and applies here".',
     "The vendor quoted above in-house estimates.",
     "The vendor quoted above **our** budget.",
     "The regression test exercises `quoted above` in both roles.",

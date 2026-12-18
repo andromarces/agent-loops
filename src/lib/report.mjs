@@ -9,9 +9,10 @@ const ABOVE_NOUN_POINTER =
   /\b(?:the|this|that|these|those)\s+(?:[\p{L}\p{N}`*_-]+\s+){0,4}above(?=\s*(?:$|[.,;:!?)}\]—–]))/iu;
 const ABOVE_VERB_POINTER =
   /\b(?:see|as|stated|described|shown|explained|listed|noted|given|written)\s+(?:it\s+)?above\b/iu;
-// A word that starts a comparison, such as `quoted above budget`, stays out.
+// A word that starts a comparison, such as `quoted above budget`, stays out, and so does a
+// coordinated new subject; a coordinated predicate such as `quoted above and applies here` counts.
 const ABOVE_QUOTED_POINTER =
-  /(?<![\p{L}\p{N}])quoted\s+(?:it\s+)?[*_]*above(?=[*_]*(?:\s*(?:$|[.,;:!?()}\]—–])|\s+-\s|\s+(?:as|for|from|in|verbatim|with)(?![\p{L}\p{N}\p{Pd}])))/iu;
+  /(?<![\p{L}\p{N}])quoted\s+(?:it\s+)?[*_]*above(?=[*_]*(?:\s*(?:$|[.;:!?()}\]—–])|\s*,(?!\s*(?:and|but|so)\b)|\s+-\s|\s+(?:as|for|from|in|verbatim|with)(?![\p{L}\p{N}\p{Pd}])|\s*,?\s*(?:and|but|so)\s+(?:(?:it|they|this|that|these|those|we|you|he|she|is|are|was|were|has|have|does|do|can|could|will|would|should|must|may|might)\b|[\p{L}]+(?:s|ed)\b)))/iu;
 // Inline-code and double-quoted spans are mentions; a code span closes with a matching backtick run, and two backticks keep words apart.
 const MENTION_SPAN = /(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|"[^"]*"|\u201c[^\u201c\u201d]*\u201d/g;
 const CLOSING_BLOCK_POINTER = /\b(?:above|before|earlier in)\s+(?:the\s+)?closing\s+block\b/iu;
