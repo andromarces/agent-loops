@@ -137,6 +137,13 @@ function skippedLoop(paths, id, item, maxSteps, { reason, evidence }) {
 }
 
 const terminal = (status) => TERMINAL.has(status);
+// Whether a resume still acts on this loop: a setup retry, a non-terminal status, or a
+// succeeded loop whose work-tree cleanup and claim release are pending.
+const resumeActsOn = (loop) =>
+  loop !== null &&
+  (isSetupRetry(loop) ||
+    !terminal(loop.status) ||
+    (loop.status === "succeeded" && loop.cleanup === null));
 const loopEnded = (status) => terminal(status) || status === "interrupted";
 // The failed line of an aborted loop carries the first line of the abort reason.
 const abortDetail = (line) => (line ? `aborted: ${line}` : "aborted");
@@ -611,10 +618,51 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
+  // A skip remembers a lock that was held at one moment. It clears only when the lock path is
+  // absent at both stats around a fresh checkpoint read, and that checkpoint is final: a status
+  // no resume can still act on. A malformed, unreadable, or erroring lock, a lock that
+  // reappears, a read failure, and every status a resume can act on keep the skip, so the batch
+  // stays paused with the held-lock reason
+  // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+  const statLoopLock = deps.statLoopLock ?? ((file) => stat(file));
+  const lockPathAbsent = async (file) => {
+    try {
+      await statLoopLock(file);
+      return false;
+    } catch (err) {
+      return err?.code === "ENOENT";
+    }
+  };
+  const dropFinishedLockSkips = async () => {
+    // Deleting the current entry is safe while iterating a Set, and nothing is added here.
+    for (const issue of lockSkipped) {
+      const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+      if (!(await lockPathAbsent(file))) continue;
+      let loop;
+      try {
+        loop = await readLoop(runsRoot, id, issue);
+      } catch {
+        continue;
+      }
+      if (loop === null || resumeActsOn(loop)) continue;
+      if (!(await lockPathAbsent(file))) continue;
+      // The later status branches read this loop, so they must see the persisted one.
+      loops.set(issue, loop);
+      lockSkipped.delete(issue);
+    }
+  };
+
   // Every path that ends the batch uses this finalization.
   // A resume after an answer reports the same status, summary, exit code, and one completion
   // notification.
   const finalizeBatch = async () => {
+    // The status selection can await. Capture what an interrupt at entry would have left, so a
+    // later interrupt restores it instead of reporting a reason from a check it cut short
+    // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+    const pausedReasonAtEntry = pausedReason;
+    const loopsAtEntry = new Map(loops);
+    const lockSkippedAtEntry = new Set(lockSkipped);
+    if (!interrupted && pausedReason === null) await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
@@ -647,6 +695,17 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         status = "paused";
         pausedReason ??= residual;
       }
+    }
+    // An interrupt can arrive during any await of the status selection, including the residual
+    // lock and control checks. It wins before the status is read or stored, and restores the state
+    // of the top branch so no reason of a cut-short check is stored beside it.
+    if (interrupted) {
+      status = "interrupted";
+      pausedReason = pausedReasonAtEntry;
+      loops.clear();
+      for (const [issue, loop] of loopsAtEntry) loops.set(issue, loop);
+      lockSkipped.clear();
+      for (const issue of lockSkippedAtEntry) lockSkipped.add(issue);
     }
     const storedTrialBefore = manifest.trialMergeGroups;
     // The generation a finalizer read. A clear that lands while this command computes invalidates
@@ -892,14 +951,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       loops.set(issue, loop);
     }
     await deps.beforeResumeLease?.(runsRoot, id);
-    const pending = manifest.issues.some((issue) => {
-      const loop = loops.get(issue);
-      return (
-        isSetupRetry(loop) ||
-        !terminal(loop.status) ||
-        (loop.status === "succeeded" && loop.cleanup === null)
-      );
-    });
+    const pending = manifest.issues.some((issue) => resumeActsOn(loops.get(issue)));
     if (!pending) {
       return guardResumeWrite(() => finalizeBatch());
     }
@@ -918,11 +970,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         if (answer !== null) actionable.push(issue);
       } else if (loop.status === "waiting") {
         actionable.push(issue);
-      } else if (
-        isSetupRetry(loop) ||
-        !terminal(loop.status) ||
-        (loop.status === "succeeded" && loop.cleanup === null)
-      ) {
+      } else if (resumeActsOn(loop)) {
         actionable.push(issue);
       }
     }
@@ -2515,11 +2563,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const loop = loops.get(issue);
     if (loop.status === "waiting") waiting.add(issue);
     else if (loop.status === "needs-owner") pendingDecisions.add(issue);
-    else if (
-      isSetupRetry(loop) ||
-      !terminal(loop.status) ||
-      (loop.status === "succeeded" && loop.cleanup === null)
-    ) {
+    else if (resumeActsOn(loop)) {
       remaining.add(issue);
     }
   }
