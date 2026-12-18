@@ -1040,6 +1040,7 @@ export function resultPrompt({
       "reportOutsideBlockLabels",
       "reportCopiedTaskLabels",
       "reportRepairOutcome",
+      "reportMissingLabels",
       "reportUnknownKeys",
       "shellDenied",
     ]),

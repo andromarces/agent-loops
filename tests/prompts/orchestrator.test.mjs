@@ -388,6 +388,43 @@ test("resultPrompt carries the unknown report keys of a refused record", () => {
   expect(prompt).toContain('"reportUnknownKeys":["questions"]');
 });
 
+// Usefulness: verifies issue #2452 - the headless result prompt forwards the missing report labels
+// of each role, names only those labels, and omits the field for a complete report.
+test("resultPrompt forwards the missing report labels of each role", () => {
+  const payloadOf = (prompt) =>
+    JSON.parse(prompt.slice(prompt.indexOf("{"), prompt.lastIndexOf("}\n\n") + 1));
+  for (const role of ["worker", "reviewer"]) {
+    const missing = payloadOf(
+      resultPrompt({
+        result: {
+          role,
+          status: "ok",
+          response: "done",
+          report: null,
+          reportMissingLabels: ["Why"],
+        },
+        stepsUsed: 1,
+        maxSteps: 3,
+      }),
+    );
+    expect(missing.reportMissingLabels, role).toEqual(["Why"]);
+    const complete = payloadOf(
+      resultPrompt({
+        result: {
+          role,
+          status: "ok",
+          response: "done",
+          report: { conclusion: "done", why: "ok", blockers: "none" },
+          reportMissingLabels: [],
+        },
+        stepsUsed: 1,
+        maxSteps: 3,
+      }),
+    );
+    expect(complete, role).not.toHaveProperty("reportMissingLabels");
+  }
+});
+
 // Usefulness: verifies issue #2156 — the headless parent receives the null report so it can key the
 // follow-up turn on `report: null` instead of the response text.
 test("resultPrompt carries the null report of a parse miss", () => {
