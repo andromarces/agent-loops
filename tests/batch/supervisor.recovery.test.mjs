@@ -1080,6 +1080,143 @@ test("a needs-owner loop owned by another resume reports paused", async () => {
   }
 });
 
+// Usefulness: a lock that its holder released no longer pauses the batch, so the original
+// supervisor records the final overlap report instead of leaving it to a later resume.
+test("a released loop lock lets the original supervisor record the overlap report", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const holding = childDouble({ hold: true });
+  const continued = childDouble();
+  const children = [holding, continued];
+  let spawnIndex = 0;
+  const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
+  const controller = new AbortController();
+  let run;
+  let release;
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+
+    // The decision is answered while a live owner still holds the loop, so the loop keeps
+    // needs-owner with a recorded answer, as a live answer leaves it.
+    const reason = "a resolved state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision: decisionId,
+      decisionAnswer: null,
+      pid: process.pid,
+      startTime: null,
+    }));
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      pid: null,
+      startTime: null,
+    }));
+    // The sibling has no transcript and no attempt, so the resume launches it fresh and live.
+    const sibling = await readLoop(runsRoot, prepared.id, 2);
+    await removePath(sibling.transcript);
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      skipReason: null,
+      attempts: 0,
+      stepsUsed: 0,
+      remainingSteps: 10,
+      pid: null,
+      startTime: null,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+      overlapGroups: undefined,
+      overlapIncomplete: undefined,
+      trialMergeGroups: undefined,
+    }));
+
+    // Another resume holds loop 1 across the startup refresh, then releases it.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    expect(release).not.toBe(null);
+    let clock = 0;
+    let released = false;
+    const sleep = async (ms) => {
+      clock += ms;
+      if (!released) {
+        released = true;
+        await release();
+      }
+      // A real turn keeps the file and child I/O of the run from starving behind the fake clock.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    };
+
+    run = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 10,
+        now: () => clock,
+        sleep,
+      },
+    });
+    await waitForLaunch(holding);
+    // The released lock lets the recorded answer apply while the sibling still runs.
+    await pollUntil(async () => {
+      const loop = await readLoop(runsRoot, prepared.id, 1);
+      return loop?.status === "queued" ? true : undefined;
+    }, 5000);
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([]);
+    expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await release?.();
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a queued checkpoint trusts no replaced work tree. It stops as needs-owner.
 test("a queued checkpoint with a replaced work tree stops before launch", async () => {
   const repo = await batchRepo();

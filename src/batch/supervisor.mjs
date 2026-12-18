@@ -611,10 +611,25 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
+  // A skip records a lock that was held at one moment. A continuation that finished leaves no
+  // lock, so the finalization reads the current owner again and keeps only a lock that is still
+  // held. A live or unreadable lock stays, so a genuinely held lock still pauses the batch
+  // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+  const dropReleasedLockSkips = async () => {
+    // Deleting the current entry is safe while iterating a Set, and nothing is added here.
+    for (const issue of lockSkipped) {
+      const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+      const owner = await readLockOwner(file);
+      const held = owner === null ? await lockHeld(file) : await ownerAlive(owner);
+      if (!held) lockSkipped.delete(issue);
+    }
+  };
+
   // Every path that ends the batch uses this finalization.
   // A resume after an answer reports the same status, summary, exit code, and one completion
   // notification.
   const finalizeBatch = async () => {
+    await dropReleasedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";
