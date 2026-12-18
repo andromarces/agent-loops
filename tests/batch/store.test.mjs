@@ -1,7 +1,18 @@
-import { mkdtemp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+
+// The write and removal spies show what a claim path attempts. The mock applies to the whole
+// module, and every other file system call stays the real one.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    writeFile: vi.fn(async (...args) => await actual.writeFile(...args)),
+    rm: vi.fn(async (...args) => await actual.rm(...args)),
+  };
+});
 import {
   acquireClaim,
   batchPaths,
@@ -110,6 +121,173 @@ test("a stale claim is replaced only when the caller allows it", async () => {
       },
     );
     expect(taken.acquired).toBe(true);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: the stale removal re-checks the claim text, so a claim rewritten after the stale
+// read is not deleted. Not redundant: it covers the read-to-remove race.
+test("a claim that changes between the stale read and the removal stays", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 11);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 11, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    let first = true;
+    const onStale = async () => {
+      if (!first) return false;
+      first = false;
+      await writeFile(
+        file,
+        JSON.stringify({
+          batchId: "newer",
+          issue: 11,
+          repo: REPO,
+          pid: process.pid,
+          startTime: null,
+        }),
+      );
+      return true;
+    };
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      11,
+      { batchId: "new", pid: process.pid },
+      { onStale },
+    );
+    expect(result.acquired).toBe(false);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("newer");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a retry against an existing claim takes the read path and writes no claim file or
+// temporary file. Not redundant: final bytes and mtime cannot show a transient temp write.
+test("a retry of an existing claim writes nothing", async () => {
+  const root = await tempRoot();
+  try {
+    const taken = await acquireClaim(root, REPO_KEY, 12, { batchId: "b1", pid: process.pid });
+    expect(taken.acquired).toBe(true);
+    const before = await readdir(batchPaths(root).claimDir(REPO_KEY));
+    vi.mocked(writeFile).mockClear();
+    const retry = await acquireClaim(root, REPO_KEY, 12, { batchId: "b2", pid: process.pid });
+    expect(retry.acquired).toBe(false);
+    expect(vi.mocked(writeFile)).not.toHaveBeenCalled();
+    expect(await readdir(batchPaths(root).claimDir(REPO_KEY))).toEqual(before);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a claim released between the pre-read snapshot and the held result is acquired,
+// because the held result re-reads the same text first. Not redundant: it covers that race.
+test("a release between the claim snapshot and the held result lets the acquisition win", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 13);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 13, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      13,
+      { batchId: "new", pid: process.pid },
+      {
+        onStale: async () => {
+          await rm(file, { force: true });
+          return false;
+        },
+      },
+    );
+    expect(result.acquired).toBe(true);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("new");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a reap in the last counted attempt must not end the acquisition when a rival
+// acquires and releases; the fast path leaves both attempts of main's loop.
+test("a rival release after a reap leaves the challenger able to acquire", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 14);
+    await mkdir(join(file, ".."), { recursive: true });
+    const dead = (batchId) =>
+      JSON.stringify({ batchId, issue: 14, repo: REPO, pid: 2 ** 30, startTime: null });
+    await writeFile(file, dead("old1"));
+    let calls = 0;
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      14,
+      { batchId: "new", pid: process.pid },
+      {
+        onStale: async () => {
+          calls += 1;
+          if (calls === 1) {
+            await writeFile(file, dead("old2"));
+            return false;
+          }
+          await acquireClaim(
+            root,
+            REPO_KEY,
+            14,
+            { batchId: "rival", pid: process.pid },
+            { onStale: async () => true },
+          );
+          await releaseClaim(root, REPO_KEY, 14, { batchId: "rival" });
+          return true;
+        },
+      },
+    );
+    expect(result.acquired).toBe(true);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("new");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a failed reap must propagate instead of letting the loop acquire a replacement.
+// Not redundant: it fails if the fast path performs the removal and swallows its error.
+test("a failed reap in the fast path propagates and acquires no replacement", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 15);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 15, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    const real = await vi.importActual("node:fs/promises");
+    vi.mocked(rm).mockImplementation(async (target, options) => {
+      if (target !== file) return await real.rm(target, options);
+      await real.rm(target, options);
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    });
+    try {
+      await expect(
+        acquireClaim(
+          root,
+          REPO_KEY,
+          15,
+          { batchId: "new", pid: process.pid },
+          { onStale: async () => true },
+        ),
+      ).rejects.toMatchObject({ code: "EBUSY" });
+      await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      vi.mocked(rm).mockImplementation(async (...args) => await real.rm(...args));
+    }
   } finally {
     await removePath(root);
   }

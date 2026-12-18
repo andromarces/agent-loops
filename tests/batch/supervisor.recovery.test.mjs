@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
@@ -1076,6 +1076,428 @@ test("a needs-owner loop owned by another resume reports paused", async () => {
     expect(resumed.summary.loops[0].status).toBe("needs-owner");
   } finally {
     await release?.();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a decision answered while the foreground supervisor runs, whose continuation
+// finishes with its siblings, leaves that supervisor completed with the overlap report stored.
+test("a live answer during the foreground run completes with the overlap report stored", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 2 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ exitCode: 4, pr: 42 });
+  const second = childDouble();
+  const continued = childDouble();
+  const children = [first, second, continued];
+  let spawnIndex = 0;
+  const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
+  const decisionSeen = deferred();
+  const notifierRelease = deferred();
+  const notifier = async (event) => {
+    if (event.kind !== "decision") return { spawned: false, ok: true };
+    decisionSeen.resolve();
+    await notifierRelease.promise;
+    return { spawned: false, ok: true };
+  };
+  let clock = 0;
+  let sleepCalls = 0;
+  const sleep = async (ms) => {
+    clock += ms;
+    sleepCalls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  };
+  const controller = new AbortController();
+  let run;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 10,
+        now: () => clock,
+        sleep,
+      },
+    });
+    await decisionSeen.promise;
+    // Two poll waits prove a poll ran while the settling child still held the loop lock.
+    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), 5000);
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.status).toBe("needs-owner");
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    notifierRelease.resolve();
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([]);
+    expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
+  } finally {
+    controller.abort();
+    notifierRelease.resolve();
+    await run?.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Shared setup of the resume-lock finalization cases: loop 1 starts in `status` and loop 2 is a
+// fresh queued sibling. `body` runs while loop 1's lock is held across the startup refresh and
+// loop 2 is live, and it may release the lock once.
+async function withHeldLoopLock({ status, statLoopLock } = {}, body) {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const holding = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run;
+  let release;
+  let released = false;
+  const releaseOnce = async () => {
+    if (released || release === undefined) return;
+    released = true;
+    await release();
+  };
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const reason = "a waiting state";
+    if (status === "needs-owner") {
+      const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+      await createDecision({
+        runsRoot,
+        batchId: prepared.id,
+        id: decisionId,
+        issue: 1,
+        attempt: 1,
+        reason,
+        evidence: reason,
+      });
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "needs-owner",
+        reason,
+        decision: decisionId,
+        decisionAnswer: null,
+        pid: null,
+        startTime: null,
+      }));
+    } else {
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "interrupted",
+        reason: "interrupted",
+        pid: null,
+        startTime: null,
+      }));
+    }
+    const sibling = await readLoop(runsRoot, prepared.id, 2);
+    await removePath(sibling.transcript);
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      skipReason: null,
+      attempts: 0,
+      stepsUsed: 0,
+      remainingSteps: 10,
+      pid: null,
+      startTime: null,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+      overlapGroups: undefined,
+      overlapIncomplete: undefined,
+      trialMergeGroups: undefined,
+    }));
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    expect(release).not.toBe(null);
+    run = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: holding.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+        ...(statLoopLock === undefined ? {} : { statLoopLock }),
+      },
+    });
+    await waitForLaunch(holding);
+    await body({ run, releaseOnce, holding, runsRoot, prepared, lockFile, controller });
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await releaseOnce().catch(() => {});
+    await cleanupRepo(repo);
+  }
+}
+
+// Usefulness: a released lock never completes a batch whose loop checkpoint is still interrupted.
+test("a released resume-lock skip of an interrupted checkpoint stays paused", () =>
+  withHeldLoopLock(
+    { status: "needs-owner" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "interrupted",
+        reason: "interrupted",
+      }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect(resumed.summary.loops[0].status).toBe("interrupted");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
+
+// Usefulness: a skip that clears decides from the fresh failed checkpoint, not the older one.
+test("a released resume-lock skip of a failed checkpoint reports failed", () =>
+  withHeldLoopLock(
+    { status: "interrupted" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "failed",
+        reason: "step-budget-exhausted",
+      }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("failed");
+      expect(resumed.summary.loops[0].status).toBe("failed");
+    },
+  ));
+
+// Usefulness: an unreadable checkpoint after release keeps the held-lock pause and never throws.
+test("an unreadable checkpoint after release stays paused", () =>
+  withHeldLoopLock(
+    { status: "interrupted" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await writeFile(batchPaths(runsRoot).loop(prepared.id, 1), "{");
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
+
+// Usefulness: an interrupt during the skip re-read still ends the batch interrupted.
+test("an interrupt during the skip re-read ends interrupted", async () => {
+  let abortDuringStat = null;
+  const statLoopLock = async () => {
+    abortDuringStat?.();
+    throw Object.assign(new Error("gone"), { code: "ENOENT" });
+  };
+  await withHeldLoopLock(
+    { status: "interrupted", statLoopLock },
+    async ({ run, holding, controller, runsRoot, prepared }) => {
+      abortDuringStat = () => controller.abort("test interrupt");
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(130);
+      expect(resumed.summary.status).toBe("interrupted");
+      expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+    },
+  );
+});
+
+// Usefulness: a succeeded loop with pending cleanup keeps the held-lock pause.
+test("a succeeded loop with pending cleanup stays paused", () =>
+  withHeldLoopLock(
+    { status: "needs-owner" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "succeeded",
+        cleanup: null,
+      }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
+
+// Usefulness: a retryable setup-failed checkpoint with an absent lock keeps the held-lock pause.
+test("a retryable setup-failed loop with an absent lock stays paused", () =>
+  withHeldLoopLock(
+    { status: "interrupted" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+        ...loop,
+        status: "failed",
+        reason: "setup-failed",
+        attempts: 0,
+      }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
+
+// Usefulness: a lock that reappears after the checkpoint read keeps the held-lock pause.
+test("a lock that reappears at the second stat stays paused", async () => {
+  let stats = 0;
+  const statLoopLock = async () => {
+    stats += 1;
+    if (stats === 1) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    return { isFile: () => true };
+  };
+  await withHeldLoopLock(
+    { status: "needs-owner", statLoopLock },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "succeeded" }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  );
+});
+
+// Usefulness: an aged malformed lock with no live writer stays held, so the batch is paused.
+test("an aged malformed resume lock stays paused", () =>
+  withHeldLoopLock(
+    { status: "needs-owner" },
+    async ({ run, holding, runsRoot, prepared, lockFile }) => {
+      await writeFile(lockFile, "{");
+      const aged = new Date(Date.now() - 120_000);
+      await utimes(lockFile, aged, aged);
+      await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "succeeded" }));
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+      expect((await stat(lockFile)).isFile()).toBe(true);
+    },
+  ));
+
+// Usefulness: a released lock of a needs-owner loop keeps the held-lock pause instead of waiting.
+test("a released resume-lock skip of a needs-owner loop stays paused", () =>
+  withHeldLoopLock(
+    { status: "needs-owner" },
+    async ({ run, releaseOnce, holding, runsRoot, prepared }) => {
+      await releaseOnce();
+      for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+      const resumed = await run;
+      expect(resumed.exitCode).toBe(1);
+      expect(resumed.summary.status).toBe("paused");
+      expect(resumed.summary.loops[0].status).toBe("needs-owner");
+      expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+        "a loop is owned by another resume",
+      );
+    },
+  ));
+
+// Usefulness: an interrupt during the residual lock check ends interrupted with no residual pause reason.
+test("an interrupt during the residual lock check ends interrupted", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "paused",
+      pauseReason: null,
+    }));
+    // A crash left this lock on the finished loop, with an owner that is no real process.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    await writeFile(
+      lockFile,
+      JSON.stringify({
+        pid: 2_147_400_000,
+        startedAt: new Date().toISOString(),
+        nonce: "stale",
+        startTime: null,
+      }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        signal: controller.signal,
+        acquireResidualLock: async () => {
+          controller.abort("test interrupt");
+          return null;
+        },
+      },
+    });
+    expect(resumed.exitCode).toBe(130);
+    expect(resumed.summary.status).toBe("interrupted");
+    const stored = await readManifest(runsRoot, prepared.id);
+    expect(stored.status).toBe("interrupted");
+    expect(stored.pauseReason ?? null).toBeNull();
+  } finally {
     await cleanupRepo(repo);
   }
 });
