@@ -133,22 +133,35 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
       );
     }
   }
-  if (!state.clean) {
-    if (loop.workerRefusalEditsKept !== true) return owner("the work tree is not clean");
-    // A refused worker turn may keep its edits, but only when the head proves the recorded PR
-    // head chain (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
-    if (state.head !== view.headRefOid) {
-      if (!isCommit(loop.head)) {
-        return owner("the ancestry of the work tree head could not be read");
+  if (loop.workerRefusalEditsKept === true) {
+    // The explicit read decides dirtiness, so a hidden untracked file still runs the proof.
+    const status = await git(
+      ["status", "--porcelain", "--untracked-files=all"],
+      loop.workTree?.path ?? repo,
+    );
+    if (status.timedOut === true || status.exitCode !== 0) {
+      return owner("the work tree status could not be read");
+    }
+    if (!state.clean || status.stdout !== "") {
+      // A moved pull request head keeps main's refusal, even for the worker's own recorded push.
+      if (isCommit(loop.head) && loop.head !== view.headRefOid) {
+        return owner("the work tree is not clean");
       }
-      const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);
-      if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
-        return owner("the ancestry of the work tree head could not be read");
-      }
-      if (ancestry.exitCode !== 0) {
-        return owner("the work tree head does not descend from the recorded pull request head");
+      if (state.head !== view.headRefOid) {
+        if (!isCommit(loop.head)) {
+          return owner("the ancestry of the work tree head could not be read");
+        }
+        const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);
+        if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+          return owner("the ancestry of the work tree head could not be read");
+        }
+        if (ancestry.exitCode !== 0) {
+          return owner("the work tree head does not descend from the recorded pull request head");
+        }
       }
     }
+  } else if (!state.clean) {
+    return owner("the work tree is not clean");
   }
   if (loop.mode === "review-only") {
     if (state.head !== view.headRefOid) {
@@ -401,12 +414,19 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
       return owner("the remote branch head differs from the local head");
     }
     // A worker model refusal may keep the edits of the refused turn, but only with the same
-    // recorded-base ancestry proof as the absent-branch case; another loop must be clean
-    // (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
-    if (!state.clean) {
-      if (loop.workerRefusalEditsKept !== true) return owner("the work tree is not clean");
-      const ancestryReason = await baseAncestryReason(workTree, state.head, git);
-      if (ancestryReason !== null) return owner(ancestryReason);
+    // recorded-base ancestry proof as the absent-branch case. The explicit read decides
+    // dirtiness; another loop must be clean (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    if (loop.workerRefusalEditsKept === true) {
+      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      if (status.timedOut === true || status.exitCode !== 0) {
+        return owner("the work tree status could not be read");
+      }
+      if (!state.clean || status.stdout !== "") {
+        const ancestryReason = await baseAncestryReason(workTree, state.head, git);
+        if (ancestryReason !== null) return owner(ancestryReason);
+      }
+    } else if (!state.clean) {
+      return owner("the work tree is not clean");
     }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
     // required-check gate for that pull request refuses every finish on an unreadable source.

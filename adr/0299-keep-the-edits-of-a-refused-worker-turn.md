@@ -43,17 +43,20 @@ only that stop.
    the loop checkpoint records `workerRefusalEditsKept: true`. Accounted keeps the existing guard
    of ADR 0274 decision 8: the steps are readable and the transcript segment count equals the
    attempt count. The write happens only when the stored value changes. Every other refusal path
-   records nothing.
+   records nothing. A task replacement after that refusal keeps ADR 0229's behavior and records no
+   flag for the former task, even when the kept transcript still shows the refusal.
 2. **Relax one clause, never the ownership proof.** Reconciliation accepts a dirty or untracked
    work tree for a loop with that flag on the confirmed absent branch, on the open pull request
    path, and for a pull request item. The explicit
-   `git status --porcelain --untracked-files=all` read must succeed. A timed-out or failed read
-   returns `needs-owner` with "the work tree status could not be read", never a resume without
-   the note. The head must still prove the recorded history. An issue loop requires a head that
-   equals or descends from `workTree.base`, with an unreadable base or ancestry read as
-   `needs-owner`. A pull request item requires a head that equals the pull request head, or,
-   when that head did not move, one that descends from the recorded loop head; an unreadable
-   ancestry read is `needs-owner`. Every other clause stays: at least one attempt, no recorded
+   `git status --porcelain --untracked-files=all` read decides dirtiness, so a hidden untracked
+   file still runs the proof. A timed-out or failed read returns `needs-owner` with "the work
+   tree status could not be read", never a resume without the note. The head must still prove the
+   recorded history. An issue loop requires a head that equals or descends from `workTree.base`,
+   with an unreadable base or ancestry read as `needs-owner`. A pull request item requires a head
+   that equals the pull request head, or, when that head did not move, one that descends from the
+   recorded loop head; an unreadable ancestry read is `needs-owner`. A moved pull request head
+   never uses the exception, even for the worker's own recorded push, and a dirty tree then keeps
+   main's `needs-owner`. Every other clause stays: at least one attempt, no recorded
    pull request unless the branch read finds it, a fetch that did not time out, an
    `ls-remote` absence proof, the pull request head and remote head compares, and the
    closed-issue checks. Without the flag a dirty work tree keeps today's refusal and reason.
@@ -71,9 +74,12 @@ only that stop.
    the replacement checkpoint, so a new task never inherits the exception. The note has already
    been delivered when either checkpoint clears it.
 6. **Ownership stays required.** Before the fallback launch uses the flag, one read-only claim
-   read must show that the claim exists, parses, is live, and names this batch. A missing,
-   unparseable, dead, or other-batch claim records `needs-owner` and starts no child; it releases
-   no claim and adds no retry or lock. An unaccounted refusal, an unreadable step count, a
+   read must show that the claim exists, parses, and names this batch. This supervisor holds the
+   batch lock, so the batch id proves ownership even when a restart left the recorded writer pid
+   dead; the launch path uses the same rule for a kept claim. A claim of another batch, an
+   unparseable claim, or a missing claim records `needs-owner` and starts no child; it releases
+   no claim and adds no retry or lock. A clean fallback runs no claim gate. An unaccounted
+   refusal, an unreadable step count, a
    missing transcript, or a head that does not prove the recorded history keeps today's owner
    outcome. The main work tree stop of
    [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) and
@@ -90,8 +96,9 @@ only that stop.
 - The fallback worker is told that the edits came from the refused turn, so it checks them first.
 - A dirty work tree without the flag still stops as `needs-owner` with the uncommitted-changes
   reason, and an unproven ownership still never resumes.
-- A pull request item with the flag resumes only when its head equals the pull request head or
-  descends from the recorded loop head, and its note names the refused turn.
+- A pull request item with the flag resumes only when its pull request head did not move and its
+  head equals that head or descends from the recorded loop head, and its note names the refused
+  turn. A moved head keeps the `needs-owner` of the clean-tree check.
 - A failed untracked status read with the flag is `needs-owner`, and a task replacement or a new
   attempt clears the flag before the next turn.
 - No checkpoint commit is published, so unreviewed edits are never presented as committed work.

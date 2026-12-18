@@ -3745,6 +3745,49 @@ test("a task replacement clears the kept-edits exception", async () => {
   }
 });
 
+// Usefulness: an identical set-task request with no kept-edits flag writes no checkpoint, so the
+// clear is not an unconditional field addition. Not redundant: the earlier case starts with true.
+test("an identical set-task request with no kept-edits flag writes nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-task-noop-"));
+  const paths = batchPaths(root);
+  const source = { kind: "inline" };
+  const manifest = {
+    id: "b1",
+    repo: "C:\\work\\repo",
+    repoKey: "abcabcabcabc",
+    items: [{ key: 1, taskText: "Same task.", taskSource: source }],
+  };
+  const loop = {
+    ...queuedLoop(
+      paths,
+      "b1",
+      { kind: "issue", number: 1, key: 1, mode: "work-first", task: null },
+      10,
+    ),
+    task: "Same task.",
+    taskText: "Same task.",
+    taskSource: source,
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const file = paths.loop("b1", 1);
+    const before = await stat(file, { bigint: true });
+    const text = await readFile(file, "utf8");
+    const changed = await applyTaskControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { task: "Same task.", source },
+    });
+    const after = await stat(file, { bigint: true });
+    expect(changed).toBe(false);
+    expect(after.mtimeNs).toBe(before.mtimeNs);
+    expect(await readFile(file, "utf8")).toBe(text);
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: an unparseable claim refuses the stopped release with the word unparseable and
 // keeps the claim and checkpoint. Not redundant: a filesystem read error stays an ordinary failure.
 test("an unparseable claim refuses a stopped release as unparseable", async () => {

@@ -353,13 +353,15 @@ export async function applyTaskControl({
   patch = {},
 }) {
   const batchId = manifest.id;
+  // A new task never inherits the kept-edits exception of a refused turn, and an absent flag
+  // writes nothing (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+  const clearKeptEdits =
+    initial?.workerRefusalEditsKept === true ? { workerRefusalEditsKept: false } : {};
   const next = {
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
-    // A new task never inherits the kept-edits exception of a refused turn
-    // (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
-    workerRefusalEditsKept: false,
+    ...clearKeptEdits,
     ...patch,
     ...(relaunch
       ? {
@@ -374,7 +376,17 @@ export async function applyTaskControl({
   };
   const changed =
     changeLoop === null
-      ? await updateLoop(runsRoot, batchId, item, (loop) => ({ ...loop, ...next }), { initial })
+      ? await updateLoop(
+          runsRoot,
+          batchId,
+          item,
+          (loop) => ({
+            ...loop,
+            ...next,
+            ...(loop.workerRefusalEditsKept === true ? { workerRefusalEditsKept: false } : {}),
+          }),
+          { initial },
+        )
       : await changeLoop(item, next);
   const entry = itemOfManifest(manifest, item);
   if (entry !== null) {

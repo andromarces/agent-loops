@@ -660,6 +660,26 @@ test("a refused worker turn with an open pull request and another head names the
   expect(result.reason).toContain("base commit");
 });
 
+// Usefulness: an untracked-only open pull request still runs the recorded-base ancestry proof
+// when the plain status read hides untracked files. Not redundant: the plain read reports clean.
+test("an untracked-only open pull request with kept edits runs the base ancestry proof", async () => {
+  const result = await reconcileLoop({
+    loop: loopWithBase(HEAD, { attempts: 1, workerRefusalEditsKept: true }),
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({ pulls: [{ ...openPull, headRefOid: OTHER }] }),
+    deps: deps(
+      baseGit(OTHER, {
+        '["status","--porcelain"]': [0, ""],
+        '["status","--porcelain","--untracked-files=all"]': [0, "?? new.txt"],
+        [`["merge-base","--is-ancestor","${HEAD}","${OTHER}"]`]: [1, ""],
+      }),
+    ),
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toContain("base commit");
+});
+
 // Usefulness: an unreadable ancestry on the open-PR path is needs-owner, never a resume with the
 // exception. Not redundant: it covers the read that fails rather than finding no descent.
 test("a refused worker turn with an unreadable open-PR ancestry is needs-owner", async () => {
@@ -1021,6 +1041,34 @@ test("a pull request item with kept edits and another head is needs-owner", asyn
   });
   expect(result).toMatchObject({ status: "needs-owner" });
   expect(result.reason).toContain("pull request head");
+});
+
+// Usefulness: a moved pull request head, even the worker's own recorded push, never uses the
+// kept-edits exception on a dirty work tree. Not redundant: the unchanged-head case is the only
+// one the exception accepts.
+test("a pull request item with kept edits and a moved head is needs-owner", async () => {
+  const base = deps({
+    '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+    '["rev-parse","HEAD"]': [0, NEW],
+    '["status","--porcelain"]': [0, " M file.txt"],
+    '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+    [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+    [fetchKey("feature")]: [0, ""],
+    '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, NEW],
+  });
+  const result = await reconcileLoop({
+    loop: { ...prLoop(), workerRefusalEditsKept: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: { state: "OPEN", headRefOid: NEW, headRefName: "feature", isCrossRepository: false },
+      },
+    }),
+    deps: { ...base, recordedHeads: async () => [NEW] },
+  });
+  expect(result).toMatchObject({ status: "needs-owner" });
+  expect(result.reason).toBe("the work tree is not clean");
 });
 
 // Usefulness: a worker result's workTree head proves the loop's own push on resume.

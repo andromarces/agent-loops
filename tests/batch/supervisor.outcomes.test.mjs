@@ -952,6 +952,182 @@ test("a kept-edits recovery does not launch when another batch holds the claim",
   }
 });
 
+// Usefulness: a retained claim of this batch reaches the fallback after a supervisor restart, for a
+// dirty and a clean tree. Not redundant: the recorded writer PID is dead while the batch id is ours.
+test("a retained claim of this batch reaches the fallback after a restart", async () => {
+  for (const dirty of [false, true]) {
+    const repo = await batchRepo();
+    const prepared = await preparedFor(repo, [1], {
+      loops: 1,
+      worker: "opencode",
+      workerModel: "p/m1",
+      fallbackWorkerModel: "p/m2",
+    });
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const paths = batchPaths(runsRoot);
+    const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+    const manifest = storedManifest(
+      prepared,
+      [1],
+      { fallbackWorkerModel: "p/m2" },
+      { refusedWorkerModels: ["p/m1"] },
+    );
+    const loop = {
+      ...queuedLoop(paths, prepared.id, item, 10),
+      status: "queued",
+      decision: "stored-decision",
+      decisionAnswer: "resume",
+      attempts: 1,
+      stepsUsed: 1,
+      remainingSteps: 9,
+      workTree: recordedWorkTree(prepared, 1),
+      task: "Work 1",
+      pid: null,
+      startTime: null,
+    };
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await writeFile(
+      loop.transcript,
+      JSON.stringify({
+        roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+        events: [
+          { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+          {
+            type: "result",
+            role: "worker",
+            stepsUsed: 1,
+            result: { role: "worker", status: "error", refusedModel: "p/m1" },
+          },
+          { type: "action", action: { action: "abort", reason: "worker model refused" } },
+          { type: "gate" },
+        ],
+        exitCode: 1,
+      }),
+    );
+    await acquireClaim(runsRoot, prepared.repoKey, 1, {
+      batchId: prepared.id,
+      repo: prepared.repo,
+      pid: 2 ** 30,
+    });
+    const fallback = childDouble({ exitCode: 0, steps: 1 });
+    try {
+      const { summary } = await runBatch({
+        prepared: { ...prepared, resume: true },
+        runsRoot,
+        gh: fakeGh(),
+        deps: {
+          ...fakeGitDeps,
+          reconcileLoop: async () =>
+            dirty
+              ? {
+                  status: "resume",
+                  reason: null,
+                  pr: null,
+                  uncommitted: true,
+                  uncommittedSource: "worker-refusal",
+                }
+              : { status: "resume", reason: null, pr: null },
+          notifier: noNotify,
+          spawn: fallback.spawn,
+          installSignal: false,
+        },
+      });
+      expect(fallback.calls).toHaveLength(1);
+      expect(summary.loops[0].status).toBe("succeeded");
+    } finally {
+      await cleanupRepo();
+    }
+  }
+});
+
+// Usefulness: a task replacement does not regain the kept-edits flag from the former task's refusal
+// transcript. Not redundant: the earlier case starts with no replacement marker.
+test("a task replacement does not regain the kept-edits flag", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "queued",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Replacement task.",
+    taskText: "Replacement task.",
+    taskReplacementStopped: true,
+    workerRefusalEditsKept: false,
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  let seen = null;
+  try {
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async ({ loop: current }) => {
+          seen = current;
+          return {
+            status: "resume",
+            reason: null,
+            pr: null,
+            uncommitted: true,
+            uncommittedSource: "task-replacement",
+          };
+        },
+        notifier: noNotify,
+        spawn: fallback.spawn,
+        installSignal: false,
+      },
+    });
+    expect(fallback.calls).toHaveLength(1);
+    expect(seen.workerRefusalEditsKept).not.toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: verifies a no-route abort continues its loop on the fallback while a fresh queued
 // item keeps the primary model, because no-route records no refused model.
 test("a no-route abort continues with the fallback and a queued item keeps the primary model", async () => {

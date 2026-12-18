@@ -1168,8 +1168,10 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
-  // The reason that this batch does not hold the claim of the loop, or null. It is one read-only
-  // claim read, with no retry or lock (ADR 0299 decision 6).
+  // The reason that this batch does not own the claim of the loop, or null. It is one read-only
+  // claim read, with no retry or lock (ADR 0299 decision 6). This supervisor holds the batch lock,
+  // so a parsed claim with this batch id is ours even when a restart left the recorded writer pid
+  // dead. The launch path uses the same batch-id ownership rule for a kept claim.
   const keptEditsClaimReason = async (issue) => {
     let claim;
     try {
@@ -1180,13 +1182,14 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     if (!claim.exists) return "the claim is not held by this batch";
     if (!claim.parsed) return "the claim could not be read";
     if (claim.record?.batchId !== id) return "the claim is held by another batch";
-    if (claim.live !== true) return "the claim is not held by this batch";
     return null;
   };
 
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
   // when the checkpoint does not hold the flag yet (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
+    // A task replacement keeps the ADR 0229 behavior for its kept edits, not this exception.
+    if (loop.taskReplacementStopped === true) return loop;
     if (loop.workerRefusalEditsKept === true) return loop;
     await changeLoop(issue, { workerRefusalEditsKept: true });
     return { ...loop, workerRefusalEditsKept: true };
@@ -2243,18 +2246,6 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         };
       } else if (refusedWorkerModel !== null) {
         if (step === "fallback") {
-          const claimReason = await keptEditsClaimReason(issue);
-          if (claimReason !== null) {
-            await markNeedsOwner(issue, claimReason, {
-              evidence: claimReason,
-              extra: {
-                stepsUsed,
-                remainingSteps,
-                prUndeclared: loop.prUndeclared ?? null,
-              },
-            });
-            return;
-          }
           loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
           const reason = workerModelRefusedReason(configuredModel);
@@ -2349,6 +2340,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
     const recordedPr = decision.pr ?? loop.pr;
     const workerNote = uncommittedWorkerNote(decision);
+    // Only a dirty resume that the kept-edits exception allows needs the claim proof. A clean
+    // fallback keeps the main behavior with no new gate (ADR 0299 decision 6).
+    if (decision.uncommittedSource === "worker-refusal") {
+      const claimReason = await keptEditsClaimReason(issue);
+      if (claimReason !== null) {
+        await markNeedsOwner(issue, claimReason, {
+          evidence: claimReason,
+          extra: { stepsUsed, remainingSteps, prUndeclared: loop.prUndeclared ?? null },
+        });
+        return;
+      }
+    }
     await changeLoop(issue, {
       stepsUsed,
       remainingSteps,
