@@ -97,6 +97,7 @@ Andro Marces
 ## Links
 
 - [Issue #2450: Provide a recovery path for a model refusal that leaves worker edits](https://github.com/andromarces/agent-loops/issues/2450)
+- [Pull request #2460: Keep the edits of a refused worker turn for the fallback](https://github.com/andromarces/agent-loops/pull/2460)
 - [ADR 0228: Resume a batch loop whose task was replaced before its first push](0228-resume-a-batch-loop-whose-task-was-replaced-before-its-first-push.md)
 - [ADR 0229: Resume a task replacement that stopped a worker turn with uncommitted edits](0229-resume-a-task-replacement-that-stopped-a-worker-turn-with-uncommitted-edits.md)
 - [ADR 0246: Resume a batch loop that a main work tree change stopped](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md)
