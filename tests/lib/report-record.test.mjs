@@ -403,7 +403,7 @@ test("outsideReportRecordLabels keeps the worker exception and refuses it for a 
   expect(outsideReportRecordLabels(response, report, { exception: false })).toEqual(["Why"]);
 });
 
-// Usefulness: verifies a label that says its result is "quoted above" is named outside the exception and kept inside it (#2432).
+// Usefulness: verifies a label that says its result is "quoted above", alone or before a coordinated predicate, is named outside the exception and kept inside it (#2432, #2453).
 test("outsideReportRecordLabels names a label whose result is quoted above", () => {
   const value = "The final text of lines 10, 20 and 30 is quoted above.";
   const plain = `One plain paragraph.\n\n${record({
@@ -424,6 +424,14 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "A `run` error is quoted above.",
     'The "no such file" error is quoted above in full.',
     "A literal backtick (`` ` ``) breaks it. Parser output is quoted above. Reproduce with `vp test`.",
+    "The result is quoted above and applies here.",
+    "The error is quoted above and matches the log.",
+    "The error is quoted above and matches the log from the target environment.",
+    "These results are quoted above and match the log.",
+    "The error is quoted above and fails on retry.",
+    "Build output from staging is quoted above, and the fix follows.",
+    "CI output is quoted above, so the cause is clear.",
+    "The original stack trace from staging is quoted above, and a retry passed.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -443,17 +451,22 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
   })}`;
   expect(outsideReportRecordLabels(full, parseReportRecord(full).report)).toEqual(["Why"]);
 
-  const quoted = `> quoted evidence\n${record({
-    conclusion: "done",
-    why: value,
-    blockers: "none",
-  })}`;
-  const quotedReport = parseReportRecord(quoted).report;
-  expect(outsideReportRecordLabels(quoted, quotedReport)).toEqual([]);
-  expect(outsideReportRecordLabels(quoted, quotedReport, { exception: false })).toEqual(["Why"]);
+  for (const exceptionValue of [value, "The result is quoted above and applies here."]) {
+    const quoted = `> quoted evidence\n${record({
+      conclusion: "done",
+      why: exceptionValue,
+      blockers: "none",
+    })}`;
+    const quotedReport = parseReportRecord(quoted).report;
+    expect(outsideReportRecordLabels(quoted, quotedReport), exceptionValue).toEqual([]);
+    expect(
+      outsideReportRecordLabels(quoted, quotedReport, { exception: false }),
+      exceptionValue,
+    ).toEqual(["Why"]);
+  }
 });
 
-// Usefulness: verifies a quoted-above comparison or mention is no outside pointer and does not cancel the worker exception (#2432).
+// Usefulness: verifies a quoted-above comparison, a coordinated new subject, or a mention is no outside pointer and does not cancel the worker exception (#2432, #2453).
 test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out", () => {
   const runner = "The managed runner was quoted above our budget at $240 per month";
   const plain = `One plain paragraph.\n\n${record({
@@ -465,6 +478,24 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
 
   for (const comparison of [
     "Vendor A quoted above and Vendor B below our target price.",
+    "The result is quoted above our budget.",
+    "Bids were quoted above and below the threshold.",
+    "Vendor A quoted above and others below our target.",
+    "Prices quoted above and costs below the median.",
+    "Hardware was quoted above and services below our budget.",
+    "The renewal was quoted above but this year's pilot came in below the same budget.",
+    "Vendor A quoted above and that supplier came in below our target.",
+    "Vendor A quoted above and they came in below our target.",
+    "Vendor A initially quoted above but they revised their quote to $12.50 per seat, under the $13 cap.",
+    "Vendor A initially quoted above but they revised their quote to approx. $12 per seat, below our $13 cap.",
+    "Our renewal was quoted above but has since been brought within budget.",
+    "Paid seats have a $13 cap. Seats are quoted above but are within budget once the annual discount is applied.",
+    "The cap is $13 per seat. Seats are quoted above and fail the budget check.",
+    "The cap is $13 per seat. Seats are quoted above and fail procurement review.",
+    "The cap is $13 per seat. The rate in the vendor's message is quoted above and fails the budget check at $15 per seat.",
+    "The cap is $0.01 per text. SMS messages are quoted above and fail the budget check at $0.02 each.",
+    "The unit test covers `quoted above and applies here`.",
+    'The unit test covers "quoted above and applies here".',
     "The vendor quoted above in-house estimates.",
     "The vendor quoted above **our** budget.",
     "The regression test exercises `quoted above` in both roles.",
