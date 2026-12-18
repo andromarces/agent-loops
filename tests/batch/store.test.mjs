@@ -214,6 +214,48 @@ test("a release between the claim snapshot and the held result lets the acquisit
   }
 });
 
+// Usefulness: a reap in the last counted attempt must not end the acquisition when a rival
+// acquires and releases; the fast path leaves both attempts of main's loop.
+test("a rival release after a reap leaves the challenger able to acquire", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 14);
+    await mkdir(join(file, ".."), { recursive: true });
+    const dead = (batchId) =>
+      JSON.stringify({ batchId, issue: 14, repo: REPO, pid: 2 ** 30, startTime: null });
+    await writeFile(file, dead("old1"));
+    let calls = 0;
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      14,
+      { batchId: "new", pid: process.pid },
+      {
+        onStale: async () => {
+          calls += 1;
+          if (calls === 1) {
+            await writeFile(file, dead("old2"));
+            return false;
+          }
+          await acquireClaim(
+            root,
+            REPO_KEY,
+            14,
+            { batchId: "rival", pid: process.pid },
+            { onStale: async () => true },
+          );
+          await releaseClaim(root, REPO_KEY, 14, { batchId: "rival" });
+          return true;
+        },
+      },
+    );
+    expect(result.acquired).toBe(true);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("new");
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: releasing a claim that is not there is a no-op that writes nothing.
 test("a no-op claim release writes nothing", async () => {
   const root = await tempRoot();

@@ -277,27 +277,39 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     createdAt: new Date().toISOString(),
   };
   const text = `${JSON.stringify(full, null, 2)}\n`;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    // An existing claim takes the read path, so a retry writes no temporary file. A missing claim
-    // tries the exclusive create, and a creator that wins that race is read on the same path.
-    let current = await readClaim(runsRoot, repoKey, issue);
-    const snapshot = current.exists ? current.text : null;
-    if (!current.exists) {
-      if (await createExclusive(file, text)) {
-        return { acquired: true, record: full };
+  // One uncounted fast path for a claim that is already held: it returns the held result only
+  // when a fresh read confirms the same text. A reap, a changed or absent confirm, and every
+  // error fall through to the unchanged attempt loop.
+  try {
+    const first = await readClaim(runsRoot, repoKey, issue);
+    if (first.exists) {
+      const reaped =
+        first.parsed && first.live === false && onStale && (await onStale(first.record));
+      if (reaped) {
+        await removeClaimText(file, first.text);
+      } else {
+        const confirm = await readClaim(runsRoot, repoKey, issue);
+        if (confirm.exists && confirm.text === first.text) {
+          return {
+            acquired: false,
+            held: true,
+            stale: first.parsed ? first.live === false : false,
+            owner: first.record?.batchId ?? null,
+          };
+        }
       }
-      current = await readClaim(runsRoot, repoKey, issue);
     }
+  } catch {
+    // The loop below repeats the read, the callback, or the error.
+  }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (await createExclusive(file, text)) {
+      return { acquired: true, record: full };
+    }
+    const current = await readClaim(runsRoot, repoKey, issue);
     if (current.parsed && current.live === false && onStale && (await onStale(current.record))) {
       await removeClaimText(file, current.text);
       continue;
-    }
-    // A held result from the pre-read snapshot is returned only while that text is still there.
-    // A release or rewrite goes back to the attempt loop, where an absent file is created and a
-    // changed file is evaluated again. Only a change after the final read stays a race.
-    if (snapshot !== null) {
-      const fresh = await readClaim(runsRoot, repoKey, issue);
-      if (!fresh.exists || fresh.text !== snapshot) continue;
     }
     return {
       acquired: false,
