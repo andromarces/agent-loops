@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 
-// The write spy shows that a claim retry writes no temporary file. The mock applies to the whole
+// The write and removal spies show what a claim path attempts. The mock applies to the whole
 // module, and every other file system call stays the real one.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     writeFile: vi.fn(async (...args) => await actual.writeFile(...args)),
+    rm: vi.fn(async (...args) => await actual.rm(...args)),
   };
 });
 import {
@@ -251,6 +252,42 @@ test("a rival release after a reap leaves the challenger able to acquire", async
     );
     expect(result.acquired).toBe(true);
     expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("new");
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a failed reap must propagate instead of letting the loop acquire a replacement.
+// Not redundant: it fails if the fast path performs the removal and swallows its error.
+test("a failed reap in the fast path propagates and acquires no replacement", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 15);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 15, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    const real = await vi.importActual("node:fs/promises");
+    vi.mocked(rm).mockImplementation(async (target, options) => {
+      if (target !== file) return await real.rm(target, options);
+      await real.rm(target, options);
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    });
+    try {
+      await expect(
+        acquireClaim(
+          root,
+          REPO_KEY,
+          15,
+          { batchId: "new", pid: process.pid },
+          { onStale: async () => true },
+        ),
+      ).rejects.toMatchObject({ code: "EBUSY" });
+      await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      vi.mocked(rm).mockImplementation(async (...args) => await real.rm(...args));
+    }
   } finally {
     await removePath(root);
   }

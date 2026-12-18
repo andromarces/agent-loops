@@ -285,9 +285,7 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     if (first.exists) {
       const reaped =
         first.parsed && first.live === false && onStale && (await onStale(first.record));
-      if (reaped) {
-        await removeClaimText(file, first.text);
-      } else {
+      if (!reaped) {
         const confirm = await readClaim(runsRoot, repoKey, issue);
         if (confirm.exists && confirm.text === first.text) {
           return {
