@@ -36,7 +36,8 @@ A null manifest read is not proof that the owner store is gone. `batch.json` can
 a checkpoint survives, and on Windows the owner directory path can be a regular file. A claim
 record also holds a batch id, so an invalid id must never direct a store read outside the batches
 directory. Finally, a retry against an existing claim used the exclusive-create path, which wrote
-and removed a temporary file without changing the stored claim.
+and removed a temporary file without changing the stored claim. A pre-read of an existing claim
+could also report the old owner after that owner released the claim.
 
 The store-removal decisions of
 [ADR 0205: Remove a finished batch store](0205-remove-a-finished-batch-store.md) and
@@ -46,12 +47,13 @@ reasons or the no-claim-delete rule of `batch remove`.
 
 ## Decision
 
-1. **A valid owner id and a proven absence.** The launch stale rule reads no owner store until the recorded batch id passes the existing `isBatchId` validator of `src/batch/remove.mjs`. An invalid id keeps the claim. For a valid id, the rule reclaims a dead, parsed claim of another batch only when an lstat of the owner batch directory `<runs root>/batches/<batch id>` fails with ENOENT. An existing directory, a regular file at that path, a link, and any other lstat error keep the claim.
-2. **Existing checkpoint rule.** The rule still reclaims when the owner loop checkpoint is `failed`. Any other checkpoint, including `stopped` with a kept claim or a running loop, keeps the claim. ADR 0285's release command remains the path for a stopped loop.
-3. **Refusals first.** Liveness keeps its precedence: `acquireClaim` calls the rule only for a dead, parsed claim. An unparseable claim stays. A parsed claim whose recorded `issue` differs from the acquired item, or whose recorded `repo` differs from the acquired repository when both are recorded, stays. The wrong-item check runs before the own-batch, id, and absence checks.
-4. **Ordering.** `batch start` writes the manifest and the queued checkpoints with `createBatchStore` before it takes any claim, so a claim of a starting batch never precedes its owner directory. A resume that finds the store removed recreates nothing and exits with the unknown-batch error (ADR 0218 decision 5).
-5. **Content compare.** The removal keeps `removeClaimText`. A claim rewritten between the stale read and the removal is not deleted.
-6. **No new command and no extra write.** Recovery uses the existing `acquireClaim` path. When the claim file exists, `acquireClaim` evaluates it through the existing claim reader without calling `createExclusive`, so a retry writes no claim file and no temporary file. `createExclusive` runs only when no claim file exists, and its exclusive link still decides a race with a concurrent creator. A claim created between the read and the create is read and evaluated on the existing-claim path. Every other result stays the same for all callers: live, unparseable, foreign, `onStale`, the content-compare removal, and the second attempt.
+1. **A valid owner id gates every owner store read.** The launch stale rule reads no owner store until the recorded batch id passes the existing `isBatchId` validator of `src/batch/remove.mjs`. An invalid id keeps the claim.
+2. **Own-batch and failed-checkpoint paths as on main.** A claim of this batch stays reclaimable as before. A claim of another batch stays reclaimable when its owner loop checkpoint is `failed`. These paths read no manifest, so a valid `failed` checkpoint with a malformed `batch.json` stays reclaimable. Any other checkpoint, including `stopped` with a kept claim or a running loop, keeps the claim. ADR 0285's release command remains the path for a stopped loop.
+3. **Missing-store branch.** When the checkpoint is not `failed`, the rule reclaims only when an lstat of the owner batch directory `<runs root>/batches/<batch id>` fails with ENOENT. An existing directory, with or without `batch.json` or a checkpoint, a regular file at that path, a link, and any other lstat error keep the claim. A malformed manifest or checkpoint is not proof of absence: it keeps the claim only because the directory exists.
+4. **Refusals first.** Liveness keeps its precedence: `acquireClaim` calls the rule only for a dead, parsed claim. An unparseable claim stays. A parsed claim whose recorded `issue` differs from the acquired item, or whose recorded `repo` differs from the acquired repository when both are recorded, stays. The wrong-item check runs before the own-batch, id, and absence checks.
+5. **Ordering.** `batch start` writes the manifest and the queued checkpoints with `createBatchStore` before it takes any claim, so a claim of a starting batch never precedes its owner directory. A resume that finds the store removed recreates nothing and exits with the unknown-batch error (ADR 0218 decision 5).
+6. **Content compare.** The removal keeps `removeClaimText`. A claim rewritten between the stale read and the removal is not deleted.
+7. **Claim write path.** When the claim file exists, `acquireClaim` evaluates it through the existing claim reader without calling `createExclusive`, so a held claim costs no write. `createExclusive` runs only when no claim file exists, and its exclusive link still decides a race with a concurrent creator. A claim created between the read and the create is read and evaluated on the existing-claim path. A held result from the pre-read snapshot is returned only after a fresh read shows the exact same text. A release or rewrite returns to the same two-attempt loop, where an absent file is created and a changed file is evaluated again, so only a change after the final read stays a race. One difference from main: with an existing claim that stays held, `acquireClaim` writes nothing, so a write error of the claims directory surfaces only when a create or removal is attempted. The other results stay as main returns them: live, unparseable, foreign, `onStale`, the content-compare removal, and the second attempt.
 
 ## Acceptance
 
@@ -61,15 +63,17 @@ reasons or the no-claim-delete rule of `batch remove`.
 4. An unparseable claim stays.
 5. A wrong-item claim stays.
 6. An owner store with a checkpoint that is not `failed` keeps the claim, including a stopped checkpoint with no `batch.json`, an empty owner directory, and a regular file at the owner directory path.
-7. A read error, a malformed manifest or checkpoint, or an invalid recorded batch id keeps the claim.
+7. An invalid recorded batch id keeps the claim. On the missing-store branch, an existing directory with a malformed manifest or checkpoint keeps the claim. A valid `failed` checkpoint with a malformed `batch.json` stays reclaimable as on main.
 8. A claim rewritten between the read and the removal stays.
+9. A release between the pre-read snapshot and the held result lets the acquisition win, and a stable held claim writes no temporary file.
 
 ## Consequences
 
-- A dead claim left by an earlier store removal no longer blocks an item forever.
-- Only a missing owner directory frees a claim. A surviving directory, even without a manifest, keeps it, so a checkpoint is never lost to a partial store.
+- A dead claim left by an earlier store removal does not block an item forever.
+- Only a missing owner directory frees a claim on the missing-store branch. A surviving directory, even without a manifest, keeps it, so a checkpoint is not lost to a partial store.
 - A stopped loop's kept claim still needs the release command, because its store exists.
 - A claim retry costs one read and no write, so it adds no store churn.
+- With an existing claim that stays held, no write is attempted. A claims directory that denies writes reports held, and its write error surfaces only on a create or removal.
 - The wrong-item and invalid-id checks keep a claim whose file and record disagree or whose record could name another path.
 
 ## Alternatives
@@ -79,6 +83,7 @@ reasons or the no-claim-delete rule of `batch remove`.
 3. **Reclaim every dead claim.** Rejected. A stopped loop's kept claim and a wrong-item claim must stay.
 4. **Delete the claim without a content compare.** Rejected. The claim can change after the read.
 5. **Keep the create-first claim path.** Rejected. It writes a temporary file that changes no stored state.
+6. **Return the pre-read snapshot as held without a fresh read.** Rejected. An owner that released the claim would still be named as its holder.
 
 ## Links
 

@@ -281,6 +281,7 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     // An existing claim takes the read path, so a retry writes no temporary file. A missing claim
     // tries the exclusive create, and a creator that wins that race is read on the same path.
     let current = await readClaim(runsRoot, repoKey, issue);
+    const snapshot = current.exists ? current.text : null;
     if (!current.exists) {
       if (await createExclusive(file, text)) {
         return { acquired: true, record: full };
@@ -290,6 +291,13 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     if (current.parsed && current.live === false && onStale && (await onStale(current.record))) {
       await removeClaimText(file, current.text);
       continue;
+    }
+    // A held result from the pre-read snapshot is returned only while that text is still there.
+    // A release or rewrite goes back to the attempt loop, where an absent file is created and a
+    // changed file is evaluated again. Only a change after the final read stays a race.
+    if (snapshot !== null) {
+      const fresh = await readClaim(runsRoot, repoKey, issue);
+      if (!fresh.exists || fresh.text !== snapshot) continue;
     }
     return {
       acquired: false,

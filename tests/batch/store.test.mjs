@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -179,6 +179,36 @@ test("a retry of an existing claim writes nothing", async () => {
     expect(retry.acquired).toBe(false);
     expect(vi.mocked(writeFile)).not.toHaveBeenCalled();
     expect(await readdir(batchPaths(root).claimDir(REPO_KEY))).toEqual(before);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a claim released between the pre-read snapshot and the held result is acquired,
+// because the held result re-reads the same text first. Not redundant: it covers that race.
+test("a release between the claim snapshot and the held result lets the acquisition win", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 13);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 13, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      13,
+      { batchId: "new", pid: process.pid },
+      {
+        onStale: async () => {
+          await rm(file, { force: true });
+          return false;
+        },
+      },
+    );
+    expect(result.acquired).toBe(true);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("new");
   } finally {
     await removePath(root);
   }
