@@ -3237,6 +3237,264 @@ test("a kept claim of a stopped loop blocks a later batch until the release comm
   }
 });
 
+// Usefulness: a dead claim whose owner store was removed is reclaimed, and a retry on the
+// recovered claim writes nothing. Not redundant: it covers the removed-store proof and the retry.
+test("a dead claim of a removed owner store is reclaimed and a retry writes nothing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-removed-store-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  try {
+    await createBatchStore(root, manifest, [queuedLoop(paths, "b1", manifest.items[0], 5)]);
+    await rm(paths.batchDir("b1"), { recursive: true, force: true });
+    const rule = staleClaimRule({ runsRoot: root, batchId: "b2", issue: 1, repo: null });
+    const first = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(first.acquired).toBe(true);
+    const text = await readFile(claim.file, "utf8");
+    const before = await stat(claim.file);
+    const entries = await readdir(paths.claimDir("rk"));
+    const retry = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(retry.acquired).toBe(false);
+    expect(await readFile(claim.file, "utf8")).toBe(text);
+    expect((await stat(claim.file)).mtimeMs).toBe(before.mtimeMs);
+    expect(await readdir(paths.claimDir("rk"))).toEqual(entries);
+    await expect(stat(paths.loop("b2", 1))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(paths.manifest("b2"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an owner store that still exists keeps the checkpoint rules: a stopped kept claim
+// stays, and a failed checkpoint is still reclaimed. Not redundant: the absence proof must not
+// widen the existing rule.
+test("a dead claim stays while its owner checkpoint is not failed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-owner-checkpoint-"));
+  const paths = batchPaths(root);
+  const manifest = releaseManifest("b1", [1]);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  try {
+    await createBatchStore(root, manifest, [stoppedReleaseLoop(paths, manifest, 1)]);
+    const rule = staleClaimRule({ runsRoot: root, batchId: "b2", issue: 1, repo: null });
+    const kept = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(kept).toMatchObject({ acquired: false, owner: "b1" });
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    await updateLoop(root, "b1", 1, (current) => ({ ...current, status: "failed" }));
+    const reclaimed = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(reclaimed.acquired).toBe(true);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a malformed or unreadable owner store is not a proven absence, so the claim stays.
+// Not redundant: it separates a read failure and a parse failure from ENOENT.
+test("a dead claim stays when the owner store read is not a proven absence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-owner-unreadable-"));
+  const paths = batchPaths(root);
+  const claim = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: await deadPid() });
+  const rule = staleClaimRule({ runsRoot: root, batchId: "b2", issue: 1, repo: null });
+  try {
+    await mkdir(paths.manifest("b1"), { recursive: true });
+    const unreadable = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(unreadable.acquired).toBe(false);
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    await rm(paths.manifest("b1"), { recursive: true, force: true });
+    await mkdir(dirname(paths.loop("b1", 1)), { recursive: true });
+    await writeFile(paths.manifest("b1"), "{}\n");
+    await writeFile(paths.loop("b1", 1), "{");
+    const malformed = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: rule },
+    );
+    expect(malformed.acquired).toBe(false);
+    expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a live, an unparseable, and a wrong-item claim are never reclaimed, even when the
+// owner store is absent. Not redundant: each refusal precedes the absence proof.
+test("a live, an unparseable, or a wrong-item claim stays", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-refusals-"));
+  const paths = batchPaths(root);
+  try {
+    const live = await writeReleaseClaim(paths, 1, { batchId: "b1", pid: process.pid });
+    const liveRule = vi.fn(async () => true);
+    const liveResult = await acquireClaim(
+      root,
+      "rk",
+      1,
+      { batchId: "b2", pid: process.pid },
+      { onStale: liveRule },
+    );
+    expect(liveResult.acquired).toBe(false);
+    expect(liveRule).not.toHaveBeenCalled();
+    expect(await readFile(live.file, "utf8")).toBe(live.text);
+
+    const brokenFile = paths.claim("rk", 2);
+    await mkdir(dirname(brokenFile), { recursive: true });
+    await writeFile(brokenFile, "{");
+    const brokenRule = vi.fn(async () => true);
+    const brokenResult = await acquireClaim(
+      root,
+      "rk",
+      2,
+      { batchId: "b2", pid: process.pid },
+      { onStale: brokenRule },
+    );
+    expect(brokenResult.acquired).toBe(false);
+    expect(brokenRule).not.toHaveBeenCalled();
+    expect(await readFile(brokenFile, "utf8")).toBe("{");
+
+    const wrongIssue = await writeReleaseClaim(paths, 3, {
+      batchId: "b1",
+      pid: await deadPid(),
+    });
+    const wrongIssueRecord = JSON.parse(wrongIssue.text);
+    wrongIssueRecord.issue = 99;
+    await writeFile(wrongIssue.file, `${JSON.stringify(wrongIssueRecord, null, 2)}\n`);
+    const wrongIssueResult = await acquireClaim(
+      root,
+      "rk",
+      3,
+      { batchId: "b2", pid: process.pid },
+      { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue: 3, repo: null }) },
+    );
+    expect(wrongIssueResult.acquired).toBe(false);
+    expect(await readFile(wrongIssue.file, "utf8")).toBe(
+      `${JSON.stringify(wrongIssueRecord, null, 2)}\n`,
+    );
+
+    const wrongRepo = await writeReleaseClaim(paths, 4, {
+      batchId: "b1",
+      pid: await deadPid(),
+    });
+    const wrongRepoRecord = JSON.parse(wrongRepo.text);
+    wrongRepoRecord.repo = "other/repo";
+    await writeFile(wrongRepo.file, `${JSON.stringify(wrongRepoRecord, null, 2)}\n`);
+    const wrongRepoResult = await acquireClaim(
+      root,
+      "rk",
+      4,
+      { batchId: "b2", pid: process.pid },
+      { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue: 4, repo: "owner/repo" }) },
+    );
+    expect(wrongRepoResult.acquired).toBe(false);
+    expect(await readFile(wrongRepo.file, "utf8")).toBe(
+      `${JSON.stringify(wrongRepoRecord, null, 2)}\n`,
+    );
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: an owner batch id that the batch id validator refuses keeps the claim, so a claim
+// record cannot direct a store read outside the batches directory. Not redundant: it covers the
+// invalid-id refusal that precedes every owner-store read.
+test("a dead claim with an invalid owner batch id stays", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-invalid-owner-"));
+  const paths = batchPaths(root);
+  const ids = ["", "..", "old/nested"];
+  try {
+    for (const [index, id] of ids.entries()) {
+      const issue = index + 1;
+      const claim = await writeReleaseClaim(paths, issue, { batchId: id, pid: await deadPid() });
+      const result = await acquireClaim(
+        root,
+        "rk",
+        issue,
+        { batchId: "b2", pid: process.pid },
+        { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue, repo: null }) },
+      );
+      expect(result.acquired).toBe(false);
+      expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    }
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a witness store that still exists keeps the claim even without batch.json, as a
+// stopped checkpoint, a regular file at the owner directory path, or an empty directory. Not
+// redundant: it requires an absent owner directory by lstat, not a null manifest read.
+test("a dead claim stays unless the owner batch directory is absent by lstat", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-claim-owner-shape-"));
+  const paths = batchPaths(root);
+  try {
+    const stopped = await writeReleaseClaim(paths, 1, {
+      batchId: "b-stopped",
+      pid: await deadPid(),
+    });
+    await mkdir(dirname(paths.loop("b-stopped", 1)), { recursive: true });
+    await writeFile(paths.loop("b-stopped", 1), JSON.stringify({ issue: 1, status: "stopped" }));
+
+    const fileOwner = await writeReleaseClaim(paths, 2, {
+      batchId: "b-file",
+      pid: await deadPid(),
+    });
+    await writeFile(paths.batchDir("b-file"), "not a directory");
+
+    const emptyOwner = await writeReleaseClaim(paths, 3, {
+      batchId: "b-empty",
+      pid: await deadPid(),
+    });
+    await mkdir(paths.batchDir("b-empty"), { recursive: true });
+
+    for (const [issue, claim] of [
+      [1, stopped],
+      [2, fileOwner],
+      [3, emptyOwner],
+    ]) {
+      const result = await acquireClaim(
+        root,
+        "rk",
+        issue,
+        { batchId: "b2", pid: process.pid },
+        { onStale: staleClaimRule({ runsRoot: root, batchId: "b2", issue, repo: null }) },
+      );
+      expect(result.acquired).toBe(false);
+      expect(await readFile(claim.file, "utf8")).toBe(claim.text);
+    }
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: a live claim of this batch refuses and keeps every file, while a dead or live claim
 // of another batch counts as a missing claim and is left untouched. Not redundant: both sides.
 test("a live claim of this batch stays refused and a claim of another batch stays untouched", async () => {

@@ -277,6 +277,29 @@ export async function acquireClaim(runsRoot, repoKey, issue, record, { onStale =
     createdAt: new Date().toISOString(),
   };
   const text = `${JSON.stringify(full, null, 2)}\n`;
+  // One uncounted fast path for a claim that is already held: it returns the held result only
+  // when a fresh read confirms the same text. A reap, a changed or absent confirm, and every
+  // error fall through to the unchanged attempt loop.
+  try {
+    const first = await readClaim(runsRoot, repoKey, issue);
+    if (first.exists) {
+      const reaped =
+        first.parsed && first.live === false && onStale && (await onStale(first.record));
+      if (!reaped) {
+        const confirm = await readClaim(runsRoot, repoKey, issue);
+        if (confirm.exists && confirm.text === first.text) {
+          return {
+            acquired: false,
+            held: true,
+            stale: first.parsed ? first.live === false : false,
+            owner: first.record?.batchId ?? null,
+          };
+        }
+      }
+    }
+  } catch {
+    // The loop below repeats the read, the callback, or the error.
+  }
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (await createExclusive(file, text)) {
       return { acquired: true, record: full };
