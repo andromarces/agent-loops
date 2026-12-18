@@ -611,17 +611,24 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     }
   };
 
-  // A skip records a lock that was held at one moment. A continuation that finished leaves no
-  // lock, so the finalization reads the current owner again and keeps only a lock that is still
-  // held. A live or unreadable lock stays, so a genuinely held lock still pauses the batch
+  // A skip remembers a lock that was held at one moment. It clears only when the lock file
+  // is proven absent and the persisted checkpoint is terminal. A malformed, unreadable, or
+  // erroring lock stays held, and so does every non-terminal checkpoint, so a released lock
+  // of a loop that can still run keeps the paused report
   // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
-  const dropReleasedLockSkips = async () => {
+  const dropFinishedLockSkips = async () => {
     // Deleting the current entry is safe while iterating a Set, and nothing is added here.
     for (const issue of lockSkipped) {
       const file = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
-      const owner = await readLockOwner(file);
-      const held = owner === null ? await lockHeld(file) : await ownerAlive(owner);
-      if (!held) lockSkipped.delete(issue);
+      try {
+        await stat(file);
+        continue;
+      } catch (err) {
+        if (err?.code !== "ENOENT") continue;
+      }
+      const loop = await readLoop(runsRoot, id, issue);
+      if (loop === null || !terminal(loop.status)) continue;
+      lockSkipped.delete(issue);
     }
   };
 
@@ -629,7 +636,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
   // A resume after an answer reports the same status, summary, exit code, and one completion
   // notification.
   const finalizeBatch = async () => {
-    await dropReleasedLockSkips();
+    await dropFinishedLockSkips();
     let status;
     if (interrupted) status = "interrupted";
     else if (pausedReason !== null) status = "paused";

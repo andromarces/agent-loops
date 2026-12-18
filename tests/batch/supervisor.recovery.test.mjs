@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
@@ -1208,6 +1208,367 @@ test("a released loop lock lets the original supervisor record the overlap repor
     expect(resumed.summary.status).toBe("completed");
     expect(resumed.summary.overlapGroups).toEqual([]);
     expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await release?.();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: an answer applied while the foreground supervisor runs lets its continuation
+// finish, and that supervisor stores the overlap report and exits completed.
+test("a live answer during the foreground run completes with the overlap report stored", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const stopped = childDouble({ exitCode: 4, pr: 42 });
+  const holding = childDouble({ hold: true });
+  const continued = childDouble();
+  const children = [stopped, holding, continued];
+  let spawnIndex = 0;
+  const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
+  const controller = new AbortController();
+  let run;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 10,
+      },
+    });
+    const loop = await waitForStatus(runsRoot, prepared.id, 1, "needs-owner");
+    await waitForLaunch(holding);
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+    expect(resumed.summary.overlapGroups).toEqual([]);
+    expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a released lock never completes a batch whose loop checkpoint is still
+// interrupted.
+test("a released resume-lock skip of an interrupted checkpoint stays paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const holding = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run;
+  let release;
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const reason = "a waiting state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision: decisionId,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    }));
+    const sibling = await readLoop(runsRoot, prepared.id, 2);
+    await removePath(sibling.transcript);
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      skipReason: null,
+      attempts: 0,
+      stepsUsed: 0,
+      remainingSteps: 10,
+      pid: null,
+      startTime: null,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+      overlapGroups: undefined,
+      overlapIncomplete: undefined,
+      trialMergeGroups: undefined,
+    }));
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    expect(release).not.toBe(null);
+    run = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: holding.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+      },
+    });
+    await waitForLaunch(holding);
+    // The competing resume released the lock but left the checkpoint interrupted.
+    await release();
+    release = null;
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "interrupted",
+      reason: "interrupted",
+    }));
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(resumed.summary.loops[0].status).toBe("interrupted");
+    expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+      "a loop is owned by another resume",
+    );
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await release?.();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a malformed, aged lock with no live writer stays held, so the batch is paused
+// and the file is never taken for absent.
+test("an aged malformed resume lock stays paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const holding = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run;
+  let release;
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const reason = "a waiting state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision: decisionId,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    }));
+    const sibling = await readLoop(runsRoot, prepared.id, 2);
+    await removePath(sibling.transcript);
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      skipReason: null,
+      attempts: 0,
+      stepsUsed: 0,
+      remainingSteps: 10,
+      pid: null,
+      startTime: null,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+      overlapGroups: undefined,
+      overlapIncomplete: undefined,
+      trialMergeGroups: undefined,
+    }));
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    expect(release).not.toBe(null);
+    run = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: holding.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+      },
+    });
+    await waitForLaunch(holding);
+    // A partial write ages past the stale grace window with no live writer marker.
+    await writeFile(lockFile, "{");
+    const aged = new Date(Date.now() - 120_000);
+    await utimes(lockFile, aged, aged);
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({ ...loop, status: "succeeded" }));
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+      "a loop is owned by another resume",
+    );
+    expect((await stat(lockFile)).isFile()).toBe(true);
+  } finally {
+    controller.abort();
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    await run?.catch(() => {});
+    await release?.();
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a released lock of a needs-owner loop keeps the held-lock pause instead of
+// reporting waiting.
+test("a released resume-lock skip of a needs-owner loop stays paused", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const holding = childDouble({ hold: true });
+  const controller = new AbortController();
+  let run;
+  let release;
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    const reason = "a waiting state";
+    const decisionId = newDecisionId(prepared.id, 1, 1, reason);
+    await createDecision({
+      runsRoot,
+      batchId: prepared.id,
+      id: decisionId,
+      issue: 1,
+      attempt: 1,
+      reason,
+      evidence: reason,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "needs-owner",
+      reason,
+      decision: decisionId,
+      decisionAnswer: null,
+      pid: null,
+      startTime: null,
+    }));
+    const sibling = await readLoop(runsRoot, prepared.id, 2);
+    await removePath(sibling.transcript);
+    await updateLoop(runsRoot, prepared.id, 2, (loop) => ({
+      ...loop,
+      status: "queued",
+      reason: null,
+      skipReason: null,
+      attempts: 0,
+      stepsUsed: 0,
+      remainingSteps: 10,
+      pid: null,
+      startTime: null,
+    }));
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "waiting",
+      pauseReason: null,
+      completionNotified: false,
+      overlapGroups: undefined,
+      overlapIncomplete: undefined,
+      trialMergeGroups: undefined,
+    }));
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
+    expect(release).not.toBe(null);
+    run = runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: holding.spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 60_000,
+      },
+    });
+    await waitForLaunch(holding);
+    // The holder released the lock, and the loop still needs its owner.
+    await release();
+    release = null;
+    for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(1);
+    expect(resumed.summary.status).toBe("paused");
+    expect(resumed.summary.loops[0].status).toBe("needs-owner");
+    expect((await readManifest(runsRoot, prepared.id)).pauseReason).toBe(
+      "a loop is owned by another resume",
+    );
   } finally {
     controller.abort();
     for (const pending of holding.pending) pending.resolve({ exitCode: 0 });
