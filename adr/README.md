@@ -225,8 +225,9 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0280 — [State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md) — accepted
 - 0282 — [Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) — accepted
 - 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted
-- 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — accepted
+- 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md).
 - 0288 — [Switch the worker model after repeated worker timeouts](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) — accepted
 - 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — accepted
 - 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted
 - 0294 — [Let a batch skip an ADR number that an open issue reserves](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) — accepted
+- 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted

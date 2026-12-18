@@ -115,6 +115,47 @@ test("a stale claim is replaced only when the caller allows it", async () => {
   }
 });
 
+// Usefulness: the stale removal re-checks the claim text, so a claim rewritten after the stale
+// read is not deleted. Not redundant: it covers the read-to-remove race.
+test("a claim that changes between the stale read and the removal stays", async () => {
+  const root = await tempRoot();
+  try {
+    const file = batchPaths(root).claim(REPO_KEY, 11);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({ batchId: "old", issue: 11, repo: REPO, pid: 2 ** 30, startTime: null }),
+    );
+    let first = true;
+    const onStale = async () => {
+      if (!first) return false;
+      first = false;
+      await writeFile(
+        file,
+        JSON.stringify({
+          batchId: "newer",
+          issue: 11,
+          repo: REPO,
+          pid: process.pid,
+          startTime: null,
+        }),
+      );
+      return true;
+    };
+    const result = await acquireClaim(
+      root,
+      REPO_KEY,
+      11,
+      { batchId: "new", pid: process.pid },
+      { onStale },
+    );
+    expect(result.acquired).toBe(false);
+    expect(JSON.parse(await readFile(file, "utf8")).batchId).toBe("newer");
+  } finally {
+    await removePath(root);
+  }
+});
+
 // Usefulness: releasing a claim that is not there is a no-op that writes nothing.
 test("a no-op claim release writes nothing", async () => {
   const root = await tempRoot();

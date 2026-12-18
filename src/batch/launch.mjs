@@ -11,7 +11,7 @@ import { progress, workerModelLabel } from "./loop-records.mjs";
 import { parseWorkerTimeoutReport, WORKER_TIMEOUT_LIMIT } from "../lib/worker-timeout-report.mjs";
 import { setupFailureReport } from "./report.mjs";
 import { readTranscript } from "./steps.mjs";
-import { acquireClaim, readClaim, readLoop, releaseClaim } from "./store.mjs";
+import { acquireClaim, readClaim, readLoop, readManifest, releaseClaim } from "./store.mjs";
 import {
   childArguments,
   childPr,
@@ -39,12 +39,31 @@ function ownStartTimeOnce() {
 }
 
 /**
- * Returns the stale-claim rule of one batch and item: this batch's own dead claim, or a dead claim
- * whose owner loop checkpoint is `failed`.
+ * Returns the stale-claim rule of one batch and item: this batch's own dead claim, a dead claim
+ * whose owner loop checkpoint is `failed`, or a dead claim whose owner batch store is proven
+ * absent. A claim of another item or repository, and an owner store read that is not a missing
+ * manifest, is kept. `repo` is the repository of the acquired item, or null when unknown.
  */
-export function staleClaimRule({ runsRoot, batchId, issue }) {
+export function staleClaimRule({ runsRoot, batchId, issue, repo = null }) {
   return async (record) => {
+    if (record.issue !== issue) return false;
+    if (
+      repo !== null &&
+      record.repo !== null &&
+      record.repo !== undefined &&
+      record.repo !== repo
+    ) {
+      return false;
+    }
     if (record.batchId === batchId) return true;
+    let manifest;
+    try {
+      manifest = await readManifest(runsRoot, record.batchId);
+    } catch {
+      // An unreadable or malformed owner store is not proof that the store is gone.
+      return false;
+    }
+    if (manifest === null) return true;
     const owner = await readLoop(runsRoot, record.batchId, issue).catch(() => null);
     return owner?.status === "failed";
   };
@@ -295,7 +314,7 @@ export function createLoopLauncher({
             pid: process.pid,
             startTime: await ownStartTimeOnce(),
           },
-          { onStale: staleClaimRule({ runsRoot, batchId, issue }) },
+          { onStale: staleClaimRule({ runsRoot, batchId, issue, repo: prepared.repo }) },
         );
     if (!claimResult.acquired) {
       // A setup retry that loses the claim stays failed with reason setup-failed. It writes no
