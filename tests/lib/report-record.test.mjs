@@ -426,9 +426,11 @@ test("outsideReportRecordLabels names a label whose result is quoted above", () 
     "A literal backtick (`` ` ``) breaks it. Parser output is quoted above. Reproduce with `vp test`.",
     "The result is quoted above and applies here.",
     "The error is quoted above and matches the log.",
-    "The output is quoted above, and it shows the failure.",
-    "The result is quoted above but applies only here.",
-    "The result is quoted above so it applies here.",
+    "The error is quoted above and is the root cause.",
+    "The error is quoted above and fails on retry.",
+    "Build output from staging is quoted above, and the fix follows.",
+    "CI output is quoted above, so the cause is clear.",
+    "The original stack trace from staging is quoted above, and a retry passed.",
   ]) {
     const response = `One plain paragraph.\n\n${record({
       conclusion: "done",
@@ -475,10 +477,11 @@ test("outsideReportRecordMatch keeps quoted-above comparisons and mentions out",
 
   for (const comparison of [
     "Vendor A quoted above and Vendor B below our target price.",
-    "Vendor A quoted above, and Vendor B below our target price.",
-    "The result is quoted above and Vendor B is cheaper.",
     "The result is quoted above our budget.",
     "Bids were quoted above and below the threshold.",
+    "Vendor A quoted above and others below our target.",
+    "Prices quoted above and costs below the median.",
+    "Hardware was quoted above and services below our budget.",
     "The unit test covers `quoted above and applies here`.",
     'The unit test covers "quoted above and applies here".',
     "The vendor quoted above in-house estimates.",
