@@ -1442,6 +1442,64 @@ test("a released resume-lock skip of a needs-owner loop stays paused", () =>
     },
   ));
 
+// Usefulness: an interrupt during the residual lock check ends the batch interrupted.
+test("an interrupt during the residual lock check ends interrupted", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const controller = new AbortController();
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+      },
+    });
+    await updateManifest(runsRoot, prepared.id, (value) => ({
+      ...value,
+      status: "paused",
+      pauseReason: "a batch-wide read failed",
+    }));
+    // A crash left this lock on the finished loop, with an owner that is no real process.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    await writeFile(
+      lockFile,
+      JSON.stringify({
+        pid: 2_147_400_000,
+        startedAt: new Date().toISOString(),
+        nonce: "stale",
+        startTime: null,
+      }),
+    );
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        spawn: childDouble().spawn,
+        installSignal: false,
+        signal: controller.signal,
+        acquireResidualLock: async () => {
+          controller.abort("test interrupt");
+          return null;
+        },
+      },
+    });
+    expect(resumed.exitCode).toBe(130);
+    expect(resumed.summary.status).toBe("interrupted");
+    expect((await readManifest(runsRoot, prepared.id)).status).toBe("interrupted");
+  } finally {
+    await cleanupRepo(repo);
+  }
+});
+
 // Usefulness: a queued checkpoint trusts no replaced work tree. It stops as needs-owner.
 test("a queued checkpoint with a replaced work tree stops before launch", async () => {
   const repo = await batchRepo();

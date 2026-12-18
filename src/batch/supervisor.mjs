@@ -694,6 +694,9 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         pausedReason ??= residual;
       }
     }
+    // An interrupt can arrive during any await of the status selection, including the residual
+    // lock and control checks. It wins before the status is read or stored, as the top branch does.
+    if (interrupted) status = "interrupted";
     const storedTrialBefore = manifest.trialMergeGroups;
     // The generation a finalizer read. A clear that lands while this command computes invalidates
     // the read, so its older report and status are never written
