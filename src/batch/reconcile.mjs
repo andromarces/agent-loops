@@ -94,7 +94,7 @@ async function readRecordedHeads(loop, data) {
  * Reconciles one pull request item against its frozen head. A review-only loop reads no push
  * state; a work loop continues while its local branch matches, or is ahead of, the frozen head.
  */
-async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
+async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readExplicitStatus }) {
   let view;
   try {
     view = await ghJson(
@@ -133,12 +133,10 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
       );
     }
   }
+  let keptEditsMark = {};
   if (loop.workerRefusalEditsKept === true) {
     // The explicit read decides dirtiness, so a hidden untracked file still runs the proof.
-    const status = await git(
-      ["status", "--porcelain", "--untracked-files=all"],
-      loop.workTree?.path ?? repo,
-    );
+    const status = await readExplicitStatus(loop.workTree?.path ?? repo);
     if (status.timedOut === true || status.exitCode !== 0) {
       return owner("the work tree status could not be read");
     }
@@ -159,6 +157,9 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
           return owner("the work tree head does not descend from the recorded pull request head");
         }
       }
+      if (loop.taskReplacementStopped !== true) {
+        keptEditsMark = { uncommitted: true, uncommittedSource: "worker-refusal" };
+      }
     }
   } else if (!state.clean) {
     return owner("the work tree is not clean");
@@ -167,7 +168,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
     if (state.head !== view.headRefOid) {
       return owner(`the local head differs from the head of pull request ${loop.pr}`);
     }
-    return { status: "resume", reason: null, pr: null };
+    return { status: "resume", reason: null, pr: null, ...keptEditsMark };
   }
   const branch = view.headRefName ?? loop.branch;
   const fetched = await git(fetchBranchArgs(branch), repo);
@@ -183,7 +184,7 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
     const ancestor = await git(["merge-base", "--is-ancestor", remote.stdout, state.head], repo);
     if (ancestor.exitCode !== 0) return owner("the remote branch head differs from the local head");
   }
-  return { status: "resume", reason: null, pr: loop.pr };
+  return { status: "resume", reason: null, pr: loop.pr, ...keptEditsMark };
 }
 
 /**
@@ -192,7 +193,15 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
  * `transcript` is the already-parsed transcript, or undefined to read the recorded file.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null }>}
  */
-async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }) {
+async function reconcileLoopCore({
+  loop,
+  repo,
+  base,
+  gh,
+  deps = {},
+  transcript,
+  readExplicitStatus,
+}) {
   const git = asGit(deps);
   const canonical = deps.canonicalPath ?? canonicalPath;
   const headsOf = deps.recordedHeads ?? ((target) => readRecordedHeads(target, transcript));
@@ -225,7 +234,7 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     return owner("another branch is checked out in the work tree");
   }
   if (loop.kind === "pr") {
-    return reconcilePullRequest({ loop, repo, gh, git, state, headsOf });
+    return reconcilePullRequest({ loop, repo, gh, git, state, headsOf, readExplicitStatus });
   }
 
   // A setup failure happens before the first attempt, so this loop's branch was never pushed. Its
@@ -372,6 +381,7 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
   // adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
   if (absenceConfirmed) {
     const keptEdits = loop.taskReplacementStopped === true || loop.workerRefusalEditsKept === true;
+    let keptEditsMark = {};
     let resume = pulls.length === 0;
     let reason = null;
     if (pulls.length > 0) {
@@ -379,18 +389,23 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
       reason = `the remote branch is absent and the pull request read finds pull request${pulls.length === 1 ? "" : "s"} ${numbers}`;
     }
     if (resume) {
-      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      const status = await readExplicitStatus(workTree.path);
       if (status.timedOut === true || status.exitCode !== 0) {
         reason = "the work tree status could not be read";
       } else if (!state.clean || status.stdout !== "") {
         if (!keptEdits) reason = "the work tree holds uncommitted changes";
+        else if (loop.workerRefusalEditsKept === true && loop.taskReplacementStopped !== true) {
+          keptEditsMark = { uncommitted: true, uncommittedSource: "worker-refusal" };
+        }
       }
     }
     if (resume && reason === null) {
       const ancestryReason = await baseAncestryReason(workTree, state.head, git);
       if (ancestryReason !== null) reason = ancestryReason;
     }
-    if (resume && reason === null) return { status: "resume", reason: null, pr: null };
+    if (resume && reason === null) {
+      return { status: "resume", reason: null, pr: null, ...keptEditsMark };
+    }
     return owner(reason ?? "the remote branch could not be read");
   }
 
@@ -416,14 +431,18 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     // A worker model refusal may keep the edits of the refused turn, but only with the same
     // recorded-base ancestry proof as the absent-branch case. The explicit read decides
     // dirtiness; another loop must be clean (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    let keptEditsMark = {};
     if (loop.workerRefusalEditsKept === true) {
-      const status = await git(["status", "--porcelain", "--untracked-files=all"], workTree.path);
+      const status = await readExplicitStatus(workTree.path);
       if (status.timedOut === true || status.exitCode !== 0) {
         return owner("the work tree status could not be read");
       }
       if (!state.clean || status.stdout !== "") {
         const ancestryReason = await baseAncestryReason(workTree, state.head, git);
         if (ancestryReason !== null) return owner(ancestryReason);
+        if (loop.taskReplacementStopped !== true) {
+          keptEditsMark = { uncommitted: true, uncommittedSource: "worker-refusal" };
+        }
       }
     } else if (!state.clean) {
       return owner("the work tree is not clean");
@@ -431,9 +450,9 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
     // required-check gate for that pull request refuses every finish on an unreadable source.
     if (loop.pr == null && loop.prUndeclared != null) {
-      return { status: "resume", reason: null, pr: null };
+      return { status: "resume", reason: null, pr: null, ...keptEditsMark };
     }
-    return { status: "resume", reason: null, pr: pull.number };
+    return { status: "resume", reason: null, pr: pull.number, ...keptEditsMark };
   }
 
   if (remoteHead !== null && remoteHead !== state.head) {
@@ -451,35 +470,26 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
 }
 
 /**
- * Reconciles one loop and adds the shared uncommitted warning. Every resume path passes here, so a
- * task-replacement or worker-refusal stop gets the warning on an absent branch, a pushed branch, an
- * issue loop with an open pull request, and a pull request item. The explicit untracked read is
- * independent of `status.showUntrackedFiles`, and no resume eligibility condition changes.
+ * Reconciles one loop and adds the shared uncommitted warning of a task-replacement stop. The
+ * explicit untracked read is independent of `status.showUntrackedFiles`, is read once, and also
+ * decides the dirtiness proof of a worker-refusal exception. A pushed branch that resumes on main
+ * keeps its result unchanged.
  * @returns {Promise<{ status: "resume" | "succeeded" | "needs-owner", reason: string | null, pr: number | null, uncommitted?: true, uncommittedSource?: "task-replacement" | "worker-refusal" }>}
  */
 export async function reconcileLoop(options) {
-  const result = await reconcileLoopCore(options);
-  const taskReplacementStopped = options.loop?.taskReplacementStopped === true;
-  const workerRefusalEditsKept = options.loop?.workerRefusalEditsKept === true;
-  if (result.status !== "resume" || (!taskReplacementStopped && !workerRefusalEditsKept)) {
-    return result;
-  }
+  let explicitStatus = null;
+  const readExplicitStatus = async (path) => {
+    explicitStatus ??= await asGit(options.deps ?? {})(
+      ["status", "--porcelain", "--untracked-files=all"],
+      path,
+    );
+    return explicitStatus;
+  };
+  const result = await reconcileLoopCore({ ...options, readExplicitStatus });
+  if (result.status !== "resume" || options.loop?.taskReplacementStopped !== true) return result;
   const workTree = options.loop.workTree;
   if (!workTree?.path || typeof workTree.path !== "string") return result;
-  const status = await asGit(options.deps ?? {})(
-    ["status", "--porcelain", "--untracked-files=all"],
-    workTree.path,
-  );
-  if (status.timedOut === true || status.exitCode !== 0) {
-    // A refusal exception never resumes on an unreadable status without its note. A loop without
-    // that flag keeps the main behavior (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
-    return workerRefusalEditsKept ? owner("the work tree status could not be read") : result;
-  }
-  const uncommitted = status.stdout !== "";
-  if (!uncommitted) return result;
-  return {
-    ...result,
-    uncommitted: true,
-    uncommittedSource: taskReplacementStopped ? "task-replacement" : "worker-refusal",
-  };
+  const status = await readExplicitStatus(workTree.path);
+  if (status.timedOut === true || status.exitCode !== 0) return result;
+  return status.stdout === "" ? result : { ...result, uncommitted: true };
 }

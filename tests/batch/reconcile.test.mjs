@@ -1071,6 +1071,71 @@ test("a pull request item with kept edits and a moved head is needs-owner", asyn
   expect(result.reason).toBe("the work tree is not clean");
 });
 
+// Usefulness: one explicit status read decides both dirtiness and the kept-edits tag, so a file
+// that appears between reads cannot tag a moved-head resume. Not redundant: it counts the reads.
+test("one explicit status read decides the kept-edits tag", async () => {
+  let statusReads = 0;
+  const replies = {
+    '["rev-parse","--abbrev-ref","HEAD"]': [0, "feature"],
+    '["rev-parse","HEAD"]': [0, NEW],
+    '["status","--porcelain"]': [0, ""],
+    [`["merge-base","--is-ancestor","${HEAD}","${NEW}"]`]: [0, ""],
+    [fetchKey("feature")]: [0, ""],
+    '["rev-parse","--verify","--quiet","refs/remotes/origin/feature"]': [0, NEW],
+  };
+  const git = async (args) => {
+    if (JSON.stringify(args) === '["status","--porcelain","--untracked-files=all"]') {
+      statusReads += 1;
+      return { exitCode: 0, stdout: statusReads === 1 ? "" : " M late.txt", stderr: "" };
+    }
+    const reply = replies[JSON.stringify(args)];
+    if (reply === undefined) {
+      return { exitCode: 1, stdout: "", stderr: `unexpected git ${args.join(" ")}` };
+    }
+    return { exitCode: reply[0], stdout: reply[1] ?? "", stderr: reply[2] ?? "" };
+  };
+  const result = await reconcileLoop({
+    loop: { ...prLoop(), head: HEAD, workerRefusalEditsKept: true, attempts: 1 },
+    repo: "C:\\repo",
+    base: "main",
+    gh: ghReplies({
+      details: {
+        5: { state: "OPEN", headRefOid: NEW, headRefName: "feature", isCrossRepository: false },
+      },
+    }),
+    deps: {
+      git,
+      canonicalPath: async (path) => path,
+      pathIdentity: async () => ({ dev: "1", ino: "2" }),
+      recordedHeads: async () => [NEW],
+    },
+  });
+  expect(statusReads).toBe(1);
+  expect(result.uncommittedSource).not.toBe("worker-refusal");
+});
+
+// Usefulness: a pushed branch with a dirty tree resumes the same with and without the flag, so the
+// wrapper adds no tag or gate where main already resumes. Not redundant: it compares both results.
+test("a pushed branch with a dirty tree resumes the same with and without the flag", async () => {
+  const run = (extra) =>
+    reconcileLoop({
+      loop: loopWithBase(HEAD, { attempts: 1, ...extra }),
+      repo: "C:\\repo",
+      base: "main",
+      gh: ghReplies(),
+      deps: deps(
+        baseGit(HEAD, {
+          '["status","--porcelain"]': [0, " M file.txt"],
+          '["status","--porcelain","--untracked-files=all"]': [0, " M file.txt"],
+        }),
+      ),
+    });
+  const main = await run({});
+  const kept = await run({ workerRefusalEditsKept: true });
+  expect(main).toEqual({ status: "resume", reason: null, pr: null });
+  expect(kept).toEqual(main);
+});
+
 // Usefulness: a worker result's workTree head proves the loop's own push on resume.
 test("a pull request head moved by the loop's own push resumes", async () => {
   const dir = await mkdtemp(join(tmpdir(), "batch-pr-transcript-"));

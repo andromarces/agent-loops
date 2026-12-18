@@ -596,6 +596,7 @@ export function createLoopLauncher({
       report: loop.report,
       taskReplacementStopped: loop.taskReplacementStopped,
       workerRefusalEditsKept: loop.workerRefusalEditsKept,
+      workerRefusalTaskDigest: loop.workerRefusalTaskDigest,
       attempts: loop.attempts,
       attemptReviewer: loop.attemptReviewer,
       fallbackUsed: loop.fallbackUsed,
@@ -632,6 +633,7 @@ export function createLoopLauncher({
       decisionAnswer: null,
       taskReplacementStopped: false,
       workerRefusalEditsKept: false,
+      workerRefusalTaskDigest: null,
       attemptReviewer: selectedReviewer,
     });
     if (isStopped()) {
@@ -671,6 +673,7 @@ export function createLoopLauncher({
           taskSource: current.taskSource,
           taskReplacementStopped: current.taskReplacementStopped,
           workerRefusalEditsKept: current.workerRefusalEditsKept,
+          workerRefusalTaskDigest: current.workerRefusalTaskDigest,
           stepsUsed: current.stepsUsed,
           remainingSteps: current.remainingSteps,
         });
@@ -681,6 +684,25 @@ export function createLoopLauncher({
       await writeFormer();
       if (retrySetup) await releaseClaim(runsRoot, prepared.repoKey, issue, { batchId });
       return false;
+    }
+    // The kept-edits launch re-checks its claim at the last admission point. A stop that released
+    // the claim, or another batch that acquired it after the earlier read, starts no child
+    // (ADR 0299 decision 6).
+    if (resume.keptEditsClaim === true) {
+      await deps.beforeKeptEditsAdmission?.(issue);
+      const claim = await readClaim(runsRoot, prepared.repoKey, issue);
+      const owned = claim.exists && claim.parsed && claim.record?.batchId === batchId;
+      if (!owned) {
+        await writeFormer();
+        await markNeedsOwner(issue, "the claim is not held by this batch", {
+          evidence: claim.exists
+            ? claim.parsed
+              ? "the claim is held by another batch"
+              : "the claim could not be read"
+            : "the claim is not held by this batch",
+        });
+        return false;
+      }
     }
     const primaryWorkerModel = prepared.roles?.worker?.model ?? null;
     let workerModel;

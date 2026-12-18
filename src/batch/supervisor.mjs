@@ -1,5 +1,6 @@
 // The one foreground supervisor of a batch (ADR 0106 decisions 1, 4, 5, 6, 9, 10, 12). It launches
 // one headless child per item, prints progress on stderr, and returns one summary for stdout.
+import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -1185,14 +1186,33 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return null;
   };
 
+  // The identity of the loop's current task. A task replacement changes the text or its source,
+  // so a flag recorded for the former task no longer applies (ADR 0299).
+  const taskIdentityDigest = (loop) => {
+    const item = (manifest.items ?? []).find((entry) => entry.key === loop.issue) ?? null;
+    const identity = {
+      text: loop.taskText ?? loop.task ?? item?.taskText ?? item?.task ?? null,
+      source: loop.taskSource ?? item?.taskSource ?? null,
+    };
+    return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  };
+
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
-  // when the checkpoint does not hold the flag yet (ADR 0299).
+  // when the checkpoint does not hold the flag for the current task (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
     // A task replacement keeps the ADR 0229 behavior for its kept edits, not this exception.
     if (loop.taskReplacementStopped === true) return loop;
-    if (loop.workerRefusalEditsKept === true) return loop;
-    await changeLoop(issue, { workerRefusalEditsKept: true });
-    return { ...loop, workerRefusalEditsKept: true };
+    const digest = taskIdentityDigest(loop);
+    const recorded = loop.workerRefusalTaskDigest ?? null;
+    if (loop.workerRefusalEditsKept === true && recorded === digest) return loop;
+    if (loop.workerRefusalEditsKept === true) {
+      await changeLoop(issue, { workerRefusalEditsKept: false });
+      return { ...loop, workerRefusalEditsKept: false };
+    }
+    // A recorded digest for another task proves a replacement happened after the refusal.
+    if (recorded !== null && recorded !== digest) return loop;
+    await changeLoop(issue, { workerRefusalEditsKept: true, workerRefusalTaskDigest: digest });
+    return { ...loop, workerRefusalEditsKept: true, workerRefusalTaskDigest: digest };
   };
 
   // Owner controls read one exclusive request file per item. A running child is stopped through
@@ -2375,6 +2395,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         ...(workerNote === null ? {} : { workerNote }),
         workerModel,
         ...(workerFallbackSelection === null ? {} : { workerFallbackSelection }),
+        ...(decision.uncommittedSource === "worker-refusal" ? { keptEditsClaim: true } : {}),
         ...(attemptReviewer === null ? {} : { reviewer: attemptReviewer }),
       },
     });

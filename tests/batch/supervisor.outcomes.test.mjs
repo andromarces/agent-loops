@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, vi } from "vite-plus/test";
-import { createControlRequest } from "../../src/batch/controls.mjs";
+import { applyTaskControl, createControlRequest } from "../../src/batch/controls.mjs";
 import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
 import { loopEntry, queuedLoop } from "../../src/batch/loop-records.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
@@ -22,6 +22,7 @@ import {
   createBatchStore,
   readLoop,
   readManifest,
+  releaseClaim,
   updateLoop,
   updateManifest,
 } from "../../src/batch/store.mjs";
@@ -1123,6 +1124,185 @@ test("a task replacement does not regain the kept-edits flag", async () => {
     });
     expect(fallback.calls).toHaveLength(1);
     expect(seen.workerRefusalEditsKept).not.toBe(true);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: an offline task replacement after a refusal does not regain the kept-edits
+// exception for the new task. Not redundant: the running-replacement case uses a different marker.
+test("an offline task replacement after a refusal does not regain the kept-edits exception", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const refused = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerRefusalModel: "p/m1",
+    abort: "worker model refused",
+  });
+  try {
+    await runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({
+          status: "needs-owner",
+          reason: "the work tree holds uncommitted changes",
+          pr: null,
+        }),
+        notifier: noNotify,
+        spawn: refused.spawn,
+        installSignal: false,
+      },
+    });
+    const stopped = await readLoop(runsRoot, prepared.id, 1);
+    expect(stopped).toMatchObject({ status: "needs-owner", workerRefusalEditsKept: true });
+    const manifest = await readManifest(runsRoot, prepared.id);
+    await applyTaskControl({
+      runsRoot,
+      manifest,
+      item: 1,
+      request: {
+        task: "A new task.",
+        source: { kind: "inline", name: null, at: new Date().toISOString() },
+      },
+      initial: stopped,
+    });
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      pid: null,
+      startTime: null,
+    }));
+    const afterTask = await readLoop(runsRoot, prepared.id, 1);
+    expect(afterTask).toMatchObject({ task: "A new task.", workerRefusalEditsKept: false });
+    const answered = await answerDecision({
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: afterTask.decision,
+      option: "resume",
+    });
+    expect(answered.ok).toBe(true);
+    const fallback = childDouble({ exitCode: 0, steps: 1 });
+    let seen = null;
+    await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async ({ loop }) => {
+          seen = loop;
+          return { status: "resume", reason: null, pr: null };
+        },
+        notifier: noNotify,
+        spawn: fallback.spawn,
+        installSignal: false,
+      },
+    });
+    expect(fallback.calls).toHaveLength(1);
+    expect(seen.workerRefusalEditsKept).not.toBe(true);
+    expect(fallback.calls[0].args).not.toContain(WORKER_REFUSAL_UNCOMMITTED_RULE);
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a foreign claim acquired after the kept-edits check starts no child at the final
+// admission read. Not redundant: it changes the claim after the earlier check passed.
+test("a foreign claim acquired after the kept-edits check starts no child", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "queued",
+    decision: "stored-decision",
+    decisionAnswer: "resume",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({
+          status: "resume",
+          reason: null,
+          pr: null,
+          uncommitted: true,
+          uncommittedSource: "worker-refusal",
+        }),
+        beforeKeptEditsAdmission: async () => {
+          await releaseClaim(runsRoot, prepared.repoKey, 1, { batchId: prepared.id });
+          await acquireClaim(runsRoot, prepared.repoKey, 1, {
+            batchId: "another-batch",
+            repo: prepared.repo,
+            pid: process.pid,
+          });
+        },
+        notifier: noNotify,
+        spawn: fallback.spawn,
+        installSignal: false,
+      },
+    });
+    expect(fallback.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "needs-owner" });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toContain("claim");
   } finally {
     await cleanupRepo();
   }
