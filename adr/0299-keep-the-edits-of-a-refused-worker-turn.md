@@ -44,13 +44,19 @@ only that stop.
    of ADR 0274 decision 8: the steps are readable and the transcript segment count equals the
    attempt count. The write happens only when the stored value changes. Every other refusal path
    records nothing.
-2. **Relax one clause.** Reconciliation accepts a dirty or untracked work tree for a loop with
-   that flag on the confirmed absent branch and on the open pull request path. The explicit
-   `git status --porcelain --untracked-files=all` read must still succeed. Every other clause
-   stays: at least one attempt, no recorded pull request unless the branch read finds it, a fetch
-   that did not time out, an `ls-remote` absence proof, a head that equals or descends from the
-   recorded base commit, the pull request head and remote head compares, and the closed-issue
-   checks. Without the flag a dirty work tree keeps today's refusal and reason.
+2. **Relax one clause, never the ownership proof.** Reconciliation accepts a dirty or untracked
+   work tree for a loop with that flag on the confirmed absent branch, on the open pull request
+   path, and for a pull request item. The explicit
+   `git status --porcelain --untracked-files=all` read must succeed. A timed-out or failed read
+   returns `needs-owner` with "the work tree status could not be read", never a resume without
+   the note. The head must still prove the recorded history. An issue loop requires a head that
+   equals or descends from `workTree.base`, with an unreadable base or ancestry read as
+   `needs-owner`. A pull request item requires a head that equals the pull request head, or,
+   when that head did not move, one that descends from the recorded loop head; an unreadable
+   ancestry read is `needs-owner`. Every other clause stays: at least one attempt, no recorded
+   pull request unless the branch read finds it, a fetch that did not time out, an
+   `ls-remote` absence proof, the pull request head and remote head compares, and the
+   closed-issue checks. Without the flag a dirty work tree keeps today's refusal and reason.
 3. **Keep the loop's state.** The launch continues the same transcript on the same work tree and
    branch with the remaining step budget. The runtime creates no checkpoint commit and no push,
    and it opens no new session for this reason.
@@ -58,13 +64,18 @@ only that stop.
    the work tree holds uncommitted edits from the refused worker turn and that the worker checks
    them before building on them. It uses the existing `--worker-note` mechanism and applies only
    to this case. The task-replacement note stays for its own case.
-5. **One decision path.** A later `resume` answer on an existing `needs-owner` decision for that
-   loop reaches the same accepted path, because the flag lives in the checkpoint. The launch
-   carries it through a restored former checkpoint, a new attempt's selection checkpoint clears
-   it, and the note has already been delivered by then.
-6. **Ownership stays required.** An unaccounted refusal, an unreadable step count, a missing
-   transcript, a claim that this batch does not hold, or a head that does not descend from the
-   base commit keeps today's owner outcome. The main work tree stop of
+5. **One decision path, and no inheritance.** A later `resume` answer on an existing
+   `needs-owner` decision for that loop reaches the same accepted path, because the flag lives in
+   the checkpoint. The launch carries it through a restored former checkpoint, and a new
+   attempt's selection checkpoint clears it. A `batch set-task` replacement also clears it in
+   the replacement checkpoint, so a new task never inherits the exception. The note has already
+   been delivered when either checkpoint clears it.
+6. **Ownership stays required.** Before the fallback launch uses the flag, one read-only claim
+   read must show that the claim exists, parses, is live, and names this batch. A missing,
+   unparseable, dead, or other-batch claim records `needs-owner` and starts no child; it releases
+   no claim and adds no retry or lock. An unaccounted refusal, an unreadable step count, a
+   missing transcript, or a head that does not prove the recorded history keeps today's owner
+   outcome. The main work tree stop of
    [ADR 0246](0246-resume-a-batch-loop-that-a-main-work-tree-change-stopped.md) and
    [ADR 0282](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) keeps priority
    before any fallback.
@@ -79,6 +90,10 @@ only that stop.
 - The fallback worker is told that the edits came from the refused turn, so it checks them first.
 - A dirty work tree without the flag still stops as `needs-owner` with the uncommitted-changes
   reason, and an unproven ownership still never resumes.
+- A pull request item with the flag resumes only when its head equals the pull request head or
+  descends from the recorded loop head, and its note names the refused turn.
+- A failed untracked status read with the flag is `needs-owner`, and a task replacement or a new
+  attempt clears the flag before the next turn.
 - No checkpoint commit is published, so unreviewed edits are never presented as committed work.
 - The checkpoint gains the optional `workerRefusalEditsKept` field. Older checkpoints without it
   stay valid.
@@ -109,5 +124,5 @@ Andro Marces
   - Launch carry-over and reset: `startChild` in `src/batch/launch.mjs`
   - Worker note: `WORKER_REFUSAL_UNCOMMITTED_RULE` in `src/batch/worker.mjs`
 - Docs: `docs/reference/batch.md`, `docs/orchestrator/batch-runs.md`, and `docs/reference/usage.md`
-- Tests: `tests/batch/reconcile.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, and `tests/batch/store.test.mjs`
+- Tests: `tests/batch/reconcile.test.mjs`, `tests/batch/controls.test.mjs`, `tests/batch/supervisor.outcomes.test.mjs`, and `tests/batch/store.test.mjs`
 - [ADR Index](README.md)

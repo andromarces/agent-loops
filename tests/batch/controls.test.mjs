@@ -9,6 +9,7 @@ import { runBatchMain } from "../../src/batch/cli.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
   applyStopControl,
+  applyTaskControl,
   createControlRequest,
   readControlRequest,
   removeControlRequest,
@@ -3698,6 +3699,47 @@ test("a gate ENOENT with the manifest still present passes through on release", 
     expect(result.err).not.toContain("No batch b1.");
     expect(await readFile(claim.file, "utf8")).toBe(claim.text);
     expect(await readFile(paths.loop("b1", 1), "utf8")).toBe(checkpointText);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a task replacement clears the kept-edits exception, so the new task never inherits
+// it. Not redundant: the launch carry-over copy is a different transition.
+test("a task replacement clears the kept-edits exception", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-task-flag-"));
+  const paths = batchPaths(root);
+  const manifest = {
+    id: "b1",
+    repo: "C:\\work\\repo",
+    repoKey: "abcabcabcabc",
+    items: [{ key: 1, taskText: null, taskSource: null }],
+  };
+  const loop = {
+    ...queuedLoop(
+      paths,
+      "b1",
+      { kind: "issue", number: 1, key: 1, mode: "work-first", task: null },
+      10,
+    ),
+    workerRefusalEditsKept: true,
+    taskReplacementStopped: false,
+  };
+  try {
+    await createBatchStore(root, manifest, [loop]);
+    const changed = await applyTaskControl({
+      runsRoot: root,
+      manifest,
+      item: 1,
+      request: { task: "A new task.", source: { kind: "inline" } },
+      relaunch: true,
+    });
+    expect(changed).toBe(true);
+    expect(await readLoop(root, "b1", 1)).toMatchObject({
+      task: "A new task.",
+      taskReplacementStopped: true,
+      workerRefusalEditsKept: false,
+    });
   } finally {
     await removePath(root);
   }

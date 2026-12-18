@@ -76,6 +76,7 @@ import {
   batchPaths,
   createBatchStore,
   parseObject,
+  readClaim,
   readLoop,
   readManifest,
   readStoreText,
@@ -1167,6 +1168,22 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     return changed;
   };
 
+  // The reason that this batch does not hold the claim of the loop, or null. It is one read-only
+  // claim read, with no retry or lock (ADR 0299 decision 6).
+  const keptEditsClaimReason = async (issue) => {
+    let claim;
+    try {
+      claim = await readClaim(runsRoot, prepared.repoKey, issue);
+    } catch (err) {
+      return `the claim could not be read: ${err.message}`;
+    }
+    if (!claim.exists) return "the claim is not held by this batch";
+    if (!claim.parsed) return "the claim could not be read";
+    if (claim.record?.batchId !== id) return "the claim is held by another batch";
+    if (claim.live !== true) return "the claim is not held by this batch";
+    return null;
+  };
+
   // Keeps the uncommitted edits of a refused worker turn for the fallback launch. It writes only
   // when the checkpoint does not hold the flag yet (ADR 0299).
   const keepWorkerRefusalEdits = async (issue, loop) => {
@@ -2226,6 +2243,18 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
         };
       } else if (refusedWorkerModel !== null) {
         if (step === "fallback") {
+          const claimReason = await keptEditsClaimReason(issue);
+          if (claimReason !== null) {
+            await markNeedsOwner(issue, claimReason, {
+              evidence: claimReason,
+              extra: {
+                stepsUsed,
+                remainingSteps,
+                prUndeclared: loop.prUndeclared ?? null,
+              },
+            });
+            return;
+          }
           loop = await keepWorkerRefusalEdits(issue, loop);
           attemptWorkerFallback = workerFallback;
           const reason = workerModelRefusedReason(configuredModel);

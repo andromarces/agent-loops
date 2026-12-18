@@ -17,6 +17,7 @@ import { answerDecision, readDecision } from "../../src/batch/decisions.mjs";
 import { loopEntry, queuedLoop } from "../../src/batch/loop-records.mjs";
 import { readBatchStatus } from "../../src/batch/status.mjs";
 import {
+  acquireClaim,
   batchPaths,
   createBatchStore,
   readLoop,
@@ -163,6 +164,11 @@ async function storedRefusedMainWorkTree(prepared, { refused = [] } = {}) {
     startTime: null,
   };
   await createBatchStore(runsRoot, manifest, [loop]);
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
   await writeFile(
     loop.transcript,
     JSON.stringify({
@@ -858,6 +864,89 @@ test("an answered needs-owner decision after a worker refusal resumes with the s
       WORKER_REFUSAL_UNCOMMITTED_RULE,
     );
     expect(second.summary.loops[0].status).toBe("succeeded");
+  } finally {
+    await cleanupRepo();
+  }
+});
+
+// Usefulness: a kept-edits recovery starts no fallback when another batch holds the claim, so the
+// exception never resumes work that this batch does not own. Not redundant: the held-claim case is
+// absent from the fallback tests.
+test("a kept-edits recovery does not launch when another batch holds the claim", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const item = { kind: "issue", number: 1, key: 1, mode: "work-first", task: null };
+  const manifest = storedManifest(
+    prepared,
+    [1],
+    { fallbackWorkerModel: "p/m2" },
+    { refusedWorkerModels: ["p/m1"] },
+  );
+  const loop = {
+    ...queuedLoop(paths, prepared.id, item, 10),
+    status: "running",
+    attempts: 1,
+    stepsUsed: 1,
+    remainingSteps: 9,
+    workTree: recordedWorkTree(prepared, 1),
+    task: "Work 1",
+    pid: null,
+    startTime: null,
+  };
+  await createBatchStore(runsRoot, manifest, [loop]);
+  await writeFile(
+    loop.transcript,
+    JSON.stringify({
+      roles: { worker: { kind: "opencode", model: "p/m1", effort: null } },
+      events: [
+        { type: "action", action: { action: "run_worker" }, stepsUsed: 0 },
+        {
+          type: "result",
+          role: "worker",
+          stepsUsed: 1,
+          result: { role: "worker", status: "error", refusedModel: "p/m1" },
+        },
+        { type: "action", action: { action: "abort", reason: "worker model refused" } },
+        { type: "gate" },
+      ],
+      exitCode: 1,
+    }),
+  );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: "another-batch",
+    repo: prepared.repo,
+    pid: process.pid,
+  });
+  const fallback = childDouble({ exitCode: 0, steps: 1 });
+  try {
+    const { summary } = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({
+          status: "resume",
+          reason: null,
+          pr: null,
+          uncommitted: true,
+          uncommittedSource: "worker-refusal",
+        }),
+        notifier: noNotify,
+        spawn: fallback.spawn,
+        installSignal: false,
+      },
+    });
+    expect(fallback.calls).toHaveLength(0);
+    expect(summary.loops[0]).toMatchObject({ status: "needs-owner" });
+    expect((await readLoop(runsRoot, prepared.id, 1)).reason).toContain("claim");
   } finally {
     await cleanupRepo();
   }
@@ -2097,6 +2186,11 @@ test("a restart before the fallback attempt count write launches the fallback", 
       exitCode: 1,
     }),
   );
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
   const fallback = childDouble({ exitCode: 0, steps: 1 });
   try {
     const resumed = await runBatch({
@@ -2659,6 +2753,11 @@ test("batch resume keeps both fallback selections for the next attempt", async (
     fallbackUsed: true,
     fallbackReviewer,
   };
+  await acquireClaim(runsRoot, prepared.repoKey, 1, {
+    batchId: prepared.id,
+    repo: prepared.repo,
+    pid: process.pid,
+  });
   const child = childDouble({ exitCode: 0 });
   try {
     await createBatchStore(runsRoot, manifest, [loop]);

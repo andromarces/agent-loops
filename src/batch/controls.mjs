@@ -357,6 +357,9 @@ export async function applyTaskControl({
     task: request.task,
     taskText: request.task,
     taskSource: request.source,
+    // A new task never inherits the kept-edits exception of a refused turn
+    // (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    workerRefusalEditsKept: false,
     ...patch,
     ...(relaunch
       ? {

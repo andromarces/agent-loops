@@ -34,6 +34,24 @@ async function ghJson(gh, args, cwd, label) {
 const owner = (reason) => ({ status: "needs-owner", reason, pr: null });
 const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
 
+/**
+ * The reason that the work tree head does not prove the recorded base, or null when it does.
+ * An unreadable base or ancestry read is separate from a proven non-descendant.
+ */
+async function baseAncestryReason(workTree, head, git) {
+  const baseCommit = workTree.base;
+  if (!isCommit(baseCommit)) return "the ancestry of the work tree head could not be read";
+  if (head === baseCommit) return null;
+  const ancestry = await git(["merge-base", "--is-ancestor", baseCommit, head], workTree.path);
+  if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+    return "the ancestry of the work tree head could not be read";
+  }
+  if (ancestry.exitCode !== 0) {
+    return "the work tree head does not descend from the base commit recorded at work-tree creation";
+  }
+  return null;
+}
+
 // The success of a merged pull request, or null when no merged head matches the local branch.
 async function mergedOutcome(merged, workTree, git) {
   for (const pull of merged) {
@@ -115,7 +133,23 @@ async function reconcilePullRequest({ loop, repo, gh, git, state, headsOf }) {
       );
     }
   }
-  if (!state.clean) return owner("the work tree is not clean");
+  if (!state.clean) {
+    if (loop.workerRefusalEditsKept !== true) return owner("the work tree is not clean");
+    // A refused worker turn may keep its edits, but only when the head proves the recorded PR
+    // head chain (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    if (state.head !== view.headRefOid) {
+      if (!isCommit(loop.head)) {
+        return owner("the ancestry of the work tree head could not be read");
+      }
+      const ancestry = await git(["merge-base", "--is-ancestor", loop.head, state.head], repo);
+      if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
+        return owner("the ancestry of the work tree head could not be read");
+      }
+      if (ancestry.exitCode !== 0) {
+        return owner("the work tree head does not descend from the recorded pull request head");
+      }
+    }
+  }
   if (loop.mode === "review-only") {
     if (state.head !== view.headRefOid) {
       return owner(`the local head differs from the head of pull request ${loop.pr}`);
@@ -340,21 +374,8 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
       }
     }
     if (resume && reason === null) {
-      const baseCommit = workTree.base;
-      if (!isCommit(baseCommit)) {
-        reason = "the ancestry of the work tree head could not be read";
-      } else if (state.head !== baseCommit) {
-        const ancestry = await git(
-          ["merge-base", "--is-ancestor", baseCommit, state.head],
-          workTree.path,
-        );
-        if (ancestry.timedOut === true || (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)) {
-          reason = "the ancestry of the work tree head could not be read";
-        } else if (ancestry.exitCode !== 0) {
-          reason =
-            "the work tree head does not descend from the base commit recorded at work-tree creation";
-        }
-      }
+      const ancestryReason = await baseAncestryReason(workTree, state.head, git);
+      if (ancestryReason !== null) reason = ancestryReason;
     }
     if (resume && reason === null) return { status: "resume", reason: null, pr: null };
     return owner(reason ?? "the remote branch could not be read");
@@ -379,10 +400,13 @@ async function reconcileLoopCore({ loop, repo, base, gh, deps = {}, transcript }
     if (remoteHead === null || remoteHead !== state.head) {
       return owner("the remote branch head differs from the local head");
     }
-    // A worker model refusal may keep the edits of the refused turn; another loop must be clean
+    // A worker model refusal may keep the edits of the refused turn, but only with the same
+    // recorded-base ancestry proof as the absent-branch case; another loop must be clean
     // (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
-    if (!state.clean && loop.workerRefusalEditsKept !== true) {
-      return owner("the work tree is not clean");
+    if (!state.clean) {
+      if (loop.workerRefusalEditsKept !== true) return owner("the work tree is not clean");
+      const ancestryReason = await baseAncestryReason(workTree, state.head, git);
+      if (ancestryReason !== null) return owner(ancestryReason);
     }
     // A loop whose only recorded pull request is undeclared keeps the head compare. A
     // required-check gate for that pull request refuses every finish on an unreadable source.
@@ -426,7 +450,12 @@ export async function reconcileLoop(options) {
     ["status", "--porcelain", "--untracked-files=all"],
     workTree.path,
   );
-  const uncommitted = status.timedOut !== true && status.exitCode === 0 && status.stdout !== "";
+  if (status.timedOut === true || status.exitCode !== 0) {
+    // A refusal exception never resumes on an unreadable status without its note. A loop without
+    // that flag keeps the main behavior (adr/0299-keep-the-edits-of-a-refused-worker-turn.md).
+    return workerRefusalEditsKept ? owner("the work tree status could not be read") : result;
+  }
+  const uncommitted = status.stdout !== "";
   if (!uncommitted) return result;
   return {
     ...result,
