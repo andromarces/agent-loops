@@ -1,3 +1,4 @@
+import { watch } from "node:fs";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -1108,6 +1109,12 @@ test("a live answer during the foreground run completes with the overlap report 
     await new Promise((resolve) => setTimeout(resolve, 1));
   };
   const controller = new AbortController();
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stderrLines = [];
+  const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+    stderrLines.push(String(chunk));
+    return stderrWrite(chunk, ...rest);
+  });
   let run;
   try {
     run = runBatch({
@@ -1125,9 +1132,12 @@ test("a live answer during the foreground run completes with the overlap report 
         sleep,
       },
     });
+    // One absolute deadline covers every wait after the run starts.
+    const deadline = performance.now() + 5000;
+    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
     await decisionSeen.promise;
     // Two poll waits prove a poll ran while the settling child still held the loop lock.
-    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), 5000);
+    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), remaining());
     const loop = await readLoop(runsRoot, prepared.id, 1);
     expect(loop.status).toBe("needs-owner");
     const answered = await answerDecision({
@@ -1137,15 +1147,20 @@ test("a live answer during the foreground run completes with the overlap report 
       option: "resume",
     });
     expect(answered.ok).toBe(true);
-    // Force the failing ordering: the recorded pid is already null, so the answer writes a
-    // queued checkpoint while the settling child still holds the loop lock. The poll after that
-    // answer stops the injected sleeps once the lock is found busy, so a quiet window proves it
-    // ran before the hold is released.
-    await pollUntil(async () => {
-      const before = sleepCalls;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      return sleepCalls === before ? true : undefined;
-    }, 5000);
+    // The recorded pid is already null, so the answer writes a queued checkpoint while the
+    // settling child still holds the loop lock. The busy branch prints its line before it
+    // returns, so that line is the deterministic signal that the poll hit the lock. The retry
+    // after the release must then finish the loop.
+    await pollUntil(
+      () =>
+        stderrLines.some(
+          (line) =>
+            line.includes("another resume owns the loop") || line.includes("the loop's own settle"),
+        )
+          ? true
+          : undefined,
+      remaining(),
+    );
     notifierRelease.resolve();
     const resumed = await run;
     const stored = await readManifest(runsRoot, prepared.id);
@@ -1162,6 +1177,116 @@ test("a live answer during the foreground run completes with the overlap report 
     expect(resumed.summary.overlapGroups).toEqual([]);
     expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
   } finally {
+    stderrSpy.mockRestore();
+    controller.abort();
+    notifierRelease.resolve();
+    await run?.catch(() => {});
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a settle release that lands while the lock acquisition is in flight must requeue
+// the answered loop, not strand it as a held-lock skip. Not redundant: every other lock case
+// releases the lock before or after the attempt, never during it.
+test("a settle release during the lock attempt requeues the answered loop", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const first = childDouble({ exitCode: 4, pr: 42 });
+  const continued = childDouble();
+  const children = [first, continued];
+  let spawnIndex = 0;
+  const spawn = (options) => children[Math.min(spawnIndex++, children.length - 1)].spawn(options);
+  const decisionSeen = deferred();
+  const notifierRelease = deferred();
+  const notifier = async (event) => {
+    if (event.kind !== "decision") return { spawned: false, ok: true };
+    decisionSeen.resolve();
+    await notifierRelease.promise;
+    return { spawned: false, ok: true };
+  };
+  let clock = 0;
+  let sleepCalls = 0;
+  let answerInSleep = null;
+  const answeredInSleep = deferred();
+  const sleep = async (ms) => {
+    clock += ms;
+    sleepCalls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    if (answerInSleep === null) return;
+    const request = answerInSleep;
+    answerInSleep = null;
+    const answered = await answerDecision(request);
+    // The answer is on disk at the end of this sleep, so the poll that follows is the first
+    // one to schedule the loop. Its lock attempt writes a temp file beside the lock before
+    // the long read; that event ends the notification hold while the read is still open.
+    watcher = watch(loopsDir, (_event, name) => {
+      if (
+        typeof name === "string" &&
+        name.startsWith("issue-1.resume.lock.") &&
+        name.endsWith(".tmp")
+      ) {
+        notifierRelease.resolve();
+      }
+    });
+    answeredInSleep.resolve(answered);
+  };
+  const controller = new AbortController();
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stderrLines = [];
+  const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+    stderrLines.push(String(chunk));
+    return stderrWrite(chunk, ...rest);
+  });
+  const loopsDir = join(runsRoot, "batches", prepared.id, "loops");
+  await mkdir(loopsDir, { recursive: true });
+  let watcher = null;
+  let run;
+  try {
+    run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier,
+        spawn,
+        installSignal: false,
+        signal: controller.signal,
+        pollIntervalMs: 10,
+        now: () => clock,
+        sleep,
+      },
+    });
+    const deadline = performance.now() + 5000;
+    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
+    await decisionSeen.promise;
+    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), remaining());
+    const loop = await readLoop(runsRoot, prepared.id, 1);
+    expect(loop.status).toBe("needs-owner");
+    // A large lock file keeps the busy read open long enough for the held notification to end
+    // inside it, so the acquisition starts while the own lock is held and returns after it.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    await writeFile(lockFile, Buffer.alloc(128 * 1024 * 1024));
+    answerInSleep = {
+      runsRoot,
+      batchId: prepared.id,
+      decisionId: loop.decision,
+      option: "resume",
+    };
+    expect((await answeredInSleep.promise).ok).toBe(true);
+    // The window branch names the released lock. A skip would never print it.
+    await pollUntil(
+      () =>
+        stderrLines.some((line) => line.includes("released the lock; requeued")) ? true : undefined,
+      remaining(),
+    );
+    const resumed = await run;
+    expect(resumed.exitCode).toBe(0);
+    expect(resumed.summary.status).toBe("completed");
+  } finally {
+    watcher?.close();
+    stderrSpy.mockRestore();
     controller.abort();
     notifierRelease.resolve();
     await run?.catch(() => {});
