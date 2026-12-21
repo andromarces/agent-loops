@@ -2119,7 +2119,11 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
     const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
     if (release === null) {
-      lockSkipped.add(issue);
+      // A lock that this supervisor's own settling chain holds is transient: the release
+      // requeues the loop, so no skip outlives it (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+      // Any other held lock keeps the skip and the paused report.
+      if (loopLocks.has(issue)) pendingRequeue.add(issue);
+      else lockSkipped.add(issue);
       progress(`issue ${issue}: another resume owns the loop`);
       return;
     }

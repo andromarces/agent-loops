@@ -1137,9 +1137,27 @@ test("a live answer during the foreground run completes with the overlap report 
       option: "resume",
     });
     expect(answered.ok).toBe(true);
+    // Force the failing ordering: the recorded pid is already null, so the answer writes a
+    // queued checkpoint while the settling child still holds the loop lock. The poll after that
+    // answer stops the injected sleeps once the lock is found busy, so a quiet window proves it
+    // ran before the hold is released.
+    await pollUntil(async () => {
+      const before = sleepCalls;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return sleepCalls === before ? true : undefined;
+    }, 5000);
     notifierRelease.resolve();
     const resumed = await run;
-    expect(resumed.exitCode).toBe(0);
+    const stored = await readManifest(runsRoot, prepared.id);
+    // Names the state behind a failing exit code: the summary status, the pause reason, and
+    // every loop state. The exit code must still be 0.
+    const loopStates = resumed.summary.loops
+      .map((entry) => `${entry.issue}: ${entry.status} (${entry.reason ?? "no reason"})`)
+      .join("; ");
+    expect(
+      resumed.exitCode,
+      `exit ${resumed.exitCode}, status ${resumed.summary.status}, pause reason ${stored.pauseReason ?? "none"}, loops ${loopStates}`,
+    ).toBe(0);
     expect(resumed.summary.status).toBe("completed");
     expect(resumed.summary.overlapGroups).toEqual([]);
     expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
