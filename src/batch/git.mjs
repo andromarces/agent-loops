@@ -26,18 +26,23 @@ export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
   });
   // The pid is read before the await, because the settled result does not carry it. A failed read
   // then names the process that ran, so its pid can be matched against a recorded kill.
-  const pid = Number.isInteger(run?.pid) ? run.pid : undefined;
+  const pid = Number.isInteger(run?.pid) && run.pid > 0 ? run.pid : undefined;
   const result = await run;
   const stdout = String(result.stdout ?? "");
   const stderr = String(result.stderr ?? "");
+  // execa reports a fractional duration from a high-resolution clock. It is kept as whole ms,
+  // and any finite non-negative value is accepted.
+  const duration = Number(result.durationMs);
   return {
     exitCode: result.exitCode,
     stdout: raw ? stdout : stdout.trim(),
     stderr: stderr.trim(),
     timedOut: Boolean(result.timedOut),
     pid,
-    durationMs: Number.isInteger(result.durationMs) ? result.durationMs : undefined,
-    stderrBytes: Buffer.byteLength(stderr),
+    durationMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration) : undefined,
+    // Bytes of the stderr that execa returned: it strips one final newline, so this count
+    // excludes that newline. The name states it.
+    stderrBytesStripped: Buffer.byteLength(stderr),
   };
 }
 

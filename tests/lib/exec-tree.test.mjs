@@ -7,7 +7,7 @@ import { expect, test, vi } from "vite-plus/test";
 import {
   endDescendantTrees,
   endSubprocessTree,
-  formatProcessEndEvents,
+  formatProcessEndEvent,
   killLiveTrees,
   killTreeOnExit,
   processTableRows,
@@ -248,21 +248,24 @@ test.skipIf(!IS_WINDOWS)(
 );
 
 // Usefulness: each Windows taskkill attempt is kept with its pid and result, bounded to the last
-// entries, so a later failed read can be matched against a pid that a kill targeted after reuse.
+// entries, so a later failed read can be correlated with a pid that a kill targeted after reuse.
 // Not redundant: no other test reads the record, and a stale pid that taskkill still ended is
-// otherwise invisible.
+// otherwise invisible. The injected run records 12 attempts with no process and no per-record bound.
 test.skipIf(!IS_WINDOWS)("a taskkill attempt is recorded and the record stays bounded", () => {
   for (let index = 0; index < 12; index += 1) {
     const pid = 999999901 + index * 2;
     endSubprocessTree(
       Object.assign(Promise.resolve({}), { pid, exitCode: null, signalCode: null }),
+      { taskkill: () => ({ status: 128 }) },
     );
   }
   const events = recentProcessEndEvents();
   expect(events).toHaveLength(8);
   expect(events.at(-1)).toMatchObject({ pid: 999999923, status: 128 });
   expect(events[0].pid).toBe(999999909);
-  expect(formatProcessEndEvents()).toMatch(/\d\d:\d\d:\d\d\.\d\d\d pid 999999923 exit 128/);
+  expect(formatProcessEndEvent(events.at(-1))).toMatch(
+    /^\d\d:\d\d:\d\d\.\d\d\d pid 999999923 exit 128$/,
+  );
 });
 
 // Usefulness: the exit handler never signals a child that already exited, because the OS can

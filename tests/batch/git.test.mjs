@@ -390,6 +390,27 @@ afterAll(async () => {
   for (const dir of scenarioDirs.splice(0)) await removePath(dir);
 });
 
+// Usefulness: a failed Git read reports a whole-ms duration for a fractional one and the stderr
+// bytes after execa's one final-newline strip, so a capture neither loses a fraction nor counts a
+// byte that was not returned. Not redundant: no other test reads these fields.
+test("a failed Git read reports its whole-ms duration and its stripped stderr bytes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "batch-git-read-"));
+  try {
+    const read = await git(["status"], dir);
+    expect(read.exitCode).not.toBe(0);
+    expect(read.durationMs).toBeDefined();
+    expect(Number.isInteger(read.durationMs)).toBe(true);
+    expect(read.durationMs).toBeGreaterThanOrEqual(0);
+    expect(Number.isInteger(read.pid)).toBe(true);
+    expect(read.pid).toBeGreaterThan(0);
+    // The fatal line ends with one newline, which execa strips, and the field counts the bytes
+    // that stay: the returned stderr without trailing space. One byte more would count the strip.
+    expect(read.stderrBytesStripped).toBe(Buffer.byteLength(read.stderr));
+  } finally {
+    await removePath(dir);
+  }
+});
+
 // Usefulness: a local tag that blocks a followed remote tag never fails the branch fetch.
 test("a branch fetch follows no tag", () => {
   expect(scenarios.tagFollow.fetched).toBe(scenarios.tagFollow.head);

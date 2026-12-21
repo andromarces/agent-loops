@@ -429,18 +429,22 @@ test("a failed post-reviewer read pauses and starts no later reviewer", async ()
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
-// Usefulness: a failed checkout read logs the recent Windows process-tree ends with their pids, so
-// a capture can match the pid of the failed Git read against a kill that the OS reassigned. Not
-// redundant: the reason text names no such record, and no other test logs it.
+// Usefulness: a failed checkout read logs one line per Windows process-tree end, so the 300-character
+// log cut cannot drop a pid that a capture correlates with the failed Git read. Not redundant: the
+// reason text names no such record, and no other test logs it.
 test.skipIf(process.platform !== "win32")(
-  "a failed checkout read logs the recent process-tree ends",
+  "a failed checkout read logs one line per process-tree end",
   async () => {
     const prepared = await preparedAudit();
     const runsRoot = join(prepared.workTreeRoot, "runs");
     const gh = fakeGh();
-    endSubprocessTree(
-      Object.assign(Promise.resolve({}), { pid: 999999925, exitCode: null, signalCode: null }),
-    );
+    const pids = [999999901, 999999909, 999999917, 999999925];
+    for (const pid of pids) {
+      endSubprocessTree(
+        Object.assign(Promise.resolve({}), { pid, exitCode: null, signalCode: null }),
+        { taskkill: () => ({ status: 128 }) },
+      );
+    }
     const { exitCode, summary, stderr } = await runAuditCaptured({
       prepared,
       runsRoot,
@@ -460,7 +464,13 @@ test.skipIf(process.platform !== "win32")(
 
     expect(exitCode, failureMessage(summary, stderr)).toBe(1);
     expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
-    expect(stderr).toMatch(/process-tree ends: .*pid 999999925 exit 128/);
+    const lines = stderr.split("\n").filter((line) => line.includes("process-tree end"));
+    expect(lines).toHaveLength(pids.length);
+    for (const pid of pids) {
+      expect(lines.filter((line) => line.includes(`pid ${pid} `))).toHaveLength(1);
+    }
+    expect(lines.every((line) => line.trimEnd().endsWith("exit 128"))).toBe(true);
+    expect(stderr).toMatch(/process-tree end \d\d:\d\d:\d\d\.\d\d\d pid 999999925 exit 128/);
   },
 );
 

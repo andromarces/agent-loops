@@ -36,19 +36,14 @@ export function recentProcessEndEvents() {
 }
 
 /**
- * The last `limit` process-end attempts as one line, each with a UTC time of day, its pid, and its
- * result, or an empty string when none was recorded. The default keeps a log line short.
- * @param {number} [limit]
+ * One process-end attempt as one short line: a UTC time of day, its pid, and its result. One line
+ * per record keeps every pid inside the 300-character log bound.
+ * @param {{ at: number, pid: number, status: number | string }} event
  * @returns {string}
  */
-export function formatProcessEndEvents(limit = 4) {
-  return processEndEvents
-    .slice(-Math.max(1, limit))
-    .map(({ at, pid, status }) => {
-      const time = new Date(at).toISOString().slice(11, 23);
-      return `${time} pid ${pid} ${typeof status === "number" ? `exit ${status}` : `error ${status}`}`;
-    })
-    .join("; ");
+export function formatProcessEndEvent({ at, pid, status }) {
+  const time = new Date(at).toISOString().slice(11, 23);
+  return `${time} pid ${pid} ${typeof status === "number" ? `exit ${status}` : `error ${status}`}`;
 }
 
 const liveRuns = new Set();
@@ -398,7 +393,7 @@ function onParentSigTerm() {
   process.kill(process.pid, "SIGTERM");
 }
 
-function killTree(subprocess) {
+function killTree(subprocess, { taskkill = runTaskkillSync } = {}) {
   if (process.platform !== "win32") {
     // execa signals the process group when the run set `killDescendants`, else the direct child.
     // It returns false, and never throws, when the signal reaches no process.
@@ -419,11 +414,7 @@ function killTree(subprocess) {
     subprocess.kill();
     return;
   }
-  const result = spawnSync(file, ["/pid", String(pid), "/T", "/F"], {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: TASKKILL_TIMEOUT_MS,
-  });
+  const result = taskkill(file, pid) ?? {};
   recordProcessEndEvent({
     at: Date.now(),
     pid,
@@ -441,12 +432,24 @@ function killTree(subprocess) {
   }
 }
 
+// The real Windows kill: one `taskkill /T /F` of the pid, bounded at 5 s.
+function runTaskkillSync(file, pid) {
+  return spawnSync(file, ["/pid", String(pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+    timeout: TASKKILL_TIMEOUT_MS,
+  });
+}
+
 /**
  * Ends the process tree of one subprocess now, on every platform: SIGKILL to its process group on
  * POSIX, or `taskkill /T /F` on Windows. Safe for a child that already ended.
+ * `deps.taskkill` replaces the Windows `taskkill` run for an in-process test of the record.
+ * @param {object} subprocess
+ * @param {{ taskkill?: (file: string, pid: number) => { error?: { code?: string }, status?: number } }} [deps]
  */
-export function endSubprocessTree(subprocess) {
-  killTree(subprocess);
+export function endSubprocessTree(subprocess, deps = {}) {
+  killTree(subprocess, deps);
 }
 
 /**

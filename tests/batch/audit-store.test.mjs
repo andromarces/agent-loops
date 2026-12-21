@@ -337,9 +337,9 @@ test("a status-only failure keeps the HEAD exit code and no empty note", async (
   );
 });
 
-// Usefulness: a silent failed read names its empty stderr, duration, and pid, so the next Windows
-// capture can match it against a taskkill record of a reused pid. Not redundant: the exact-text
-// case above supplies none of these fields.
+// Usefulness: a silent failed read names its empty stderr, its fractional duration in whole ms,
+// and its pid, so the next Windows capture can be correlated with a taskkill record of a reused
+// pid. Not redundant: the exact-text case above supplies none of these fields.
 test("a silent failed read names its stderr, duration, and pid", async () => {
   const revision = "a".repeat(40);
   const checkout = await readAuditCheckout("work-tree", revision, {
@@ -355,8 +355,8 @@ test("a silent failed read names its stderr, duration, and pid", async () => {
         stdout: "",
         stderr: "",
         timedOut: false,
-        stderrBytes: 0,
-        durationMs: 87,
+        stderrBytesStripped: 0,
+        durationMs: 61.2471,
         pid: 4242,
       };
     },
@@ -364,7 +364,7 @@ test("a silent failed read names its stderr, duration, and pid", async () => {
 
   expect(checkout.kind).toBe("failed");
   expect(checkoutStopReason(checkout)).toBe(
-    "the audit checkout read failed: git rev-parse HEAD exit 0; git status --porcelain exit 1 (stderr 0 bytes, 87 ms, pid 4242)",
+    "the audit checkout read failed: git rev-parse HEAD exit 0; git status --porcelain exit 1 (stderr 0 bytes without the final newline, 61 ms, pid 4242)",
   );
 });
 

@@ -8,7 +8,7 @@ import { defaultAgents } from "../agents/index.mjs";
 import { invoke } from "../child-turn.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import { formatProcessEndEvents } from "../lib/exec-tree.mjs";
+import { formatProcessEndEvent, recentProcessEndEvents } from "../lib/exec-tree.mjs";
 import { logError, logInfo, logWarn } from "../lib/log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
@@ -193,16 +193,27 @@ function reviewerSandboxMode(kind, reviewerSandbox) {
   return reviewerSandbox ?? "none";
 }
 
+// The newest Windows process-tree ends that a failed checkout read logs.
+const PROCESS_END_EVENTS_LOGGED = 4;
+
 /**
- * The stop text of a failed checkout read, logged with the recent Windows process-tree end
- * attempts. A pid that a kill targeted can then be matched against the pid of the failed Git
- * command, which shows a kill of a pid that the OS reassigned. The line stays bounded: the reason
- * names exit codes, byte counts, durations, and pids, and exec-tree keeps the last attempts.
+ * The stop text of a failed checkout read, logged with the recent Windows process-tree ends, one
+ * line per attempt, so the 300-character cut of a log line never drops a pid. A pid that a kill
+ * targeted can be correlated with the pid of the failed Git command: that is evidence of a kill of
+ * a pid that the OS reassigned, not proof, because a taskkill can exit 128 and kill nothing. The
+ * reason names only exit codes, byte counts, durations, and pids.
  */
 function checkoutReadFailure(auditId, checkout) {
   const reason = checkoutStopReason(checkout);
-  const events = formatProcessEndEvents();
-  logWarn(`audit ${auditId}: ${reason}${events === "" ? "" : `; process-tree ends: ${events}`}`);
+  logWarn(`audit ${auditId}: ${reason}`);
+  const events = recentProcessEndEvents().slice(-PROCESS_END_EVENTS_LOGGED);
+  if (events.length === 0) {
+    logWarn(`audit ${auditId}: no process-tree end recorded`);
+    return reason;
+  }
+  for (const event of events) {
+    logWarn(`audit ${auditId}: process-tree end ${formatProcessEndEvent(event)}`);
+  }
   return reason;
 }
 

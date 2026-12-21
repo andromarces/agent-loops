@@ -234,15 +234,25 @@ function checkoutState(state, revision) {
 }
 
 function readResult(read) {
+  const ms = wholeMs(read.durationMs);
   return {
     exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
     timedOut: read.timedOut === true,
     // The capture fields are kept only when the read supplied them, so a record stays the same
     // text when they are absent.
-    ...(Number.isInteger(read.pid) ? { pid: read.pid } : {}),
-    ...(Number.isInteger(read.durationMs) ? { durationMs: read.durationMs } : {}),
-    ...(Number.isInteger(read.stderrBytes) ? { stderrBytes: read.stderrBytes } : {}),
+    ...(Number.isInteger(read.pid) && read.pid > 0 ? { pid: read.pid } : {}),
+    ...(ms === null ? {} : { durationMs: ms }),
+    ...(Number.isInteger(read.stderrBytesStripped) && read.stderrBytesStripped >= 0
+      ? { stderrBytesStripped: read.stderrBytesStripped }
+      : {}),
   };
+}
+
+// A whole-ms duration, floored only by rounding, or null for a value that is not finite and
+// non-negative. A fractional duration from a high-resolution clock is kept, not dropped.
+function wholeMs(value) {
+  const ms = typeof value === "number" ? value : Number.NaN;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
 }
 
 function countPorcelainPaths(stdout) {
@@ -281,7 +291,9 @@ function describeRead(command, read) {
   const notes = [];
   if (read?.timedOut) notes.push("timeout");
   if (read?.empty) notes.push("no commit id");
-  if (Number.isInteger(read?.stderrBytes)) notes.push(`stderr ${read.stderrBytes} bytes`);
+  if (Number.isInteger(read?.stderrBytesStripped)) {
+    notes.push(`stderr ${read.stderrBytesStripped} bytes without the final newline`);
+  }
   if (Number.isInteger(read?.durationMs)) notes.push(`${read.durationMs} ms`);
   if (Number.isInteger(read?.pid)) notes.push(`pid ${read.pid}`);
   return `${command} ${code}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
