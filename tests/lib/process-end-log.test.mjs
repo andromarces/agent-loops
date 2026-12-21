@@ -134,11 +134,9 @@ test("a record written by another process is read here", async () => {
   const deadline = Date.now() + 10_000;
   const closed = once(child, "close");
   const remaining = Math.floor(deadline - Date.now());
-  if (remaining < 1) {
-    child.kill("SIGKILL");
-    throw new Error("the child deadline expired before the wait");
-  }
-  if (!(await within(closed, remaining))) {
+  // One expiry path: when no whole ms remains, no timer starts, and every expiry kills the child
+  // and awaits its close inside the same 5 s final bound before the test fails.
+  if (remaining < 1 || !(await within(closed, remaining))) {
     child.kill("SIGKILL");
     await within(closed, 5000);
     throw new Error("the child did not close within its deadline");

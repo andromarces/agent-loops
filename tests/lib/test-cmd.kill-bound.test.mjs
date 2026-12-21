@@ -113,6 +113,12 @@ test("a timeout kill records the requested kill of the command pid", async () =>
   const dir = await trackedTempDir("test-cmd-record-", dirs);
   const saved = process.env[PROCESS_END_LOG_ENV];
   process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  // The record is Windows-only, so the case asserts it on every OS with the same stub the POSIX
+  // case uses. Git returns the fixed result, and the command child is mocked, so the stubbed
+  // platform starts no taskkill and no other process.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  state.fixedGit = true;
+  Object.defineProperty(process, "platform", { value: "win32" });
   try {
     await runTestCmd({ command: "stuck-command", timeoutSeconds: 0.05, cwd, killGraceMs: 100 });
     const entries = readProcessEnds({
@@ -122,6 +128,8 @@ test("a timeout kill records the requested kill of the command pid", async () =>
     });
     expect(entries).toContainEqual(expect.objectContaining({ pid: 4242, status: "requested" }));
   } finally {
+    Object.defineProperty(process, "platform", platform);
+    state.fixedGit = false;
     if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
     else process.env[PROCESS_END_LOG_ENV] = saved;
   }
