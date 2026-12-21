@@ -42,6 +42,30 @@ import {
 } from "./supervisor-helpers.mjs";
 
 const lockHook = vi.hoisted(() => ({ current: null }));
+const pollSpan = vi.hoisted(() => ({ inPoll: false }));
+
+// Marks the async span of the wait poll, so a lock hook can tell the pending-decision lock check
+// (inside waits.poll) from the scheduling acquisition (after the poll returns).
+vi.mock("../../src/batch/wait-polling.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    createWaitPolling: (options) => {
+      const waits = actual.createWaitPolling(options);
+      return {
+        ...waits,
+        poll: async (pollOptions) => {
+          pollSpan.inPoll = true;
+          try {
+            return await waits.poll(pollOptions);
+          } finally {
+            pollSpan.inPoll = false;
+          }
+        },
+      };
+    },
+  };
+});
 
 // Wraps the real state lock so one case can force an ordering around one acquisition. With no
 // hook set every call is the original, so the other cases are unchanged.
@@ -1146,9 +1170,13 @@ function lockHookFor(suffix, budget, { hold = false } = {}) {
   const released = deferred();
   lockHook.current = async (file, options, original) => {
     budget.left(`the lock acquisition of ${file}`);
+    // The pending-decision lock check runs inside waits.poll; the scheduling acquisition runs
+    // from runOne after the poll returns. Only the latter may consume an armed hold.
+    const inPoll = pollSpan.inPoll;
     const result = await original(file, options);
     if (!String(file).endsWith(suffix)) return result;
     if (result === null) {
+      if (inPoll) return result;
       if (!state.armed) return result;
       busy.resolve();
       if (!hold) return result;
@@ -1323,12 +1351,12 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
     if (signal?.aborted || locks.state.done || answerInSleep === null) return;
     const request = answerInSleep;
     answerInSleep = null;
+    // Armed before the answer can be visible: the control timer can abandon this sleep while
+    // answerDecision still runs, and the poll then reaches the scheduling lock first. The hook
+    // ignores acquisitions made inside the poll, so only the scheduling path consumes the hold.
+    locks.state.armed = true;
     const answered = await budget.race(answerDecision(request), "the decision answer");
     if (locks.state.done) return;
-    // The answer is on disk at the end of this sleep, so the next poll is the first one to
-    // schedule the loop. Its acquisition is held by the own settle at the start and returns
-    // only after that release completed.
-    locks.state.armed = true;
     answeredInSleep.resolve(answered);
   };
   const controller = new AbortController();
