@@ -1,4 +1,3 @@
-import { watch } from "node:fs";
 import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
@@ -41,6 +40,23 @@ import {
   waitForStatus,
   waitPrepared,
 } from "./supervisor-helpers.mjs";
+
+const lockHook = vi.hoisted(() => ({ current: null }));
+
+// Wraps the real state lock so one case can force an ordering around one acquisition. With no
+// hook set every call is the original, so the other cases are unchanged.
+vi.mock("../../src/lib/state-lock.mjs", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    tryStateLock: (file, options) => {
+      const hook = lockHook.current;
+      return hook === null
+        ? actual.tryStateLock(file, options)
+        : hook(file, options, actual.tryStateLock);
+    },
+  };
+});
 
 // Usefulness: a resume spends only the remaining budget on the same transcript.
 test("a resume with 3 of 10 steps spent passes --max-steps 7 and the same transcript", async () => {
@@ -1081,6 +1097,30 @@ test("a needs-owner loop owned by another resume reports paused", async () => {
   }
 });
 
+// One absolute deadline for every wait of a case. A wait never starts with less than one
+// whole millisecond left, because a zero timeout means no timeout in src/lib/exec.mjs.
+function sharedBudget(totalMs, label) {
+  const deadline = performance.now() + totalMs;
+  const remaining = () => Math.floor(deadline - performance.now());
+  const left = (what) => {
+    const ms = remaining();
+    if (ms < 1) throw new Error(`the ${label} budget of ${totalMs} ms expired before ${what}`);
+    return ms;
+  };
+  return {
+    // Races one await against the remaining budget, so a late settle is refused.
+    async race(promise, what) {
+      const guarded = Promise.resolve(promise);
+      guarded.catch(() => {});
+      return await within(guarded, left(what), what);
+    },
+    // One poll with fresh reads inside the remaining budget.
+    poll(check, what) {
+      return pollUntil(check, left(what), what);
+    },
+  };
+}
+
 // Usefulness: a decision answered while the foreground supervisor runs, whose continuation
 // finishes with its siblings, leaves that supervisor completed with the overlap report stored.
 test("a live answer during the foreground run completes with the overlap report stored", async () => {
@@ -1101,20 +1141,32 @@ test("a live answer during the foreground run completes with the overlap report 
     await notifierRelease.promise;
     return { spawned: false, ok: true };
   };
+  const budget = sharedBudget(5000, "live answer");
   let clock = 0;
   let sleepCalls = 0;
+  let answerInSleep = null;
+  const answeredInSleep = deferred();
+  const busyAttempt = deferred();
   const sleep = async (ms) => {
     clock += ms;
     sleepCalls += 1;
     await new Promise((resolve) => setTimeout(resolve, 1));
+    if (answerInSleep === null) return;
+    const request = answerInSleep;
+    answerInSleep = null;
+    const answered = await budget.race(answerDecision(request), "the decision answer");
+    // The answer is on disk at the end of this sleep, so the next poll is the first one to
+    // schedule the loop. Its busy acquisition resolves the signal below.
+    lockHook.current = async (file, options, original) => {
+      const result = await original(file, options);
+      if (result === null && String(file).endsWith("issue-1.resume.lock")) {
+        busyAttempt.resolve();
+      }
+      return result;
+    };
+    answeredInSleep.resolve(answered);
   };
   const controller = new AbortController();
-  const stderrWrite = process.stderr.write.bind(process.stderr);
-  const stderrLines = [];
-  const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
-    stderrLines.push(String(chunk));
-    return stderrWrite(chunk, ...rest);
-  });
   let run;
   try {
     run = runBatch({
@@ -1132,38 +1184,25 @@ test("a live answer during the foreground run completes with the overlap report 
         sleep,
       },
     });
-    // One absolute deadline covers every wait after the run starts.
-    const deadline = performance.now() + 5000;
-    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
-    await decisionSeen.promise;
+    await budget.race(decisionSeen.promise, "the decision notification");
     // Two poll waits prove a poll ran while the settling child still held the loop lock.
-    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), remaining());
-    const loop = await readLoop(runsRoot, prepared.id, 1);
+    await budget.poll(() => (sleepCalls >= 2 ? true : undefined), "two poll waits");
+    const loop = await budget.race(readLoop(runsRoot, prepared.id, 1), "the loop checkpoint");
     expect(loop.status).toBe("needs-owner");
-    const answered = await answerDecision({
+    answerInSleep = {
       runsRoot,
       batchId: prepared.id,
       decisionId: loop.decision,
       option: "resume",
-    });
-    expect(answered.ok).toBe(true);
+    };
+    expect((await budget.race(answeredInSleep.promise, "the decision answer")).ok).toBe(true);
     // The recorded pid is already null, so the answer writes a queued checkpoint while the
-    // settling child still holds the loop lock. The busy branch prints its line before it
-    // returns, so that line is the deterministic signal that the poll hit the lock. The retry
-    // after the release must then finish the loop.
-    await pollUntil(
-      () =>
-        stderrLines.some(
-          (line) =>
-            line.includes("another resume owns the loop") || line.includes("the loop's own settle"),
-        )
-          ? true
-          : undefined,
-      remaining(),
-    );
+    // settling child still holds the loop lock. The busy attempt must be requeued, not kept as
+    // a held-lock skip.
+    await budget.race(busyAttempt.promise, "the busy lock attempt");
     notifierRelease.resolve();
-    const resumed = await run;
-    const stored = await readManifest(runsRoot, prepared.id);
+    const resumed = await budget.race(run, "the batch run");
+    const stored = await budget.race(readManifest(runsRoot, prepared.id), "the batch manifest");
     // Names the state behind a failing exit code: the summary status, the pause reason, and
     // every loop state. The exit code must still be 0.
     const loopStates = resumed.summary.loops
@@ -1175,9 +1214,11 @@ test("a live answer during the foreground run completes with the overlap report 
     ).toBe(0);
     expect(resumed.summary.status).toBe("completed");
     expect(resumed.summary.overlapGroups).toEqual([]);
-    expect((await readManifest(runsRoot, prepared.id)).overlapGroups).toEqual([]);
+    expect(
+      (await budget.race(readManifest(runsRoot, prepared.id), "the batch manifest")).overlapGroups,
+    ).toEqual([]);
   } finally {
-    stderrSpy.mockRestore();
+    lockHook.current = null;
     controller.abort();
     notifierRelease.resolve();
     await run?.catch(() => {});
@@ -1205,10 +1246,12 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
     await notifierRelease.promise;
     return { spawned: false, ok: true };
   };
+  const budget = sharedBudget(5000, "settle release");
   let clock = 0;
   let sleepCalls = 0;
   let answerInSleep = null;
   const answeredInSleep = deferred();
+  const attemptHeld = deferred();
   const sleep = async (ms) => {
     clock += ms;
     sleepCalls += 1;
@@ -1216,31 +1259,28 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
     if (answerInSleep === null) return;
     const request = answerInSleep;
     answerInSleep = null;
-    const answered = await answerDecision(request);
-    // The answer is on disk at the end of this sleep, so the poll that follows is the first
-    // one to schedule the loop. Its lock attempt writes a temp file beside the lock before
-    // the long read; that event ends the notification hold while the read is still open.
-    watcher = watch(loopsDir, (_event, name) => {
-      if (
-        typeof name === "string" &&
-        name.startsWith("issue-1.resume.lock.") &&
-        name.endsWith(".tmp")
-      ) {
-        notifierRelease.resolve();
-      }
-    });
+    const answered = await budget.race(answerDecision(request), "the decision answer");
+    // The answer is on disk at the end of this sleep, so the next poll is the first one to
+    // schedule the loop. Its acquisition is held by the own settle at the start and waits
+    // here until that lock is gone, so it returns busy after the release.
+    lockHook.current = async (file, options, original) => {
+      const result = await original(file, options);
+      if (result !== null || !String(file).endsWith("issue-1.resume.lock")) return result;
+      attemptHeld.resolve();
+      await budget.poll(async () => {
+        try {
+          await stat(file);
+          return undefined;
+        } catch (err) {
+          if (err?.code === "ENOENT") return true;
+          throw err;
+        }
+      }, "the own lock release");
+      return result;
+    };
     answeredInSleep.resolve(answered);
   };
   const controller = new AbortController();
-  const stderrWrite = process.stderr.write.bind(process.stderr);
-  const stderrLines = [];
-  const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
-    stderrLines.push(String(chunk));
-    return stderrWrite(chunk, ...rest);
-  });
-  const loopsDir = join(runsRoot, "batches", prepared.id, "loops");
-  await mkdir(loopsDir, { recursive: true });
-  let watcher = null;
   let run;
   try {
     run = runBatch({
@@ -1258,42 +1298,30 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
         sleep,
       },
     });
-    const deadline = performance.now() + 5000;
-    const remaining = () => Math.max(1, Math.floor(deadline - performance.now()));
-    await decisionSeen.promise;
-    await pollUntil(() => (sleepCalls >= 2 ? true : undefined), remaining());
-    const loop = await readLoop(runsRoot, prepared.id, 1);
+    await budget.race(decisionSeen.promise, "the decision notification");
+    await budget.poll(() => (sleepCalls >= 2 ? true : undefined), "two poll waits");
+    const loop = await budget.race(readLoop(runsRoot, prepared.id, 1), "the loop checkpoint");
     expect(loop.status).toBe("needs-owner");
-    // A large lock file keeps the busy read open long enough for the held notification to end
-    // inside it, so the acquisition starts while the own lock is held and returns after it.
-    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
-    await writeFile(lockFile, Buffer.alloc(128 * 1024 * 1024));
     answerInSleep = {
       runsRoot,
       batchId: prepared.id,
       decisionId: loop.decision,
       option: "resume",
     };
-    expect((await answeredInSleep.promise).ok).toBe(true);
-    // The window branch names the released lock. A skip would never print it.
-    await pollUntil(
-      () =>
-        stderrLines.some((line) => line.includes("released the lock; requeued")) ? true : undefined,
-      remaining(),
-    );
-    const resumed = await run;
+    expect((await budget.race(answeredInSleep.promise, "the decision answer")).ok).toBe(true);
+    await budget.race(attemptHeld.promise, "the busy lock attempt");
+    notifierRelease.resolve();
+    const resumed = await budget.race(run, "the batch run");
     expect(resumed.exitCode).toBe(0);
     expect(resumed.summary.status).toBe("completed");
   } finally {
-    watcher?.close();
-    stderrSpy.mockRestore();
+    lockHook.current = null;
     controller.abort();
     notifierRelease.resolve();
     await run?.catch(() => {});
     await cleanupRepo(repo);
   }
 });
-
 // Shared setup of the resume-lock finalization cases: loop 1 starts in `status` and loop 2 is a
 // fresh queued sibling. `body` runs while loop 1's lock is held across the startup refresh and
 // loop 2 is live, and it may release the lock once.
