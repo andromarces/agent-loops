@@ -1192,28 +1192,32 @@ test("a live answer during the foreground run completes with the overlap report 
     return { spawned: false, ok: true };
   };
   const budget = sharedBudget(5000, "live answer");
-  const locks = lockHookFor("issue-1.resume.lock", budget);
   let clock = 0;
   let sleepCalls = 0;
   let answerInSleep = null;
+  let done = false;
   const answeredInSleep = deferred();
-  const sleep = async (ms) => {
+  const sleep = async (ms, signal) => {
     clock += ms;
     sleepCalls += 1;
     await new Promise((resolve) => setTimeout(resolve, 1));
-    if (answerInSleep === null || locks.state.done) return;
+    // A poll wait that the control sleep abandoned must not write the answer.
+    if (signal?.aborted || done || answerInSleep === null) return;
     const request = answerInSleep;
     answerInSleep = null;
     const answered = await budget.race(answerDecision(request), "the decision answer");
-    if (locks.state.done) return;
-    // The answer is on disk at the end of this sleep, so the next poll is the first one to
-    // schedule the loop. Arming here keeps an earlier poll's lock attempt out of the hold.
-    locks.state.armed = true;
     answeredInSleep.resolve(answered);
   };
   const controller = new AbortController();
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stderrLines = [];
+  let stderrSpy;
   let run;
   try {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+      stderrLines.push(String(chunk));
+      return stderrWrite(chunk, ...rest);
+    });
     run = runBatch({
       prepared,
       runsRoot,
@@ -1241,10 +1245,18 @@ test("a live answer during the foreground run completes with the overlap report 
       option: "resume",
     };
     expect((await budget.race(answeredInSleep.promise, "the decision answer")).ok).toBe(true);
-    // The recorded pid is already null, so the answer writes a queued checkpoint while the
-    // settling child still holds the loop lock. The busy attempt must be requeued, not kept as
-    // a held-lock skip.
-    await budget.race(locks.busy.promise, "the busy lock attempt");
+    // The scheduling path is the only caller that prints a busy line: the pending-decision
+    // lock check returns its skip silently. The line therefore proves that the branch the fix
+    // changed ran while the settle still held the lock, and the notifier stays held until it.
+    await budget.poll(
+      () =>
+        stderrLines.some((line) =>
+          /issue 1: (another resume owns the loop|the loop's own settle)/.test(line),
+        )
+          ? true
+          : undefined,
+      "the scheduling busy line",
+    );
     notifierRelease.resolve();
     const resumed = await budget.race(run, "the batch run");
     const stored = await budget.race(readManifest(runsRoot, prepared.id), "the batch manifest");
@@ -1262,9 +1274,14 @@ test("a live answer during the foreground run completes with the overlap report 
     expect(
       (await budget.race(readManifest(runsRoot, prepared.id), "the batch manifest")).overlapGroups,
     ).toEqual([]);
+    // A pass proves the own-lock requeue branch ran, not only a later acquisition.
+    expect(
+      stderrLines.some((line) => line.includes("the loop's own settle")),
+      "the scheduling busy branch requeued the loop after its own settle",
+    ).toBe(true);
   } finally {
-    locks.state.done = true;
-    lockHook.current = null;
+    done = true;
+    stderrSpy?.mockRestore();
     controller.abort();
     notifierRelease.resolve();
     await run?.catch(() => {});
@@ -1298,11 +1315,12 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
   let sleepCalls = 0;
   let answerInSleep = null;
   const answeredInSleep = deferred();
-  const sleep = async (ms) => {
+  const sleep = async (ms, signal) => {
     clock += ms;
     sleepCalls += 1;
     await new Promise((resolve) => setTimeout(resolve, 1));
-    if (answerInSleep === null || locks.state.done) return;
+    // A poll wait that the control sleep abandoned must not write the answer.
+    if (signal?.aborted || locks.state.done || answerInSleep === null) return;
     const request = answerInSleep;
     answerInSleep = null;
     const answered = await budget.race(answerDecision(request), "the decision answer");
@@ -1314,8 +1332,15 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
     answeredInSleep.resolve(answered);
   };
   const controller = new AbortController();
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  const stderrLines = [];
+  let stderrSpy;
   let run;
   try {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+      stderrLines.push(String(chunk));
+      return stderrWrite(chunk, ...rest);
+    });
     run = runBatch({
       prepared,
       runsRoot,
@@ -1358,9 +1383,15 @@ test("a settle release during the lock attempt requeues the answered loop", asyn
     expect(
       (await budget.race(readManifest(runsRoot, prepared.id), "the batch manifest")).overlapGroups,
     ).toEqual([]);
+    // A pass proves the released-lock branch ran, so the hold was not a pending-decision call.
+    expect(
+      stderrLines.some((line) => line.includes("released the lock; requeued")),
+      "the scheduling busy branch requeued the loop after its own settle released the lock",
+    ).toBe(true);
   } finally {
     locks.state.done = true;
     lockHook.current = null;
+    stderrSpy?.mockRestore();
     controller.abort();
     notifierRelease.resolve();
     await run?.catch(() => {});
