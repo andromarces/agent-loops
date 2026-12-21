@@ -10,7 +10,7 @@ import {
   writeAudit,
 } from "../../src/batch/audit-store.mjs";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
-import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
+import { PROCESS_END_LOG_ENV, recordProcessEnd } from "../../src/lib/process-end-log.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -429,48 +429,58 @@ test("a failed post-reviewer read pauses and starts no later reviewer", async ()
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
 
-// Usefulness: a failed checkout read logs one line per Windows process-tree end, so the 300-character
-// log cut cannot drop a pid that a capture correlates with the failed Git read. Not redundant: the
-// reason text names no such record, and no other test logs it.
+// Usefulness: a failed checkout read logs the cross-process record one line per entry inside its
+// time window, so the 300-character log cut cannot drop a pid that correlates with the failed Git
+// read, and an entry outside the window stays out. Not redundant: the reason text names no such
+// record, and no other test logs it.
 test.skipIf(process.platform !== "win32")(
-  "a failed checkout read logs one line per process-tree end",
+  "a failed checkout read logs the record of its window, one line per entry",
   async () => {
     const prepared = await preparedAudit();
     const runsRoot = join(prepared.workTreeRoot, "runs");
     const gh = fakeGh();
+    const dir = await mkdtemp(join(tmpdir(), "audit-process-end-"));
+    const saved = process.env[PROCESS_END_LOG_ENV];
+    process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
     const pids = [999999901, 999999909, 999999917, 999999925];
-    for (const pid of pids) {
-      endSubprocessTree(
-        Object.assign(Promise.resolve({}), { pid, exitCode: null, signalCode: null }),
-        { taskkill: () => ({ status: 128 }) },
-      );
-    }
-    const { exitCode, summary, stderr } = await runAuditCaptured({
-      prepared,
-      runsRoot,
-      gh: gh.gh,
-      deps: {
-        ...depsWith(prepared.workTree),
-        runTurn: async () => {
-          throw new Error("no turn expected");
+    try {
+      const at = Date.now();
+      for (const pid of pids) recordProcessEnd({ pid, status: 128, at });
+      recordProcessEnd({ pid: 999999899, status: 128, at: at - 60_000 });
+      const { exitCode, summary, stderr } = await runAuditCaptured({
+        prepared,
+        runsRoot,
+        gh: gh.gh,
+        deps: {
+          ...depsWith(prepared.workTree),
+          runTurn: async () => {
+            throw new Error("no turn expected");
+          },
+          readCheckout: async () => ({
+            kind: "failed",
+            head: { exitCode: 0, timedOut: false },
+            status: { exitCode: 1, timedOut: false, durationMs: 100 },
+          }),
         },
-        readCheckout: async () => ({
-          kind: "failed",
-          head: { exitCode: 0, timedOut: false },
-          status: { exitCode: 1, timedOut: false },
-        }),
-      },
-    });
+      });
 
-    expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
-    const lines = stderr.split("\n").filter((line) => line.includes("process-tree end"));
-    expect(lines).toHaveLength(pids.length);
-    for (const pid of pids) {
-      expect(lines.filter((line) => line.includes(`pid ${pid} `))).toHaveLength(1);
+      expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+      expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
+      const lines = stderr.split("\n").filter((line) => line.includes("process-tree end"));
+      expect(lines).toHaveLength(pids.length);
+      for (const pid of pids) {
+        expect(lines.filter((line) => line.includes(`target pid ${pid} `))).toHaveLength(1);
+      }
+      expect(lines.every((line) => line.trimEnd().endsWith("exit 128"))).toBe(true);
+      expect(stderr).toMatch(
+        /process-tree end \d\d:\d\d:\d\d\.\d\d\d from pid \d+ target pid 999999925 exit 128/,
+      );
+      expect(stderr).not.toContain("target pid 999999899 ");
+    } finally {
+      if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+      else process.env[PROCESS_END_LOG_ENV] = saved;
+      await removePath(dir);
     }
-    expect(lines.every((line) => line.trimEnd().endsWith("exit 128"))).toBe(true);
-    expect(stderr).toMatch(/process-tree end \d\d:\d\d:\d\d\.\d\d\d pid 999999925 exit 128/);
   },
 );
 

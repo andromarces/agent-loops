@@ -17,8 +17,12 @@ const PACKED_REFS_TIMEOUT_MS = 5000;
  * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
  * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
  */
-export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
-  const run = execBounded("git", args, {
+export async function git(
+  args,
+  cwd,
+  { signal = null, env, raw = false, runner = execBounded } = {},
+) {
+  const run = runner("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,

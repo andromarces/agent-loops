@@ -7,13 +7,12 @@ import { expect, test, vi } from "vite-plus/test";
 import {
   endDescendantTrees,
   endSubprocessTree,
-  formatProcessEndEvent,
   killLiveTrees,
   killTreeOnExit,
   processTableRows,
-  recentProcessEndEvents,
   recordDescendants,
 } from "../../src/lib/exec-tree.mjs";
+import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { processExists } from "../process-helpers.mjs";
 
@@ -247,25 +246,29 @@ test.skipIf(!IS_WINDOWS)(
   },
 );
 
-// Usefulness: each Windows taskkill attempt is kept with its pid and result, bounded to the last
-// entries, so a later failed read can be correlated with a pid that a kill targeted after reuse.
-// Not redundant: no other test reads the record, and a stale pid that taskkill still ended is
-// otherwise invisible. The injected run records 12 attempts with no process and no per-record bound.
-test.skipIf(!IS_WINDOWS)("a taskkill attempt is recorded and the record stays bounded", () => {
-  for (let index = 0; index < 12; index += 1) {
-    const pid = 999999901 + index * 2;
+// Usefulness: a Windows taskkill attempt reaches the cross-process record with its target pid and
+// result, so a later failed read of any process can be correlated with it. Not redundant: no other
+// test reads the record from a kill, and the injected run starts no process.
+test.skipIf(!IS_WINDOWS)("a taskkill attempt is written to the record", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "exec-tree-record-"));
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  try {
     endSubprocessTree(
-      Object.assign(Promise.resolve({}), { pid, exitCode: null, signalCode: null }),
+      Object.assign(Promise.resolve({}), { pid: 999999923, exitCode: null, signalCode: null }),
       { taskkill: () => ({ status: 128 }) },
     );
+    const entries = readProcessEnds({
+      since: Date.now() - 60_000,
+      until: Date.now() + 1000,
+      limit: 1,
+    });
+    expect(entries[0]).toMatchObject({ sourcePid: process.pid, pid: 999999923, status: 128 });
+  } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+    await removePath(dir);
   }
-  const events = recentProcessEndEvents();
-  expect(events).toHaveLength(8);
-  expect(events.at(-1)).toMatchObject({ pid: 999999923, status: 128 });
-  expect(events[0].pid).toBe(999999909);
-  expect(formatProcessEndEvent(events.at(-1))).toMatch(
-    /^\d\d:\d\d:\d\d\.\d\d\d pid 999999923 exit 128$/,
-  );
 });
 
 // Usefulness: the exit handler never signals a child that already exited, because the OS can

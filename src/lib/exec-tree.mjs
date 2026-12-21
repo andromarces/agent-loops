@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { logDebug, logWarn } from "./log.mjs";
+import { recordProcessEnd } from "./process-end-log.mjs";
 
 const TASKKILL_TIMEOUT_MS = 5000;
 // `taskkill` reports 128 when no process has the pid. It is neither a failure nor a confirmed kill.
@@ -13,38 +14,6 @@ const TREE_READ_TIMEOUT_MS = 2000;
 const TREE_WALK_BUDGET_MS = 4000;
 const TREE_WALK_MAX_ROUNDS = 32;
 const TREE_READ_MAX_BUFFER = 16 * 1024 * 1024;
-
-// The last Windows `taskkill` attempts, kept for the capture of a later failed read. The limit
-// bounds the record, and an entry holds no path or command text.
-const PROCESS_END_EVENT_LIMIT = 8;
-const processEndEvents = [];
-
-function recordProcessEndEvent(event) {
-  processEndEvents.push(event);
-  if (processEndEvents.length > PROCESS_END_EVENT_LIMIT) processEndEvents.shift();
-}
-
-/**
- * The recent Windows `taskkill` attempts, oldest first: one `{ at, pid, status }` per call, where
- * `at` is the wall time in ms and `status` is the taskkill exit code or its error code. The record
- * keeps the last 8, so a long run stays bounded. A pid that a kill targeted can be matched against
- * the pid of a failed Git read, which names a kill of a pid that the OS reassigned.
- * @returns {{ at: number, pid: number, status: number | string }[]}
- */
-export function recentProcessEndEvents() {
-  return processEndEvents.map((event) => ({ ...event }));
-}
-
-/**
- * One process-end attempt as one short line: a UTC time of day, its pid, and its result. One line
- * per record keeps every pid inside the 300-character log bound.
- * @param {{ at: number, pid: number, status: number | string }} event
- * @returns {string}
- */
-export function formatProcessEndEvent({ at, pid, status }) {
-  const time = new Date(at).toISOString().slice(11, 23);
-  return `${time} pid ${pid} ${typeof status === "number" ? `exit ${status}` : `error ${status}`}`;
-}
 
 const liveRuns = new Set();
 // POSIX only: children whose descendants a parent signal ends with a process-table walk.
@@ -415,8 +384,9 @@ function killTree(subprocess, { taskkill = runTaskkillSync } = {}) {
     return;
   }
   const result = taskkill(file, pid) ?? {};
-  recordProcessEndEvent({
-    at: Date.now(),
+  // The record is cross-process and opt-in, so a later failed read of any process can
+  // correlate it. It never changes this kill.
+  recordProcessEnd({
     pid,
     status: result.error ? (result.error.code ?? "spawn error") : result.status,
   });

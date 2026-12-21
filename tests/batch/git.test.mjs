@@ -392,23 +392,29 @@ afterAll(async () => {
 
 // Usefulness: a failed Git read reports a whole-ms duration for a fractional one and the stderr
 // bytes after execa's one final-newline strip, so a capture neither loses a fraction nor counts a
-// byte that was not returned. Not redundant: no other test reads these fields.
+// byte that was not returned. Not redundant: no other test reads these fields. The injected run
+// starts no process.
 test("a failed Git read reports its whole-ms duration and its stripped stderr bytes", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "batch-git-read-"));
-  try {
-    const read = await git(["status"], dir);
-    expect(read.exitCode).not.toBe(0);
-    expect(read.durationMs).toBeDefined();
-    expect(Number.isInteger(read.durationMs)).toBe(true);
-    expect(read.durationMs).toBeGreaterThanOrEqual(0);
-    expect(Number.isInteger(read.pid)).toBe(true);
-    expect(read.pid).toBeGreaterThan(0);
-    // The fatal line ends with one newline, which execa strips, and the field counts the bytes
-    // that stay: the returned stderr without trailing space. One byte more would count the strip.
-    expect(read.stderrBytesStripped).toBe(Buffer.byteLength(read.stderr));
-  } finally {
-    await removePath(dir);
-  }
+  const read = await git(["status"], "work-tree", {
+    runner: () =>
+      Object.assign(
+        Promise.resolve({
+          exitCode: 1,
+          stdout: "",
+          stderr: "fatal: x",
+          timedOut: false,
+          durationMs: 61.2471,
+        }),
+        { pid: 4242 },
+      ),
+  });
+  expect(read.exitCode).toBe(1);
+  expect(Number.isInteger(read.durationMs)).toBe(true);
+  expect(read.durationMs).toBe(61);
+  expect(Number.isInteger(read.pid)).toBe(true);
+  expect(read.pid).toBe(4242);
+  // The Git process emitted "fatal: x\n", and execa strips the final newline before this count.
+  expect(read.stderrBytesStripped).toBe(Buffer.byteLength("fatal: x"));
 });
 
 // Usefulness: a local tag that blocks a followed remote tag never fails the branch fetch.

@@ -8,8 +8,8 @@ import { defaultAgents } from "../agents/index.mjs";
 import { invoke } from "../child-turn.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import { formatProcessEndEvent, recentProcessEndEvents } from "../lib/exec-tree.mjs";
 import { logError, logInfo, logWarn } from "../lib/log.mjs";
+import { formatProcessEnd, readProcessEnds } from "../lib/process-end-log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
@@ -193,26 +193,33 @@ function reviewerSandboxMode(kind, reviewerSandbox) {
   return reviewerSandbox ?? "none";
 }
 
-// The newest Windows process-tree ends that a failed checkout read logs.
-const PROCESS_END_EVENTS_LOGGED = 4;
+// Bounds of the capture: the newest recorded ends that are logged, and the window in ms on each
+// side of the failed Git run that an entry must fall in.
+const PROCESS_END_ENTRIES_LOGGED = 4;
+const PROCESS_END_WINDOW_MS = 5000;
 
 /**
- * The stop text of a failed checkout read, logged with the recent Windows process-tree ends, one
- * line per attempt, so the 300-character cut of a log line never drops a pid. A pid that a kill
- * targeted can be correlated with the pid of the failed Git command: that is evidence of a kill of
- * a pid that the OS reassigned, not proof, because a taskkill can exit 128 and kill nothing. The
- * reason names only exit codes, byte counts, durations, and pids.
+ * The stop text of a failed checkout read, logged one line per recorded process-tree end inside
+ * the read's window, so the 300-character cut of a log line never drops a pid. A pid match is a
+ * correlation, not proof: a taskkill can exit 128 and kill nothing, and a missing entry can come
+ * from the record's tail bound. The reason names only exit codes, byte counts, durations, and pids.
  */
 function checkoutReadFailure(auditId, checkout) {
   const reason = checkoutStopReason(checkout);
   logWarn(`audit ${auditId}: ${reason}`);
-  const events = recentProcessEndEvents().slice(-PROCESS_END_EVENTS_LOGGED);
-  if (events.length === 0) {
-    logWarn(`audit ${auditId}: no process-tree end recorded`);
+  const end = Date.now();
+  const span = Math.max(checkout.head?.durationMs ?? 0, checkout.status?.durationMs ?? 0);
+  const entries = readProcessEnds({
+    since: end - span - PROCESS_END_WINDOW_MS,
+    until: end,
+    limit: PROCESS_END_ENTRIES_LOGGED,
+  });
+  if (entries.length === 0) {
+    logWarn(`audit ${auditId}: no process-tree end recorded in the read window`);
     return reason;
   }
-  for (const event of events) {
-    logWarn(`audit ${auditId}: process-tree end ${formatProcessEndEvent(event)}`);
+  for (const entry of entries) {
+    logWarn(`audit ${auditId}: process-tree end ${formatProcessEnd(entry)}`);
   }
   return reason;
 }

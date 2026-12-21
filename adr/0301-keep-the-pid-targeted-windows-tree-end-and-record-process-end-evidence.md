@@ -25,13 +25,14 @@ No capture ties a kill to the failed Git process, so the cause stays unproven.
 
 1. **No identity re-check is added to the kill.** A check of the pid's start time immediately before `taskkill` would still race the kill, needs a PowerShell read per kill (ADR 0020, ADR 0272), and the child's own start time is not recorded for the runs that are killed. The settled-child check of ADR 0028 decision 2 stays as it is.
 2. **A failed audit checkout read names the read.** For each failed Git command, the stop text keeps its exit code and timeout flag and adds the stderr byte count, the duration in whole ms, and the pid, when the read supplies them. The byte count is the stderr that execa returned, after its one final-newline strip, and the field name says so. A fractional duration is rounded to whole ms, never dropped. The stop text never prints stderr content.
-3. **Process-end evidence is bounded and kept.** `exec-tree` keeps the last 8 Windows `taskkill` attempts as `{ at, pid, status }`, where `status` is the taskkill exit code or its error code. The audit logs the last 4 with a failed checkout read, one line per attempt, so the 300-character log cut drops no pid. The record holds no path or command text, and it is bounded in count and in line length.
-4. **A recurrence correlates; it does not prove.** The pid of the failed Git command and the pid of a kill in the same log can be compared. A matching pid is evidence of a kill of a reassigned pid, not proof: a `taskkill` attempt can exit 128 and kill nothing (ADR 0028, ADR 0033). A missing match rules nothing out: the ring keeps only the last 8 attempts, so an older one is evicted, a log line can be lost, and a kill by another process is never recorded.
+3. **Process-end evidence is cross-process, opt-in, and bounded.** `src/lib/process-end-log.mjs` appends one line per pid-based `taskkill` attempt of `exec-tree`, with the wall-clock ms, the recording pid, the target pid, and the taskkill exit code or error code. It writes only when `AGENT_LOOP_KILL_LOG` names a file, which only the Windows CI test job sets, and every child inherits it, so the attempt of another test runtime or worker is recorded too. With the variable unset it writes nothing. A failed checkout read takes one bounded tail read (16 KiB and 64 lines at most), keeps the entries of its Git run's window plus 5 s on each side, and logs the newest 4, one line per entry, so the 300-character log cut drops no pid. The record holds no path or command text. A failed write or read never throws, delays, or changes a kill or the audit result.
+4. **A recurrence correlates; it does not prove.** The pid of the failed Git command and the pid of a recorded kill can be compared. A matching pid is evidence of a kill of a reassigned pid, not proof: a `taskkill` attempt can exit 128 and kill nothing (ADR 0028, ADR 0033). A missing match rules nothing out: the tail read keeps only the newest entries, a line can be lost or interleaved, and a kill by a path that does not record, such as execa's own `taskkill`, is not in the record.
 
 ## Consequences
 
 - The audit still pauses on a failed read, and a real change still stops with `work-tree-changed`.
-- A kill of a reassigned pid is still possible. It is not prevented, and the record only shows it after the fact, when the killer is this process.
+- A kill of a reassigned pid is still possible. It is not prevented, and the record only shows it after the fact, and only for a kill that `exec-tree` runs.
+- The record is evidence for a correlation, not a proof of a kill. A reader compares the pid, the time, and the result, and states the finding as an inference.
 - A proper prevention needs a Windows job object or a native handle, which ADR 0028 decision 4 and its alternatives already reject as a dependency.
 - The stderr byte count separates a silent termination from a Git error message without printing the message.
 
@@ -55,5 +56,5 @@ Andro Marces
 - [ADR 0028: End the Windows process tree of a child when the runtime exits](0028-end-the-windows-process-tree-when-the-runtime-exits.md)
 - [ADR 0033: Cancel a run on SIGINT and escalate on a second SIGINT](0033-cancel-a-run-on-sigint-and-escalate-on-a-second-sigint.md)
 - [ADR 0272: Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md)
-- Implementation: `killTree` and the process-end record in `src/lib/exec-tree.mjs`, `git` in `src/batch/git.mjs`, and `checkoutStopReason` in `src/batch/audit-store.mjs`.
+- Implementation: `killTree` in `src/lib/exec-tree.mjs`, the record in `src/lib/process-end-log.mjs`, `git` in `src/batch/git.mjs`, `checkoutStopReason` in `src/batch/audit-store.mjs`, and the capture in `src/batch/audit.mjs`.
 - [ADR Index](README.md)

@@ -159,6 +159,10 @@ jobs:
   windows-tests:
     runs-on: windows-latest
     timeout-minutes: 10
+    # Opt-in cross-process record of pid-based `taskkill` attempts, read by a failed audit
+    # checkout read (#2419). Every child inherits it, and the file lives in the runner temp folder.
+    env:
+      AGENT_LOOP_KILL_LOG: ${{ runner.temp }}/agent-loop-kills.log
     strategy:
       fail-fast: false
       matrix:
