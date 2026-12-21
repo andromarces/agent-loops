@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { logDebug, logWarn } from "./log.mjs";
+import { recordProcessEnd } from "./process-end-log.mjs";
 
 const TASKKILL_TIMEOUT_MS = 5000;
 // `taskkill` reports 128 when no process has the pid. It is neither a failure nor a confirmed kill.
@@ -361,7 +362,7 @@ function onParentSigTerm() {
   process.kill(process.pid, "SIGTERM");
 }
 
-function killTree(subprocess) {
+function killTree(subprocess, { taskkill = runTaskkillSync } = {}) {
   if (process.platform !== "win32") {
     // execa signals the process group when the run set `killDescendants`, else the direct child.
     // It returns false, and never throws, when the signal reaches no process.
@@ -382,10 +383,12 @@ function killTree(subprocess) {
     subprocess.kill();
     return;
   }
-  const result = spawnSync(file, ["/pid", String(pid), "/T", "/F"], {
-    stdio: "ignore",
-    windowsHide: true,
-    timeout: TASKKILL_TIMEOUT_MS,
+  const result = taskkill(file, pid) ?? {};
+  // The record is cross-process and opt-in, so a later failed read of any process can
+  // correlate it. It never changes this kill.
+  recordProcessEnd({
+    pid,
+    status: result.error ? (result.error.code ?? "spawn error") : result.status,
   });
   if (result.error || (result.status !== 0 && result.status !== TASKKILL_NO_SUCH_PROCESS)) {
     const reason = result.error?.code ?? `exit code ${result.status}`;
@@ -399,12 +402,24 @@ function killTree(subprocess) {
   }
 }
 
+// The real Windows kill: one `taskkill /T /F` of the pid, bounded at 5 s.
+function runTaskkillSync(file, pid) {
+  return spawnSync(file, ["/pid", String(pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+    timeout: TASKKILL_TIMEOUT_MS,
+  });
+}
+
 /**
  * Ends the process tree of one subprocess now, on every platform: SIGKILL to its process group on
  * POSIX, or `taskkill /T /F` on Windows. Safe for a child that already ended.
+ * `deps.taskkill` replaces the Windows `taskkill` run for an in-process test of the record.
+ * @param {object} subprocess
+ * @param {{ taskkill?: (file: string, pid: number) => { error?: { code?: string }, status?: number } }} [deps]
  */
-export function endSubprocessTree(subprocess) {
-  killTree(subprocess);
+export function endSubprocessTree(subprocess, deps = {}) {
+  killTree(subprocess, deps);
 }
 
 /**
