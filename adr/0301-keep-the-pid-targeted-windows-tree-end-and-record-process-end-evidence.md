@@ -48,6 +48,7 @@ Andro Marces
 
 ## Links
 
+- [Pull request #2463: Record process-end evidence with a failed audit checkout read](https://github.com/andromarces/agent-loops/pull/2463)
 - [Issue #2419: the false audit result on Windows](https://github.com/andromarces/agent-loops/issues/2419)
 - [Issue #1544: Windows and macOS CI failures](https://github.com/andromarces/agent-loops/issues/1544)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
