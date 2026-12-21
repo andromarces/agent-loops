@@ -2117,10 +2117,26 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
 
   const withLoopOwnership = async (issue, fn) => {
     const lockFile = join(paths.batchDir(id), "loops", `${loopSegment(issue)}.resume.lock`);
+    // The settling chain of this supervisor can release its lock at any await of the
+    // acquisition, so ownership is sampled before it as well as after. A busy result whose
+    // holder was this supervisor's own lock at any point is transient and never a skip
+    // (adr/0117-state-the-held-lock-paused-rule-and-its-precedence.md).
+    const heldBefore = loopLocks.has(issue);
     const release = await tryStateLock(lockFile, { label: "Batch loop", noun: "batch loop" });
     if (release === null) {
-      lockSkipped.add(issue);
-      progress(`issue ${issue}: another resume owns the loop`);
+      const heldAfter = loopLocks.has(issue);
+      if (heldBefore || heldAfter) {
+        if (heldAfter) {
+          pendingRequeue.add(issue);
+          progress(`issue ${issue}: the loop's own settle holds the lock; requeued`);
+        } else {
+          remaining.add(issue);
+          progress(`issue ${issue}: the loop's own settle released the lock; requeued`);
+        }
+      } else {
+        lockSkipped.add(issue);
+        progress(`issue ${issue}: another resume owns the loop`);
+      }
       return;
     }
     ownLoopLockNonces.add(release.nonce);
