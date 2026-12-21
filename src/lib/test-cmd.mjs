@@ -176,6 +176,9 @@ export async function runTestCmd({
   killGraceMs = KILL_GRACE_MS,
   // Overrides the child environment of the command and of its snapshots.
   env,
+  // The platform that the kill-request record reads. A test overrides it, so no other platform
+  // branch, slot read, or process identity read sees the change; production keeps process.platform.
+  platform = process.platform,
 }) {
   const { slot, testRun: notStarted } = await holdSlotFor(command, signal);
   if (notStarted) {
@@ -191,6 +194,7 @@ export async function runTestCmd({
       slotEnv: slot.env,
       env,
       killGraceMs,
+      platform,
     });
   } finally {
     // A failed release never replaces the result or the cancel of the command. The slot then stays
@@ -210,6 +214,7 @@ async function runInSlot({
   slotEnv,
   env,
   killGraceMs,
+  platform,
 }) {
   const before = await snapshot(cwd, { signal, env });
   const startedAt = Date.now();
@@ -243,7 +248,7 @@ async function runInSlot({
   // Windows kill runs taskkill: on POSIX the group signal needs no record, and main's behavior
   // stays.
   const requestKill = () => {
-    if (process.platform === "win32" && Number.isInteger(subprocess.pid)) {
+    if (platform === "win32" && Number.isInteger(subprocess.pid)) {
       recordProcessEnd({ pid: subprocess.pid, status: "requested" });
     }
     subprocess.kill("SIGKILL");
