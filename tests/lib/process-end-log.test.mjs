@@ -20,6 +20,16 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await removePath(dir);
 });
 
+// Waits for `promise` at most `ms` whole ms and resolves true when it settles, or false on
+// expiry. The timer is always cleared, so no bound outlives its wait.
+function within(promise, ms) {
+  let timer;
+  const bound = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(1, Math.floor(ms)));
+  });
+  return Promise.race([promise.then(() => true), bound]).finally(() => clearTimeout(timer));
+}
+
 // Points the opt-in record at a fresh file and returns its path.
 async function recordFile() {
   const dir = await mkdtemp(join(tmpdir(), "process-end-log-"));
@@ -119,17 +129,19 @@ test("a record written by another process is read here", async () => {
   const moduleUrl = new URL("../../src/lib/process-end-log.mjs", import.meta.url).href;
   const script = `import(${JSON.stringify(moduleUrl)}).then((m) => m.recordProcessEnd({ pid: 4242, status: 128 }))`;
   const child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
-  // One absolute deadline owns the wait, floored to whole ms and never below 1 ms, and the
-  // child is killed at it. The await settles on close or error.
+  // One absolute deadline owns the whole wait. Every await below races it, the remaining time is
+  // floored to whole ms, and the child is killed on expiry.
   const deadline = Date.now() + 10_000;
-  const timer = setTimeout(
-    () => child.kill("SIGKILL"),
-    Math.max(1, Math.floor(deadline - Date.now())),
-  );
-  try {
-    await once(child, "close");
-  } finally {
-    clearTimeout(timer);
+  const closed = once(child, "close");
+  const remaining = Math.floor(deadline - Date.now());
+  if (remaining < 1) {
+    child.kill("SIGKILL");
+    throw new Error("the child deadline expired before the wait");
+  }
+  if (!(await within(closed, remaining))) {
+    child.kill("SIGKILL");
+    await within(closed, 5000);
+    throw new Error("the child did not close within its deadline");
   }
   const entries = readProcessEnds({
     since: Date.now() - 60_000,

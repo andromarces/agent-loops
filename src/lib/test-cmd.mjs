@@ -239,9 +239,11 @@ async function runInSlot({
   let timedOut = false;
   let canceled = false;
   // The request is recorded before the kill, so a later failed read can correlate the pid. The
-  // result states the request, not the outcome, because execa owns the kill on Windows.
+  // result states the request, not the outcome, because execa owns the kill on Windows. Only the
+  // Windows kill runs taskkill: on POSIX the group signal needs no record, and main's behavior
+  // stays.
   const requestKill = () => {
-    if (Number.isInteger(subprocess.pid)) {
+    if (process.platform === "win32" && Number.isInteger(subprocess.pid)) {
       recordProcessEnd({ pid: subprocess.pid, status: "requested" });
     }
     subprocess.kill("SIGKILL");

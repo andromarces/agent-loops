@@ -4,7 +4,12 @@ import { trackedTempDir } from "../fs-helpers.mjs";
 
 // The mocked child never exits after the runtime kill, so only the kill bound can settle the run
 // (issue #1307). Git reads still go to the real execa, so the snapshots run against a real repo.
-const state = vi.hoisted(() => ({ mode: "stuck", child: null, command: "stuck-command" }));
+const state = vi.hoisted(() => ({
+  mode: "stuck",
+  child: null,
+  command: "stuck-command",
+  fixedGit: false,
+}));
 
 vi.mock("execa", async () => {
   const actual = await vi.importActual("execa");
@@ -45,7 +50,9 @@ vi.mock("execa", async () => {
         ? state.mode === "quick"
           ? settled(0)
           : stuck()
-        : actual.execa(command, args, options),
+        : state.fixedGit && command === "git"
+          ? settled(0)
+          : actual.execa(command, args, options),
     ),
   };
 });
@@ -90,6 +97,7 @@ async function setup() {
   delete process.env.AGENT_LOOP_TEST_SLOT_WAIT;
   state.mode = "stuck";
   state.child = null;
+  state.fixedGit = false;
   return cwd;
 }
 
@@ -114,6 +122,31 @@ test("a timeout kill records the requested kill of the command pid", async () =>
     });
     expect(entries).toContainEqual(expect.objectContaining({ pid: 4242, status: "requested" }));
   } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+  }
+});
+
+// Usefulness: the record is Windows-only, so a POSIX timeout kill writes nothing and keeps main's
+// behavior. Not redundant: the record test above runs on the real platform, and POSIX is the path
+// the guard excludes. In-process: the platform is stubbed, the command child is mocked, and Git
+// returns a fixed settled result.
+test("a POSIX timeout kill writes no record", async () => {
+  const cwd = await setup();
+  const dir = await trackedTempDir("test-cmd-record-posix-", dirs);
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  state.fixedGit = true;
+  Object.defineProperty(process, "platform", { value: "linux" });
+  try {
+    await runTestCmd({ command: "stuck-command", timeoutSeconds: 0.05, cwd, killGraceMs: 100 });
+    expect(
+      readProcessEnds({ since: Date.now() - 60_000, until: Date.now() + 1000, limit: 4 }),
+    ).toEqual([]);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    state.fixedGit = false;
     if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
     else process.env[PROCESS_END_LOG_ENV] = saved;
   }
