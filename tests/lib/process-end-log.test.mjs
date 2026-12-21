@@ -55,18 +55,60 @@ test("a read keeps the entries of its window, newest last, up to the limit", asy
   expect(entries.at(-1)).toMatchObject({ at: base + 9, sourcePid: process.pid, status: 128 });
 });
 
-// Usefulness: a long record is read from its bounded tail, and a line cut by the tail start is
-// dropped, so the read cost does not grow with the file. Not redundant: no other test fills it.
-test("a long record is read from a bounded tail", async () => {
+// Usefulness: the line bound keeps only the last 64 parsed lines, so the read does not grow with
+// a record of many short lines. Not redundant: it fails when the line bound is removed, and the
+// byte-bound test below does not exercise it.
+test("the line bound keeps the newest lines of a long record", async () => {
   const file = await recordFile();
   const base = 1_700_000_000_000;
   let text = "";
-  for (let index = 0; index < 400; index += 1) {
-    text += `${base + index} ${process.pid} ${index} ${"9".repeat(20)}\n`;
+  for (let index = 0; index < 100; index += 1) {
+    text += `${base + index} ${process.pid} ${index} 0\n`;
   }
   appendFileSync(file, text);
-  const entries = readProcessEnds({ since: 0, until: base + 1000, limit: 2 });
-  expect(entries.map((entry) => entry.pid)).toEqual([398, 399]);
+  const entries = readProcessEnds({ since: 0, until: base + 1000, limit: 100 });
+  expect(entries).toHaveLength(64);
+  expect(entries[0].pid).toBe(36);
+  expect(entries.at(-1).pid).toBe(99);
+});
+
+// Usefulness: the byte bound reads only the tail, so an entry before it is not returned and the
+// read cost does not grow with the file. Not redundant: it fails when the byte bound is removed,
+// and the line-bound test above does not exercise it.
+test("the byte bound keeps only the tail of a record with one long line", async () => {
+  const file = await recordFile();
+  const base = 1_700_000_000_000;
+  const line = (pid) => `${base + pid} ${process.pid} ${pid} 0\n`;
+  let text = "";
+  for (let pid = 0; pid < 10; pid += 1) text += line(pid);
+  text += `${"x".repeat(20_000)}\n`;
+  for (let pid = 10; pid < 20; pid += 1) text += line(pid);
+  appendFileSync(file, text);
+  const entries = readProcessEnds({ since: 0, until: base + 1000, limit: 100 });
+  expect(entries.map((entry) => entry.pid)).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+});
+
+// Usefulness: a final line without a newline is a partial record of a concurrent writer, so it is
+// dropped; a read of it could misstate an exit code (128 for 12). Not redundant: every other test
+// writes whole lines only.
+test("a final line without a newline is ignored", async () => {
+  const file = await recordFile();
+  appendFileSync(
+    file,
+    `1700000000000 ${process.pid} 4242 128\n1700000000001 ${process.pid} 4243 12`,
+  );
+  const entries = readProcessEnds({ since: 0, until: 1_700_000_001_000, limit: 8 });
+  expect(entries.map((entry) => entry.pid)).toEqual([4242]);
+});
+
+// Usefulness: a Windows exit status above three digits stays a number, so a capture states the
+// exit code and not an error string. Not redundant: no other test uses a large status.
+test("a large numeric exit status stays a number", async () => {
+  const file = await recordFile();
+  appendFileSync(file, `1700000000000 ${process.pid} 4244 3221225794\n`);
+  const [entry] = readProcessEnds({ since: 0, until: 1_700_000_001_000, limit: 1 });
+  expect(entry.status).toBe(3221225794);
+  expect(formatProcessEnd(entry)).toContain("exit 3221225794");
 });
 
 // Usefulness: a record written by another process is read here, which is the case the capture
@@ -77,7 +119,18 @@ test("a record written by another process is read here", async () => {
   const moduleUrl = new URL("../../src/lib/process-end-log.mjs", import.meta.url).href;
   const script = `import(${JSON.stringify(moduleUrl)}).then((m) => m.recordProcessEnd({ pid: 4242, status: 128 }))`;
   const child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
-  await once(child, "close");
+  // One absolute deadline owns the wait, floored to whole ms and never below 1 ms, and the
+  // child is killed at it. The await settles on close or error.
+  const deadline = Date.now() + 10_000;
+  const timer = setTimeout(
+    () => child.kill("SIGKILL"),
+    Math.max(1, Math.floor(deadline - Date.now())),
+  );
+  try {
+    await once(child, "close");
+  } finally {
+    clearTimeout(timer);
+  }
   const entries = readProcessEnds({
     since: Date.now() - 60_000,
     until: Date.now() + 1000,

@@ -1,6 +1,7 @@
 import { readableErrorText } from "./error-message.mjs";
 import { execBounded, KILL_GRACE_MS } from "./exec.mjs";
 import { logError, logInfo, logWarn } from "./log.mjs";
+import { recordProcessEnd } from "./process-end-log.mjs";
 import { redactAndClean } from "./redact.mjs";
 import { beginEvidenceRead, canceledError, forceCancelSignal } from "./sigint.mjs";
 import { diffSnapshots, snapshot } from "./snapshot.mjs";
@@ -237,13 +238,21 @@ async function runInSlot({
   // Neither Node nor execa exposes a Windows job object.
   let timedOut = false;
   let canceled = false;
+  // The request is recorded before the kill, so a later failed read can correlate the pid. The
+  // result states the request, not the outcome, because execa owns the kill on Windows.
+  const requestKill = () => {
+    if (Number.isInteger(subprocess.pid)) {
+      recordProcessEnd({ pid: subprocess.pid, status: "requested" });
+    }
+    subprocess.kill("SIGKILL");
+  };
   const timer = setTimeout(() => {
     timedOut = true;
-    subprocess.kill("SIGKILL");
+    requestKill();
   }, timeoutSeconds * 1000);
   const onAbort = () => {
     canceled = true;
-    subprocess.kill("SIGKILL");
+    requestKill();
   };
   if (signal?.aborted) {
     onAbort();

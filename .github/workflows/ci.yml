@@ -159,10 +159,6 @@ jobs:
   windows-tests:
     runs-on: windows-latest
     timeout-minutes: 10
-    # Opt-in cross-process record of pid-based `taskkill` attempts, read by a failed audit
-    # checkout read (#2419). Every child inherits it, and the file lives in the runner temp folder.
-    env:
-      AGENT_LOOP_KILL_LOG: ${{ runner.temp }}/agent-loop-kills.log
     strategy:
       fail-fast: false
       matrix:
@@ -182,6 +178,11 @@ jobs:
       # separator on the script command, and vp drops the arguments after it,
       # so every shard ran the full suite.
       - name: Run tests (shard ${{ matrix.shard }}/5)
+        # Opt-in cross-process record of pid-based `taskkill` attempts, read by a failed audit
+        # checkout read (#2419). Every child inherits it. The runner context is allowed in a step
+        # env, not in a job-level env.
+        env:
+          AGENT_LOOP_KILL_LOG: ${{ runner.temp }}/agent-loop-kills.log
         run: pnpm exec vp test run --shard=${{ matrix.shard }}/5
 
   windows-smoke:

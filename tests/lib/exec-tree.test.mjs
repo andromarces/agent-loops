@@ -57,7 +57,8 @@ async function readPid(file) {
  * spawned lost its nested run the moment it exited, with or without the fix, so that parent cannot
  * show the defect of issue #612. A parent that a user shell starts shows it. The created process
  * gets the system environment, so the test relies on no `PATH` entry: every executable is an
- * absolute path.
+ * absolute path. For the same reason it does not inherit the opt-in `AGENT_LOOP_KILL_LOG`, so a
+ * kill of its runtime is not recorded (ADR 0301).
  */
 async function startOutsideRunner(script) {
   const powershell = join(

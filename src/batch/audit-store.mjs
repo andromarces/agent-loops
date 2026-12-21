@@ -187,8 +187,11 @@ export async function createAuditWorkTree({ repo, revision, workTree }) {
  * The read refreshes the index and saves the current file stat, so a later same-size change at
  * that stat is detected.
  */
-export async function readAuditCheckout(workTree, revision, { runner } = {}) {
-  const state = await readWorkTreeGitState(workTree, runner === undefined ? {} : { runner });
+export async function readAuditCheckout(workTree, revision, { runner, now } = {}) {
+  const state = await readWorkTreeGitState(workTree, {
+    ...(runner === undefined ? {} : { runner }),
+    ...(now === undefined ? {} : { now }),
+  });
   return checkoutState(state, revision);
 }
 
@@ -197,9 +200,10 @@ export async function readAuditCheckout(workTree, revision, { runner } = {}) {
  * rewrite on Windows cannot read as a dirty checkout. A real content change is still detected,
  * because Git hashes a file whose stat does not match the index.
  */
-export async function readAuditCheckoutAfterReview(workTree, revision, { runner } = {}) {
+export async function readAuditCheckoutAfterReview(workTree, revision, { runner, now } = {}) {
   const state = await readWorkTreeGitState(workTree, {
     ...(runner === undefined ? {} : { runner }),
+    ...(now === undefined ? {} : { now }),
     env: { GIT_OPTIONAL_LOCKS: "0" },
   });
   return checkoutState(state, revision);
@@ -223,6 +227,8 @@ function checkoutState(state, revision) {
   if (!headOk || !statusOk || timedOut) {
     return {
       kind: "failed",
+      // The start of the read's first Git command, for the capture window of the caller.
+      startedAt: state.startedAt,
       head: {
         ...head,
         ...(headExit && state.head.stdout === "" ? { empty: true } : {}),

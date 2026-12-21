@@ -288,12 +288,14 @@ export async function createPrWorkTree({ repo, workTree, branch, head, number })
  * The branch, head commit, and porcelain status reads of a work tree, each with its exit code.
  * `env` reaches every read through `runner`, for a caller that must keep the read from writing.
  */
-export async function readWorkTreeGitState(workTree, { runner = git, env } = {}) {
+export async function readWorkTreeGitState(workTree, { runner = git, env, now = Date.now } = {}) {
+  // Sampled before the first Git command, so a failed read's capture window starts at the read.
+  const startedAt = now();
   const read = (args) => runner(args, workTree, env === undefined ? undefined : { env });
   const branch = await read(["rev-parse", "--abbrev-ref", "HEAD"]);
   const head = await read(["rev-parse", "HEAD"]);
   const status = await read(["status", "--porcelain"]);
-  return { branch, head, status };
+  return { branch, head, status, startedAt };
 }
 
 /**

@@ -207,11 +207,12 @@ const PROCESS_END_WINDOW_MS = 5000;
 function checkoutReadFailure(auditId, checkout) {
   const reason = checkoutStopReason(checkout);
   logWarn(`audit ${auditId}: ${reason}`);
-  const end = Date.now();
-  const span = Math.max(checkout.head?.durationMs ?? 0, checkout.status?.durationMs ?? 0);
+  // The window starts at the read's first Git command, not at an estimate from the end and the
+  // longer of two sequential commands, and it ends after this read with the same margin.
+  const startedAt = Number.isInteger(checkout.startedAt) ? checkout.startedAt : Date.now();
   const entries = readProcessEnds({
-    since: end - span - PROCESS_END_WINDOW_MS,
-    until: end,
+    since: startedAt - PROCESS_END_WINDOW_MS,
+    until: Date.now() + PROCESS_END_WINDOW_MS,
     limit: PROCESS_END_ENTRIES_LOGGED,
   });
   if (entries.length === 0) {

@@ -433,56 +433,100 @@ test("a failed post-reviewer read pauses and starts no later reviewer", async ()
 // time window, so the 300-character log cut cannot drop a pid that correlates with the failed Git
 // read, and an entry outside the window stays out. Not redundant: the reason text names no such
 // record, and no other test logs it.
-test.skipIf(process.platform !== "win32")(
-  "a failed checkout read logs the record of its window, one line per entry",
-  async () => {
-    const prepared = await preparedAudit();
-    const runsRoot = join(prepared.workTreeRoot, "runs");
-    const gh = fakeGh();
-    const dir = await mkdtemp(join(tmpdir(), "audit-process-end-"));
-    const saved = process.env[PROCESS_END_LOG_ENV];
-    process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
-    const pids = [999999901, 999999909, 999999917, 999999925];
-    try {
-      const at = Date.now();
-      for (const pid of pids) recordProcessEnd({ pid, status: 128, at });
-      recordProcessEnd({ pid: 999999899, status: 128, at: at - 60_000 });
-      const { exitCode, summary, stderr } = await runAuditCaptured({
-        prepared,
-        runsRoot,
-        gh: gh.gh,
-        deps: {
-          ...depsWith(prepared.workTree),
-          runTurn: async () => {
-            throw new Error("no turn expected");
-          },
-          readCheckout: async () => ({
+test("a failed checkout read logs the record of its window, one line per entry", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const dir = await mkdtemp(join(tmpdir(), "audit-process-end-"));
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  const pids = [999999901, 999999909, 999999917, 999999925];
+  try {
+    const { exitCode, summary, stderr } = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: gh.gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async () => {
+          throw new Error("no turn expected");
+        },
+        // The fixture times are sampled when the read runs, so a slow setup cannot age them out
+        // of the capture window.
+        readCheckout: async () => {
+          const at = Date.now();
+          for (const pid of pids) recordProcessEnd({ pid, status: 128, at });
+          recordProcessEnd({ pid: 999999899, status: 128, at: at - 60_000 });
+          return {
             kind: "failed",
             head: { exitCode: 0, timedOut: false },
             status: { exitCode: 1, timedOut: false, durationMs: 100 },
-          }),
+          };
         },
-      });
+      },
+    });
 
-      expect(exitCode, failureMessage(summary, stderr)).toBe(1);
-      expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
-      const lines = stderr.split("\n").filter((line) => line.includes("process-tree end"));
-      expect(lines).toHaveLength(pids.length);
-      for (const pid of pids) {
-        expect(lines.filter((line) => line.includes(`target pid ${pid} `))).toHaveLength(1);
-      }
-      expect(lines.every((line) => line.trimEnd().endsWith("exit 128"))).toBe(true);
-      expect(stderr).toMatch(
-        /process-tree end \d\d:\d\d:\d\d\.\d\d\d from pid \d+ target pid 999999925 exit 128/,
-      );
-      expect(stderr).not.toContain("target pid 999999899 ");
-    } finally {
-      if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
-      else process.env[PROCESS_END_LOG_ENV] = saved;
-      await removePath(dir);
+    expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
+    const lines = stderr.split("\n").filter((line) => line.includes("process-tree end"));
+    expect(lines).toHaveLength(pids.length);
+    for (const pid of pids) {
+      expect(lines.filter((line) => line.includes(`target pid ${pid} `))).toHaveLength(1);
     }
-  },
-);
+    expect(lines.every((line) => line.trimEnd().endsWith("exit 128"))).toBe(true);
+    expect(stderr).toMatch(
+      /process-tree end \d\d:\d\d:\d\d\.\d\d\d from pid \d+ target pid 999999925 exit 128/,
+    );
+    expect(stderr).not.toContain("target pid 999999899 ");
+  } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+    await removePath(dir);
+  }
+});
+
+// Usefulness: the capture window starts at the read's first Git command, not at an estimate from
+// the longer of two sequential commands, so an entry from during the first command is logged.
+// Not redundant: the record test writes its entries at the read time, inside any window.
+test("the capture window starts before the first Git command of the read", async () => {
+  const prepared = await preparedAudit();
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const gh = fakeGh();
+  const dir = await mkdtemp(join(tmpdir(), "audit-process-end-start-"));
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  const base = Date.now();
+  try {
+    // 11 s before the read: inside [start - 5 s, end + 5 s] with a start 8 s ahead, and outside an
+    // estimate that subtracts only the longer command's 4 s from the end.
+    recordProcessEnd({ pid: 999999777, status: 128, at: base - 11_000 });
+    const { exitCode, summary, stderr } = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: gh.gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async () => {
+          throw new Error("no turn expected");
+        },
+        readCheckout: async () => ({
+          kind: "failed",
+          startedAt: base - 8000,
+          head: { exitCode: 0, timedOut: false, durationMs: 4000 },
+          status: { exitCode: 1, timedOut: false, durationMs: 4000 },
+        }),
+      },
+    });
+
+    expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
+    expect(stderr).toContain("target pid 999999777 ");
+  } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+    await removePath(dir);
+  }
+});
 
 // Usefulness: a reviewer whose post-turn read failed is not succeeded, so a resume runs it again.
 test("a resume reruns a reviewer after a failed post-reviewer read", async () => {

@@ -368,6 +368,30 @@ test("a silent failed read names its stderr, duration, and pid", async () => {
   );
 });
 
+// Usefulness: the checkout read samples its wall-clock start before the first Git command and
+// keeps it in a failed record, so the capture window starts there. Not redundant: no other test
+// reads the start time, and the injected clock moves it away from the read time.
+test("a failed checkout read keeps the start time of its first command", async () => {
+  const base = 1_700_000_000_000;
+  let clock = base;
+  const checkout = await readAuditCheckout("work-tree", "a".repeat(40), {
+    now: () => clock,
+    runner: async (args) => {
+      clock += 1000;
+      if (args.includes("--abbrev-ref")) {
+        return { exitCode: 0, stdout: "HEAD", stderr: "", timedOut: false };
+      }
+      if (args[0] === "rev-parse") {
+        return { exitCode: 0, stdout: "a".repeat(40), stderr: "", timedOut: false };
+      }
+      return { exitCode: 1, stdout: "", stderr: "", timedOut: false };
+    },
+  });
+
+  expect(checkout.kind).toBe("failed");
+  expect(checkout.startedAt).toBe(base);
+});
+
 // Usefulness: an empty HEAD at exit 0 is named as a missing commit id.
 test("an empty HEAD at exit 0 is named as a missing commit id", async () => {
   const checkout = await readAuditCheckout("work-tree", "a".repeat(40), {

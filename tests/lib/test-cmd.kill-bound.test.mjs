@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { trackedTempDir } from "../fs-helpers.mjs";
 
@@ -49,6 +50,7 @@ vi.mock("execa", async () => {
   };
 });
 
+import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -94,6 +96,28 @@ async function setup() {
 // Waits until the command child exists, so a cancel lands on a started command, not on the slot wait.
 const waitForChild = () =>
   vi.waitFor(() => expect(state.child).not.toBeNull(), { timeout: 10_000 });
+
+// Usefulness: the timeout kill records its target pid and that the kill was requested, not its
+// outcome, so a later failed read can correlate a kill that execa runs itself. Not redundant: no
+// other test reads the record from a test-cmd kill. In-process: the command child is mocked.
+test("a timeout kill records the requested kill of the command pid", async () => {
+  const cwd = await setup();
+  const dir = await trackedTempDir("test-cmd-record-", dirs);
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  try {
+    await runTestCmd({ command: "stuck-command", timeoutSeconds: 0.05, cwd, killGraceMs: 100 });
+    const entries = readProcessEnds({
+      since: Date.now() - 60_000,
+      until: Date.now() + 1000,
+      limit: 4,
+    });
+    expect(entries).toContainEqual(expect.objectContaining({ pid: 4242, status: "requested" }));
+  } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+  }
+});
 
 // Usefulness: a command that survives the timeout kill must still settle as timed-out with a null
 // exit code, so the reviewer dispatch never waits on it (issue #1307 acceptance).

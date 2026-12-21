@@ -62,8 +62,13 @@ export function readProcessEnds({ since = 0, until = Date.now(), limit = 8 } = {
   } catch {
     return [];
   }
+  const lines = text.split("\n");
+  // The last element is the empty tail of a terminated file, or a partial line that a concurrent
+  // writer has not finished. A partial line can misstate a field (128 for 12), so neither parses.
+  // known-limit: a partial first line, cut by the tail start, can still parse as another entry.
+  lines.pop();
   const entries = [];
-  for (const line of text.split("\n").slice(-TAIL_LINES)) {
+  for (const line of lines.slice(-TAIL_LINES)) {
     const match = LINE.exec(line);
     if (!match) continue;
     const at = Number(match[1]);
@@ -73,7 +78,9 @@ export function readProcessEnds({ since = 0, until = Date.now(), limit = 8 } = {
       at,
       sourcePid: Number(match[2]),
       pid: Number(match[3]),
-      status: /^\d{1,3}$/.test(token) ? Number(token) : token,
+      // A numeric exit status keeps its number whatever its width: a Windows exit code can pass
+      // 2 ** 31. Only a token that is no number stays a string, such as an error code.
+      status: /^\d{1,10}$/.test(token) ? Number(token) : token,
     });
   }
   return entries.slice(-Math.max(1, limit));
@@ -87,6 +94,11 @@ export function readProcessEnds({ since = 0, until = Date.now(), limit = 8 } = {
  */
 export function formatProcessEnd({ at, sourcePid, pid, status }) {
   const time = new Date(at).toISOString().slice(11, 23);
-  const result = typeof status === "number" ? `exit ${status}` : `error ${status}`;
+  const result =
+    typeof status === "number"
+      ? `exit ${status}`
+      : status === "requested"
+        ? "kill requested"
+        : `error ${status}`;
   return `${time} from pid ${sourcePid} target pid ${pid} ${result}`;
 }
