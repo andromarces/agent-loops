@@ -10,6 +10,7 @@ import {
   writeAudit,
 } from "../../src/batch/audit-store.mjs";
 import { git, pathIdentity } from "../../src/batch/git.mjs";
+import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { unnamedHostRule } from "../../src/prompts/rules.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
@@ -427,6 +428,41 @@ test("a failed post-reviewer read pauses and starts no later reviewer", async ()
   expect(turns.calls.some((call) => call.roleName === "worker")).toBe(false);
   expect(gh.calls.some((args) => args[1] === "create")).toBe(false);
 });
+
+// Usefulness: a failed checkout read logs the recent Windows process-tree ends with their pids, so
+// a capture can match the pid of the failed Git read against a kill that the OS reassigned. Not
+// redundant: the reason text names no such record, and no other test logs it.
+test.skipIf(process.platform !== "win32")(
+  "a failed checkout read logs the recent process-tree ends",
+  async () => {
+    const prepared = await preparedAudit();
+    const runsRoot = join(prepared.workTreeRoot, "runs");
+    const gh = fakeGh();
+    endSubprocessTree(
+      Object.assign(Promise.resolve({}), { pid: 999999925, exitCode: null, signalCode: null }),
+    );
+    const { exitCode, summary, stderr } = await runAuditCaptured({
+      prepared,
+      runsRoot,
+      gh: gh.gh,
+      deps: {
+        ...depsWith(prepared.workTree),
+        runTurn: async () => {
+          throw new Error("no turn expected");
+        },
+        readCheckout: async () => ({
+          kind: "failed",
+          head: { exitCode: 0, timedOut: false },
+          status: { exitCode: 1, timedOut: false },
+        }),
+      },
+    });
+
+    expect(exitCode, failureMessage(summary, stderr)).toBe(1);
+    expect(summary.pauseReason, failureMessage(summary, stderr)).toBe("checkout-read-failed");
+    expect(stderr).toMatch(/process-tree ends: .*pid 999999925 exit 128/);
+  },
+);
 
 // Usefulness: a reviewer whose post-turn read failed is not succeeded, so a resume runs it again.
 test("a resume reruns a reviewer after a failed post-reviewer read", async () => {

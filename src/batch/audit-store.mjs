@@ -237,6 +237,11 @@ function readResult(read) {
   return {
     exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
     timedOut: read.timedOut === true,
+    // The capture fields are kept only when the read supplied them, so a record stays the same
+    // text when they are absent.
+    ...(Number.isInteger(read.pid) ? { pid: read.pid } : {}),
+    ...(Number.isInteger(read.durationMs) ? { durationMs: read.durationMs } : {}),
+    ...(Number.isInteger(read.stderrBytes) ? { stderrBytes: read.stderrBytes } : {}),
   };
 }
 
@@ -276,6 +281,9 @@ function describeRead(command, read) {
   const notes = [];
   if (read?.timedOut) notes.push("timeout");
   if (read?.empty) notes.push("no commit id");
+  if (Number.isInteger(read?.stderrBytes)) notes.push(`stderr ${read.stderrBytes} bytes`);
+  if (Number.isInteger(read?.durationMs)) notes.push(`${read.durationMs} ms`);
+  if (Number.isInteger(read?.pid)) notes.push(`pid ${read.pid}`);
   return `${command} ${code}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
 }
 /** A finished audit is the only removable state: the frozen set exists and no write is open. */

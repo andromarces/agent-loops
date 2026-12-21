@@ -14,6 +14,43 @@ const TREE_WALK_BUDGET_MS = 4000;
 const TREE_WALK_MAX_ROUNDS = 32;
 const TREE_READ_MAX_BUFFER = 16 * 1024 * 1024;
 
+// The last Windows `taskkill` attempts, kept for the capture of a later failed read. The limit
+// bounds the record, and an entry holds no path or command text.
+const PROCESS_END_EVENT_LIMIT = 8;
+const processEndEvents = [];
+
+function recordProcessEndEvent(event) {
+  processEndEvents.push(event);
+  if (processEndEvents.length > PROCESS_END_EVENT_LIMIT) processEndEvents.shift();
+}
+
+/**
+ * The recent Windows `taskkill` attempts, oldest first: one `{ at, pid, status }` per call, where
+ * `at` is the wall time in ms and `status` is the taskkill exit code or its error code. The record
+ * keeps the last 8, so a long run stays bounded. A pid that a kill targeted can be matched against
+ * the pid of a failed Git read, which names a kill of a pid that the OS reassigned.
+ * @returns {{ at: number, pid: number, status: number | string }[]}
+ */
+export function recentProcessEndEvents() {
+  return processEndEvents.map((event) => ({ ...event }));
+}
+
+/**
+ * The last `limit` process-end attempts as one line, each with a UTC time of day, its pid, and its
+ * result, or an empty string when none was recorded. The default keeps a log line short.
+ * @param {number} [limit]
+ * @returns {string}
+ */
+export function formatProcessEndEvents(limit = 4) {
+  return processEndEvents
+    .slice(-Math.max(1, limit))
+    .map(({ at, pid, status }) => {
+      const time = new Date(at).toISOString().slice(11, 23);
+      return `${time} pid ${pid} ${typeof status === "number" ? `exit ${status}` : `error ${status}`}`;
+    })
+    .join("; ");
+}
+
 const liveRuns = new Set();
 // POSIX only: children whose descendants a parent signal ends with a process-table walk.
 const commandTrees = new Set();
@@ -386,6 +423,11 @@ function killTree(subprocess) {
     stdio: "ignore",
     windowsHide: true,
     timeout: TASKKILL_TIMEOUT_MS,
+  });
+  recordProcessEndEvent({
+    at: Date.now(),
+    pid,
+    status: result.error ? (result.error.code ?? "spawn error") : result.status,
   });
   if (result.error || (result.status !== 0 && result.status !== TASKKILL_NO_SUCH_PROCESS)) {
     const reason = result.error?.code ?? `exit code ${result.status}`;

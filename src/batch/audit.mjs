@@ -8,7 +8,8 @@ import { defaultAgents } from "../agents/index.mjs";
 import { invoke } from "../child-turn.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import { logError, logInfo } from "../lib/log.mjs";
+import { formatProcessEndEvents } from "../lib/exec-tree.mjs";
+import { logError, logInfo, logWarn } from "../lib/log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
@@ -190,6 +191,19 @@ function savedFindingsAreBound(state) {
 function reviewerSandboxMode(kind, reviewerSandbox) {
   if (kind !== "codex") return null;
   return reviewerSandbox ?? "none";
+}
+
+/**
+ * The stop text of a failed checkout read, logged with the recent Windows process-tree end
+ * attempts. A pid that a kill targeted can then be matched against the pid of the failed Git
+ * command, which shows a kill of a pid that the OS reassigned. The line stays bounded: the reason
+ * names exit codes, byte counts, durations, and pids, and exec-tree keeps the last attempts.
+ */
+function checkoutReadFailure(auditId, checkout) {
+  const reason = checkoutStopReason(checkout);
+  const events = formatProcessEndEvents();
+  logWarn(`audit ${auditId}: ${reason}${events === "" ? "" : `; process-tree ends: ${events}`}`);
+  return reason;
 }
 
 async function defaultRunTurn({
@@ -466,7 +480,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path, state.revision);
       if (checkout.kind === "failed") {
-        throw new Pause("checkout-read-failed", checkoutStopReason(checkout));
+        throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, checkout));
       }
       if (!checkoutIsFrozen(checkout)) {
         const reason = checkoutStopReason(checkout);
@@ -545,7 +559,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         }
         const after = await readCheckoutAfterReview(state.workTree.path, state.revision);
         if (after.kind === "failed") {
-          throw new Pause("checkout-read-failed", checkoutStopReason(after));
+          throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, after));
         }
         if (!checkoutIsFrozen(after)) {
           throw new NeedsOwner("work-tree-changed", checkoutStopReason(after));

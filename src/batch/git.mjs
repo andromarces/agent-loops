@@ -18,18 +18,26 @@ const PACKED_REFS_TIMEOUT_MS = 5000;
  * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
  */
 export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
-  const result = await execBounded("git", args, {
+  const run = execBounded("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
     ...(env === undefined ? {} : { env }),
   });
+  // The pid is read before the await, because the settled result does not carry it. A failed read
+  // then names the process that ran, so its pid can be matched against a recorded kill.
+  const pid = Number.isInteger(run?.pid) ? run.pid : undefined;
+  const result = await run;
   const stdout = String(result.stdout ?? "");
+  const stderr = String(result.stderr ?? "");
   return {
     exitCode: result.exitCode,
     stdout: raw ? stdout : stdout.trim(),
-    stderr: String(result.stderr ?? "").trim(),
+    stderr: stderr.trim(),
     timedOut: Boolean(result.timedOut),
+    pid,
+    durationMs: Number.isInteger(result.durationMs) ? result.durationMs : undefined,
+    stderrBytes: Buffer.byteLength(stderr),
   };
 }
 
