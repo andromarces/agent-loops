@@ -1861,6 +1861,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     await main(
       [...base, "--cwd", repo, "--transcript", transcriptPath],
       sessionAgents([work, FINISH], firstSeen),
+      { gh: prGateGh(CLEAN_REPO_HEAD) },
     );
     expect(firstSeen.claude[0].prompt).toContain("Run the whole edit of a shared issue");
     const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
@@ -1872,6 +1873,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     await main(
       [...base, "--cwd", repo, "--continue-from", transcriptPath, "--transcript", transcriptPath],
       sessionAgents([work, FINISH], seen),
+      { gh: prGateGh(CLEAN_REPO_HEAD) },
     );
     expect(process.exitCode).toBe(0);
     expect(seen.claude[0].sessionId).toBe("claude-session");

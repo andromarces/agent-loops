@@ -90,9 +90,9 @@ test("an unchanged task issue adds no taskIssueChanged rule", async () => {
   }
 });
 
-// Usefulness: verifies a change before the reviewer turn reaches the reviewer prompt, is reported
-// once as before-turn, and is not reported again on the next turn.
-test("a change before a reviewer turn reaches it and is reported once", async () => {
+// Usefulness: verifies a change before the reviewer turn reaches the reviewer prompt and is
+// reported in the parent result prompt.
+test("a change before a reviewer turn reaches it and is reported", async () => {
   gitDouble.answer = cleanRepoGit;
   const repo = await createCleanRepoDir();
   try {
@@ -119,7 +119,9 @@ test("a change before a reviewer turn reaches it and is reported once", async ()
     expect(rev.recorded[0].prompt).toContain(
       "The task issue body changed since the last read. Read the live issue again before you act.",
     );
-    expect(orch.recorded[2].prompt).toContain('"when":"before-turn"');
+    expect(orch.recorded[2].prompt).toContain(
+      '"taskIssueChanged":{"number":2485,"repo":"github.com/owner/repo"}',
+    );
     expect(orch.recorded[2].prompt).toContain("dispatch a child to read the live issue body");
   } finally {
     gitDouble.answer = null;
@@ -127,9 +129,9 @@ test("a change before a reviewer turn reaches it and is reported once", async ()
   }
 });
 
-// Usefulness: verifies a worker turn that edits the issue body reports in-turn, with no change
+// Usefulness: verifies a worker turn that edits the issue body reports the change, with no change
 // line in its own prompt.
-test("a change in a worker turn is reported as in-turn", async () => {
+test("a change in a worker turn is reported with no child line", async () => {
   gitDouble.answer = cleanRepoGit;
   const repo = await createCleanRepoDir();
   try {
@@ -151,7 +153,48 @@ test("a change in a worker turn is reported as in-turn", async () => {
       agents: { orch, work, rev: scripted([]) },
     });
     expect(work.recorded[0].prompt).not.toContain("task issue body changed");
-    expect(orch.recorded[1].prompt).toContain('"when":"in-turn"');
+    expect(orch.recorded[1].prompt).toContain(
+      '"taskIssueChanged":{"number":2485,"repo":"github.com/owner/repo"}',
+    );
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies the post-turn read runs before the result event for a failed worker turn,
+// so the event and the result prompt carry the same field.
+test("a failed worker turn carries the field in its event and prompt", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const orch = scripted([JSON.stringify({ action: "run_worker", prompt: "go" }), finish]);
+    const work = scripted([
+      () => {
+        bodyRef.body = "worker replaced text";
+        return "not a report";
+      },
+    ]);
+    const events = [];
+    await runLoop({
+      task: "Address #2485.",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      gh: issueGh(bodyRef),
+      roles: roles(),
+      agents: { orch, work, rev: scripted([]) },
+      onEvent: (event) => events.push(event),
+    });
+    const workerResult = events.find((event) => event.type === "result" && event.role === "worker");
+    expect(workerResult.taskIssueChanged).toEqual({
+      number: 2485,
+      repo: "github.com/owner/repo",
+    });
+    expect(orch.recorded[1].prompt).toContain(
+      '"taskIssueChanged":{"number":2485,"repo":"github.com/owner/repo"}',
+    );
   } finally {
     gitDouble.answer = null;
     await removePath(repo);

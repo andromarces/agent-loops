@@ -1,5 +1,4 @@
 import { escapeLineSeparators } from "./escape.mjs";
-import { taskIssueRef } from "../lib/task-issue.mjs";
 import {
   bodyDiffCommandForms,
   bodyLockRule,
@@ -127,13 +126,20 @@ const bodyEditRules = (options) => {
   ];
 };
 
+const ISSUE_HASH = /(?<![A-Za-z0-9_])#\d+\b/;
+const ISSUE_URL = /https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+/;
+
+// The tracker reads the same two pattern sources, so the gate and the tracker cannot drift.
+export { ISSUE_HASH, ISSUE_URL };
+
 /**
  * Reports whether the worker prompt renders the body-edit rules. The rules render when the run has
  * a PR or its init task names an issue as `#<digits>` or a GitHub issue URL.
  */
 export function bodyEditRulesNeeded({ pr = null, task = null } = {}) {
   if (pr !== null && pr !== undefined) return true;
-  return taskIssueRef(task) !== null;
+  if (typeof task !== "string") return false;
+  return ISSUE_HASH.test(task) || ISSUE_URL.test(task);
 }
 
 // The PR rules that the first turn carries, in the order that it prints them.

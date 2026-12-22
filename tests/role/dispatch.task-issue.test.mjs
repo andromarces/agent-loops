@@ -31,11 +31,12 @@ const INIT = [
 ];
 
 // One gh double for the task issue read and the worker PR read of a dispatch.
-function issueGh(bodyRef, calls = []) {
+function issueGh(bodyRef, calls = [], onIssue = () => {}) {
   const base = prGateGh("1".repeat(40));
   return async (args, cwd, options) => {
     if (args[0] === "issue" && args[1] === "view") {
       calls.push(args.join(" "));
+      onIssue();
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -71,7 +72,7 @@ test("a change before a worker turn is reported once and reaches its child promp
   expect(first.exitCode).toBe(0);
   expect(first.payload.taskIssueChanged).toBeUndefined();
   const state = await readRepoState(repo);
-  expect(state.taskIssue).toMatchObject({ number: 2485, repo: "owner/repo" });
+  expect(state.taskIssue).toMatchObject({ number: 2485, repo: "github.com/owner/repo" });
   expect(typeof state.taskIssue.bodySha256).toBe("string");
   expect(agents.fake1.recorded[0].prompt).not.toContain("task issue body changed");
 
@@ -80,8 +81,7 @@ test("a change before a worker turn is reported once and reaches its child promp
   expect(second.exitCode, JSON.stringify(second.payload)).toBe(0);
   expect(second.payload.taskIssueChanged).toEqual({
     number: 2485,
-    repo: "owner/repo",
-    when: "before-turn",
+    repo: "github.com/owner/repo",
   });
   expect(agents.fake1.recorded[1].prompt).toContain(
     "The task issue body changed since the last read. Read the live issue again before you act.",
@@ -94,8 +94,9 @@ test("a change before a worker turn is reported once and reaches its child promp
   expect(third.payload.taskIssueChanged).toBeUndefined();
 });
 
-// Usefulness: verifies a worker turn that edits the issue body reports an in-turn change.
-test("a change in a worker turn is reported as in-turn", async () => {
+// Usefulness: verifies a worker turn that edits the issue body reports the change, and its own
+// prompt carries no change line.
+test("a change in a worker turn is reported with no child line", async () => {
   const repo = await newRunRepo();
   const bodyRef = { body: "owner text" };
   const gh = issueGh(bodyRef);
@@ -115,8 +116,7 @@ test("a change in a worker turn is reported as in-turn", async () => {
   const first = await dispatch(repo, agents, gh);
   expect(first.payload.taskIssueChanged).toEqual({
     number: 2485,
-    repo: "owner/repo",
-    when: "in-turn",
+    repo: "github.com/owner/repo",
   });
   // The edit happened after the child started, so its prompt carries no change line.
   expect(agents.fake1.recorded[0].prompt).not.toContain("task issue body changed");
@@ -174,4 +174,75 @@ test("an old state file without a baseline keeps working", async () => {
   expect(result.exitCode, JSON.stringify(result.payload)).toBe(0);
   expect(result.payload.taskIssueChanged).toBeUndefined();
   expect((await readRepoState(repo)).taskIssue).toMatchObject({ number: 2485 });
+});
+
+// Usefulness: verifies a cancel during the pre-turn issue read charges no step and starts no child.
+test("a cancel in the pre-turn read charges no step and starts no child", async () => {
+  const repo = await newRunRepo();
+  const bodyRef = { body: "text" };
+  const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  await dispatch(repo, agents, issueGh(bodyRef));
+  const before = await readRepoState(repo);
+  const controller = new AbortController();
+  let reads = 0;
+  const gh = issueGh(bodyRef, [], () => {
+    reads += 1;
+    controller.abort();
+  });
+  const result = await executeRoleCommand(withRepo(dispatchArgv([]), repo), {
+    agents,
+    gh,
+    stdin: stdinPrompt,
+    signal: controller.signal,
+  });
+  expect(reads).toBe(1);
+  expect(result.exitCode).toBe(130);
+  expect(agents.fake1.recorded).toHaveLength(1);
+  expect((await readRepoState(repo)).stepsUsed).toBe(before.stepsUsed);
+});
+
+// Usefulness: verifies a cancel during the post-turn issue read keeps the interrupted lifecycle and
+// exit 130, the outcome the pull request read gives.
+test("a cancel in the post-turn read keeps the interrupted outcome", async () => {
+  const repo = await newRunRepo();
+  const bodyRef = { body: "text" };
+  const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  await dispatch(repo, agents, issueGh(bodyRef));
+  const controller = new AbortController();
+  let reads = 0;
+  const gh = issueGh(bodyRef, [], () => {
+    reads += 1;
+    if (reads === 2) controller.abort();
+  });
+  const result = await executeRoleCommand(withRepo(dispatchArgv([]), repo), {
+    agents,
+    gh,
+    stdin: stdinPrompt,
+    signal: controller.signal,
+  });
+  expect(reads).toBe(2);
+  expect(result.exitCode).toBe(130);
+  const state = await readRepoState(repo);
+  expect(state.lifecycle).toBe("interrupted");
+});
+
+// Usefulness: verifies a failed worker turn that the run continues carries the field in its error
+// envelope too, not only an ok turn.
+test("a failed worker turn carries the task issue field", async () => {
+  const repo = await newRunRepo();
+  const bodyRef = { body: "one" };
+  const agents = { fake1: recordingAdapter([]), fake2: recordingAdapter([]) };
+  await dispatch(repo, agents, issueGh(bodyRef));
+  bodyRef.body = "two";
+  agents.fake1 = recordingAdapter([
+    () => {
+      throw new Error("worker failed");
+    },
+  ]);
+  const result = await dispatch(repo, agents, issueGh(bodyRef), []);
+  expect(result.payload.status).toBe("error");
+  expect(result.payload.taskIssueChanged).toEqual({
+    number: 2485,
+    repo: "github.com/owner/repo",
+  });
 });

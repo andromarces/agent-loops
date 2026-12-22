@@ -4,14 +4,14 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## `taskIssueChanged`
 
-- A worker or reviewer dispatch envelope carries `taskIssueChanged` when the body hash of the task issue differs from the last recorded hash. The field is `{number, repo, when}` and never holds body text. `repo` is `owner/repo`.
-- The task issue is the first GitHub issue that the task names, as `#<digits>` or as a GitHub issue URL. A task that names no issue, or a reference that resolves to a pull request, records nothing.
-- `when` is `before-turn` when a read before the child turn found the change and no turn of this run made it, `in-turn` when a worker turn's own edit, the owner, or another process changed it, and `both` when both reads found a change.
-- The read is one bounded read-only `gh issue view`. The runtime drops `GH_REPO`, so a bare number resolves the work tree repository.
-- A failed, canceled, or timed-out read warns, changes nothing, and gives no field. An absent field then proves nothing, and it does not replace the stored hash.
-- The interactive run keeps `{number, repo, bodySha256}` in its state file. A state file without it keeps working and records no baseline. A continued headless run takes a new baseline at its start, so an edit made before the continuation is not reported.
-- The runtime cannot tell who made an in-turn change: the worker's own edit, the owner, and another process all look the same.
-- When a read before a turn finds a change, the child prompt says that the issue body changed and to read the live issue again before acting.
+- A worker or reviewer envelope carries `taskIssueChanged` when the task issue body differs from the last recorded body. The field is `{number, repo}` and never holds body text. `repo` is `host/owner/repo`.
+- The task issue is the first issue among at most the first three references of the task, in text order and without duplicates. A reference is `#<digits>` or a GitHub issue URL. A pull request reference is skipped. A task that names no issue, or whose reads find none, records nothing.
+- A URL reference is read with `--repo github.com/<owner>/<repo>`, so `GH_HOST` cannot redirect it. A bare reference is read in the work tree repository. The `url` field of the reply names the repository that each later read uses.
+- The read is one bounded read-only `gh issue view`. A failed or timed-out read warns once. A cancel is silent. Either gives no field and changes nothing, so an absent field proves nothing.
+- The interactive run keeps `{number, repo, bodySha256}` in its state file. A state file without it keeps working and records no baseline. The hash moves into the state only with the write that settles the turn. A dispatcher that dies before that write leaves the old hash, and the next dispatch, `--resume-interrupted` included, reads the change again.
+- A headless run keeps the hash in the run. A continued headless run takes a new baseline at its start, so an edit made before the continuation is not reported. A headless run that ends on a cancel or a fatal error reports no change.
+- Anyone can have made the edit, this run's worker included.
+- The child prompt says that the issue body changed only on a turn whose read before it found the change. An edit found after a worker turn reaches the parent through the field, and the parent rule covers the next child.
 
 ## `sharedGitChanged`
 

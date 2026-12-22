@@ -1,33 +1,47 @@
-// Tracks the body of the task issue across one run. The task names its issue as #<digits> or as a
-// GitHub issue URL. A read is bounded, drops GH_REPO so a bare number resolves the work tree
-// repository, and never fails a turn: a failed read warns and reports nothing.
+// Tracks the body of the task issue across one run. The task names its issues as #<digits> or as a
+// GitHub issue URL. A read is bounded, drops GH_REPO for a bare number, and never fails a turn: a
+// failed or timed-out read warns once, and a cancel is silent.
 import { boundedCall } from "./checks/bounded-call.mjs";
 import { DEFAULT_READ_TIMEOUT_MS, runGh } from "./checks/gh-api.mjs";
 import { oneLine } from "./error-message.mjs";
 import { sha256 } from "./hash.mjs";
 import { logWarn } from "./log.mjs";
+import { ISSUE_HASH, ISSUE_URL } from "../prompts/worker.mjs";
 import { redactAndClean } from "./redact.mjs";
 
-const ISSUE_HASH = /(?<![A-Za-z0-9_])#(\d+)\b/;
-const ISSUE_URL =
-  /https?:\/\/(?:www\.)?(github\.com|[A-Za-z0-9.-]+\.[A-Za-z]{2,})\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/issues\/(\d+)/;
-
 /**
- * The issue that the task names first, as `{ number, repo, host }`, or null. `repo` and
- * `host` are null for a bare `#<digits>`, which resolves the work tree repository. A pull
- * request reference matches nothing.
+ * Every issue reference of the task text, in text order and without duplicates, as
+ * `{ number, repo }`. `repo` is `github.com/<owner>/<repo>` for a URL reference, which the present
+ * URL pattern accepts only on github.com, and null for a bare `#<digits>`, which resolves the work
+ * tree repository.
  * @param {string | null} task
- * @returns {{ number: number, repo: string | null, host: string | null } | null}
+ * @returns {Array<{ number: number, repo: string | null }>}
  */
-export function taskIssueRef(task) {
-  if (typeof task !== "string") return null;
-  const url = ISSUE_URL.exec(task);
-  if (url) {
-    return { number: Number(url[4]), repo: `${url[2]}/${url[3]}`, host: url[1] };
+export function taskIssueRefs(task) {
+  if (typeof task !== "string") return [];
+  const matches = [];
+  for (const match of task.matchAll(new RegExp(ISSUE_URL.source, "g"))) {
+    const [owner, repo, number] = match[0]
+      .match(/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/issues\/(\d+)/)
+      .slice(1);
+    matches.push({
+      index: match.index,
+      ref: { number: Number(number), repo: `github.com/${owner}/${repo}` },
+    });
   }
-  const hash = ISSUE_HASH.exec(task);
-  if (hash) return { number: Number(hash[1]), repo: null, host: null };
-  return null;
+  for (const match of task.matchAll(new RegExp(ISSUE_HASH.source, "g"))) {
+    matches.push({ index: match.index, ref: { number: Number(match[0].slice(1)), repo: null } });
+  }
+  matches.sort((a, b) => a.index - b.index);
+  const seen = new Set();
+  const refs = [];
+  for (const { ref } of matches) {
+    const key = `${ref.repo ?? ""}#${ref.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push(ref);
+  }
+  return refs;
 }
 
 /** Drops `GH_REPO`, so `gh` resolves the repository of the work tree and not another one. */
@@ -40,8 +54,8 @@ function warnFailure(reason) {
   logWarn(`task issue: the read failed: ${oneLine(redactAndClean(reason))}`);
 }
 
-/** The `owner/repo` of an issue URL, or null when the URL names a pull request. */
-function repoFromUrl(url) {
+/** The kind and `host/owner/repo` of an issue or pull request URL, or null. */
+function repoOf(url) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -49,35 +63,17 @@ function repoFromUrl(url) {
     return null;
   }
   const parts = parsed.pathname.split("/").filter(Boolean);
-  if (parts.length < 3 || parts[2] !== "issues") return null;
-  return `${parts[0]}/${parts[1]}`;
+  if (parts.length < 3) return null;
+  return { kind: parts[2], repo: `${parsed.host}/${parts[0]}/${parts[1]}` };
 }
 
-/**
- * Reads the body of the task issue once, bounded. Returns
- * `{ number, repo, bodySha256 }` or null. A failed or timed-out read logs a warning, and a
- * cancel is silent. Either returns null and changes nothing in the run.
- * @param {{ ref: { number: number, repo: string | null, host: string | null } | null,
- *   cwd: string, gh?: Function, signal?: AbortSignal | null, timeoutMs?: number }} options
- * @returns {Promise<{ number: number, repo: string, bodySha256: string } | null>}
- */
-export async function readTaskIssueBody({
-  ref,
-  cwd,
-  gh = runGh,
-  signal = null,
-  timeoutMs = DEFAULT_READ_TIMEOUT_MS,
-}) {
-  if (!ref || signal?.aborted) return null;
+// One bounded read. A pull request reply is `{ pullRequest: true }`, so the caller can skip it.
+async function readOne(ref, { cwd, gh, signal, timeoutMs }) {
+  if (signal?.aborted) return null;
   try {
     const call = boundedCall(withoutGhRepo(gh), timeoutMs, signal);
     const args = ["issue", "view", String(ref.number), "--json", "body,url"];
-    if (ref.repo) {
-      args.push(
-        "--repo",
-        ref.host && ref.host !== "github.com" ? `${ref.host}/${ref.repo}` : ref.repo,
-      );
-    }
+    if (ref.repo) args.push("--repo", ref.repo);
     const { status, stdout, stderr } = await call(args, cwd);
     if (signal?.aborted) return null;
     if (status !== 0) {
@@ -91,12 +87,14 @@ export async function readTaskIssueBody({
       warnFailure("gh issue view returned no JSON");
       return null;
     }
-    const repo = typeof data?.url === "string" ? repoFromUrl(data.url) : null;
-    if (typeof data?.body !== "string" || repo === null) {
+    const info = typeof data?.url === "string" ? repoOf(data.url) : null;
+    if (typeof data?.body !== "string" || info === null) {
       warnFailure("gh issue view returned no issue body");
       return null;
     }
-    return { number: ref.number, repo, bodySha256: sha256(data.body) };
+    if (info.kind === "pull") return { pullRequest: true };
+    if (info.kind !== "issues") return null;
+    return { number: ref.number, repo: info.repo, bodySha256: sha256(data.body) };
   } catch (err) {
     if (signal?.aborted || err?.isCanceled) return null;
     warnFailure(err?.message ?? String(err));
@@ -104,65 +102,80 @@ export async function readTaskIssueBody({
   }
 }
 
-/** True when `baseline` names the same issue as `ref` and holds a body hash. */
-function usableBaseline(baseline, ref) {
-  return (
-    baseline !== null &&
-    typeof baseline === "object" &&
-    baseline.number === ref.number &&
-    typeof baseline.repo === "string" &&
-    typeof baseline.bodySha256 === "string"
-  );
+/**
+ * Reads one issue: the stored one when a baseline exists, else at most the first three references
+ * in order. A pull request is skipped. When none is an issue, or a read fails, returns null and
+ * tracks nothing at that point.
+ * @param {{ refs: Array<{ number: number, repo: string | null }>,
+ *   stored?: { number: number, repo: string, bodySha256: string } | null,
+ *   cwd: string, gh?: Function, signal?: AbortSignal | null, timeoutMs?: number }} options
+ * @returns {Promise<{ number: number, repo: string, bodySha256: string } | null>}
+ */
+export async function readTaskIssue({
+  refs,
+  stored = null,
+  cwd,
+  gh = runGh,
+  signal = null,
+  timeoutMs = DEFAULT_READ_TIMEOUT_MS,
+}) {
+  const options = { cwd, gh, signal, timeoutMs };
+  if (stored) {
+    return readOne({ number: stored.number, repo: stored.repo }, options);
+  }
+  for (const ref of refs.slice(0, 3)) {
+    const read = await readOne(ref, options);
+    if (read === null) return null;
+    if (read.pullRequest) continue;
+    return read;
+  }
+  return null;
 }
 
-const pickBaseline = (read) => ({
-  number: read.number,
-  repo: read.repo,
-  bodySha256: read.bodySha256,
-});
+const isBaseline = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  Number.isSafeInteger(value.number) &&
+  typeof value.repo === "string" &&
+  typeof value.bodySha256 === "string";
 
 /**
- * Tracks the task issue body across the compare points of one run. The first successful read
- * becomes the baseline and reports nothing. A later read whose hash differs reports one change and
- * becomes the new baseline, so one edit is reported once. A failed read reports nothing and keeps
- * the baseline.
- *
- * `read(point, read)` takes `point` as `"before"` or `"after"` and returns whether this read found
- * a change. `field()` is `{ number, repo, when }` after a change, with `when` one of
- * `before-turn`, `in-turn`, or `both`, and null otherwise.
- * @param {{ ref: object | null, baseline?: object | null, onChange?: (baseline: object) => void }} options
+ * Tracks the task issue body across the compare points of one run. A read compares with the
+ * stored hash, or with the pending baseline of this turn when none is stored yet. `field()` is
+ * `{ number, repo }` when a read differed, and null otherwise. `commit()` moves the newest
+ * successful read into the stored hash, and the caller runs it only when it delivers the report.
+ * A failed read changes nothing.
+ * @param {{ refs: Array<{ number: number, repo: string | null }>, baseline?: object | null }} options
  */
-export function createTaskIssueTracker({ ref, baseline = null, onChange = () => {} }) {
-  let stored = ref && usableBaseline(baseline, ref) ? baseline : null;
-  let before = false;
-  let after = false;
+export function createTaskIssueTracker({ refs, baseline = null }) {
+  let stored = isBaseline(baseline) ? baseline : null;
+  let pending = null;
+  let changed = false;
+  const effective = () => pending ?? stored;
   return {
-    get baseline() {
+    get stored() {
       return stored;
     },
-    async read(point, read) {
-      const current = await read();
-      if (!current) return false;
-      if (stored === null) {
-        stored = pickBaseline(current);
-        onChange(stored);
-        return false;
-      }
-      if (current.bodySha256 === stored.bodySha256) return false;
-      stored = pickBaseline(current);
-      onChange(stored);
-      if (point === "after") after = true;
-      else before = true;
-      return true;
+    get pending() {
+      return pending;
     },
-    reset() {
-      before = false;
-      after = false;
+    async read(read) {
+      const current = await read(effective());
+      if (!current) return false;
+      const base = effective();
+      if (base !== null && current.bodySha256 !== base.bodySha256) changed = true;
+      pending = current;
+      return changed;
     },
     field() {
-      if (!stored || (!before && !after)) return null;
-      const when = before && after ? "both" : after ? "in-turn" : "before-turn";
-      return { number: stored.number, repo: stored.repo, when };
+      const base = effective();
+      if (!changed || base === null) return null;
+      return { number: base.number, repo: base.repo };
+    },
+    commit() {
+      if (pending !== null) stored = pending;
+      pending = null;
+      changed = false;
     },
   };
 }

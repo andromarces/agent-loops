@@ -43,9 +43,9 @@ import { decide } from "./orchestrator.mjs";
 import { testCmdInput } from "./lib/test-cmd.mjs";
 import {
   createTaskIssueTracker,
-  readTaskIssueBody,
+  readTaskIssue,
   TASK_ISSUE_CHANGED_CHILD_LINE,
-  taskIssueRef,
+  taskIssueRefs,
 } from "./lib/task-issue.mjs";
 import { initialPrompt, planModeRetryPrompt, resultPrompt } from "./prompts/orchestrator.mjs";
 
@@ -203,11 +203,21 @@ export async function runLoop(options) {
 
   // The task issue body is hashed at the start and compared before each child turn and after each
   // worker turn. A continued run takes a new baseline at its start.
-  const taskIssue = taskIssueRef(task);
-  const issueTracker = taskIssue ? createTaskIssueTracker({ ref: taskIssue }) : null;
+  const issueRefs = taskIssueRefs(task);
+  const issueTracker = issueRefs.length > 0 ? createTaskIssueTracker({ refs: issueRefs }) : null;
   const readIssue = () =>
-    readTaskIssueBody({ ref: taskIssue, cwd, gh, signal, timeoutMs: readTimeoutMs });
-  if (issueTracker) await issueTracker.read("start", readIssue);
+    readTaskIssue({
+      refs: issueRefs,
+      stored: issueTracker?.pending ?? issueTracker?.stored ?? null,
+      cwd,
+      gh,
+      signal,
+      timeoutMs: readTimeoutMs,
+    });
+  if (issueTracker) {
+    await issueTracker.read(readIssue);
+    issueTracker.commit();
+  }
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
@@ -475,9 +485,7 @@ export async function runLoop(options) {
     let taskIssueChanged = null;
     let childPrompt = action.prompt;
     if (issueTracker) {
-      // One child turn is one report, so the earlier turn's flags do not carry over.
-      issueTracker.reset();
-      const changedBefore = await issueTracker.read("before", readIssue);
+      const changedBefore = await issueTracker.read(readIssue);
       if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
       taskIssueChanged = issueTracker.field();
     }
@@ -553,11 +561,19 @@ export async function runLoop(options) {
       targetRole.lastReportAt = new Date().toISOString();
       latestChildReport = result.report;
     }
-    onEvent({ type: "result", role: roleName, result, stepsUsed });
+    // The post-turn read runs before the result event, so the event, the result prompt, and the
+    // field agree.
     if (issueTracker && isWorkerDispatch) {
-      await issueTracker.read("after", readIssue);
+      await issueTracker.read(readIssue);
       taskIssueChanged = issueTracker.field();
     }
+    onEvent({
+      type: "result",
+      role: roleName,
+      result,
+      stepsUsed,
+      ...(taskIssueChanged ? { taskIssueChanged } : {}),
+    });
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
@@ -639,6 +655,8 @@ export async function runLoop(options) {
       timeout,
       cwd,
     });
+    // The hash moves only after the result prompt carried the field or the unchanged read.
+    issueTracker?.commit();
   }
 }
 

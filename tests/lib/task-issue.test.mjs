@@ -1,110 +1,111 @@
 import { expect, test } from "vite-plus/test";
+import { bodyEditRulesNeeded } from "../../src/prompts/worker.mjs";
 import { sha256 } from "../../src/lib/hash.mjs";
-import {
-  createTaskIssueTracker,
-  readTaskIssueBody,
-  taskIssueRef,
-} from "../../src/lib/task-issue.mjs";
+import { createTaskIssueTracker, readTaskIssue, taskIssueRefs } from "../../src/lib/task-issue.mjs";
 
 const reply = (value) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
+const issue = (body, url) => reply({ body, url });
 const bodyHash = (body) => sha256(body);
 
-// Usefulness: verifies the first issue of the task resolves from a bare number or an issue URL, and
-// a pull request reference or an issue-less task records nothing.
-test("taskIssueRef resolves the first issue and ignores a pull request", () => {
-  expect(taskIssueRef("Fix #1234 and #5678")).toEqual({ number: 1234, repo: null, host: null });
-  expect(taskIssueRef("Fix https://github.com/owner/repo/issues/42")).toEqual({
-    number: 42,
-    repo: "owner/repo",
-    host: "github.com",
-  });
-  expect(taskIssueRef("See https://github.com/owner/repo/pull/42")).toBeNull();
-  expect(taskIssueRef("No issue here")).toBeNull();
-  expect(taskIssueRef(null)).toBeNull();
+// Usefulness: verifies both reference forms come back in text order without duplicates, so a
+// mixed task tracks the reference that the text names first.
+test("taskIssueRefs keeps text order and drops duplicates", () => {
+  expect(
+    taskIssueRefs("See #7, then https://github.com/o/r/issues/9, then #7 again and #8."),
+  ).toEqual([
+    { number: 7, repo: null },
+    { number: 9, repo: "github.com/o/r" },
+    { number: 8, repo: null },
+  ]);
 });
 
-// Usefulness: verifies the read is one bounded `gh issue view` that drops GH_REPO for a bare number
-// and returns the repository and body hash, so the compare never depends on body text.
-test("readTaskIssueBody reads the body and repo in one call", async () => {
-  const calls = [];
-  const gh = async (args, cwd, options) => {
-    calls.push({ args, cwd, options });
-    return reply({ body: "new text", url: "https://github.com/owner/repo/issues/7" });
-  };
-  const result = await readTaskIssueBody({
-    ref: { number: 7, repo: null, host: null },
-    cwd: "/repo",
-    gh,
-  });
-  expect(result).toEqual({ number: 7, repo: "owner/repo", bodySha256: bodyHash("new text") });
-  expect(calls).toHaveLength(1);
-  expect(calls[0].args).toEqual(["issue", "view", "7", "--json", "body,url"]);
-  expect(calls[0].options.dropEnv).toContain("GH_REPO");
+// Usefulness: verifies the gate keeps its answer for a non-GitHub issue URL, which the tracker
+// parser does not accept, so the shared pattern does not widen the gate.
+test("bodyEditRulesNeeded stays unchanged for a non-GitHub issue URL", () => {
+  expect(bodyEditRulesNeeded({ task: "Fix https://gitlab.com/owner/repo/issues/4" })).toBe(false);
+  expect(bodyEditRulesNeeded({ task: "Fix https://github.com/owner/repo/issues/4" })).toBe(true);
 });
 
-// Usefulness: verifies an issue URL pins its repository and a pull request reply gives no field.
-test("readTaskIssueBody pins a URL repository and refuses a pull request reply", async () => {
+// Usefulness: verifies a leading pull request reference is skipped and the next issue is tracked.
+test("readTaskIssue skips a leading pull request reference", async () => {
   const calls = [];
   const gh = async (args) => {
     calls.push(args);
-    return reply({ body: "x", url: "https://github.com/owner/repo/pull/7" });
+    const number = Number(args[2]);
+    if (number === 5) return issue("pr body", "https://github.com/o/r/pull/5");
+    return issue("issue body", "https://github.com/o/r/issues/6");
   };
-  const result = await readTaskIssueBody({
-    ref: { number: 7, repo: "owner/repo", host: "github.com" },
-    cwd: "/repo",
-    gh,
-  });
-  expect(result).toBeNull();
-  expect(calls[0]).toContain("--repo");
-  expect(calls[0]).toContain("owner/repo");
+  const refs = taskIssueRefs("See #5 and #6.");
+  const read = await readTaskIssue({ refs, cwd: "/repo", gh });
+  expect(read).toEqual({ number: 6, repo: "github.com/o/r", bodySha256: bodyHash("issue body") });
+  expect(calls).toHaveLength(2);
 });
 
-// Usefulness: verifies a failed read reports nothing, so it can neither replace the baseline nor
-// claim that the body is unchanged.
-test("readTaskIssueBody returns null on a failed read", async () => {
+// Usefulness: verifies a github.com URL read pins --repo github.com/<owner>/<repo>, so GH_HOST
+// cannot redirect it, and a bare read keeps the work tree repository.
+test("readTaskIssue pins a github.com URL and leaves a bare read to the work tree", async () => {
+  const calls = [];
+  const gh = async (args, cwd, options) => {
+    calls.push({ args, options });
+    return issue("text", "https://github.com/owner/repo/issues/7");
+  };
+  const [urlRead] = await Promise.all([
+    readTaskIssue({
+      refs: taskIssueRefs("Fix https://github.com/owner/repo/issues/7"),
+      cwd: "/repo",
+      gh,
+    }),
+  ]);
+  expect(urlRead.repo).toBe("github.com/owner/repo");
+  expect(calls[0].args).toEqual([
+    "issue",
+    "view",
+    "7",
+    "--json",
+    "body,url",
+    "--repo",
+    "github.com/owner/repo",
+  ]);
+
+  const bareGh = async (args, cwd, options) => {
+    calls.push({ args, options });
+    return issue("text", "https://github.com/owner/repo/issues/8");
+  };
+  await readTaskIssue({ refs: taskIssueRefs("Fix #8"), cwd: "/repo", gh: bareGh });
+  expect(calls[1].args).toEqual(["issue", "view", "8", "--json", "body,url"]);
+  expect(calls[1].options.dropEnv).toContain("GH_REPO");
+});
+
+// Usefulness: verifies a failed read tracks nothing, so a failure never looks like an unchanged body.
+test("readTaskIssue returns null on a failed read", async () => {
   const gh = async () => ({ status: 1, stdout: "", stderr: "no such issue" });
-  expect(
-    await readTaskIssueBody({ ref: { number: 7, repo: null, host: null }, cwd: "/repo", gh }),
-  ).toBeNull();
+  expect(await readTaskIssue({ refs: taskIssueRefs("Fix #7"), cwd: "/repo", gh })).toBeNull();
 });
 
-// Usefulness: verifies a change before a turn and a change after a worker turn each report once,
-// with the `when` value that tells them apart, and the first read only sets the baseline.
-test("the tracker reports one edit once with its when value", async () => {
+// Usefulness: verifies a change reports once, the stored hash moves only on commit, and a
+// dispatcher that died before the commit makes the next tracker report the change again.
+test("the tracker keeps a change pending until it commits", async () => {
   let body = "one";
-  const read = async () => ({ number: 1, repo: "o/r", bodySha256: bodyHash(body) });
-  const stored = [];
-  const tracker = createTaskIssueTracker({ ref: { number: 1 }, onChange: (b) => stored.push(b) });
+  const read = async () => ({ number: 1, repo: "github.com/o/r", bodySha256: bodyHash(body) });
+  const tracker = createTaskIssueTracker({ refs: [{ number: 1, repo: null }] });
 
-  expect(await tracker.read("before", read)).toBe(false);
-  expect(tracker.field()).toBeNull();
-  expect(stored).toHaveLength(1);
-
+  expect(await tracker.read(read)).toBe(false);
+  expect(tracker.stored).toBeNull();
   body = "two";
-  expect(await tracker.read("before", read)).toBe(true);
-  expect(tracker.field()).toEqual({ number: 1, repo: "o/r", when: "before-turn" });
-  // A second read of the same body reports nothing, so one edit is one report.
-  expect(await tracker.read("before", read)).toBe(false);
-  expect(tracker.field().when).toBe("before-turn");
+  expect(await tracker.read(read)).toBe(true);
+  expect(tracker.field()).toEqual({ number: 1, repo: "github.com/o/r" });
+  // Not committed: a new dispatcher reads the old hash and reports the same edit again.
+  const old = { number: 1, repo: "github.com/o/r", bodySha256: bodyHash("one") };
+  const resumed = createTaskIssueTracker({ refs: [{ number: 1, repo: null }], baseline: old });
+  expect(await resumed.read(read)).toBe(true);
+  expect(resumed.field()).toEqual({ number: 1, repo: "github.com/o/r" });
 
-  body = "three";
-  expect(await tracker.read("after", read)).toBe(true);
-  expect(tracker.field().when).toBe("both");
-});
-
-// Usefulness: verifies a failed read keeps the baseline, and an unusable old baseline records no
-// baseline instead of comparing across issues.
-test("the tracker keeps its baseline on a failed read and ignores an old one", async () => {
-  let body = "one";
-  const read = async () => ({ number: 1, repo: "o/r", bodySha256: bodyHash(body) });
-  const tracker = createTaskIssueTracker({
-    ref: { number: 1 },
-    baseline: { number: 2, repo: "o/r", bodySha256: bodyHash("other") },
+  tracker.commit();
+  expect(tracker.stored).toEqual({
+    number: 1,
+    repo: "github.com/o/r",
+    bodySha256: bodyHash("two"),
   });
-  expect(await tracker.read("before", read)).toBe(false);
-  expect(tracker.baseline).toEqual({ number: 1, repo: "o/r", bodySha256: bodyHash("one") });
-
-  expect(await tracker.read("before", async () => null)).toBe(false);
-  body = "two";
-  expect(await tracker.read("after", read)).toBe(true);
+  expect(tracker.field()).toBeNull();
+  expect(await tracker.read(read)).toBe(false);
 });
