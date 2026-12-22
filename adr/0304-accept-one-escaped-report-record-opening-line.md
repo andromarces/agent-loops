@@ -73,6 +73,7 @@ Andro Marces
 ## Links
 
 - [Issue #2476: Read or name a worker report record whose opening fence has a leading backslash](https://github.com/andromarces/agent-loops/issues/2476)
+- [Pull request #2488](https://github.com/andromarces/agent-loops/pull/2488)
 - [ADR 0190](0190-replace-the-markdown-closing-block-with-a-json-report-record.md), decision 1
 - Code: `taggedOpeners`, `hasEscapedReportRecordAttempt`, `extractReportRecord`, and `parseReportRecord` in `src/lib/report-record.mjs`, `lastClosingMessage` in `src/agents/shared.mjs`, and `joinJsonReportParts` in `src/agents/opencode-text.mjs`
 - Tests: `tests/lib/report-record.test.mjs`, `tests/agents/shared.test.mjs`, and `tests/agents/opencode.stream.test.mjs`
