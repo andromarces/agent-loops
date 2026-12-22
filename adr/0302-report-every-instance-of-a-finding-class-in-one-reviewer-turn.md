@@ -46,6 +46,7 @@ Andro Marces
 ## Links
 
 - [Issue #2465: Tell the reviewer to report every instance of a finding class in one turn](https://github.com/andromarces/agent-loops/issues/2465)
+- [Pull request #2466: Report every instance of a finding class in one reviewer turn](https://github.com/andromarces/agent-loops/pull/2466)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
 - [ADR 0261](0261-bound-audit-consolidation-prompts-and-trim-audit-reviewer-rules.md)
 - Code: `reviewerPrompt` in `src/prompts/reviewer.mjs`, and `initialPrompt` in `src/prompts/orchestrator.mjs`
