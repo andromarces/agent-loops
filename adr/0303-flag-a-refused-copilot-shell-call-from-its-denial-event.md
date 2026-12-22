@@ -47,7 +47,7 @@ The local stream showed `powershell` as its only shell tool. It showed no write 
 
 ### Event shapes
 
-The `role dispatch` probe below was refused, so these fields come from recorded Copilot session streams on the probe host and from ADR 0035 and ADR 0141. Each field is read as observed.
+These fields come from recorded Copilot session streams on the probe host and from ADR 0035 and ADR 0141. Each field is read as observed.
 
 - `tool.execution_start.data` holds `toolCallId`, `toolName`, `arguments`, `turnId`, `model`, and `toolTitle`. A shell call also holds `shellToolInfo`, with `hasWriteFileRedirection` and `possiblePaths`. The shell tool name was `powershell` on Windows, and other calls named `view`, `apply_patch`, `rg`, `glob`, `skill`, `web_search`, and `web_fetch`. ADR 0035 records `bash` on macOS.
 - `permission.requested.data.permissionRequest` holds `kind`, `toolCallId`, and `intention`. Kind `shell` adds `shellType`, `fullCommandText`, `commands`, `commandSegments`, `possiblePaths`, `hasWriteFileRedirection`, and `canOfferSessionApproval`. Kind `read` adds `path`, and kind `url` adds `url`.
@@ -56,12 +56,14 @@ The `role dispatch` probe below was refused, so these fields come from recorded 
 
 ### Live role dispatch probe
 
-On 2026-12-22 the host was Windows 11, x64, with Node v27.0.0-alpha.0.4.0 and GitHub Copilot CLI 1.0.130-3 (`copilot --version`). A `role dispatch` init ran in a disposable Git repository under the temporary directory, with its own `AGENT_LOOP_RUNS_ROOT` and `COPILOT_HOME`, `--worker copilot`, `--reviewer copilot`, `--mode work-first`, `--max-steps 2`, and `--parent-session probe-2469`. The prompt asked for `node --version` and told the model not to repeat any refusal text.
+On 2026-12-22 the host was Windows 11, x64, with Node v27.0.0-alpha.0.4.0 and GitHub Copilot CLI 1.0.130-3 (`copilot --version`). A `role dispatch` init ran `src/cli.mjs` at `ef30d52c` in a disposable Git repository, with its own `AGENT_LOOP_RUNS_ROOT`, `--worker copilot`, and `--worker-model auto`. `GH_TOKEN` and `GITHUB_TOKEN` were unset for the probe process, and Copilot used its normal profile. The prompt asked for one shell command, `node --version`, and told the model not to repeat any refusal text.
 
-- With `GH_TOKEN` set, the Copilot child exited with code 1 and the turn failed: `Classic Personal Access Tokens (ghp_) are not supported by Copilot.`
-- With `GH_TOKEN` and `GITHUB_TOKEN` unset, the Copilot child exited with code 1 and the turn failed: `No authentication information found.`
+- `tool.execution_start` named `powershell`, and `permission.requested` held kind `shell`.
+- `permission.completed` held `result.kind` `denied-no-approval-rule-and-could-not-request-from-user`, and `tool.execution_complete` held `success` false and `error.code` `denied`. All four events held the same `toolCallId`.
+- No assistant message held the denial text.
+- The envelope held `"status": "ok"` and `"shellDenied": true`, and the state file `lastResult` held `shellDenied` true.
 
-No worker turn completed, so the probe produced no envelope and no event stream of its own. The account refused the probe, and no credential or global CLI setting was changed. The acceptance for the event match is held by the tests in `tests/agents/copilot.test.mjs`. The #709 item for a Copilot shell denial stays unticked, because no envelope showed `"shellDenied": true`.
+Two earlier attempts gave no envelope. With `GH_TOKEN` set to a classic token, Copilot exited with code 1 and `Classic Personal Access Tokens (ghp_) are not supported by Copilot.` With both variables unset and a new, empty `COPILOT_HOME`, it exited with code 1 and `No authentication information found.` The empty `COPILOT_HOME` hid the stored sign-in.
 
 ## Consequences
 
@@ -69,7 +71,7 @@ No worker turn completed, so the probe produced no envelope and no event stream 
 - A shell permission request can register a call with no start event, so a truncated stream that keeps that request still flags its denial. A denial with no id, and a call that no start event and no shell permission request names, set no field.
 - A model that quotes the denial text with no refused call is still flagged, because the text match stays.
 - A refused session helper starts no command and is not flagged: `read_bash`, `list_bash`, and `stop_bash` never set the field, and `write_bash` sets it without a marker.
-- The live envelope was not re-verified on this host, because the account refused the probe.
+- The refusal stream of `write_bash` and `write_powershell` is not verified live.
 
 ## Alternatives
 
