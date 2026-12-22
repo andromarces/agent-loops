@@ -1058,13 +1058,13 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
 });
 
 // Usefulness: the parent worker sentence needs a worker to dispatch, so a review-only prompt omits
-// it while work-first and review-first keep it (issue #2465).
+// it while every mode that can dispatch a worker keeps it (issue #2465).
 test("only non-review-only prompts tell the parent to close a finding class with the worker", () => {
   const sentence =
     "After a second valid reject of one class, tell the worker to list every instance of the class and to close all of them in one turn.";
   expect(initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" })).not.toContain(sentence);
-  for (const mode of ["work-first", "review-first"]) {
-    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), mode).toContain(sentence);
+  for (const mode of ["work-first", "review-first", null]) {
+    expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(sentence);
   }
 });
 
