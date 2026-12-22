@@ -709,12 +709,67 @@ test.skipIf(process.platform !== "win32")(
       expect(installRefusal(join(bunTemp, ...layout))).toBe(EPHEMERAL_ROOT_MESSAGE);
       const upper = join(base, "BUN-TEMP", ...layout.map((segment) => segment.toUpperCase()));
       expect(isEphemeralPackageRoot(upper), upper).toBe(true);
+      const junction = join(base, "junction-to-bunx");
+      await symlink(join(bunTemp, ...layout), junction, LINK_TYPE);
+      expect(isEphemeralPackageRoot(junction), junction).toBe(true);
+      const shortLayout = shortSpelling(join(bunTemp, ...layout));
+      if (shortLayout !== null) {
+        expect(isEphemeralPackageRoot(shortLayout), shortLayout).toBe(true);
+      }
       const yarnLayout = join(bunTemp, ...YARN_LAYOUT, "pkg");
       await mkdir(yarnLayout, { recursive: true });
       expect(installRefusal(yarnLayout), yarnLayout).toBe(null);
     } finally {
       if (saved === undefined) delete process.env.LOCALAPPDATA;
       else process.env.LOCALAPPDATA = saved;
+    }
+  },
+);
+
+// Usefulness: verifies #2478 review — an unlistable parent of bun-temp does not refuse an unrelated stable package root, since bun-temp only adds matches and its unreadable folder never names another refusal.
+test.skipIf(process.platform !== "win32")(
+  "an unlistable parent of bun-temp does not refuse a stable package root",
+  async () => {
+    const base = await scratch();
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    const denied = join(base, "denied");
+    await mkdir(join(denied, "bun-temp"), { recursive: true });
+    const saved = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = denied;
+    realpathMock.readdirFail = (path) => (path === denied ? "EACCES" : null);
+    try {
+      expect(installRefusal(stable)).toBe(null);
+    } finally {
+      realpathMock.readdirFail = null;
+      if (saved === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = saved;
+    }
+  },
+);
+
+// Usefulness: verifies #2478 review — a missing short-named directory in a stable path beside bun-temp is accepted, because bun-temp stays out of the root list that the 8.3 guard reads.
+test.skipIf(process.platform !== "win32")(
+  "a missing short-named directory beside bun-temp is accepted",
+  async () => {
+    const base = await scratch();
+    const otherTemp = await scratch();
+    await mkdir(join(base, "bun-temp"), { recursive: true });
+    const saved = {
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+    };
+    process.env.LOCALAPPDATA = base;
+    process.env.TEMP = otherTemp;
+    process.env.TMP = otherTemp;
+    try {
+      expect(installRefusal(join(base, "missing", "pkg"))).toBe(null);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     }
   },
 );

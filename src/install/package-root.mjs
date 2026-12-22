@@ -220,8 +220,8 @@ function spellings(path, platform, failures, related = () => false) {
 /**
  * The temporary roots: yarn dlx uses `os.tmpdir()`, bunx also uses `/tmp`. A Codex turn replaces
  * `os.tmpdir()` with a private directory when the runtime creates one, so the temporary
- * directories that the turn inherited count too. On Windows, an existing
- * `%LOCALAPPDATA%\bun-temp` is a bunx root only. An unset, empty, or relative
+ * directories that the turn inherited count too. On Windows, `%LOCALAPPDATA%\bun-temp` is an
+ * optional bunx root only, which adds matches but no refusal. An unset, empty, or relative
  * `LOCALAPPDATA` adds no root.
  */
 function temporaryRoots() {
@@ -230,9 +230,8 @@ function temporaryRoots() {
   const localAppData = process.platform === "win32" ? process.env.LOCALAPPDATA : undefined;
   const bunTemp =
     localAppData && win32.isAbsolute(localAppData) ? win32.join(localAppData, "bun-temp") : null;
-  const extraBunx = bunTemp !== null && existsSync(bunTemp) ? [bunTemp] : [];
   // An invalid list hides the ancestors, so `invalid` makes the check refuse every root.
-  return { yarn, bunx: [...yarn, "/tmp", ...extraBunx], invalid: !valid };
+  return { yarn, bunx: [...yarn, "/tmp"], bunTemp, invalid: !valid };
 }
 
 /**
@@ -311,12 +310,21 @@ function isTempRunnerRoot(packageRoot, platform, tempRoots) {
 }
 
 /**
+ * The spellings of an optional root, which only add matches. An unreadable spelling is dropped,
+ * and the normalized path stands in for a root with no resolved spelling, so such a root never
+ * refuses a package root and never names a folder in another refusal.
+ */
+function optionalRootSpellings(root, platform) {
+  return spellings(root, platform, { unreadable: null }) ?? [absolutePath(root, platform)];
+}
+
+/**
  * True when the package root resolves inside an npx, pnpm dlx, yarn dlx, or bunx
  * temporary layout. On Windows every match compares case-insensitively. A path that cannot be
  * canonicalized (a realpath error other than a missing path) is refused.
  * @param {string} packageRoot
  * @param {NodeJS.Platform} [platform]
- * @param {{ bunx: string[], yarn: string[], invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `invalid` refuses every root.
+ * @param {{ bunx: string[], yarn: string[], bunTemp?: string | null, invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `bunTemp` only adds bunx matches. `invalid` refuses every root.
  */
 export function isEphemeralPackageRoot(
   packageRoot,
@@ -335,6 +343,9 @@ const EPHEMERAL = { kind: "ephemeral" };
 function packageRootRefusal(packageRoot, platform, tempRoots) {
   const failures = { unreadable: null };
   if (tempRoots.invalid === true) return EPHEMERAL;
+  // The optional root only adds matches. Its own failures are dropped, so it cannot refuse a
+  // package root or name a folder in another refusal.
+  const bunTemp = tempRoots.bunTemp ? optionalRootSpellings(tempRoots.bunTemp, platform) : [];
   // `isEphemeralPackageRoot` also looks at each prefix of the package root once, before the first
   // canonicalization. It refuses when a prefix that this look saw is missing at the second check.
   const seen = presentPrefixes(packageRoot, platform);
@@ -351,7 +362,7 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
       ...roots,
       ...roots.map((root) => canonicalPath(root, platform, failures)),
     ];
-    const roots = { bunx: resolve(tempRoots.bunx), yarn: resolve(tempRoots.yarn) };
+    const roots = { bunx: [...resolve(tempRoots.bunx), ...bunTemp], yarn: resolve(tempRoots.yarn) };
     roots.bunx = roots.bunx.filter(Boolean);
     roots.yarn = roots.yarn.filter(Boolean);
     const candidates = [
@@ -376,9 +387,12 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
   const bunx = tempRoots.bunx.map(spellingsOfRoot);
   const yarn = tempRoots.yarn.map(spellingsOfRoot);
   if (bunx.includes(null) || yarn.includes(null)) return unresolved();
+  // The optional root stays out of the 8.3 guard's root list, so a missing short segment in a
+  // stable path is not refused because bun-temp is present.
   const rootSegments = [...bunx.flat(), ...yarn.flat()].map((root) =>
     splitPath(root.toLowerCase()),
   );
+  const matchedBunx = [...bunx.flat(), ...bunTemp];
   const related = (dir) => {
     const segments = splitPath(dir.toLowerCase());
     return rootSegments.some((root) => startsWith(root, segments) || startsWith(segments, root));
@@ -387,7 +401,7 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
     list.some(
       (spelling) =>
         isCacheRoot(spelling, platform) ||
-        isTempRunnerRoot(spelling, platform, { bunx: bunx.flat(), yarn: yarn.flat() }),
+        isTempRunnerRoot(spelling, platform, { bunx: matchedBunx, yarn: yarn.flat() }),
     );
   const packageSpellings = spellings(packageRoot, platform, failures, related);
   // A path that cannot be canonicalized cannot be ruled out, so the check refuses it.
