@@ -160,7 +160,8 @@ function projectLinkFor(scriptPath, packageRoot, name) {
 }
 
 /**
- * The version-independent package root to render into installed files. A pnpm 12
+ * The version-independent package root to render into installed files when a pnpm link resolves,
+ * else `packageRoot`. A pnpm 12
  * project layout yields the project link, which only `scriptPath` names. A pnpm 12
  * global layout yields the hash-named symlink the bin shim calls. A pnpm 10 layout
  * yields the link under the `node_modules` beside its virtual store directory.

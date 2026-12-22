@@ -85,16 +85,17 @@ returns at once without a lock. It reports nothing to remove, writes nothing,
 and exits 0, so it never creates the home. This includes a Windows path that cannot
 name a directory, which reports nothing to remove and no error. See [ADR 0025](https://github.com/andromarces/agent-loops/blob/main/adr/0025-lock-the-install-manifest-beside-the-home.md).
 
-`install` must run from an install whose package location survives an upgrade: a
-global install, a project install, or a linked clone. It writes the package
-location as an absolute path into every entry point and guard. The `npx`,
-`pnpm dlx`, `yarn dlx`, and `bunx` runners place the package in a cache or
-temporary directory. The runner or the system can delete that directory. When
-`install` detects its own package root inside that directory, it refuses. The
-message asks for a global install first, so `install` never writes a path that
-can disappear. The exception is the bunx layout of Bun 1.5.0 on Linux, where the
-package sits under `<home>/.bun/install/cache` and the check does not treat it as
-temporary ([#2478](https://github.com/andromarces/agent-loops/issues/2478)).
+`install` writes the package location as an absolute path into every entry point
+and guard. It refuses a package root in a runner layout that it recognizes:
+`npx` under `_npx`, `pnpm dlx` under `dlx`, `yarn dlx` under `xfs-<id>/dlx-<pid>`,
+and `bunx` under `bunx-<uid>-<package>` in a temporary directory. The runner or
+the system can delete those directories. Bun 1.5.0 keeps bunx in a private
+`.bunx-<uid>` cache under `<home>/.bun/install/cache`, which is not recognized,
+so `install` does not refuse it ([#2478](https://github.com/andromarces/agent-loops/issues/2478)).
+Bun 1.5.0 selects that cache in its Unix code path, so the gap covers macOS by
+source; only Linux was observed. For pnpm, `install` writes the link that
+`stable-root.mjs` finds. When no link resolves, it keeps the resolved path, which
+an upgrade can replace.
 
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
@@ -130,9 +131,9 @@ manifest and the harness files, so it still removes them after the package is
 gone.
 
 A pnpm install resolves the package into a version-named virtual store entry, so
-the resolved path does not survive an upgrade. `install` writes the
-version-independent path instead, and checks that the path it writes resolves to
-the installed package before using it.
+the resolved path does not survive an upgrade. When `install` finds one of the
+links below, it writes that version-independent path instead, and checks that it
+resolves to the installed package before using it.
 
 - A pnpm 12 global install puts the store entry in an install directory and keeps a
   hash-named symlink beside that directory, which the `agent-loop` bin shim calls, so
@@ -146,10 +147,11 @@ the installed package before using it.
   `node_modules/.pnpm` directory, which holds a version-named entry. `install` writes the
   project link there too, so the rendered path carries no version.
 
-An upgrade repoints every one of them. An npm global install, a clone, and a linked
-package have no version in their root and render unchanged, and so does any layout
-with no link that resolves to the package. See [Upgrade](#upgrade) for the step
-after an upgrade.
+An upgrade repoints each of those links. An npm global install, a clone, and a
+linked package have no version in their root and render unchanged. A layout with
+no link that resolves to the package also renders unchanged, so its path can
+still hold a version that an upgrade replaces. See [Upgrade](#upgrade) for the
+step after an upgrade.
 
 The pnpm 12 project layout is verified end to end on Windows 11 with pnpm 12.8.1 and on macOS 27.2 with pnpm 12.10.1 (issue #340). Linux and a project on a UNC share are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
@@ -224,7 +226,8 @@ pnpm dlx @andromarces/agent-loops --help
 ```
 
 `--help` writes no config, so it runs from the cache. `install` writes config
-that points at the package, so it refuses from the cache; see [Install](#install).
+that points at the package, so it refuses from a cache that it recognizes; see
+[Install](#install).
 
 ### Install from a Git URL
 

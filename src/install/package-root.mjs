@@ -1,5 +1,5 @@
-// Detects an ephemeral package root (npx, pnpm dlx, yarn dlx, bunx) that installed files must
-// not name. The pnpm stable root lives in `stable-root.mjs`.
+// Detects an ephemeral package root (npx, pnpm dlx, yarn dlx, or a bunx layout below) that
+// installed files must not name. The pnpm stable root lives in `stable-root.mjs`.
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
@@ -9,13 +9,15 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // `pnpm dlx` under `<pnpm-home>/dlx/<hash>/<work>/node_modules`. `bunx` installs
 // it under `<tmp>/bunx-<uid>-<package>/node_modules` on macOS (bun 1.2.20) and
 // Windows 11 (bun 1.3.8); on Linux bun 1.5.0 keeps it under
-// `<home>/.bun/install/cache/.bunx-<uid>/...`, which the temporary-root match
-// below does not cover, so `install` did not refuse it (#2478). `yarn dlx`
+// `<home>/.bun/install/cache/.bunx-<uid>/...`. Bun 1.5.0 selects that cache in
+// its Unix code path, so macOS is covered by source, but only Linux was
+// observed. The temporary-root match below does not cover it, so `install` did
+// not refuse it (#2478). `yarn dlx`
 // installs into a zip under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that yarn
 // deletes when the command ends (macOS and Linux, yarn 4.9.2). `<tmp>` is the
 // system temporary directory, not a runner cache. The
 // runner or the OS can delete each directory at any time. A global install, a
-// project `node_modules`, and a linked clone all keep a stable package root.
+// project `node_modules`, and a linked clone are not runner caches.
 // The match compares canonical paths, so a link, a `..` segment, or on Windows
 // an 8.3 short segment in the package root or a temporary root does not change
 // the result.
@@ -215,9 +217,9 @@ function spellings(path, platform, failures, related = () => false) {
 }
 
 /**
- * The temporary roots: yarn dlx uses `os.tmpdir()`, bunx also uses `/tmp`. A Codex turn replaces
- * `os.tmpdir()` with a private directory when the runtime creates one, so the temporary
- * directories that the turn inherited count too.
+ * The temporary roots: yarn dlx uses `os.tmpdir()`, and the recognized bunx layout also uses
+ * `/tmp`. A Codex turn replaces `os.tmpdir()` with a private directory when the runtime creates
+ * one, so the temporary directories that the turn inherited count too.
  */
 function temporaryRoots() {
   const { valid, paths } = readInheritedTmpdirs();
