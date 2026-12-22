@@ -943,20 +943,24 @@ test("a canceled worker turn carries the in-turn main work tree change", async (
 });
 
 // Usefulness: verifies requirement "a root-level pnpm probe file that a worker turn creates and
-// removes carries no in-turn field" (issue #2431). The watch wait proves the turn saw the file.
-test("a worker turn that creates and removes a pnpm probe file reports nothing in the turn", async () => {
-  const probe = join(tree.main, "_tmp_65396_17580554");
+// removes carries no in-turn field" (issue #2431) for both accepted lengths (issue #2483). The
+// watch wait proves the turn saw each file.
+test("a worker turn that creates and removes 8- and 32-character pnpm probe files reports nothing in the turn", async () => {
+  const probes = [
+    join(tree.main, "_tmp_65396_17580554"),
+    join(tree.main, `_tmp_65396_${"a".repeat(32)}`),
+  ];
   let watchHandle;
   const result = await turn(
     async () => {
       await vi.waitFor(
         async () => {
-          await writeFile(probe, "probe\n");
-          expect(watchHandle.seenFileCount()).toBeGreaterThan(0);
+          for (const probe of probes) await writeFile(probe, "probe\n");
+          expect(watchHandle.seenFileCount()).toBeGreaterThanOrEqual(probes.length);
         },
         { timeout: 5_000 },
       );
-      await rm(probe);
+      for (const probe of probes) await rm(probe);
     },
     tree.linked,
     (handle) => {
@@ -968,10 +972,13 @@ test("a worker turn that creates and removes a pnpm probe file reports nothing i
 });
 
 // Usefulness: verifies requirement "other created and removed paths stay reported" (issue #2431).
-// A nested probe name and a near miss prove the exception stays root-level and exact.
+// A nested probe name and 7-, 16-, and 33-character near misses prove the exception stays
+// root-level and accepts only the 8 and 32 lengths (issue #2483).
 test("a worker turn reports other created and removed paths beside the pnpm probe exception", async () => {
   await mkdir(join(tree.main, "sub"));
-  const paths = ["notes.txt", "sub/_tmp_65396_17580554", "_tmp_65396_1758055"];
+  const between = `_tmp_65396_${"a".repeat(16)}`;
+  const above = `_tmp_65396_${"a".repeat(33)}`;
+  const paths = ["notes.txt", "sub/_tmp_65396_17580554", "_tmp_65396_1758055", between, above];
   let watchHandle;
   const result = await turn(
     async () => {
@@ -991,6 +998,8 @@ test("a worker turn reports other created and removed paths beside the pnpm prob
   );
   expect(result.mainWorkTreeChangedInTurn).toEqual([
     "_tmp_65396_1758055",
+    between,
+    above,
     "notes.txt",
     "sub/_tmp_65396_17580554",
   ]);

@@ -227,7 +227,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted
 - 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md).
 - 0288 — [Switch the worker model after repeated worker timeouts](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) — accepted
-- 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — accepted
+- 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — partially-superseded — Partially superseded by [ADR 0305](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md).
 - 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted
 - 0294 — [Let a batch skip an ADR number that an open issue reserves](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) — accepted
 - 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted
@@ -236,3 +236,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — accepted
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — accepted
 - 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
+- 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
