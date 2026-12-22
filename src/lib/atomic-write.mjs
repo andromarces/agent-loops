@@ -10,11 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 // only the file its own call created.
 let stateTempCounter = 0;
 
-// On Windows, rename fails while another process holds the destination open.
+// On Windows, rename or read fails while another process holds the file open.
 // EPERM is the observed code; EACCES and EBUSY join the retry set for the
-// general Windows and network-mount failure set. `removeTemp` and
-// `renameWithRetry` share it.
-const RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+// general Windows and network-mount failure set. `removeTemp`, `renameWithRetry`,
+// and the batch store read share it.
+export const RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 /**
  * A transient unlink failure clears once the holder lets go, so a failed removal
@@ -217,18 +217,19 @@ export function writeFileAtomicSync(file, text) {
 // budget is about 400 ms, enough to outlast the observed hold while a real
 // failure still surfaces quickly: the original error is rethrown once the
 // schedule is spent.
-// Wait before each retry, in order. Six attempts total wait 385 ms.
-const RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
+// Wait before each retry, in order. Six attempts total wait 385 ms. The rename
+// and the batch store read share the schedule.
+export const RETRY_DELAYS_MS = [10, 25, 50, 100, 200];
 
 async function renameWithRetry(from, to) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await rename(from, to);
     } catch (err) {
-      if (!RETRY_CODES.has(err.code) || attempt >= RENAME_RETRY_DELAYS_MS.length) {
+      if (!RETRY_CODES.has(err.code) || attempt >= RETRY_DELAYS_MS.length) {
         throw err;
       }
-      await delay(RENAME_RETRY_DELAYS_MS[attempt]);
+      await delay(RETRY_DELAYS_MS[attempt]);
     }
   }
 }
