@@ -250,7 +250,8 @@ Moved from `docs/reference/session-resume.md` on 2026-11-08.
 - The #638 retry past 110 seconds did not reproduce on this host, and its cause is not identified.
 - The default dispatch timeout is 3600 seconds, and no case came near it.
 
-- Not verified: Linux, a `Retry-After` above 30, and a 429 body that is not JSON.
+- Not verified: Linux.
+- Corrected 2026-12-22: a `Retry-After` above 30 and a 429 body that is not JSON are verified on Windows 11 with `opencode v0.0.0-dev-1564`, by direct OpenCode CLI runs against a loopback mock provider (`Retry-After: 45` with a JSON `rate_limit_error` body, and `Retry-After: 1` with a plain-text body). Each ended with `provider.rate-limit` and exit code 1, and neither establishes a general bound for a `role dispatch` timeout. The evidence is in [#710](https://github.com/andromarces/agent-loops/issues/710).
 - The npm package `opencode-ai` (version 1.18.35 on 2026-10-10) was not run.
 - The turn ends before the dispatch timeout only in the cases above.
 
