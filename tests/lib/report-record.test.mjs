@@ -4,10 +4,12 @@ import {
   acceptanceFailure,
   copiedTaskReportRecordLabels,
   hasDuplicateJsonKeys,
+  hasEscapedReportRecordAttempt,
   hasReportRecordAttempt,
   outsideReportRecordLabels,
   outsideReportRecordMatch,
   parseReportRecord,
+  parseTaskReportRecord,
 } from "../../src/lib/report-record.mjs";
 
 const record = (value, tag = "agent-loop-report") =>
@@ -579,6 +581,64 @@ test("an indented tagged opening line yields no record", () => {
 
   expect(hasReportRecordAttempt(indented)).toBe(false);
   expect(parseReportRecord(indented).report).toBeNull();
+});
+
+const escaped = (text) => `\\${text}`;
+
+// Usefulness: verifies one backslash before the opening line still yields a worker record, so a
+// child that escapes the fence does not cost the parent another turn (issue #2476).
+test("one escaped opening line parses when no exact tagged line stands", () => {
+  const response = escaped(WORKER);
+
+  expect(parseReportRecord(response).report).toMatchObject({
+    conclusion: "done",
+    why: "tests pass",
+    blockers: "none",
+  });
+  expect(hasEscapedReportRecordAttempt(response)).toBe(true);
+  expect(hasReportRecordAttempt(response)).toBe(false);
+});
+
+// Usefulness: verifies the escaped form reaches a reviewer record and its verdict, which the accept
+// gate reads (issue #2476).
+test("one escaped opening line parses a reviewer record with its verdict", () => {
+  const parsed = parseReportRecord(escaped(REVIEWER), { reviewer: true });
+
+  expect(parsed.report).not.toBeNull();
+  expect(parsed.verdict).toBe("accept");
+});
+
+// Usefulness: verifies an exact tagged line anywhere, even inside another fence, turns the escaped
+// form off, so the escaped line never competes with an exact one (issue #2476).
+test("an exact tagged line turns the escaped form off", () => {
+  const fencedExact = `\`\`\`text\n${WORKER}\n\`\`\`\n\n${escaped(WORKER)}`;
+
+  expect(hasEscapedReportRecordAttempt(fencedExact)).toBe(false);
+  expect(parseReportRecord(fencedExact).report).toBeNull();
+});
+
+// Usefulness: verifies two escaped opening lines give no report, because two candidate records could
+// disagree (issue #2476).
+test("two escaped opening lines yield a null report", () => {
+  const second = record({ conclusion: "other", why: "other", blockers: "none" });
+
+  expect(parseReportRecord(`${escaped(WORKER)}\n${escaped(second)}`).report).toBeNull();
+});
+
+// Usefulness: verifies an escaped line inside another fence is quoted text, so a pasted example is
+// no record (issue #2476).
+test("an escaped opening line inside another fence is no record", () => {
+  const response = `\`\`\`text\n${escaped(WORKER)}\n\`\`\``;
+
+  expect(hasEscapedReportRecordAttempt(response)).toBe(false);
+  expect(parseReportRecord(response).report).toBeNull();
+});
+
+// Usefulness: verifies an init task record keeps the exact opening line only, so the escaped form
+// stays with child records (issue #2476).
+test("an init task record keeps the exact opening line only", () => {
+  expect(parseTaskReportRecord(escaped(WORKER)).report).toBeNull();
+  expect(parseTaskReportRecord(WORKER).report).not.toBeNull();
 });
 
 // Usefulness: verifies every listed readable form that agrees with an accept record is allowed

@@ -132,6 +132,16 @@ test("lastClosingMessage selects by the json record attempt", () => {
   expect(lastClosingMessage([JSON_REPORT, malformed])).toBe(malformed);
 });
 
+const ESCAPED_JSON_REPORT = `\\${JSON_REPORT}`;
+
+// Usefulness: verifies an escaped attempt governs only when no message holds an exact one, so an
+// earlier exact record is never replaced by a later escaped one (issue #2476).
+test("lastClosingMessage selects an escaped attempt only without an exact one", () => {
+  expect(lastClosingMessage(["late", ESCAPED_JSON_REPORT])).toBe(ESCAPED_JSON_REPORT);
+  expect(lastClosingMessage([ESCAPED_JSON_REPORT, "late"])).toBe(ESCAPED_JSON_REPORT);
+  expect(lastClosingMessage([JSON_REPORT, ESCAPED_JSON_REPORT])).toBe(JSON_REPORT);
+});
+
 const INDENTED_JSON_REPORT =
   "   ```agent-loop-report\n" +
   JSON.stringify({ conclusion: "ok", why: "ok", blockers: "none" }) +

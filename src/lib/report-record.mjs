@@ -11,6 +11,8 @@ import {
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
 // object, and only whitespace follows its closing fence.
 const RECORD_TAG = "```agent-loop-report";
+// One backslash directly before the tag, accepted only when the response holds no exact tagged line.
+const ESCAPED_RECORD_TAG = `\\${RECORD_TAG}`;
 const CLOSING_FENCE = /^\s{0,3}`{3,}\s*$/;
 const REPORT_KEYS = ["conclusion", "why", "blockers", "checks", "notes", "deferred"];
 const OPTIONAL_KEYS = new Set(["checks", "notes", "deferred"]);
@@ -51,15 +53,23 @@ function insideOpenFence(lines, index) {
 }
 
 /**
- * The indexes of the tagged opening lines that are outside every other fence.
+ * The indexes of the tagged opening lines that are outside every other fence. With `allowEscaped`,
+ * one backslash before the tag also counts, but only when no exact tagged line stands anywhere in
+ * the response, a line inside another fence included.
  * @param {string} response
+ * @param {{ allowEscaped?: boolean }} [options]
  * @returns {number[]}
  */
-function taggedOpeners(response) {
+function taggedOpeners(response, { allowEscaped = false } = {}) {
   const lines = response.split(/\r?\n/);
+  const escaped = allowEscaped && !lines.includes(RECORD_TAG);
   const openers = [];
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i] === RECORD_TAG && !insideOpenFence(lines, i)) {
+    const line = lines[i];
+    if (
+      (line === RECORD_TAG || (escaped && line === ESCAPED_RECORD_TAG)) &&
+      !insideOpenFence(lines, i)
+    ) {
       openers.push(i);
     }
   }
@@ -90,17 +100,35 @@ export function hasReportRecordAttempt(response) {
 }
 
 /**
+ * True when `response` holds an unfenced escaped opening line and no exact tagged line anywhere, so
+ * the escaped form is the only record attempt. An exact tagged line, even inside another fence,
+ * turns the escaped form off (ADR 0304).
+ * @param {string} response
+ * @returns {boolean}
+ */
+export function hasEscapedReportRecordAttempt(response) {
+  return (
+    taggedOpeners(response).length === 0 &&
+    taggedOpeners(response, { allowEscaped: true }).length > 0
+  );
+}
+
+/**
  * The JSON body of the single tagged record, or null when the response holds no record, more than one
  * unfenced tagged opening line, no closing fence, or text after the closing fence. An init task may
  * hold instructions after its record, so `allowTrailingText` drops only that last-text rule. The
- * opening line stays at column 0 in either case.
+ * opening line stays at column 0 in either case. `allowEscaped` also accepts one backslash
+ * before the tag, only when no exact tagged line stands in the response.
  * @param {string} response
- * @param {{ allowTrailingText?: boolean }} [options]
+ * @param {{ allowTrailingText?: boolean, allowEscaped?: boolean }} [options]
  * @returns {string | null}
  */
-export function extractReportRecord(response, { allowTrailingText = false } = {}) {
+export function extractReportRecord(
+  response,
+  { allowTrailingText = false, allowEscaped = false } = {},
+) {
   const lines = response.split(/\r?\n/);
-  const openers = taggedOpeners(response);
+  const openers = taggedOpeners(response, { allowEscaped });
   if (openers.length !== 1) {
     return null;
   }
@@ -116,9 +144,9 @@ export function extractReportRecord(response, { allowTrailingText = false } = {}
 }
 
 /** The response text before the tagged opening line, or the empty string when there is none. */
-function textBeforeReportRecord(response) {
+function textBeforeReportRecord(response, { allowEscaped = false } = {}) {
   const lines = response.split(/\r?\n/);
-  const openers = taggedOpeners(response);
+  const openers = taggedOpeners(response, { allowEscaped });
   return openers.length === 0 ? "" : lines.slice(0, openers[0]).join("\n");
 }
 
@@ -152,7 +180,7 @@ export function outsideReportRecordMatch(response, report, { exception = true } 
   if (labels.length === 0) {
     return { labels: [], exception: false };
   }
-  const before = textBeforeReportRecord(response);
+  const before = textBeforeReportRecord(response, { allowEscaped: true });
   if (before.trim() === "") {
     return { labels: [], exception: false };
   }
@@ -454,7 +482,7 @@ function competingVerdictsAgree(response, verdict) {
  * @returns {{ report: object | null, verdict: "accept" | "reject" | null, missingLabels: string[], unknownKeys: string[] }}
  */
 export function parseReportRecord(response, { reviewer = false, allowTrailingText = false } = {}) {
-  const body = extractReportRecord(response, { allowTrailingText });
+  const body = extractReportRecord(response, { allowTrailingText, allowEscaped: true });
   if (body === null) {
     return { report: null, verdict: null, missingLabels: [], unknownKeys: [] };
   }

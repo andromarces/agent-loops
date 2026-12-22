@@ -10,6 +10,8 @@ Superseded by [ADR 0262: Send one copy of each child report](0262-send-one-copy-
 
 Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). The replaced parts are decision 5’s markdown|json choice, its absent-reads-as-markdown continuation reading (retained only to name the refusal), its markdown-run behavior clause, and its default-markdown clause; decision 7’s format-argument clause (adapters receive no report format); the otherwise-Markdown clause of decision 9; and the side-by-side and markdown-repair clauses of the Consequences. Decision 5’s json format storage and continuation rules, decision 7’s other rules, and decisions 1 to 4, 6, 8, and 10 to 12 stay in force.
 
+Partially superseded by [ADR 0304: Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md). The replaced part is decision 1's exact opening line: the sentence that the opening line is exactly ` ```agent-loop-report ` at column 0. ADR 0304 accepts one backslash directly before the tag at column 0, only when the response holds no exact tagged line. The other rules of decision 1 stay in force: one JSON object in the block, whitespace only after the closing fence, prose and quoted text before the record, the outside-every-fence rule, and no other unfenced tagged opening line.
+
 ## Supersedes
 
 This ADR partially supersedes these ADRs for runs that use the `json` report format. Each old ADR gains a `Superseded by` link to this ADR and the status `partially-superseded`.
