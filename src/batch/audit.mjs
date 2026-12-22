@@ -8,7 +8,8 @@ import { defaultAgents } from "../agents/index.mjs";
 import { invoke } from "../child-turn.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "../lib/checks/gh-api.mjs";
 import { boundedRunner } from "../lib/checks/bounded-call.mjs";
-import { logError, logInfo } from "../lib/log.mjs";
+import { logError, logInfo, logWarn } from "../lib/log.mjs";
+import { formatProcessEnd, readProcessEnds } from "../lib/process-end-log.mjs";
 import { isFatalTurnError, withMutationCheck } from "../lib/snapshot.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { auditReviewerPrompt } from "../prompts/reviewer.mjs";
@@ -190,6 +191,38 @@ function savedFindingsAreBound(state) {
 function reviewerSandboxMode(kind, reviewerSandbox) {
   if (kind !== "codex") return null;
   return reviewerSandbox ?? "none";
+}
+
+// Bounds of the capture: the newest recorded ends that are logged, and the window in ms on each
+// side of the failed Git run that an entry must fall in.
+const PROCESS_END_ENTRIES_LOGGED = 4;
+const PROCESS_END_WINDOW_MS = 5000;
+
+/**
+ * The stop text of a failed checkout read, logged one line per recorded process-tree end inside
+ * the read's window, so the 300-character cut of a log line never drops a pid. A pid match is a
+ * correlation, not proof: a taskkill can exit 128 and kill nothing, and a missing entry can come
+ * from the record's tail bound. The reason names only exit codes, byte counts, durations, and pids.
+ */
+function checkoutReadFailure(auditId, checkout) {
+  const reason = checkoutStopReason(checkout);
+  logWarn(`audit ${auditId}: ${reason}`);
+  // The window starts at the read's first Git command, not at an estimate from the end and the
+  // longer of two sequential commands, and it ends after this read with the same margin.
+  const startedAt = Number.isInteger(checkout.startedAt) ? checkout.startedAt : Date.now();
+  const entries = readProcessEnds({
+    since: startedAt - PROCESS_END_WINDOW_MS,
+    until: Date.now() + PROCESS_END_WINDOW_MS,
+    limit: PROCESS_END_ENTRIES_LOGGED,
+  });
+  if (entries.length === 0) {
+    logWarn(`audit ${auditId}: no process-tree end recorded in the read window`);
+    return reason;
+  }
+  for (const entry of entries) {
+    logWarn(`audit ${auditId}: process-tree end ${formatProcessEnd(entry)}`);
+  }
+  return reason;
 }
 
 async function defaultRunTurn({
@@ -466,7 +499,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
     const ensureFrozenCheckout = async () => {
       const checkout = await readCheckout(state.workTree.path, state.revision);
       if (checkout.kind === "failed") {
-        throw new Pause("checkout-read-failed", checkoutStopReason(checkout));
+        throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, checkout));
       }
       if (!checkoutIsFrozen(checkout)) {
         const reason = checkoutStopReason(checkout);
@@ -545,7 +578,7 @@ export async function runAudit({ prepared, runsRoot, gh, signal = null, deps = {
         }
         const after = await readCheckoutAfterReview(state.workTree.path, state.revision);
         if (after.kind === "failed") {
-          throw new Pause("checkout-read-failed", checkoutStopReason(after));
+          throw new Pause("checkout-read-failed", checkoutReadFailure(state.id, after));
         }
         if (!checkoutIsFrozen(after)) {
           throw new NeedsOwner("work-tree-changed", checkoutStopReason(after));

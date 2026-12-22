@@ -4,7 +4,9 @@
 
 partially-superseded
 
-Decision 1 is replaced by [ADR 0141: Allow the Copilot write tool on a worker turn](0141-allow-the-copilot-write-tool-on-a-worker-turn.md), which passes `--allow-tool write` on a non-read-only Copilot turn. Decisions 2 to 5 hold. ADR 0141 records the live probe.
+Decision 1 is replaced by [ADR 0141: Allow the Copilot write tool on a worker turn](0141-allow-the-copilot-write-tool-on-a-worker-turn.md), which passes `--allow-tool write` on a non-read-only Copilot turn. Decisions 2 to 4 hold. ADR 0141 records the live probe.
+
+Decision 5's text-only match is partially superseded by [ADR 0303: Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md). The denial event of the shell call is now a source, and the text match stays as a second source. Decision 5's text match and its advisory limit hold. ADR 0303 states that the title of this ADR claims more than the evidence shows: a Copilot worker cannot rely on a shell command, and a call can run or be refused.
 
 ## Date
 
@@ -20,15 +22,15 @@ The issue left three options open: pass a scoped allow flag, document that a Cop
 
 1. The adapter passes no allow flag. `--allow-all-tools` is rejected as broader than the issue needs. The scoped `--allow-tool 'shell(<command>)'` form ran one command under the runtime arguments in the live check below. It needs one pattern per validation command, and the runtime cannot know the validation commands of each project.
 2. The worker contract and the reference docs state that a Copilot worker turn cannot rely on a shell command: Copilot can refuse it, and the refusal is a Copilot default that the adapter does not change. The parent must run the validation itself, or choose another worker CLI, when the task needs a command run.
-3. A denied shell call does not fail the turn. A turn can finish useful edits and report the refusal, and a failed turn would charge a retry. Instead, the Copilot adapter sets `state.shellDenied` when the text of any assistant message of the turn holds `Permission denied because no interactive user response was available`. `runChild` moves the flag to the result and clears it from the role state. The `role dispatch` envelope of the turn carries `"shellDenied": true`, and so does the headless result prompt (`resultPrompt` in `src/prompts/orchestrator.mjs`), so a headless parent holds what an interactive parent reads. A turn with no match carries no field. Each turn clears the flag before its CLI call, so a later turn with no denial carries none.
+3. A denied shell call does not fail the turn. A turn can finish useful edits and report the refusal, and a failed turn would charge a retry. Instead, the Copilot adapter sets `state.shellDenied` when the text of any assistant message of the turn holds `Permission denied because no interactive user response was available`. `runChild` moves the flag to the result and clears it from the role state. The `role dispatch` envelope of the turn carries `"shellDenied": true`, and so does the headless result prompt (`resultPrompt` in `src/prompts/orchestrator.mjs`), so a headless parent holds what an interactive parent reads. ~~A turn with no match carries no field.~~ Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): a turn with neither a refused shell call nor the denial text carries no field. Each turn clears the flag before its CLI call, so a later turn with neither source carries none ([ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md)).
 4. The flag covers the worker and the reviewer, the two child turns that return a result. A reviewer is read-only, but a refused shell call hides a check it claims to have read, such as `gh pr checks`, so the parent needs the same signal. An orchestrator turn returns no result to carry the flag, so the runtime clears the flag from the orchestrator state after the turn and reports nothing for it.
-5. The match is on the denial text, not on an event type, because no recorded Copilot event stream shows how a denial is reported. A stream that records the denial in a tool event with no matching assistant text is not flagged, and a model that quotes the text with no real denial is flagged. The flag is advisory, as `prChecks` is.
+5. ~~The match is on the denial text, not on an event type, because no recorded Copilot event stream shows how a denial is reported. A stream that records the denial in a tool event with no matching assistant text is not flagged, and~~ a model that quotes the text with no real denial is flagged. Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): the denial event of a shell call is matched by tool call id, and the text match stays as a second source. The flag is advisory, as `prChecks` is.
 
 ## Consequences
 
 - A parent can see a denied shell call in the result of the turn without reading `raw`.
 - A headless parent and an interactive parent see the same field on a worker or reviewer turn.
-- The flag misses a denial that the model does not repeat in its text (decision 5). Matching on a tool event needs a live capture of the denial stream.
+- ~~The flag misses a denial that the model does not repeat in its text (decision 5). Matching on a tool event needs a live capture of the denial stream.~~ Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): the denial event of a shell call is matched, so a denial that the text does not repeat is flagged.
 - A worker prompt that asks for a validation command can still go unmet on Copilot. The parent decides what to do with the flag.
 - The orchestrator already treats `copilot` as unable to run `role wait-checks` for the same reason (`src/prompts/orchestrator.mjs`).
 
@@ -58,7 +60,7 @@ The host was macOS 27.2 (arm64), Node v27.0.0-alpha.0.0.0, and GitHub Copilot CL
 The `data.error.message` and the assistant text began with `Permission denied because no interactive user response was available.`
 The message added one retry instruction after that sentence.
 The runtime denial text is the prefix of that message.
-Decision 5 stays. An event-based flag needs the `tool.execution_complete` with `data.error.code` equal to `denied`. The adapter keeps the text match, because a model that quotes the text with no real denial is still flagged.
+~~Decision 5 stays.~~ Superseded by [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md): the `tool.execution_complete` with `data.error.code` equal to `denied` now sets the flag for a shell call. The adapter keeps the text match, because a model that quotes the text with no real denial is still flagged.
 
 ### Live adapter turn denial (issue #710)
 
@@ -85,7 +87,7 @@ The host was macOS 27.3 (build 26C5035r, arm64), Node v27.0.0-alpha.0.1.0, and G
 - The executed model in `session.start` and `assistant.message` was `mai-code-1.1-flash`.
 - The turn 1 envelope carried no `shellDenied`, because the final assistant text paraphrased the denial. The turn 3 envelope carried `shellDenied: true`, because its text quoted the denial whole.
 
-The saved allowed turn invoked only `create`, so a file modification and a shell call under `--allow-tool write` are not verified. The stream therefore shows how a denial is reported. Decision 5 keeps the text match, and [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) changes decision 1.
+The saved allowed turn invoked only `create`. A later live probe under `--allow-tool write` modified a committed file with `apply_patch`, refused one shell call in turn 1, and in turn 2 refused one nested `cmd.exe` call while a direct redirect ran. [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) records the result. The stream therefore shows how a denial is reported. Decision 5 keeps the text match, and [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md) changes decision 1. [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) adds the denial event as a source beside the text match.
 
 ## Alternatives
 

@@ -6,11 +6,13 @@ import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
 import {
   endDescendantTrees,
+  endSubprocessTree,
   killLiveTrees,
   killTreeOnExit,
   processTableRows,
   recordDescendants,
 } from "../../src/lib/exec-tree.mjs";
+import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { processExists } from "../process-helpers.mjs";
 
@@ -55,7 +57,8 @@ async function readPid(file) {
  * spawned lost its nested run the moment it exited, with or without the fix, so that parent cannot
  * show the defect of issue #612. A parent that a user shell starts shows it. The created process
  * gets the system environment, so the test relies on no `PATH` entry: every executable is an
- * absolute path.
+ * absolute path. For the same reason it does not inherit the opt-in `AGENT_LOOP_KILL_LOG`, so a
+ * kill of its runtime is not recorded (ADR 0301).
  */
 async function startOutsideRunner(script) {
   const powershell = join(
@@ -243,6 +246,31 @@ test.skipIf(!IS_WINDOWS)(
     }
   },
 );
+
+// Usefulness: a Windows taskkill attempt reaches the cross-process record with its target pid and
+// result, so a later failed read of any process can be correlated with it. Not redundant: no other
+// test reads the record from a kill, and the injected run starts no process.
+test.skipIf(!IS_WINDOWS)("a taskkill attempt is written to the record", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "exec-tree-record-"));
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  try {
+    endSubprocessTree(
+      Object.assign(Promise.resolve({}), { pid: 999999923, exitCode: null, signalCode: null }),
+      { taskkill: () => ({ status: 128 }) },
+    );
+    const entries = readProcessEnds({
+      since: Date.now() - 60_000,
+      until: Date.now() + 1000,
+      limit: 1,
+    });
+    expect(entries[0]).toMatchObject({ sourcePid: process.pid, pid: 999999923, status: 128 });
+  } finally {
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+    await removePath(dir);
+  }
+});
 
 // Usefulness: the exit handler never signals a child that already exited, because the OS can
 // reassign its pid (a stale pid). Not redundant: only an attempted kill logs here, so the silence

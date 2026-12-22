@@ -187,8 +187,11 @@ export async function createAuditWorkTree({ repo, revision, workTree }) {
  * The read refreshes the index and saves the current file stat, so a later same-size change at
  * that stat is detected.
  */
-export async function readAuditCheckout(workTree, revision, { runner } = {}) {
-  const state = await readWorkTreeGitState(workTree, runner === undefined ? {} : { runner });
+export async function readAuditCheckout(workTree, revision, { runner, now } = {}) {
+  const state = await readWorkTreeGitState(workTree, {
+    ...(runner === undefined ? {} : { runner }),
+    ...(now === undefined ? {} : { now }),
+  });
   return checkoutState(state, revision);
 }
 
@@ -197,9 +200,10 @@ export async function readAuditCheckout(workTree, revision, { runner } = {}) {
  * rewrite on Windows cannot read as a dirty checkout. A real content change is still detected,
  * because Git hashes a file whose stat does not match the index.
  */
-export async function readAuditCheckoutAfterReview(workTree, revision, { runner } = {}) {
+export async function readAuditCheckoutAfterReview(workTree, revision, { runner, now } = {}) {
   const state = await readWorkTreeGitState(workTree, {
     ...(runner === undefined ? {} : { runner }),
+    ...(now === undefined ? {} : { now }),
     env: { GIT_OPTIONAL_LOCKS: "0" },
   });
   return checkoutState(state, revision);
@@ -223,6 +227,8 @@ function checkoutState(state, revision) {
   if (!headOk || !statusOk || timedOut) {
     return {
       kind: "failed",
+      // The start of the read's first Git command, for the capture window of the caller.
+      startedAt: state.startedAt,
       head: {
         ...head,
         ...(headExit && state.head.stdout === "" ? { empty: true } : {}),
@@ -234,10 +240,25 @@ function checkoutState(state, revision) {
 }
 
 function readResult(read) {
+  const ms = wholeMs(read.durationMs);
   return {
     exitCode: Number.isInteger(read.exitCode) ? read.exitCode : null,
     timedOut: read.timedOut === true,
+    // The capture fields are kept only when the read supplied them, so a record stays the same
+    // text when they are absent.
+    ...(Number.isInteger(read.pid) && read.pid > 0 ? { pid: read.pid } : {}),
+    ...(ms === null ? {} : { durationMs: ms }),
+    ...(Number.isInteger(read.stderrBytesStripped) && read.stderrBytesStripped >= 0
+      ? { stderrBytesStripped: read.stderrBytesStripped }
+      : {}),
   };
+}
+
+// A whole-ms duration, floored only by rounding, or null for a value that is not finite and
+// non-negative. A fractional duration from a high-resolution clock is kept, not dropped.
+function wholeMs(value) {
+  const ms = typeof value === "number" ? value : Number.NaN;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
 }
 
 function countPorcelainPaths(stdout) {
@@ -276,6 +297,11 @@ function describeRead(command, read) {
   const notes = [];
   if (read?.timedOut) notes.push("timeout");
   if (read?.empty) notes.push("no commit id");
+  if (Number.isInteger(read?.stderrBytesStripped)) {
+    notes.push(`stderr ${read.stderrBytesStripped} bytes without the final newline`);
+  }
+  if (Number.isInteger(read?.durationMs)) notes.push(`${read.durationMs} ms`);
+  if (Number.isInteger(read?.pid)) notes.push(`pid ${read.pid}`);
   return `${command} ${code}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
 }
 /** A finished audit is the only removable state: the frozen set exists and no write is open. */

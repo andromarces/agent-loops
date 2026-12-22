@@ -54,7 +54,7 @@ or style finding does.
     ([ADR 0185](https://github.com/andromarces/agent-loops/blob/main/adr/0185-give-the-undeclared-pull-request-to-the-reviewer-prompt.md)).
   - The `--pr` refusal and every finish gate keep their behavior.
 
-A resumed reviewer turn sends a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). The delta carries the re-read rule. The rule tells the reviewer to read each assessed file from disk again. It also tells the reviewer to rely on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.
+A resumed reviewer turn sends a delta, not the full rule set ([ADR 0256](https://github.com/andromarces/agent-loops/blob/main/adr/0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)). The delta carries the re-read rule. The rule tells the reviewer to read each assessed file from disk again. It also tells the reviewer to rely on no file view, diff, or test result from an earlier turn ([ADR 0193](https://github.com/andromarces/agent-loops/blob/main/adr/0193-re-read-each-assessed-file-on-a-resumed-reviewer-turn.md)). The delta also carries the finding-class rule: when a blocker is one instance of a class, the reviewer checks the other instances in the reviewed scope in the same turn and reports all of them in one blocker ([ADR 0302](https://github.com/andromarces/agent-loops/blob/main/adr/0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md)). The runtime sets the rule on every turn that resumes a stored session. A replaced conversation gets the full rule set on its next review turn.
 
 ## The runtime supplies the required-check status
 
@@ -75,12 +75,12 @@ status it read beside the reviewer result, in the dispatch envelope and in the
 state file, so compare it with the reviewer checks value and act on a
 disagreement. A turn that made no read carries no `prChecks` field.
 
-A worker or reviewer turn on a CLI that refuses a tool call (Copilot, under
+A worker or reviewer turn on a CLI that refuses a shell call (Copilot,
 `--no-ask-user`) can carry `"shellDenied": true`, in the dispatch envelope.
-It means the turn text reports a refused command, so
-a check that the turn claims may not have run. Run the validation yourself, or
-choose another worker CLI, before you rely on it. A turn with no denial carries
-no field, and an orchestrator turn never carries it.
+The stream holds a refused command, or a message holds the denial text as a
+fallback, so a check the turn claims may not have run. Run the validation, or
+use another worker CLI. A turn with neither source carries no field, and an
+orchestrator turn never carries it.
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head
 differs from the local head, and a read with no local head to compare, are

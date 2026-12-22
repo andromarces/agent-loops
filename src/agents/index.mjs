@@ -20,7 +20,7 @@ export { normalizeAgent };
  * - `conversationReplaced`: a resume ran the turn in a new conversation.
  * - `failedTurnSavedPrompt`: a failed full turn saved the prompt in the kept session.
  * - `sessionUnconfirmed`: the session id is not yet confirmed by CLI output.
- * - `shellDenied`: the turn reported a refused shell call.
+ * - `shellDenied`: the turn reported a refused shell call or the denial text.
  * - `resolvedModel`: the model the CLI reported (see `reportsResolvedModel` in `src/lib/agent-kinds.mjs`).
  * - `resolvedModelSource`: the evidence that named a resolved model, `init` or `modelUsage`.
  * - `assistantMessages`: the separate assistant messages of the turn, set only when the caller

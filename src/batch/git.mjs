@@ -17,19 +17,36 @@ const PACKED_REFS_TIMEOUT_MS = 5000;
  * environment, so a caller can pass `GIT_OPTIONAL_LOCKS=0` to stop a read that writes no Git state
  * from refreshing the index. `raw` keeps stdout untrimmed for a NUL-delimited list.
  */
-export async function git(args, cwd, { signal = null, env, raw = false } = {}) {
-  const result = await execBounded("git", args, {
+export async function git(
+  args,
+  cwd,
+  { signal = null, env, raw = false, runner = execBounded } = {},
+) {
+  const run = runner("git", args, {
     cwd,
     timeoutMs: GIT_TIMEOUT_MS,
     signal,
     ...(env === undefined ? {} : { env }),
   });
+  // The pid is read before the await, because the settled result does not carry it. A failed read
+  // then names the process that ran, so its pid can be matched against a recorded kill.
+  const pid = Number.isInteger(run?.pid) && run.pid > 0 ? run.pid : undefined;
+  const result = await run;
   const stdout = String(result.stdout ?? "");
+  const stderr = String(result.stderr ?? "");
+  // execa reports a fractional duration from a high-resolution clock. It is kept as whole ms,
+  // and any finite non-negative value is accepted.
+  const duration = Number(result.durationMs);
   return {
     exitCode: result.exitCode,
     stdout: raw ? stdout : stdout.trim(),
-    stderr: String(result.stderr ?? "").trim(),
+    stderr: stderr.trim(),
     timedOut: Boolean(result.timedOut),
+    pid,
+    durationMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration) : undefined,
+    // Bytes of the stderr that execa returned: it strips one final newline, so this count
+    // excludes that newline. The name states it.
+    stderrBytesStripped: Buffer.byteLength(stderr),
   };
 }
 
@@ -271,12 +288,14 @@ export async function createPrWorkTree({ repo, workTree, branch, head, number })
  * The branch, head commit, and porcelain status reads of a work tree, each with its exit code.
  * `env` reaches every read through `runner`, for a caller that must keep the read from writing.
  */
-export async function readWorkTreeGitState(workTree, { runner = git, env } = {}) {
+export async function readWorkTreeGitState(workTree, { runner = git, env, now = Date.now } = {}) {
+  // Sampled before the first Git command, so a failed read's capture window starts at the read.
+  const startedAt = now();
   const read = (args) => runner(args, workTree, env === undefined ? undefined : { env });
   const branch = await read(["rev-parse", "--abbrev-ref", "HEAD"]);
   const head = await read(["rev-parse", "HEAD"]);
   const status = await read(["status", "--porcelain"]);
-  return { branch, head, status };
+  return { branch, head, status, startedAt };
 }
 
 /**

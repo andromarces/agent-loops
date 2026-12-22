@@ -1,9 +1,15 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { trackedTempDir } from "../fs-helpers.mjs";
 
 // The mocked child never exits after the runtime kill, so only the kill bound can settle the run
 // (issue #1307). Git reads still go to the real execa, so the snapshots run against a real repo.
-const state = vi.hoisted(() => ({ mode: "stuck", child: null, command: "stuck-command" }));
+const state = vi.hoisted(() => ({
+  mode: "stuck",
+  child: null,
+  command: "stuck-command",
+  fixedGit: false,
+}));
 
 vi.mock("execa", async () => {
   const actual = await vi.importActual("execa");
@@ -44,11 +50,14 @@ vi.mock("execa", async () => {
         ? state.mode === "quick"
           ? settled(0)
           : stuck()
-        : actual.execa(command, args, options),
+        : state.fixedGit && command === "git"
+          ? settled(0)
+          : actual.execa(command, args, options),
     ),
   };
 });
 
+import { PROCESS_END_LOG_ENV, readProcessEnds } from "../../src/lib/process-end-log.mjs";
 import { runTestCmd } from "../../src/lib/test-cmd.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { createTempRepo } from "../git-helpers.mjs";
@@ -88,12 +97,75 @@ async function setup() {
   delete process.env.AGENT_LOOP_TEST_SLOT_WAIT;
   state.mode = "stuck";
   state.child = null;
+  state.fixedGit = false;
   return cwd;
 }
 
 // Waits until the command child exists, so a cancel lands on a started command, not on the slot wait.
 const waitForChild = () =>
   vi.waitFor(() => expect(state.child).not.toBeNull(), { timeout: 10_000 });
+
+// Usefulness: the timeout kill records its target pid and that the kill was requested, not its
+// outcome, so a later failed read can correlate a kill that execa runs itself. Not redundant: no
+// other test reads the record from a test-cmd kill. In-process: the command child is mocked.
+test("a timeout kill records the requested kill of the command pid", async () => {
+  const cwd = await setup();
+  const dir = await trackedTempDir("test-cmd-record-", dirs);
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  // The record is Windows-only, so the case asserts it on every OS through the injected platform
+  // of the record guard alone. No global platform is stubbed, so the slot read, the process
+  // identity read, and every other platform branch keep the real platform. Git returns the fixed
+  // result, and the command child is mocked, so no real process starts.
+  state.fixedGit = true;
+  try {
+    await runTestCmd({
+      command: "stuck-command",
+      timeoutSeconds: 0.05,
+      cwd,
+      killGraceMs: 100,
+      platform: "win32",
+    });
+    const entries = readProcessEnds({
+      since: Date.now() - 60_000,
+      until: Date.now() + 1000,
+      limit: 4,
+    });
+    expect(entries).toContainEqual(expect.objectContaining({ pid: 4242, status: "requested" }));
+  } finally {
+    state.fixedGit = false;
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+  }
+});
+
+// Usefulness: the record is Windows-only, so a POSIX timeout kill writes nothing and keeps main's
+// behavior. Not redundant: the record test above asserts the Windows record, and POSIX is the path
+// the guard excludes. In-process: only the record guard's platform is injected, the command child
+// is mocked, and Git returns a fixed settled result.
+test("a POSIX timeout kill writes no record", async () => {
+  const cwd = await setup();
+  const dir = await trackedTempDir("test-cmd-record-posix-", dirs);
+  const saved = process.env[PROCESS_END_LOG_ENV];
+  process.env[PROCESS_END_LOG_ENV] = join(dir, "kills.log");
+  state.fixedGit = true;
+  try {
+    await runTestCmd({
+      command: "stuck-command",
+      timeoutSeconds: 0.05,
+      cwd,
+      killGraceMs: 100,
+      platform: "linux",
+    });
+    expect(
+      readProcessEnds({ since: Date.now() - 60_000, until: Date.now() + 1000, limit: 4 }),
+    ).toEqual([]);
+  } finally {
+    state.fixedGit = false;
+    if (saved === undefined) delete process.env[PROCESS_END_LOG_ENV];
+    else process.env[PROCESS_END_LOG_ENV] = saved;
+  }
+});
 
 // Usefulness: a command that survives the timeout kill must still settle as timed-out with a null
 // exit code, so the reviewer dispatch never waits on it (issue #1307 acceptance).
