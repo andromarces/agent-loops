@@ -13,6 +13,7 @@ import {
   createControlRequest,
   readControlRequest,
   removeControlRequest,
+  withControlGate,
 } from "../../src/batch/controls.mjs";
 import { createDecision } from "../../src/batch/decisions.mjs";
 import { queuedLoop } from "../../src/batch/loop-records.mjs";
@@ -23,6 +24,7 @@ import {
   createBatchStore,
   readLoop,
   readManifest,
+  readStoreText,
   releaseClaim,
   updateLoop,
 } from "../../src/batch/store.mjs";
@@ -2545,6 +2547,89 @@ test("a one-time control-read EPERM applies the request", async () => {
   } finally {
     vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
     await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a waiting command outlasts one live holder whose store reads retry, so the gate
+// wait covers the longest hold instead of a fixed attempt count. Not redundant: it is the only
+// case where the holder keeps the gate past the former limit.
+test("a control gate wait outlasts a holder whose store reads retry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-gate-"));
+  const paths = batchPaths(root);
+  const file = join(root, "held-record.json");
+  const real = await vi.importActual("node:fs/promises");
+  let failures = 0;
+  let streak = 0;
+  await writeFile(file, '{"held":true}');
+  const release = await tryStateLock(paths.controlsGate("b1"), {
+    label: "Batch control",
+    noun: "batch control",
+  });
+  try {
+    expect(release).not.toBeNull();
+    vi.mocked(readFile).mockImplementation(async (target, ...args) => {
+      if (String(target) === file) {
+        if (streak < 5) {
+          streak += 1;
+          failures += 1;
+          throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+        }
+        streak = 0;
+      }
+      return await real.readFile(target, ...args);
+    });
+    const holder = (async () => {
+      // Three reads that each use the whole retry schedule: 3 x 385 ms.
+      await readStoreText(file);
+      await readStoreText(file);
+      await readStoreText(file);
+      await release();
+    })();
+    holder.catch(() => {});
+    const waiter = withControlGate({ paths, batchId: "b1" }, async () => "done", {
+      wait: (ms) => delay(Math.min(ms, 5)),
+    });
+    await expect(waiter).resolves.toBe("done");
+    await holder;
+    expect(failures).toBe(15);
+  } finally {
+    vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
+    await release().catch(() => {});
+    await removePath(root);
+  }
+});
+
+// Usefulness: a holder that never releases still ends the wait with the same busy error at the
+// elapsed bound, so the longer wait does not hang a command. Not redundant: it pins the error
+// and the deadline instead of a successful takeover.
+test("a control gate wait ends at the elapsed bound with the busy error", async () => {
+  const root = await mkdtemp(join(tmpdir(), "batch-control-gate-bound-"));
+  const paths = batchPaths(root);
+  const release = await tryStateLock(paths.controlsGate("b1"), {
+    label: "Batch control",
+    noun: "batch control",
+  });
+  try {
+    expect(release).not.toBeNull();
+    let now = 0;
+    const clock = () => {
+      const value = now;
+      now += 1000;
+      return value;
+    };
+    const error = await withControlGate({ paths, batchId: "b1" }, async () => "done", {
+      monotonic: clock,
+      wait: async () => {},
+    }).catch((err) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe("Batch control is locked by another live process.");
+    expect(error.lockBusy).toBe(true);
+    // The wait stopped at the deadline, so no later poll ran.
+    expect(now).toBeGreaterThanOrEqual(10_000);
+    expect(now).toBeLessThan(12_000);
+  } finally {
+    await release();
+    await removePath(root);
   }
 });
 

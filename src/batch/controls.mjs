@@ -39,17 +39,28 @@ export function isItemId(value) {
   return (Number.isInteger(value) && value >= 1) || ITEM_KEY.test(value);
 }
 
-// The control gate is held for a few writes only. A contender waits a short bound for it.
+// The control gate is held for a few writes only. A contender waits until this bound, measured
+// from a monotonic clock at entry, for one holder whose store reads retry. The longest normal
+// hold counts its reads, renames, and process identity reads.
+// known-limit: a hold with many supervisor leases that each use the full retry schedule, or a
+// start-time query at its own bound, can exceed this bound.
 const CONTROL_GATE_WAIT_MS = 20;
-const CONTROL_GATE_ATTEMPTS = 50;
+const CONTROL_GATE_BOUND_MS = 10_000;
 
 /**
- * Runs `fn` under the short batch control gate shared by a supervisor start and an offline edit.
+ * Runs `fn` under the batch control gate shared by a supervisor start and an offline edit.
  * A caller that must not recreate a removed store passes `createParent: false`.
+ * `monotonic` and `wait` are internal seams for a test; no command option sets them.
  */
-export async function withControlGate({ paths, batchId }, fn, { createParent = true } = {}) {
+export async function withControlGate(
+  { paths, batchId },
+  fn,
+  { createParent = true, monotonic = () => performance.now(), wait = delay } = {},
+) {
   const lockFile = paths.controlsGate(batchId);
-  for (let attempt = 0; attempt < CONTROL_GATE_ATTEMPTS; attempt += 1) {
+  const deadline = monotonic() + CONTROL_GATE_BOUND_MS;
+  for (;;) {
+    if (monotonic() >= deadline) break;
     const release = await tryStateLock(lockFile, {
       label: "Batch control",
       noun: "batch control",
@@ -62,7 +73,9 @@ export async function withControlGate({ paths, batchId }, fn, { createParent = t
         await release();
       }
     }
-    await delay(CONTROL_GATE_WAIT_MS);
+    const remaining = deadline - monotonic();
+    if (remaining <= 0) break;
+    await wait(Math.min(CONTROL_GATE_WAIT_MS, remaining));
   }
   throw Object.assign(new Error("Batch control is locked by another live process."), {
     lockBusy: true,
