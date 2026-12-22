@@ -20,6 +20,7 @@ import {
   tempRemovalRule,
   testSlotRule,
   unnamedHostRule,
+  workerTurnLimitRule,
 } from "./rules.mjs";
 
 // A closing keyword in a commit message closes the issue at merge, even after the PR body changes
@@ -238,6 +239,8 @@ export function workerPrompt(
   checkpointTrigger = null,
 ) {
   const bodyEdit = bodyEditRulesNeeded({ pr: run?.pr ?? null, task: run?.task ?? task });
+  const turnLimit = workerTurnLimitRule(run?.timeout);
+  const resumedTurnLimit = workerTurnLimitRule(run?.timeout, { resumed: true });
   const platform = slotOptions?.platform ?? process.platform;
   const reportRules = jsonReportBlock;
   if (!firstTurn) {
@@ -249,7 +252,7 @@ export function workerPrompt(
       bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
+${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
 
 The first-turn rules still hold.
 
@@ -270,7 +273,7 @@ Your role:
 - ${hookTestSlotRule(slotOptions)}
 - ${longSuiteRule}
 - ${ciWaitRule}
-- ${unnamedHostRule({ namesHost: true })}
+${turnLimit === null ? "" : `- ${turnLimit}\n`}- ${unnamedHostRule({ namesHost: true })}
 - ${ownNodeModulesRule}
 - ${probeCopyRule("work tree", { platform })}
 - ${pnpmRunRule}

@@ -4,7 +4,9 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in two parts of decision 6. The first replaced part is the rule that no other prompt byte changes on a resumed worker turn. It is replaced as far as it bars the short whole-change rule when the gate is open. The second is the rule that a first turn has no other change to its content. It is replaced as far as it bars the whole-change rewrite of the pull request body and title rule. A first turn still applies the ADR 0260 gate to the body-edit rules. A resumed turn with the gate closed sends no added text. Every other decision stays in force.
+Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) in two parts of decision 6. The first replaced part is the rule that no other prompt byte changes on a resumed worker turn. It is replaced as far as it bars the short whole-change rule when the gate is open. The second is the rule that a first turn has no other change to its content. It is replaced as far as it bars the whole-change rewrite of the pull request body and title rule. A first turn still applies the ADR 0260 gate to the body-edit rules. A resumed turn with the gate closed sends no added text. _The turn time limit clause is the only exception ([ADR 0307](0307-state-the-worker-turn-time-limit.md))._ Every other decision stays in force.
+
+Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md) in two parts of decision 6. The first replaced part is the rule that no other prompt byte changes on a resumed worker turn. It is replaced as far as it bars the turn time limit. The second is the rule that a first turn has no other change to its content. It is replaced as far as it bars the turn time limit. The rule that the ADR 0260 gate governs the body-edit rules on a first turn stays in force. The body-edit rules still render on a resumed turn only while the mark is set and the gate is open. Every other decision stays in force.
 
 ## Supersedes
 
@@ -29,13 +31,13 @@ A gate can open later in the same session. A run with no PR and no issue task st
 3. **Settle at the ok outcome only.** The first carrying child turn that ends `ok` clears the mark. A failed or canceled child turn that keeps its session id keeps the mark, a saved-prompt failure included, so the next resumed turn repeats the rules. A cancel that arrives after the child turn ended `ok`, such as during the dispatcher open-PR read, does not restore the mark, because the conversation already holds the rules. A mark that a full or preamble turn with the gate closed just set survives the ok settlement.
 4. **The mark belongs to the session.** It goes when the session id is cleared or replaced: a missing-session rerun, a context-limit or session prompt-byte-bound fresh-session checkpoint, a replaced conversation (whose preamble turn is a full turn and decides again), and a model or CLI change that starts a new session. A role with no session id has no mark, and the next full turn decides again.
 5. **Persist it with the session.** The mark persists wherever `pendingFullRules` persists for the worker: the role state file, the headless transcript, and the `--continue-from` restore, validated as the neighbor boolean fields are validated. A state or transcript with no such field reads as not pending. The crash session record is unchanged: it holds only orchestrator and reviewer pre-assigned ids, and a worker id goes to the transcript.
-6. **No other prompt byte changes.** A resumed worker turn whose mark is not set, or whose gate is closed, sends the ADR 0256 delta with no body-edit rule. A first turn applies the ADR 0260 gate with no other change to its content.
+6. **No other prompt byte changes.** A resumed worker turn whose mark is not set, or whose gate is closed, sends the ADR 0256 delta with no body-edit rule. _As far as this rule bars the turn time limit, it is superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md)._ A first turn applies the ADR 0260 gate with no other change to its content. _As far as this rule bars the turn time limit, it is superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md)._
 
 ## Consequences
 
 - A worker that opens a PR in a session that started with the gate closed receives the body-edit rules on the next resumed turn.
 - The rules repeat only after a failed or canceled carrying turn that keeps its session id, which costs less than a lost rule.
-- Each resumed turn that carries the rules sends the measured extra bytes, and a failed or canceled carrying turn repeats them, so more than one delta in a session can grow. A turn with no mark set, or with the gate closed, sends no extra bytes.
+- Each resumed turn that carries the rules sends the measured extra bytes, and a failed or canceled carrying turn repeats them, so more than one delta in a session can grow. A turn with no mark set, or with the gate closed, sends no extra bytes. _The turn time limit clause is the only exception ([ADR 0307](0307-state-the-worker-turn-time-limit.md))._
 
 ## Alternatives
 

@@ -84,6 +84,40 @@ test("orchestrator dispatches worker first", async () => {
   }
 });
 
+// Usefulness: acceptance #2484: the headless path passes the run's --timeout into the first
+// worker prompt, so a batch loop's worker knows its turn limit.
+test("a headless worker prompt states the run timeout", async () => {
+  const repo = await cleanRepo();
+  try {
+    const finish = JSON.stringify({
+      action: "finish",
+      summary: { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" },
+    });
+    const orchAdapter = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "start work" }),
+      finish,
+    ]);
+    const workerAdapter = scripted([CHILD_REPORT]);
+
+    await runLoop({
+      task: "Task 2484",
+      cwd: repo,
+      maxSteps: 5,
+      timeout: 42,
+      roles: {
+        orchestrator: { kind: "orch", sessionId: null },
+        worker: { kind: "work", sessionId: null },
+        reviewer: { kind: "rev", sessionId: null },
+      },
+      agents: { orch: orchAdapter, work: workerAdapter, rev: scripted([]) },
+    });
+
+    expect(workerAdapter.recorded[0].prompt).toContain("This turn has a time limit of 42 seconds.");
+  } finally {
+    await removePath(repo);
+  }
+});
+
 // Usefulness: #826. The headless worker, like a role worker, gets the run task once, on its first
 // turn, so the two paths keep one prompt contract.
 test("a headless worker sees the run task on its first turn only", async () => {

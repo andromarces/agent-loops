@@ -114,6 +114,7 @@ test("a prompt over the configured bound starts a fresh session with a checkpoin
     maxSteps: 10,
     lastReport: previousReport,
     sessionPromptBytes: LIMIT_ONE,
+    timeout: 17,
   });
   expect(first.status).toBe("ok");
   expect(role.sessionId).toBe("sess-1");
@@ -130,6 +131,7 @@ test("a prompt over the configured bound starts a fresh session with a checkpoin
     maxSteps: 10,
     lastReport: previousReport,
     sessionPromptBytes: LIMIT_ONE,
+    timeout: 17,
   });
   expect(second.status).toBe("ok");
   expect(agent.recorded).toHaveLength(2);
@@ -139,6 +141,7 @@ test("a prompt over the configured bound starts a fresh session with a checkpoin
   const secondBytes = Buffer.byteLength(prompt, "utf8");
   expect(role.sessionPromptBytes).toBe(secondBytes);
   expect(prompt).toContain("Do the task.");
+  expect(prompt).toContain("This turn has a time limit of 17 seconds.");
   expect(prompt).toContain("The configured session prompt-byte bound started this fresh session.");
   expect(prompt).not.toContain("The previous session reached its context limit.");
   expect(prompt).toContain(
@@ -202,6 +205,7 @@ test("a context-limit error reruns once in a fresh session with task and checkpo
     stepsUsed: 4,
     maxSteps: 9,
     lastReport: previousReport,
+    timeout: 19,
     onEvent: (event) => events.push(event),
   });
   expect(result.status).toBe("ok");
@@ -211,6 +215,7 @@ test("a context-limit error reruns once in a fresh session with task and checkpo
   expect(agent.recorded[1].sessionId).toBeNull();
   const rerunPrompt = agent.recorded[1].prompt;
   expect(rerunPrompt).toContain("Do the task.");
+  expect(rerunPrompt).toContain("This turn has a time limit of 19 seconds.");
   expect(rerunPrompt).toContain("The previous session reached its context limit.");
   expect(rerunPrompt).not.toContain(
     "The configured session prompt-byte bound started this fresh session.",

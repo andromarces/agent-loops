@@ -82,6 +82,7 @@ test("a replaced worker conversation receives the preamble without a task rerun"
       task: "Task",
       cwd: repo,
       maxSteps: 1,
+      timeout: 11,
       roles,
       agents: { orch, work: worker, rev: scripted([]) },
       onEvent: (event) => events.push(event),
@@ -89,8 +90,12 @@ test("a replaced worker conversation receives the preamble without a task rerun"
 
     expect(result.exitCode).toBe(0);
     expect(calls.map((call) => call.sessionId)).toEqual(["gone", "replacement"]);
-    expect(calls[0].prompt).toBe(LATER_TURN_PROMPT);
+    expect(calls[0].prompt).toBe(
+      workerPrompt("do the work", false, null, {}, null, { timeout: 11 }),
+    );
+    expect(calls[0].prompt).toContain("This turn has a time limit of 11 seconds.");
     expect(calls[1].prompt).toContain("You are the implementation agent (worker)");
+    expect(calls[1].prompt).toContain("This turn has a time limit of 11 seconds.");
     expect(calls[1].prompt).not.toContain("do the work");
     expect(roles.worker.conversationReplaced).toBeUndefined();
     expect(events.filter((e) => e.type === "invocation" && e.role === "worker")).toMatchObject([
@@ -1027,12 +1032,18 @@ test.each([
       cwd: repo,
       task: "Task A",
       reportFormat,
+      timeout: 13,
     });
     expect(result.status).toBe("ok");
     expect(calls).toHaveLength(2);
     expect(calls[1]).toContain(fullRuleMarker(roleName));
     expect(calls[1]).toContain("Task A");
     expect(calls[1]).not.toContain("The first-turn rules still hold.");
+    if (roleName === "worker") {
+      expect(calls[1]).toContain("This turn has a time limit of 13 seconds.");
+    } else {
+      expect(calls[1]).not.toContain("time limit");
+    }
     if (roleName === "reviewer") {
       expect(calls[1]).not.toContain(RESUMED_REVIEW_RULE);
     }
@@ -1044,6 +1055,7 @@ test.each([
       cwd: repo,
       task: "Task A",
       reportFormat,
+      timeout: 13,
     });
     expect(next.status).toBe("ok");
     expect(calls[2]).toContain("The first-turn rules still hold.");
@@ -1089,6 +1101,7 @@ test.each(["markdown", "json"])(
         cwd: repo,
         task: "Task A",
         reportFormat,
+        timeout: 23,
       });
       expect(first.status).toBe("ok");
       expect(role.conversationReplaced).toBe(true);
@@ -1100,9 +1113,11 @@ test.each(["markdown", "json"])(
         cwd: repo,
         task: "Task A",
         reportFormat,
+        timeout: 23,
       });
       expect(next.status).toBe("ok");
       expect(calls[2]).toContain("You are the implementation agent (worker)");
+      expect(calls[2]).toContain("This turn has a time limit of 23 seconds.");
       expect(calls[2]).not.toContain("The first-turn rules still hold.");
       expect(role.conversationReplaced).toBeUndefined();
     } finally {

@@ -525,6 +525,7 @@ export async function runChild(options) {
             pr: bodyEditPr,
             task,
             bodyEditRulesPending: role.bodyEditRulesPending === true,
+            timeout,
           }),
         );
         if (replacementSeen === beforePreamble) {
@@ -595,7 +596,7 @@ export async function runChild(options) {
       turnTask,
       {},
       workerNote,
-      { pr: bodyEditPr, task, bodyEditRulesPending: role.bodyEditRulesPending === true },
+      { pr: bodyEditPr, task, bodyEditRulesPending: role.bodyEditRulesPending === true, timeout },
       checkpoint,
       checkpointTrigger,
     );
