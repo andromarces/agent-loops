@@ -15,6 +15,10 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // The match compares canonical paths, so a link, a `..` segment, or on Windows
 // an 8.3 short segment in the package root or a temporary root does not change
 // the result.
+// On Linux (#707, Node v24.24.0): `npx` used `<home>/.npm/_npx`, `pnpm dlx` used
+// `<home>/.cache/pnpm/dlx`, and `yarn dlx` used `/tmp/xfs-<id>/dlx-<pid>`. bun 1.5.0 kept
+// `bunx` under `<home>/.bun/install/cache/.bunx-<uid>/...`, which the temporary-root match
+// below does not cover, so `install` did not refuse it (#2478).
 // known-limit: a UNC spelling of a local drive, such as \\127.0.0.1\C$\..., stays distinct
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.
