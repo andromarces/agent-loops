@@ -238,3 +238,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
 - 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — accepted
+- 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — accepted

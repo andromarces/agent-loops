@@ -41,6 +41,12 @@ import {
 } from "./lib/evidence/turn-evidence.mjs";
 import { decide } from "./orchestrator.mjs";
 import { testCmdInput } from "./lib/test-cmd.mjs";
+import {
+  createTaskIssueTracker,
+  readTaskIssue,
+  TASK_ISSUE_CHANGED_CHILD_LINE,
+  taskIssueRefs,
+} from "./lib/task-issue.mjs";
 import { initialPrompt, planModeRetryPrompt, resultPrompt } from "./prompts/orchestrator.mjs";
 
 /**
@@ -194,6 +200,24 @@ export async function runLoop(options) {
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
   const earlierDeclaredPr = continued ? earlierPr : null;
+
+  // The task issue body is hashed at the start and compared before each child turn and after each
+  // worker turn. A continued run takes a new baseline at its start.
+  const issueRefs = taskIssueRefs(task);
+  const issueTracker = issueRefs.length > 0 ? createTaskIssueTracker() : null;
+  const readIssue = () =>
+    readTaskIssue({
+      refs: issueRefs,
+      stored: issueTracker?.pending ?? issueTracker?.stored ?? null,
+      cwd,
+      gh,
+      signal,
+      timeoutMs: readTimeoutMs,
+    });
+  if (issueTracker) {
+    await issueTracker.read(readIssue);
+    issueTracker.commit();
+  }
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
@@ -455,10 +479,20 @@ export async function runLoop(options) {
       return stopLoop(2, { reason: "Step limit reached with work remaining." });
     }
 
-    stepsUsed += 1;
     const isWorkerDispatch = action.action === "run_worker";
     const targetRole = isWorkerDispatch ? worker : reviewer;
     const roleName = isWorkerDispatch ? "worker" : "reviewer";
+    // The pre-turn read runs before the step is charged. A cancel during it starts no child and
+    // uses no step.
+    let taskIssueChanged = null;
+    let childPrompt = action.prompt;
+    if (issueTracker) {
+      const changedBefore = await issueTracker.read(readIssue);
+      throwIfCanceled(signal, roleName);
+      if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
+      taskIssueChanged = issueTracker.field();
+    }
+    stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
     const pendingWorkerNotes = [];
@@ -474,7 +508,7 @@ export async function runLoop(options) {
         agents,
         role: targetRole,
         roleName,
-        prompt: action.prompt,
+        prompt: childPrompt,
         task,
         workerNote: sendWorkerNote ? pendingWorkerNotes.join("\n\n") : null,
         cwd,
@@ -529,7 +563,24 @@ export async function runLoop(options) {
       targetRole.lastReportAt = new Date().toISOString();
       latestChildReport = result.report;
     }
-    onEvent({ type: "result", role: roleName, result, stepsUsed });
+    // The post-turn read runs before the result event, so the event, the result prompt, and the
+    // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
+    // during the later pull request lookup keeps the event as written, but the parent sees no
+    // result prompt.
+    let canceledAfterRead = false;
+    if (issueTracker && isWorkerDispatch) {
+      await issueTracker.read(readIssue);
+      canceledAfterRead = Boolean(signal?.aborted);
+      taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
+    }
+    onEvent({
+      type: "result",
+      role: roleName,
+      result,
+      stepsUsed,
+      ...(taskIssueChanged ? { taskIssueChanged } : {}),
+    });
+    if (canceledAfterRead) throwIfCanceled(signal, roleName);
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
@@ -605,11 +656,14 @@ export async function runLoop(options) {
       workerModelSwitched,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
+      taskIssueChanged,
       mode,
       orchestratorKind: orchestrator?.kind ?? null,
       timeout,
       cwd,
     });
+    // The hash moves only after the result prompt carried the field or the unchanged read.
+    issueTracker?.commit();
   }
 }
 

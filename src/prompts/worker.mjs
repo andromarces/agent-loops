@@ -110,6 +110,11 @@ const hookOutputRule =
 
 // The body-edit rules render only for a run with a PR or an issue task. The body lock and diff
 // rules render the CLI command, so they take the same path options as the test slot rule.
+// The owner can edit the task issue during the run, so a worker edit that replaces text it does
+// not own loses the new requirement. A fresh read before a non-append edit catches the difference.
+const taskIssueProtectionRule =
+  "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
+
 const bodyEditRules = (options) => {
   const platform = options?.platform ?? process.platform;
   return [
@@ -118,11 +123,15 @@ const bodyEditRules = (options) => {
     bodyWriteRule(platform),
     bodyEditRule,
     bodyDiffRule(options),
+    taskIssueProtectionRule,
   ];
 };
 
 const ISSUE_HASH = /(?<![A-Za-z0-9_])#\d+\b/;
 const ISSUE_URL = /https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+/;
+
+// The tracker reads the same two pattern sources, so the gate and the tracker cannot drift.
+export { ISSUE_HASH, ISSUE_URL };
 
 /**
  * Reports whether the worker prompt renders the body-edit rules. The rules render when the run has
