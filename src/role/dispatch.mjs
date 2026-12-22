@@ -32,6 +32,12 @@ import {
 } from "../lib/runstate.mjs";
 import { assertGitWorkTree } from "../lib/snapshot.mjs";
 import { readSparseCheckout } from "../lib/sparse-checkout.mjs";
+import {
+  createTaskIssueTracker,
+  readTaskIssue,
+  TASK_ISSUE_CHANGED_CHILD_LINE,
+  taskIssueRefs,
+} from "../lib/task-issue.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
 import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
@@ -300,7 +306,30 @@ async function dispatchLocked(
     throw new RoleError(`Step budget exhausted (${state.stepsUsed}/${state.maxSteps}).`);
   }
 
-  const prompt = await readPrompt(args, stdin);
+  let prompt = await readPrompt(args, stdin);
+
+  // The body of the task issue is compared before this child turn and after a worker turn. The
+  // hash moves into the state only with the write that settles the turn, so a dispatcher that dies
+  // first leaves the old one and the next dispatch reads the change again.
+  const issueRefs = taskIssueRefs(state.task ?? null);
+  const issueTracker =
+    issueRefs.length > 0 ? createTaskIssueTracker({ baseline: state.taskIssue ?? null }) : null;
+  const readIssue = () =>
+    readTaskIssue({
+      refs: issueRefs,
+      stored: issueTracker?.pending ?? issueTracker?.stored ?? null,
+      cwd: args.cwd,
+      gh,
+      signal,
+    });
+  let taskIssueChanged = null;
+  if (issueTracker) {
+    const changedBefore = await issueTracker.read(readIssue);
+    // A cancel in this read charges no step, starts no child, and leaves the lifecycle as it was.
+    if (signal?.aborted) throwIfCanceled(signal, roleName);
+    if (changedBefore) prompt = `${prompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
+    taskIssueChanged = issueTracker.field();
+  }
 
   let localFiles = null;
   let localFilesDiffer = [];
@@ -412,13 +441,24 @@ async function dispatchLocked(
       gh,
       onEvent,
     });
-    // A worker envelope carries the open PR of the run branch beside the work tree state. Only a
-    // caller that injects `gh` reads it, and a failed read or no match adds no field. A failed
-    // turn reads it too, because the turn can commit or push before it fails (ADR 0231). A cancel
-    // reaches the catch below, which records the interrupted lifecycle and exit 130.
-    if (readsWorkTreePr(result, { roleName, gh })) {
-      result = await addWorkTreePr(result, { cwd: args.cwd, gh, signal });
-      // A cancel during the read follows the cancel path at the end of the child turn. The error
+    // The worker envelope carries the open PR of the run branch beside the work tree state, and the
+    // task issue body is read again after a worker turn. Only a caller that injects `gh` reads the
+    // PR, and a failed read or no match adds no field. A failed turn reads both too, because the
+    // turn can commit or push before it fails (ADR 0231). The two reads run together, and the
+    // issue read also runs when the turn carries no work tree evidence. A cancel reaches the catch
+    // below, which records the interrupted lifecycle and exit 130.
+    if (readsWorkTreePr(result, { roleName, gh }) || (roleName === "worker" && issueTracker)) {
+      result = await readAfterTurn(result, {
+        skip: false,
+        roleName,
+        issueTracker,
+        readIssue,
+        cwd: args.cwd,
+        gh,
+        signal,
+      });
+      if (roleName === "worker" && issueTracker) taskIssueChanged = issueTracker.field();
+      // A cancel during a read follows the cancel path at the end of the child turn. The error
       // carries the evidence that the turn already read, so the catch below reports it too.
       try {
         throwIfCanceled(signal, roleName);
@@ -437,25 +477,41 @@ async function dispatchLocked(
       ...(readProp(err, "errorKind") === "context-limit" ? { errorKind: "context-limit" } : {}),
       ...failedTurnEvidence(err),
     };
-    // A canceled turn starts no PR read, so it never carries `workTree.pr` (ADR 0231).
-    if (!canceled && !signal?.aborted && readsWorkTreePr(evidence, { roleName, gh })) {
-      evidence = await addWorkTreePr(evidence, { cwd: args.cwd, gh, signal });
+    // A canceled turn starts no read, so it never carries `workTree.pr` (ADR 0231). The issue
+    // read starts together with the PR read, and also runs when there is no work tree evidence.
+    if (
+      !canceled &&
+      !signal?.aborted &&
+      (readsWorkTreePr(evidence, { roleName, gh }) || (roleName === "worker" && issueTracker))
+    ) {
+      evidence = await readAfterTurn(evidence, {
+        skip: false,
+        roleName,
+        issueTracker,
+        readIssue,
+        cwd: args.cwd,
+        gh,
+        signal,
+      });
     }
+    taskIssueChanged = issueTracker?.field() ?? taskIssueChanged;
     // A cancel that lands during the read keeps the interrupted lifecycle and exit 130 for a
     // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
     // detected reviewer mutation with a cancel still halts the run.
     if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
-    const payload = dispatchPayload(roleName, evidence);
+    const payload = withTaskIssue(dispatchPayload(roleName, evidence), taskIssueChanged);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
     // A cancel or a fatal guard error can end the turn after the CLI reported its session.
     // Keep the id for the resume that follows. A null id records a session the fallback cleared.
+    settleTaskIssue(issueTracker, state, taskIssueChanged);
     await recordResult(state, roleName, role, payload, {
       lifecycle: canceled ? "interrupted" : "halted",
       stateFile: paths.stateFile,
       onEvent,
       savedBudget,
+      taskIssueChanged,
     });
     // Only a terminal lifecycle drops the work tree lock; an interrupted run keeps it.
     if (!canceled) {
@@ -483,11 +539,13 @@ async function dispatchLocked(
     state.workerPr = workerPrOf(result);
   }
 
+  settleTaskIssue(issueTracker, state, taskIssueChanged);
   await recordResult(state, roleName, role, result, {
     lifecycle: "active",
     stateFile: paths.stateFile,
     onEvent,
     savedBudget,
+    taskIssueChanged,
   });
 
   // The dispatch itself succeeded, but a child error result is still a
@@ -497,7 +555,7 @@ async function dispatchLocked(
     payload: withBudget(
       withSparseCheckout(
         withLocalFiles(
-          dispatchPayload(roleName, result),
+          withTaskIssue(dispatchPayload(roleName, result), taskIssueChanged),
           localFiles,
           localFilesDiffer,
           init ? null : MAX_ENTRIES,
@@ -575,13 +633,15 @@ async function recordResult(
   roleName,
   role,
   result,
-  { lifecycle, stateFile, onEvent, savedBudget },
+  { lifecycle, stateFile, onEvent, savedBudget, taskIssueChanged = null },
 ) {
   state.lifecycle = lifecycle;
   const at = new Date().toISOString();
-  // A timeout mark stays out of the stored role state, whose bytes keep their earlier shape.
+  // A timeout mark stays out of the stored role state, whose bytes keep their earlier shape. The
+  // task issue field is the same value that the printed envelope carries.
   const storedResult = { ...result, at };
   delete storedResult.timedOut;
+  if (taskIssueChanged) storedResult.taskIssueChanged = taskIssueChanged;
   state.lastResult = storedResult;
   recordTurn(state, roleName, result, at);
   recordRoleSession(state.roles[roleName], role);
@@ -928,6 +988,43 @@ function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_E
       ? { localFilesDiffer: reportedLocalFileChanges(localFilesDiffer, differCap) }
       : {}),
   };
+}
+
+/**
+ * Moves the newest read into the state, in the same write that settles the turn. A change with
+ * no delivered field keeps the old hash. With no stored hash, a first successful read is saved
+ * even on a canceled turn, because it loses no change.
+ */
+function settleTaskIssue(tracker, state, field) {
+  if (!tracker) return;
+  if (field === null && tracker.field() !== null) return;
+  tracker.commit();
+  if (tracker.stored) state.taskIssue = tracker.stored;
+}
+
+/**
+ * Reads the open PR of the run branch and the task issue after one turn together. A skipped or
+ * canceled turn starts no read. Returns the result with the PR field, if any.
+ */
+async function readAfterTurn(result, { skip, roleName, issueTracker, readIssue, cwd, gh, signal }) {
+  const reads = [];
+  if (!skip && readsWorkTreePr(result, { roleName, gh })) {
+    reads.push(
+      addWorkTreePr(result, { cwd, gh, signal }).then((read) => {
+        result = read;
+      }),
+    );
+  }
+  if (!skip && roleName === "worker" && issueTracker && !signal?.aborted) {
+    reads.push(issueTracker.read(readIssue));
+  }
+  await Promise.all(reads);
+  return result;
+}
+
+/** Adds the task issue change, when a compare point read one, to a dispatch payload. */
+function withTaskIssue(payload, field) {
+  return field ? { ...payload, taskIssueChanged: field } : payload;
 }
 
 /**

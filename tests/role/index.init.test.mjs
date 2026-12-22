@@ -675,10 +675,12 @@ test("init --timeout persists in state and reaches the adapter", async () => {
   const repo = await newRunRepo();
 
   const seen = [];
+  const prompts = [];
   const timeoutWorker = {
     recorded: [],
     async run(state, prompt, options) {
       seen.push(options.timeout);
+      prompts.push(prompt);
       state.sessionId = "sess-t";
       return WORKER_REPLY;
     },
@@ -690,6 +692,7 @@ test("init --timeout persists in state and reaches the adapter", async () => {
   });
   expect(result.exitCode).toBe(0);
   expect(seen).toEqual([7]);
+  expect(prompts[0]).toContain("This turn has a time limit of 7 seconds.");
   expect((await readRepoState(repo)).timeout).toBe(7);
 
   await executeRoleCommand(withRepo(["abort", "--cwd", "<repo>", "--reason", "probe"], repo));

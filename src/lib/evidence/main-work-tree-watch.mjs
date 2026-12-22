@@ -38,7 +38,7 @@ const START_TICK_SPIN_MS = 2;
 // Milliseconds that one system clock read, or the gap between two reads, can take.
 const START_READ_BOUND_MS = 0.5;
 // Root-level pnpm probe file name that pnpm creates and removes in its current directory.
-const PNPM_PROBE_FILE = /^_tmp_\d+_[0-9a-f]{8}$/;
+const PNPM_PROBE_FILE = /^_tmp_\d+_(?:[0-9a-f]{8}|[0-9a-f]{32})$/;
 
 /**
  * Returns the window start and whether it came from the fallback.
@@ -135,7 +135,8 @@ async function arm(ready, { armDeadlineMs, signal, armWait, fail }) {
  * kinds, and keeps `.git` out. `git check-ignore` drops an ignored path, and an in-window lstat
  * records a file. A recorded file is a read-only access and stays out when both hold. Its
  * modification time predates the window start minus the margin, and its change time is at most the
- * window start plus the guard. A root-level pnpm probe file `_tmp_<pid>_<8 hex characters>` that
+ * window start plus the guard. A root-level pnpm probe file `_tmp_<pid>_<8 or 32 hex characters>`
+ * that
  * an in-window read saw and that is absent at the turn end stays out. `take()` returns the
  * candidates and stops the watch on every outcome,
  * and the options lower the bounds and hold the ignore input for a test. A failed watch, read, or
@@ -407,7 +408,8 @@ export async function startMainWorkTreeWatch(
 
   /** The candidates that the turn may have written: an end file with a window-time modification or
    * change time, or one that an in-window read saw before the turn removed it, except that a
-   * root-level pnpm probe file `_tmp_<pid>_<8 hex characters>` that is absent at the turn end is
+   * root-level pnpm probe file `_tmp_<pid>_<8 or 32 hex characters>` that is absent at the turn end
+   * is
    * left out. A read moves only the access time, so both times stay before the window; a write that
    * restores the modification time still moves the change time past the window start. */
   const fileCandidates = () =>

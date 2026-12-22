@@ -104,8 +104,9 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * keeps its own spelling. Every segment is either positively resolved or the whole
  * expansion returns `null` so the caller fails closed. Positively resolved is a name that the
  * parent listing holds, or the listing entry with the same file id, so a hand-set alias with no
- * `~<digit>` resolves too. A failed stat, listing, or sibling stat, and a listing with no matching
- * entry, are unresolved.
+ * `~<digit>` resolves too. A failed stat or listing is unresolved, and so is a listing with no
+ * matching entry while the segment still exists. A sibling entry whose stat fails is skipped, since
+ * it can vanish or be unreadable between the listing and the stat, and a later entry can still match.
  *
  * A missing segment is also unresolved, because a short name can vanish by a rename. The first
  * missing segment is kept only when it cannot stand for a temporary root or a runner layout
@@ -132,8 +133,8 @@ const MISSING = Symbol("missing");
 
 /**
  * The long name of an existing segment, `MISSING` for a missing one, or `null` when unresolved. An
- * unreadable result records the segment when its stat fails, and otherwise `parent`: a failed
- * listing, a failed stat of a sibling entry that may be a file, or a listing with no match.
+ * unreadable result records the segment when its first stat fails, and otherwise `parent`: a failed
+ * listing, or a listing with no match, also when the second stat of the segment fails.
  */
 function longName(parent, segment, failures) {
   let reading = join(parent, segment);
@@ -142,11 +143,26 @@ function longName(parent, segment, failures) {
     reading = parent;
     const names = readdirSync(parent);
     const lower = segment.toLowerCase();
-    return (
-      names.find((name) => name.toLowerCase() === lower) ??
-      names.find((name) => lstatSync(join(parent, name), { bigint: true }).ino === id) ??
-      failAt(failures, parent)
-    );
+    const named = names.find((name) => name.toLowerCase() === lower);
+    if (named !== undefined) return named;
+    for (const name of names) {
+      try {
+        if (lstatSync(join(parent, name), { bigint: true }).ino === id) return name;
+      } catch {
+        // A sibling that vanishes or cannot be read is skipped: a later entry can still match.
+      }
+    }
+    // No entry matched. Re-read the segment: one that is gone now is missing, so a race that
+    // removes it during the scan stays a missing segment, while one that remains is unresolved at
+    // its parent, so an unreadable sibling still fails closed when nothing else matches.
+    try {
+      lstatSync(join(parent, segment), { bigint: true });
+      return failAt(failures, parent);
+    } catch (error) {
+      return error?.code === "ENOENT" || error?.code === "ENOTDIR"
+        ? MISSING
+        : failAt(failures, parent);
+    }
   } catch (error) {
     return error?.code === "ENOENT" || error?.code === "ENOTDIR"
       ? MISSING

@@ -2,6 +2,17 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`. Read it too when an envelope carries any other runtime advisory field listed below.
 
+## `taskIssueChanged`
+
+- A worker or reviewer envelope carries `taskIssueChanged` when the task issue body differs from the last recorded body. The field is `{number, repo}` and never holds body text. `repo` is `host/owner/repo`.
+- The task issue is the first issue among at most the first three references of the task, in text order and without duplicates. A reference is `#<digits>` or a GitHub issue URL. A pull request reference is skipped. A task that names no issue, or whose reads find none, records nothing.
+- A URL reference is read with `--repo github.com/<owner>/<repo>`, so `GH_HOST` cannot redirect it. A bare reference is read in the work tree repository. The host, owner, repository, and number come from the `url` field of the reply, for a baseline, a pinned, and a later read. A later read with another identity is a moved issue: its identity is stored at the settlement, and a change is reported only when the body hash differs.
+- The read is one bounded read-only `gh issue view`. A failed or timed-out read warns once. A cancel is silent. Either gives no field and changes nothing, so an absent field proves nothing.
+- The interactive run keeps `{number, repo, bodySha256}` in its state file. A state file without it keeps working and records no baseline. The hash advances only in the state write that settles the turn, and that write holds the same `taskIssueChanged` value in `lastResult` that the envelope prints. A canceled turn with no field keeps the old hash. When no hash was stored yet, the first successful read is the baseline and is saved even on a canceled turn, because it loses no change. A dispatcher that dies after that write but before stdout has the new hash; one that dies before the write leaves the old hash, and the next dispatch, `--resume-interrupted` included, reads the change again.
+- A headless run keeps the hash in the run. It reads before the step of each child turn is charged, so a cancel there starts no child and uses no step. After a worker turn it reads before the result event. A cancel during that read writes the plain result event and ends the run canceled, with no further orchestrator turn. A cancel after the event, in the later pull request lookup, keeps the event's field, but the run ends canceled before its parent sees a result prompt. A headless run that ends on a cancel or a fatal error can end before its parent sees a change; the transcript event can hold it; a continued run takes a new baseline at its start. A cancel during the issue read itself writes the event with no field.
+- Anyone can have made the edit, this run's worker included.
+- The child prompt says that the issue body changed only on a turn whose read before it found the change. An edit found after a worker turn reaches the parent through the field, and the parent rule covers the next child.
+
 ## `sharedGitChanged`
 
 - The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and `extensions.*` config keys.
@@ -17,7 +28,7 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 
 ## `mainWorkTreeChangedInTurn`
 
-- A root-level `_tmp_<pid>_<8 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that the turn creates and leaves in place appears in `mainWorkTreeChanged`.
+- A root-level `_tmp_<pid>_<8 or 32 hex characters>` file, the probe file that pnpm writes and removes, is left out when it is absent both before and after the turn. One that the turn creates and leaves in place appears in `mainWorkTreeChanged`.
 
 ## `localSourceChangedInTurn`
 

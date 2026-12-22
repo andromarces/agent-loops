@@ -20,6 +20,7 @@ import {
   tempRemovalRule,
   testSlotRule,
   unnamedHostRule,
+  workerTurnLimitRule,
 } from "./rules.mjs";
 
 // A closing keyword in a commit message closes the issue at merge, even after the PR body changes
@@ -109,6 +110,11 @@ const hookOutputRule =
 
 // The body-edit rules render only for a run with a PR or an issue task. The body lock and diff
 // rules render the CLI command, so they take the same path options as the test slot rule.
+// The owner can edit the task issue during the run, so a worker edit that replaces text it does
+// not own loses the new requirement. A fresh read before a non-append edit catches the difference.
+const taskIssueProtectionRule =
+  "Before an edit that is not append-only of the issue that the task addresses, read the issue again and compare it with the issue text that you worked from. When lines that your edit does not own differ, write nothing and report the difference in `blockers`.";
+
 const bodyEditRules = (options) => {
   const platform = options?.platform ?? process.platform;
   return [
@@ -117,11 +123,15 @@ const bodyEditRules = (options) => {
     bodyWriteRule(platform),
     bodyEditRule,
     bodyDiffRule(options),
+    taskIssueProtectionRule,
   ];
 };
 
 const ISSUE_HASH = /(?<![A-Za-z0-9_])#\d+\b/;
 const ISSUE_URL = /https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+/;
+
+// The tracker reads the same two pattern sources, so the gate and the tracker cannot drift.
+export { ISSUE_HASH, ISSUE_URL };
 
 /**
  * Reports whether the worker prompt renders the body-edit rules. The rules render when the run has
@@ -238,6 +248,8 @@ export function workerPrompt(
   checkpointTrigger = null,
 ) {
   const bodyEdit = bodyEditRulesNeeded({ pr: run?.pr ?? null, task: run?.task ?? task });
+  const turnLimit = workerTurnLimitRule(run?.timeout);
+  const resumedTurnLimit = workerTurnLimitRule(run?.timeout, { resumed: true });
   const platform = slotOptions?.platform ?? process.platform;
   const reportRules = jsonReportBlock;
   if (!firstTurn) {
@@ -249,7 +261,7 @@ export function workerPrompt(
       bodyEdit && run?.bodyEditRulesPending === true ? bodyEditRules(slotOptions) : null;
     return escapeLineSeparators(`${prompt}
 ${workerNote === null ? "" : `\n${workerNote}\n`}
-${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
+${checkpointBlock(checkpoint, checkpointTrigger)}${laterTurnTmpdirRule}${resumedTurnLimit === null ? "" : `\n\n- ${resumedTurnLimit}`}${bodyEdit ? `\n\n- ${resumedPrBodyRule}` : ""}${pendingBodyEditRules === null ? "" : `\n\n- ${pendingBodyEditRules.join("\n- ")}`}
 
 The first-turn rules still hold.
 
@@ -270,7 +282,7 @@ Your role:
 - ${hookTestSlotRule(slotOptions)}
 - ${longSuiteRule}
 - ${ciWaitRule}
-- ${unnamedHostRule({ namesHost: true })}
+${turnLimit === null ? "" : `- ${turnLimit}\n`}- ${unnamedHostRule({ namesHost: true })}
 - ${ownNodeModulesRule}
 - ${probeCopyRule("work tree", { platform })}
 - ${pnpmRunRule}

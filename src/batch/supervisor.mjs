@@ -334,7 +334,7 @@ export async function runBatch(options) {
     hasLiveChildren: () => false,
     stopAfterThrow: async () => {},
     lease: null,
-    createLease: async () => {
+    createLease: async (signal) => {
       if (run.lease !== null) return;
       const id = options.prepared.id;
       try {
@@ -349,7 +349,7 @@ export async function runBatch(options) {
             }
             return createSupervisorLease({ paths, batchId: id });
           },
-          { createParent: false },
+          { createParent: false, signal },
         );
       } catch (err) {
         // A removal between the gate's parent check and its lock write surfaces as a raw ENOENT.
@@ -1012,7 +1012,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       });
       if (outcome !== null) return outcome;
     }
-    await run.createLease();
+    await run.createLease(controller.signal);
     // A pass whose only work is a setup retry writes no manifest until the retry takes its claim.
     // A blocked retry then leaves the failed batch exactly as it was, and a started retry marks the
     // batch running before it runs setup
@@ -1169,7 +1169,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
     for (const item of items) loops.set(item.key, queuedLoop(paths, id, item, prepared.maxSteps));
     const storedLoops = [...loops.values()].filter((loop) => loop.kind !== "pr");
     await createBatchStore(runsRoot, manifest, storedLoops);
-    await run.createLease();
+    await run.createLease(controller.signal);
     progress(`batch ${id} started (${items.length} item(s), ${prepared.loops} loop(s))`);
   }
 

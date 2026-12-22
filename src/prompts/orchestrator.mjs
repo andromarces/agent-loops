@@ -211,6 +211,11 @@ const PACKAGE_STORE_RULE = [
   "- Report packageStoreEntries in the finish summary under open, and do not treat it as a reason to reject.",
 ].join("\n");
 
+// The task issue body changed during the run. The headless parent cannot read it itself, so it
+// sends a child for the current requirements before it decides on scope.
+const TASK_ISSUE_CHANGED_RULE =
+  "- The task issue body changed (taskIssueChanged). Before your next decision on scope, and before the reviewer turn, get the current requirements from the live issue. You cannot read the issue body yourself here: dispatch a child to read the live issue body and report the changed requirement, and decide from that report.";
+
 const HOOK_OUTSIDE_SLOT_RULE = [
   "- A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot interval. Advisory: report it under `notes`, with no `open` item and no reject.",
 ].join("\n");
@@ -1001,12 +1006,14 @@ export function resultPrompt({
   cwd = process.cwd(),
   waitCommand = waitChecksCommand({ cwd }),
   workerModelSwitched = false,
+  taskIssueChanged = null,
 }) {
   const stepsRemaining = Math.max(0, maxSteps - stepsUsed);
   const undeclaredPrNumber =
     undeclaredPr ?? (typeof result.undeclaredPr === "number" ? result.undeclaredPr : null);
   const fieldRules = resultFieldRules(result, mode);
   if (workerModelSwitched) fieldRules.push(WORKER_MODEL_SWITCH_RULE);
+  if (carriesField(taskIssueChanged)) fieldRules.push(TASK_ISSUE_CHANGED_RULE);
   const payload = {
     role: result.role,
     status: result.status,
@@ -1046,6 +1053,7 @@ export function resultPrompt({
     ]),
     ...(declaredPr === null ? {} : { declaredPr }),
     ...(undeclaredPrNumber === null ? {} : { undeclaredPr: undeclaredPrNumber }),
+    ...(carriesField(taskIssueChanged) ? { taskIssueChanged } : {}),
     stepsUsed,
     stepsRemaining,
   };

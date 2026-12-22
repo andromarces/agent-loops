@@ -204,7 +204,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0253 — [Close three batch loop checkpoint gaps](0253-close-three-batch-loop-checkpoint-gaps.md) — accepted
 - 0254 — [Load a backslash package root through a CommonJS bootstrap](0254-load-a-backslash-package-root-through-a-commonjs-bootstrap.md) — accepted
 - 0255 — [Track role context use and recover from a context-limit failure](0255-track-role-context-use-and-recover-from-a-context-limit-failure.md) — accepted
-- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md). Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md). Partially superseded by [ADR 0302](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md).
+- 0256 — [Send a delta on resumed worker and reviewer turns](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md). Partially superseded by [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md). Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md). Partially superseded by [ADR 0302](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md). Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md).
 - 0257 — [Move rare-field, format, and worker-command rules out of the first prompt](0257-move-rare-field-format-and-worker-command-rules-out-of-the-first-prompt.md) — partially-superseded — Partially superseded by [ADR 0267](0267-remove-the-markdown-report-format.md).
 - 0258 — [Add the macOS user temp root to the literal temporary roots](0258-add-the-macos-user-temp-root-to-the-literal-temporary-roots.md) — accepted
 - 0259 — [Deny automation and session routes on OpenCode no-shell workers](0259-deny-automation-and-session-routes-on-opencode-no-shell-workers.md) — accepted
@@ -214,7 +214,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0263 — [Omit the tail of a passing test run from model payloads](0263-omit-the-tail-of-a-passing-test-run-from-model-payloads.md) — accepted
 - 0266 — [Hold a system sleep assertion during role commands](0266-hold-a-system-sleep-assertion-during-role-commands.md) — partially-superseded — Partially superseded by [ADR 0273](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md).
 - 0267 — [Remove the markdown report format](0267-remove-the-markdown-report-format.md) — accepted
-- 0270 — [Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) — partially-superseded — Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md).
+- 0270 — [Send the worker body-edit rules once when the gate opens in a resumed session](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) — partially-superseded — Partially superseded by [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md). Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md).
 - 0271 — [Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md) — accepted
 - 0272 — [Fall back to CIM CreationDate for the Windows start time](0272-fall-back-to-cim-creation-date-for-windows-start-time.md) — accepted
 - 0273 — [Limit the role sleep helper and leave no Windows helper file](0273-limit-role-sleep-helper-and-leave-no-windows-helper-file.md) — accepted
@@ -224,10 +224,10 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0277 — [Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md) — accepted
 - 0280 — [State the current Windows sleep helper test](0280-state-the-current-windows-sleep-helper-test.md) — accepted
 - 0282 — [Order the main work tree owner stop before the worker fallback](0282-order-the-main-work-tree-stop-before-the-worker-fallback.md) — accepted
-- 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — accepted
+- 0284 — [Keep the pull request body a whole-change description after fix turns](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) — partially-superseded — Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md).
 - 0285 — [Release a kept claim of a stopped batch loop after the stop](0285-release-a-kept-claim-of-a-stopped-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0297](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md).
 - 0288 — [Switch the worker model after repeated worker timeouts](0288-switch-the-worker-model-after-repeated-worker-timeouts.md) — accepted
-- 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — accepted
+- 0291 — [Leave the pnpm probe file out of the in-turn field](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) — partially-superseded — Partially superseded by [ADR 0305](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md).
 - 0293 — [Name the unknown key of a refused report record](0293-name-the-unknown-key-of-a-refused-report-record.md) — accepted
 - 0294 — [Let a batch skip an ADR number that an open issue reserves](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md) — accepted
 - 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted
@@ -236,3 +236,6 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — accepted
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — accepted
 - 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
+- 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
+- 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — accepted
+- 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — accepted

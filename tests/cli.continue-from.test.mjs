@@ -141,7 +141,17 @@ test("--continue-from resumes the earlier role sessions with a new budget", asyn
     const seen = { codex: [], claude: [], agy: [] };
     const first = sessionAgents([work, review, work], seen);
     await main(
-      [...CONTINUE_BASE, "--cwd", repo, "--max-steps", "2", "--transcript", transcriptPath],
+      [
+        ...CONTINUE_BASE,
+        "--cwd",
+        repo,
+        "--max-steps",
+        "2",
+        "--timeout",
+        "999",
+        "--transcript",
+        transcriptPath,
+      ],
       first,
     );
     expect(process.exitCode).toBe(2);
@@ -158,22 +168,27 @@ test("--continue-from resumes the earlier role sessions with a new budget", asyn
         "--cwd",
         repo,
         "--max-steps",
-        "3",
+        "4",
+        "--timeout",
+        "7",
         "--continue-from",
         transcriptPath,
         "--transcript",
         transcriptPath,
       ],
-      sessionAgents([review, FINISH], second),
+      sessionAgents([review, work, FINISH], second),
     );
 
     expect(process.exitCode).toBe(0);
     expect(second.codex[0].sessionId).toBe("codex-session");
     expect(second.codex[0].prompt).toMatch(/continues an earlier run/i);
+    expect(second.claude[0].prompt).toContain("This turn has a time limit of 7 seconds.");
+    expect(second.claude[0].prompt).not.toContain("999 seconds");
+    expect(second.claude[0].prompt).toContain("The first-turn rules still hold.");
     expect(second.agy[0].sessionId).toBe("agy-session");
     const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
     expect(transcript.options.continueFrom).toBe(transcriptPath);
-    expect(transcript.options.maxSteps).toBe(3);
+    expect(transcript.options.maxSteps).toBe(4);
     expect(transcript.roles.worker.sessionId).toBe("claude-session");
   });
 });
@@ -1861,6 +1876,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     await main(
       [...base, "--cwd", repo, "--transcript", transcriptPath],
       sessionAgents([work, FINISH], firstSeen),
+      { gh: prGateGh(CLEAN_REPO_HEAD) },
     );
     expect(firstSeen.claude[0].prompt).toContain("Run the whole edit of a shared issue");
     const transcript = JSON.parse(await readFile(transcriptPath, "utf8"));
@@ -1872,6 +1888,7 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     await main(
       [...base, "--cwd", repo, "--continue-from", transcriptPath, "--transcript", transcriptPath],
       sessionAgents([work, FINISH], seen),
+      { gh: prGateGh(CLEAN_REPO_HEAD) },
     );
     expect(process.exitCode).toBe(0);
     expect(seen.claude[0].sessionId).toBe("claude-session");
