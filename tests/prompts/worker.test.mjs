@@ -162,6 +162,42 @@ test("first worker turn keeps the report record as the last message", () => {
   );
 });
 
+// Usefulness: acceptance #2484: the first worker turn states the run's --timeout, so the worker
+// bounds a probe of unknown size and reports partial results before the limit.
+test("the first worker turn states the run time limit", () => {
+  const prompt = workerPrompt("do the task", true, null, {}, null, { timeout: 1234 }).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(prompt).toContain(
+    "This turn has a time limit of 1234 seconds. Bound a probe of unknown size, and end with your report record and partial results before the limit.",
+  );
+});
+
+// Usefulness: acceptance #2484: a resumed worker turn states the --timeout of the continuation,
+// which can differ from the first turn, so each turn knows its own limit.
+test("the resumed worker turn states the run time limit", () => {
+  const prompt = workerPrompt("fix the finding", false, null, {}, null, {
+    timeout: 4321,
+  }).replace(/\s+/g, " ");
+  expect(prompt).toContain("This turn has a time limit of 4321 seconds.");
+  expect(prompt).not.toContain("Bound a probe of unknown size");
+});
+
+// Usefulness: acceptance #2484: --timeout 0 removes the limit, so neither the first nor the
+// resumed prompt states one.
+test("no turn time limit renders for an unbounded run", () => {
+  for (const timeout of [0, null]) {
+    for (const firstTurn of [true, false]) {
+      const prompt = workerPrompt("do the task", firstTurn, null, {}, null, {
+        timeout,
+      }).replace(/\s+/g, " ");
+      expect(prompt).not.toContain("time limit");
+      expect(prompt).not.toContain("Bound a probe of unknown size");
+    }
+  }
+});
+
 // Usefulness: verifies issue #2156 for a json run — the resumed turn restates the record keys in
 // order instead of the Markdown labels, so a resumed child keeps the tagged record shape.
 test("a resumed worker turn restates the json report record keys in order", () => {

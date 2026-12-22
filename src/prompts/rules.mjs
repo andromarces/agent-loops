@@ -52,6 +52,19 @@ export const privateRepoFileRule =
   'For a file of a private repository, read it with local Git (`git show <ref>:<path>`) first. If the API is necessary, use `-H "Accept: application/vnd.github.raw+json"` or a `--jq` filter that leaves out `download_url`.';
 
 /**
+ * The turn time limit rule of the worker prompt (issue #2484). `timeout` is the run's
+ * `--timeout` in seconds, and a null or zero value means no limit, which renders no rule.
+ * `resumed` renders the short delta clause, which states the value only.
+ */
+export function workerTurnLimitRule(timeout, { resumed = false } = {}) {
+  if (!Number.isFinite(timeout) || timeout <= 0) return null;
+  const limit = `This turn has a time limit of ${timeout} seconds.`;
+  return resumed
+    ? limit
+    : `${limit} Bound a probe of unknown size, and end with your report record and partial results before the limit.`;
+}
+
+/**
  * Bars contact with a host or service that the task does not name. A reviewer keeps
  * the GitHub reads of the review scope. A worker keeps the GitHub operations of its rules and a
  * host or service that the task names.
