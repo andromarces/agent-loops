@@ -170,9 +170,10 @@ function isDanglingLink(path) {
  * a temporary root, meets the root's own spelling while a link below it keeps its own name.
  * A missing ancestor is skipped, except a link whose target is gone, since that link may
  * have named a temporary root. Returns `null` when a realpath fails for another reason,
- * so the caller can fail closed.
+ * so the caller can fail closed. With `bestEffort`, an ancestor that fails is dropped and the
+ * others are kept.
  */
-function resolvedParentSpellings(path, platform, failures) {
+function resolvedParentSpellings(path, platform, failures, bestEffort = false) {
   const { path: pathApi, realpath } = platformApi(platform);
   const { root, segments } = rootAndSegments(path, pathApi);
   const found = [];
@@ -186,8 +187,14 @@ function resolvedParentSpellings(path, platform, failures) {
       );
     } catch (error) {
       const ancestor = pathApi.join(root, ...segments.slice(0, depth));
-      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return failAt(failures, ancestor);
-      if (isDanglingLink(ancestor)) return failAt(failures, ancestor);
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") {
+        if (bestEffort) continue;
+        return failAt(failures, ancestor);
+      }
+      if (isDanglingLink(ancestor)) {
+        if (bestEffort) continue;
+        return failAt(failures, ancestor);
+      }
     }
   }
   return found;
@@ -310,12 +317,25 @@ function isTempRunnerRoot(packageRoot, platform, tempRoots) {
 }
 
 /**
- * The spellings of an optional root, which only add matches. An unreadable spelling is dropped,
- * and the normalized path stands in for a root with no resolved spelling, so such a root never
- * refuses a package root and never names a folder in another refusal.
+ * The spellings of an optional root, which only add matches. Each spelling resolves on its own:
+ * the normalized path, the canonical path, the 8.3 expansion, and each resolved parent spelling
+ * is kept when it resolves and dropped when it fails. So a failure in one step never hides
+ * another spelling, and such a root never refuses a package root and never names a folder in
+ * another refusal.
  */
 function optionalRootSpellings(root, platform) {
-  return spellings(root, platform, { unreadable: null }) ?? [absolutePath(root, platform)];
+  const failures = { unreadable: null };
+  const normalized = absolutePath(root, platform);
+  const canonical = canonicalPath(root, platform, failures);
+  const own =
+    platform === "win32" && platform === process.platform
+      ? expandShortSegments(normalized, () => false, failures)
+      : normalized;
+  const parents =
+    platform === process.platform
+      ? resolvedParentSpellings(own ?? normalized, platform, failures, true)
+      : [];
+  return [...new Set([normalized, own, canonical, ...parents].filter(Boolean))];
 }
 
 /**

@@ -692,7 +692,7 @@ test.skipIf(process.platform !== "win32")(
       else process.env.LOCALAPPDATA = value;
     };
     try {
-      // bun-temp does not exist yet: no root is added, so a stable root stays accepted.
+      // bun-temp does not exist yet: its optional root adds no match, so a stable root stays accepted.
       for (const value of [base, "", "relative", undefined]) {
         setLocalAppData(value);
         expect(installRefusal(stable), String(value)).toBe(null);
@@ -770,6 +770,41 @@ test.skipIf(process.platform !== "win32")(
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
+    }
+  },
+);
+
+// Usefulness: verifies #2478 review — when the listing of bun-temp's parent is denied, the canonical spelling of the junction still matches, so the scoped, unscoped, and tarball layouts are refused through the junction target and not only through the literal bun-temp path.
+test.skipIf(process.platform !== "win32")(
+  "a denied listing of bun-temp's parent keeps the junction target spelling",
+  async () => {
+    const base = await scratch();
+    const denied = join(base, "denied");
+    const cache = join(base, "readable-bun-cache");
+    await mkdir(denied, { recursive: true });
+    await mkdir(cache, { recursive: true });
+    const bunTemp = join(denied, "bun-temp");
+    await symlink(cache, bunTemp, LINK_TYPE);
+    const layouts = [
+      ["bunx-501-@andromarces", "agent-loops@latest", "node_modules", "pkg"],
+      ["bunx-501-agent-loops@0.10.0", "node_modules", "pkg"],
+      ["bunx-501-agent-loops@tarball@0123456789abcdef", "node_modules", "pkg"],
+    ];
+    const saved = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = denied;
+    realpathMock.readdirFail = (path) => (path === denied ? "EACCES" : null);
+    try {
+      for (const layout of layouts) {
+        await mkdir(join(cache, ...layout), { recursive: true });
+        const literal = join(bunTemp, ...layout);
+        const target = join(cache, ...layout);
+        expect(isEphemeralPackageRoot(literal), literal).toBe(true);
+        expect(isEphemeralPackageRoot(target), target).toBe(true);
+      }
+    } finally {
+      realpathMock.readdirFail = null;
+      if (saved === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = saved;
     }
   },
 );
