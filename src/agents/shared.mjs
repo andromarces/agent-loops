@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { execFailureCause } from "../lib/exec.mjs";
 import { oneLine } from "../lib/error-message.mjs";
-import { hasEscapedReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
+import { hasExactReportRecordAttempt, hasReportRecordAttempt } from "../lib/report-record.mjs";
 
 // A model id has no whitespace or control character, so a sentence or a blank is not one.
 const MODEL_ID = /^[^\s\p{Cc}]+$/u;
@@ -377,18 +377,17 @@ export function failureMessage({ agent, err, timeout, detail, noDetail, note = "
  * not replace the report of the turn. An attempt counts whether or not it parses,
  * so a later malformed block still wins and reaches the caller as `raw`, and an earlier block
  * never overrides it. Only when no message holds an exact attempt does the last escaped attempt
- * govern, so an earlier exact record is never replaced by a later escaped one. When no message
- * holds an attempt, the last message is returned.
- * A message holds an attempt when it holds an unfenced tagged record line, exact or, without an
- * exact tagged line anywhere, escaped by one backslash.
+ * govern, so an earlier exact record is never replaced by a later escaped one. A quoted exact tag
+ * inside a fence is no attempt and does not turn an escaped attempt off. When no message holds an
+ * attempt, the last message is returned.
  * @param {string[]} messages assistant messages of one turn, in order and non-empty
  */
 export function lastClosingMessage(messages) {
-  const exact = messages.findLast(hasReportRecordAttempt);
-  if (exact !== undefined) {
-    return exact;
-  }
-  return messages.findLast(hasEscapedReportRecordAttempt) ?? messages.at(-1);
+  return (
+    messages.findLast(hasExactReportRecordAttempt) ??
+    messages.findLast(hasReportRecordAttempt) ??
+    messages.at(-1)
+  );
 }
 
 /**

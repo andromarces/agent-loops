@@ -4,7 +4,7 @@ import {
   acceptanceFailure,
   copiedTaskReportRecordLabels,
   hasDuplicateJsonKeys,
-  hasEscapedReportRecordAttempt,
+  hasExactReportRecordAttempt,
   hasReportRecordAttempt,
   outsideReportRecordLabels,
   outsideReportRecordMatch,
@@ -15,19 +15,21 @@ import {
 const record = (value, tag = "agent-loop-report") =>
   `\`\`\`${tag}\n${JSON.stringify(value)}\n\`\`\``;
 
-const WORKER = record({
+const WORKER_VALUE = {
   conclusion: "done",
   why: "tests pass",
   blockers: "none",
-});
+};
 
-const REVIEWER = record({
-  conclusion: "done",
-  why: "tests pass",
-  blockers: "none",
+const WORKER = record(WORKER_VALUE);
+
+const REVIEWER_VALUE = {
+  ...WORKER_VALUE,
   checks: "node --test",
   verdict: "accept",
-});
+};
+
+const REVIEWER = record(REVIEWER_VALUE);
 
 // Usefulness: verifies a worker record under the closed schema yields the six report values, which
 // the parent and the finish gates read.
@@ -584,45 +586,92 @@ test("an indented tagged opening line yields no record", () => {
 });
 
 const escaped = (text) => `\\${text}`;
+const escapedMultiline = (value, tag = "agent-loop-report") => {
+  const body = Object.entries(value)
+    .map(([key, item]) => `  ${JSON.stringify(key)}: ${JSON.stringify(item)}`)
+    .join(",\n");
+  return escaped(`\`\`\`${tag}\n{\n${body}\n}\n\`\`\``);
+};
 
-// Usefulness: verifies one backslash before the opening line still yields a worker record, so a
-// child that escapes the fence does not cost the parent another turn (issue #2476).
+// Usefulness: verifies one escaped opening line still yields a worker record, so a child that
+// escapes the fence does not cost the parent another turn (issue #2476).
 test("one escaped opening line parses when no exact tagged line stands", () => {
   const response = escaped(WORKER);
 
-  expect(parseReportRecord(response).report).toMatchObject({
-    conclusion: "done",
-    why: "tests pass",
-    blockers: "none",
+  expect(parseReportRecord(response).report).toMatchObject(WORKER_VALUE);
+  expect(hasReportRecordAttempt(response)).toBe(true);
+  expect(hasExactReportRecordAttempt(response)).toBe(false);
+});
+
+// Usefulness: verifies a multiline escaped reviewer record reads its verdict like the exact form,
+// because the projected record is fenced again (issue #2476 review).
+test("a multiline escaped reviewer record parses for accept and reject", () => {
+  const accept = parseReportRecord(escapedMultiline(REVIEWER_VALUE), { reviewer: true });
+  const reject = parseReportRecord(escapedMultiline({ ...REVIEWER_VALUE, verdict: "reject" }), {
+    reviewer: true,
   });
-  expect(hasEscapedReportRecordAttempt(response)).toBe(true);
-  expect(hasReportRecordAttempt(response)).toBe(false);
+
+  expect(accept.report).not.toBeNull();
+  expect(accept.verdict).toBe("accept");
+  expect(reject.report).not.toBeNull();
+  expect(reject.verdict).toBe("reject");
 });
 
-// Usefulness: verifies the escaped form reaches a reviewer record and its verdict, which the accept
-// gate reads (issue #2476).
-test("one escaped opening line parses a reviewer record with its verdict", () => {
-  const parsed = parseReportRecord(escaped(REVIEWER), { reviewer: true });
+// Usefulness: verifies a complete escaped record before a complete exact one reads the exact one,
+// because the projection closes the escaped fence (issue #2476 review, checkbox 2).
+test("a complete escaped record before a complete exact one reads the exact one", () => {
+  const escapedWorker = escaped(
+    record({ conclusion: "escaped", why: "escaped", blockers: "none" }),
+  );
+  const exactWorker = record({ conclusion: "exact", why: "exact", blockers: "none" });
 
-  expect(parsed.report).not.toBeNull();
-  expect(parsed.verdict).toBe("accept");
+  const parsed = parseReportRecord(`${escapedWorker}\n\n${exactWorker}`);
+
+  expect(parsed.report).toMatchObject({ conclusion: "exact", why: "exact" });
 });
 
-// Usefulness: verifies an exact tagged line anywhere, even inside another fence, turns the escaped
-// form off, so the escaped line never competes with an exact one (issue #2476).
-test("an exact tagged line turns the escaped form off", () => {
-  const fencedExact = `\`\`\`text\n${WORKER}\n\`\`\`\n\n${escaped(WORKER)}`;
+// Usefulness: verifies the escaped record's verdict never replaces a later exact reviewer reject
+// (issue #2476 review).
+test("an escaped accept before an exact reject reads reject", () => {
+  const escapedAccept = escaped(REVIEWER);
+  const exactReject = record({ ...REVIEWER_VALUE, verdict: "reject" });
 
-  expect(hasEscapedReportRecordAttempt(fencedExact)).toBe(false);
-  expect(parseReportRecord(fencedExact).report).toBeNull();
+  const parsed = parseReportRecord(`${escapedAccept}\n\n${exactReject}`, { reviewer: true });
+
+  expect(parsed.verdict).toBe("reject");
 });
 
-// Usefulness: verifies two escaped opening lines give no report, because two candidate records could
-// disagree (issue #2476).
-test("two escaped opening lines yield a null report", () => {
+// Usefulness: verifies a lone escaped line in prose opens no fence, so a later exact record still
+// parses (issue #2476 review).
+test("an exact record after a lone escaped line still parses", () => {
+  const response = `Prose before.\n\n${escaped("```agent-loop-report")}\n\n${WORKER}`;
+
+  expect(parseReportRecord(response).report).toMatchObject(WORKER_VALUE);
+});
+
+// Usefulness: verifies two complete escaped records give no report, because two candidate records
+// could disagree (issue #2476).
+test("two complete escaped records yield a null report", () => {
   const second = record({ conclusion: "other", why: "other", blockers: "none" });
 
-  expect(parseReportRecord(`${escaped(WORKER)}\n${escaped(second)}`).report).toBeNull();
+  expect(parseReportRecord(`${escaped(WORKER)}\n\n${escaped(second)}`).report).toBeNull();
+});
+
+// Usefulness: verifies a competing Verdict line outside an escaped reviewer record is refused as
+// for the exact form (issue #2476 review).
+test("a competing Verdict line outside an escaped reviewer record is refused", () => {
+  const parsed = parseReportRecord(`Verdict: reject\n${escaped(REVIEWER)}`, { reviewer: true });
+
+  expect(parsed.report).toBeNull();
+  expect(parsed.verdict).toBeNull();
+});
+
+// Usefulness: verifies an exact tag quoted inside a longer fence gives no escaped report, because
+// the projection turns the escaped line into a plain fence (issue #2476 review).
+test("an exact tag quoted in a longer fence gives no escaped report", () => {
+  const fencedExact = `\`\`\`text\n${WORKER}\n\`\`\`\n\n${escaped(WORKER)}`;
+
+  expect(parseReportRecord(fencedExact).report).toBeNull();
 });
 
 // Usefulness: verifies an escaped line inside another fence is quoted text, so a pasted example is
@@ -630,7 +679,7 @@ test("two escaped opening lines yield a null report", () => {
 test("an escaped opening line inside another fence is no record", () => {
   const response = `\`\`\`text\n${escaped(WORKER)}\n\`\`\``;
 
-  expect(hasEscapedReportRecordAttempt(response)).toBe(false);
+  expect(hasReportRecordAttempt(response)).toBe(false);
   expect(parseReportRecord(response).report).toBeNull();
 });
 

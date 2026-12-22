@@ -399,6 +399,18 @@ test("opencode joins an escaped json record", async () => {
   expect(parseReportRecord(response, { reviewer: true }).verdict).toBe("accept");
 });
 
+// Usefulness: verifies a quoted exact tag in another message is no attempt, so it does not turn an
+// escaped attempt off (issue #2476 review).
+test("opencode lets an escaped message govern beside a quoted exact tag", async () => {
+  const quoted = `\`\`\`text\n${JSON_REPORT_ACCEPT}\n\`\`\``;
+  const response = await runJsonEvents(
+    textEvent(quoted, "msg-a"),
+    textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-b"),
+  );
+
+  expect(response).toBe(ESCAPED_JSON_REPORT_ACCEPT);
+});
+
 // Usefulness: verifies an exact record is never replaced by a later escaped one (issue #2476).
 test("opencode keeps an exact json record over a later escaped one", async () => {
   const response = await runJsonEvents(

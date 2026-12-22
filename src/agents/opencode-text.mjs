@@ -1,6 +1,6 @@
 import { redactEnvSecrets } from "../lib/redact.mjs";
 import {
-  hasEscapedReportRecordAttempt,
+  hasExactReportRecordAttempt,
   hasReportRecordAttempt,
   parseReportRecord,
 } from "../lib/report-record.mjs";
@@ -55,11 +55,11 @@ function messageGroups(events) {
  * @returns {string}
  */
 function joinJsonReportParts(messages) {
-  const exact = messages.filter((group) => hasReportRecordAttempt(group.parts.join("")));
+  const exact = messages.filter((group) => hasExactReportRecordAttempt(group.parts.join("")));
   const attempts =
     exact.length > 0
       ? exact
-      : messages.filter((group) => hasEscapedReportRecordAttempt(group.parts.join("")));
+      : messages.filter((group) => hasReportRecordAttempt(group.parts.join("")));
   for (let i = 1; i < attempts.length; i += 1) {
     if (attempts[i].first < attempts[i - 1].last) {
       throw boundedError(INTERLEAVED_MESSAGE, messages);

@@ -133,6 +133,7 @@ test("lastClosingMessage selects by the json record attempt", () => {
 });
 
 const ESCAPED_JSON_REPORT = `\\${JSON_REPORT}`;
+const QUOTED_JSON_REPORT = `\`\`\`text\n${JSON_REPORT}\n\`\`\``;
 
 // Usefulness: verifies an escaped attempt governs only when no message holds an exact one, so an
 // earlier exact record is never replaced by a later escaped one (issue #2476).
@@ -140,6 +141,12 @@ test("lastClosingMessage selects an escaped attempt only without an exact one", 
   expect(lastClosingMessage(["late", ESCAPED_JSON_REPORT])).toBe(ESCAPED_JSON_REPORT);
   expect(lastClosingMessage([ESCAPED_JSON_REPORT, "late"])).toBe(ESCAPED_JSON_REPORT);
   expect(lastClosingMessage([JSON_REPORT, ESCAPED_JSON_REPORT])).toBe(JSON_REPORT);
+});
+
+// Usefulness: verifies a quoted exact tag in another message is no attempt, so it does not turn an
+// escaped attempt off (issue #2476 review).
+test("lastClosingMessage lets an escaped attempt govern beside a quoted exact tag", () => {
+  expect(lastClosingMessage([QUOTED_JSON_REPORT, ESCAPED_JSON_REPORT])).toBe(ESCAPED_JSON_REPORT);
 });
 
 const INDENTED_JSON_REPORT =
