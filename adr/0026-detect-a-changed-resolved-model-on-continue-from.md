@@ -155,8 +155,9 @@ A Claude output whose single `init` model differs from its one `modelUsage` mode
 - Issue #709 ran the opencode export probe on Windows on 2026-12-22, on Windows 11 Pro Insider Preview 10.0.26320.10270, with opencode v0.0.0-dev-1564 and Node v27.0.0-alpha.0.4.0.
   - Each turn ran from a scratch directory outside the repository, with the prompt `Reply with the word ok.` in the adapter form `opencode run --standalone --format json`, and the export ran as `opencode session export --standalone <id>`.
   - With the explicit model `opencode-go/subq-savant-1.4-free`, the first turn and the resumed turn each exited 0, and each export exited 0.
-  - Each export held one `assistant` message for the streamed turn, with `model` `{providerID: "opencode-go", id: "subq-savant-1.4-free", variant: "default"}`. The resumed export held two `assistant` messages, and the new one named the same model.
-  - With no `--model`, both turns exited 0 and each `assistant` message named `{providerID: "opencode-go", id: "deepseek-v4.1-flash"}`, the CLI default.
+  - The first export held one `assistant` message, with `model` `{providerID: "opencode-go", id: "subq-savant-1.4-free", variant: "default"}`. The resumed export held two `assistant` messages, and the new one named the same model.
+  - With no `--model`, the first turn and the resumed turn each exited 0, and each export exited 0.
+  - The first export held one `assistant` message, with `model` `{providerID: "opencode-go", id: "deepseek-v4.1-flash"}`, the CLI default. The resumed export held two `assistant` messages, and the new one named the same model.
   - A direct call of the adapter (`runOpenCode`) recorded `resolvedModel` `opencode-go/subq-savant-1.4-free` on both turns with the explicit model, and `opencode-go/deepseek-v4.1-flash` on both turns with no model. Each streamed message id was present once in its export, so the rule of decision 8 resolved every turn.
   - The `role dispatch` state file of this build records no `resolvedModel`, so the adapter call is the live record.
   - No contradiction of decision 8 was found, so no bug was opened.
