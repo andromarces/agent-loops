@@ -91,8 +91,10 @@ location as an absolute path into every entry point and guard. The `npx`,
 `pnpm dlx`, `yarn dlx`, and `bunx` runners place the package in a cache or
 temporary directory. The runner or the system can delete that directory. When
 `install` detects its own package root inside that directory, it refuses. The
-message asks for a global install first, so `install` never writes a path that
-can disappear.
+message asks for a global install first. Bun 1.5.0 on Linux used the default
+`.bunx-<uid>` cache under `<home>/.bun/install/cache`, which the check does not
+recognize, so `install` does not refuse that root
+([#2478](https://github.com/andromarces/agent-loops/issues/2478)).
 
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
@@ -118,10 +120,9 @@ This limit affects `agent-loop install`, the generated Claude and Codex hooks, a
 The Antigravity shim and the OpenCode plugin are unaffected.
 Unset `NODE_OPTIONS`, then run the affected command again.
 
-The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix and Linux are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
+The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix is not verified. On Linux (Ubuntu 26.04.1 LTS, Node v24.24.0, #707), `npx` used `<home>/.npm/_npx/<hash>/node_modules`, `pnpm dlx` used `<home>/.cache/pnpm/dlx/<hash>/<id>/node_modules/.pnpm/...`, and `yarn dlx` (yarn 4.9.2) used `/tmp/xfs-<hex>/dlx-<pid>/.yarn/cache`. `bunx` (bun 1.5.0) used its default `<home>/.bun/install/cache/.bunx-<uid>/...`, and `install` did not refuse it (#2478); `BUN_INSTALL_CACHE_DIR` changes that location, and Bun 1.5.0 was not observed on macOS. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes); the Linux evidence is in [#707](https://github.com/andromarces/agent-loops/issues/707).
 
-Linux (#707) and a `%TEMP%` that is an 8.3 short path or a junction (#709) are
-not verified. Inside an adapter turn, `install` also checks the temporary
+A `%TEMP%` that is an 8.3 short path or a junction (#709) is not verified. Inside an adapter turn, `install` also checks the temporary
 directories that the turn inherited. `AGENT_LOOP_INHERITED_TMPDIR` lists them as
 a JSON array of absolute paths, so the refusal holds there too. A value that is
 present but is not such a list makes `install` refuse every root. `uninstall` reads only the
@@ -223,7 +224,8 @@ pnpm dlx @andromarces/agent-loops --help
 ```
 
 `--help` writes no config, so it runs from the cache. `install` writes config
-that points at the package, so it refuses from the cache; see [Install](#install).
+that points at the package, so it refuses from a cache that it recognizes; see
+[Install](#install).
 
 ### Install from a Git URL
 
