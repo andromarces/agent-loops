@@ -2204,6 +2204,9 @@ test("the instructions and the headless prompt share the repeated-reject rule", 
     expect(flat, name).toContain(
       "Never narrow the bar for a weakened existing guard or a regression on an input in normal use.",
     );
+    expect(flat, name).toContain(
+      "After a second valid reject of one class, tell the worker to list every instance of the class and to close all of them in one turn.",
+    );
   }
 });
 

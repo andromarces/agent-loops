@@ -1211,6 +1211,23 @@ test("reviewer prompt tells a probe copy to avoid the package manager dependency
 const NO_READABLE_CHECKS_RULE =
   "When no readable required-check status covers the reviewed head, an accept needs more than a targeted test run. Run a full test suite through the test slot wrapper, or read every check on the reviewed head. A targeted test run alone does not support an accept. Report CI that is pending in Checks.";
 
+const FINDING_CLASS_RULE =
+  "When a blocker is one instance of a class, such as one uncovered branch of a block or one caller of a function, check the other instances in the reviewed scope in the same turn and report all of them in one blocker. This adds no scope and does not lower the blocker bar.";
+
+// Usefulness: the full reviewer prompt reports every instance of a finding class in one turn, so
+// one class cannot return over several rounds one instance at a time (issue #2465).
+test("the full reviewer prompt reports every instance of a finding class", () => {
+  const prompt = reviewerPrompt({ prompt: "check the fix" });
+  expect(prompt).toContain(FINDING_CLASS_RULE);
+});
+
+// Usefulness: the resumed reviewer delta keeps the finding-class rule, because a later round can
+// find the remaining instances after an earlier reject (issue #2465).
+test("the resumed reviewer delta keeps the finding-class rule", () => {
+  const prompt = reviewerPrompt({ prompt: "continue the review", resumed: true });
+  expect(prompt).toContain(FINDING_CLASS_RULE);
+});
+
 // Usefulness: verifies a resumed reviewer turn in either report format sends a delta with every evidence field.
 test("a resumed reviewer prompt sends a delta with the resumed rule and evidence", () => {
   const first = reviewerPrompt({ prompt: "review the change" });
