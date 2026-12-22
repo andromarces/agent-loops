@@ -416,9 +416,21 @@ test.skipIf(process.platform !== "win32")(
     const packageRoot = await aliasPath(stableParent, target, "salias");
     realpathMock.readdirList = (path) =>
       basename(path) === basename(stableParent) ? ["aaa-unreadable"] : null;
-    realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
+    // The first read of the segment succeeds, then the second read, after no entry matched,
+    // fails with another error code.
+    let segmentReads = 0;
+    realpathMock.lstatFail = (path) => {
+      if (basename(path) === "aaa-unreadable") return "EPERM";
+      if (basename(path) === "salias" && ++segmentReads > 1) return "EPERM";
+      return null;
+    };
     const roots = { bunx: [tempRoot], yarn: [tempRoot] };
     expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(true);
+    segmentReads = 0;
+    const refusal = installRefusal(packageRoot);
+    expect(refusal).toMatch(/^Refusing to install/);
+    expect(refusal).toMatch(/folder .*stableparent cannot be read/);
+    expect(refusal).not.toMatch(/folder .*salias cannot be read/);
   },
 );
 

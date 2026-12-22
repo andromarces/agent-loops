@@ -161,7 +161,7 @@ function longName(parent, segment, failures) {
     } catch (error) {
       return error?.code === "ENOENT" || error?.code === "ENOTDIR"
         ? MISSING
-        : failAt(failures, join(parent, segment));
+        : failAt(failures, parent);
     }
   } catch (error) {
     return error?.code === "ENOENT" || error?.code === "ENOTDIR"
