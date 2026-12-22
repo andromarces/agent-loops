@@ -12,6 +12,8 @@ This ADR partially supersedes [ADR 0270](0270-send-the-worker-body-edit-rules-on
 
 This ADR partially supersedes [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) decision 2's rule that a resumed delta with the body-edit gate closed is byte-identical to the one before that ADR. It is replaced as far as it bars the turn time limit. Decision 2's short whole-change rule for an open gate stays in force. Every other decision stays in force.
 
+The marked places are the ADR 0270 status text on its ADR 0284 supersession, its Consequences bullet that a turn with no mark set or a closed gate sends no extra bytes, the ADR 0284 Supersedes text on its ADR 0270 supersession, and its Consequences bullet that the resumed delta does not grow when the gate is closed. Each marks the turn time limit clause as the only exception.
+
 ## Date
 
 2026-12-22
