@@ -85,17 +85,16 @@ returns at once without a lock. It reports nothing to remove, writes nothing,
 and exits 0, so it never creates the home. This includes a Windows path that cannot
 name a directory, which reports nothing to remove and no error. See [ADR 0025](https://github.com/andromarces/agent-loops/blob/main/adr/0025-lock-the-install-manifest-beside-the-home.md).
 
-`install` writes the package location as an absolute path into every entry point
-and guard. It refuses a package root in a runner layout that it recognizes:
-`npx` under `_npx`, `pnpm dlx` under `dlx`, `yarn dlx` under `xfs-<id>/dlx-<pid>`,
-and `bunx` under `bunx-<uid>-<package>` in a temporary directory. The runner or
-the system can delete those directories. Bun 1.5.0 keeps bunx in a private
-`.bunx-<uid>` cache under `<home>/.bun/install/cache`, which is not recognized,
-so `install` does not refuse it ([#2478](https://github.com/andromarces/agent-loops/issues/2478)).
-Bun 1.5.0 selects that cache in its Unix code path, so the gap covers macOS by
-source; only Linux was observed. For pnpm, `install` writes the link that
-`stable-root.mjs` finds. When no link resolves, it keeps the resolved path, which
-an upgrade can replace.
+`install` must run from an install whose package location survives an upgrade: a
+global install, a project install, or a linked clone. It writes the package
+location as an absolute path into every entry point and guard. The `npx`,
+`pnpm dlx`, `yarn dlx`, and `bunx` runners place the package in a cache or
+temporary directory. The runner or the system can delete that directory. When
+`install` detects its own package root inside that directory, it refuses. The
+message asks for a global install first. Bun 1.5.0 on Linux used the default
+`.bunx-<uid>` cache under `<home>/.bun/install/cache`, which the check does not
+recognize, so `install` does not refuse that root
+([#2478](https://github.com/andromarces/agent-loops/issues/2478)).
 
 `install` also refuses, before it writes any file, a package root that holds a
 character the generated files cannot encode: a double quote, a dollar sign, a
@@ -121,7 +120,7 @@ This limit affects `agent-loop install`, the generated Claude and Codex hooks, a
 The Antigravity shim and the OpenCode plugin are unaffected.
 Unset `NODE_OPTIONS`, then run the affected command again.
 
-The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix is not verified. On Linux (Ubuntu 26.04.1 LTS, Node v24.24.0, #707), `npx` used `<home>/.npm/_npx/<hash>/node_modules`, `pnpm dlx` used `<home>/.cache/pnpm/dlx/<hash>/<id>/node_modules/.pnpm/...`, and `yarn dlx` (yarn 4.9.2) used `/tmp/xfs-<hex>/dlx-<pid>/.yarn/cache`. `bunx` (bun 1.5.0) used `<home>/.bun/install/cache/.bunx-<uid>/...`, and `install` did not refuse it (#2478). The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes); the Linux evidence is in [#707](https://github.com/andromarces/agent-loops/issues/707).
+The `bunx` layout is observed on macOS with bun 1.2.20 and on Windows 11 with bun 1.3.8. The `yarn dlx` layout is observed on macOS with yarn 4.9.2. The `dlx` command is unavailable in yarn 1.22.22 on macOS. The Windows `yarn dlx` suffix is not verified. On Linux (Ubuntu 26.04.1 LTS, Node v24.24.0, #707), `npx` used `<home>/.npm/_npx/<hash>/node_modules`, `pnpm dlx` used `<home>/.cache/pnpm/dlx/<hash>/<id>/node_modules/.pnpm/...`, and `yarn dlx` (yarn 4.9.2) used `/tmp/xfs-<hex>/dlx-<pid>/.yarn/cache`. `bunx` (bun 1.5.0) used its default `<home>/.bun/install/cache/.bunx-<uid>/...`, and `install` did not refuse it (#2478); `BUN_INSTALL_CACHE_DIR` changes that location, and Bun 1.5.0 was not observed on macOS. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes); the Linux evidence is in [#707](https://github.com/andromarces/agent-loops/issues/707).
 
 A `%TEMP%` that is an 8.3 short path or a junction (#709) is not verified. Inside an adapter turn, `install` also checks the temporary
 directories that the turn inherited. `AGENT_LOOP_INHERITED_TMPDIR` lists them as
@@ -131,9 +130,9 @@ manifest and the harness files, so it still removes them after the package is
 gone.
 
 A pnpm install resolves the package into a version-named virtual store entry, so
-the resolved path does not survive an upgrade. When `install` finds one of the
-links below, it writes that version-independent path instead, and checks that it
-resolves to the installed package before using it.
+the resolved path does not survive an upgrade. `install` writes the
+version-independent path instead, and checks that the path it writes resolves to
+the installed package before using it.
 
 - A pnpm 12 global install puts the store entry in an install directory and keeps a
   hash-named symlink beside that directory, which the `agent-loop` bin shim calls, so
@@ -147,11 +146,10 @@ resolves to the installed package before using it.
   `node_modules/.pnpm` directory, which holds a version-named entry. `install` writes the
   project link there too, so the rendered path carries no version.
 
-An upgrade repoints each of those links. An npm global install, a clone, and a
-linked package have no version in their root and render unchanged. A layout with
-no link that resolves to the package also renders unchanged, so its path can
-still hold a version that an upgrade replaces. See [Upgrade](#upgrade) for the
-step after an upgrade.
+An upgrade repoints every one of them. An npm global install, a clone, and a linked
+package have no version in their root and render unchanged, and so does any layout
+with no link that resolves to the package. See [Upgrade](#upgrade) for the step
+after an upgrade.
 
 The pnpm 12 project layout is verified end to end on Windows 11 with pnpm 12.8.1 and on macOS 27.2 with pnpm 12.10.1 (issue #340). Linux and a project on a UNC share are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
