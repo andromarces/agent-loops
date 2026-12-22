@@ -147,6 +147,7 @@ test("lastClosingMessage selects an escaped attempt only without an exact one", 
 // escaped attempt off (issue #2476 review).
 test("lastClosingMessage lets an escaped attempt govern beside a quoted exact tag", () => {
   expect(lastClosingMessage([QUOTED_JSON_REPORT, ESCAPED_JSON_REPORT])).toBe(ESCAPED_JSON_REPORT);
+  expect(lastClosingMessage([ESCAPED_JSON_REPORT, QUOTED_JSON_REPORT])).toBe(ESCAPED_JSON_REPORT);
 });
 
 const INDENTED_JSON_REPORT =

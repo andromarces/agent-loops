@@ -679,7 +679,7 @@ test("a tarball bunx folder is refused under every bunx root", () => {
   expect(isEphemeralPackageRoot(stable, "linux", temp), stable).toBe(false);
 });
 
-// Usefulness: verifies #2478 — on Windows %LOCALAPPDATA%\bun-temp is a bunx root only when the value is absolute and the folder exists, and it is not a yarn dlx root; a scoped bunx layout there is refused with case folded, while an unset, empty, or relative value adds no root.
+// Usefulness: verifies #2478 — on Windows %LOCALAPPDATA%\bun-temp is a bunx root only when the value is absolute, whether or not the folder exists, and it is not a yarn dlx root; a scoped bunx layout there is refused with case folded, while an unset, empty, or relative value adds no root.
 test.skipIf(process.platform !== "win32")(
   "a Windows bunx layout under LOCALAPPDATA bun-temp is refused",
   async () => {
