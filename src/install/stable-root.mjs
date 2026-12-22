@@ -160,34 +160,53 @@ function projectLinkFor(scriptPath, packageRoot, name) {
 }
 
 /**
- * The version-independent package root to render into installed files. A pnpm 12
- * project layout yields the project link, which only `scriptPath` names. A pnpm 12
- * global layout yields the hash-named symlink the bin shim calls. A pnpm 10 layout
- * yields the link under the `node_modules` beside its virtual store directory.
- * Every one of them is repointed by an upgrade. Every other layout (an npm global
- * install, a clone, a linked package) has no version in its root and returns
- * `packageRoot` unchanged, as does a layout with no link that resolves to this same
- * package.
+ * The pnpm store shape that `packageRoot` sits in, or `null` for another layout.
+ * `virtualStore` marks a pnpm 12 entry under `links/<name>/<version>/<hash>`;
+ * `pnpmDir` is the `.pnpm` directory of the other pnpm shapes. Both carry a
+ * version in the path.
  */
-export function stablePackageRoot(packageRoot, scriptPath) {
+function pnpmStoreShape(packageRoot) {
   // Two levels up is the store entry's `node_modules`, and two more is the `.pnpm`
   // directory holding that entry. The `node_modules` a pnpm layout links the
   // package under is either that directory (pnpm 12, a project install) or a
   // sibling of it (a pnpm 10 global install), so both are candidates.
   const store = dirname(dirname(packageRoot));
-  const pnpmDir = dirname(dirname(store));
-  if (basename(store) !== "node_modules") {
-    return packageRoot;
+  if (basename(store) !== VIRTUAL_STORE_MODULES_DIR) {
+    return null;
   }
   const tail = relative(store, packageRoot);
   // A pnpm 12 project install resolves into the global virtual store, where the
   // entry carries the version and no `.pnpm` directory names it. No candidate below
   // applies there, so the project link comes from the script path.
   if (isVirtualStoreLinkEntry(dirname(store))) {
-    return projectLinkFor(scriptPath, packageRoot, tail) ?? packageRoot;
+    return { store, tail, virtualStore: true };
   }
+  const pnpmDir = dirname(dirname(store));
   if (basename(pnpmDir) !== VIRTUAL_STORE_DIR) {
+    return null;
+  }
+  return { store, pnpmDir, tail, virtualStore: false };
+}
+
+/**
+ * The version-independent package root to render into installed files. A pnpm 12
+ * project layout yields the project link, which only `scriptPath` names. A pnpm 12
+ * global layout yields the hash-named symlink the bin shim calls. A pnpm 10 layout
+ * yields the link under the `node_modules` beside its virtual store directory.
+ * Every one of them is repointed by an upgrade. Every other layout (an npm global
+ * install, a clone, a linked package) has no version in its root and returns
+ * `packageRoot` unchanged. A pnpm layout with no link that resolves to this same
+ * package also returns `packageRoot` unchanged, and that root still names a
+ * version, so a pnpm upgrade replaces it; `install` warns when it writes one.
+ */
+export function stablePackageRoot(packageRoot, scriptPath) {
+  const shape = pnpmStoreShape(packageRoot);
+  if (!shape) {
     return packageRoot;
+  }
+  const { store, pnpmDir, tail } = shape;
+  if (shape.virtualStore) {
+    return projectLinkFor(scriptPath, packageRoot, tail) ?? packageRoot;
   }
   const pnpmParent = dirname(pnpmDir);
   // pnpm 12 keeps `.pnpm` inside the install directory's `node_modules` and links
@@ -211,4 +230,13 @@ export function stablePackageRoot(packageRoot, scriptPath) {
     }
   }
   return packageRoot;
+}
+
+/**
+ * True when `packageRoot` is a version-named pnpm store entry, either under a
+ * `.pnpm` directory or under the global virtual store `links/<name>/<version>/<hash>`.
+ * A pnpm upgrade replaces such a path, so `install` warns when it writes one.
+ */
+export function isVersionNamedPnpmStoreEntry(packageRoot) {
+  return pnpmStoreShape(packageRoot) !== null;
 }

@@ -28,6 +28,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { HARNESS_ORDER } from "../lib/harnesses.mjs";
 import { buildTargets } from "./targets.mjs";
 import { installRefusal } from "./package-root.mjs";
+import { isVersionNamedPnpmStoreEntry } from "./stable-root.mjs";
 import {
   manifestLockFile,
   manifestPath,
@@ -304,6 +305,12 @@ export async function install(options = {}) {
   const home = options.home ?? resolveHome();
   const refusal = installRefusal(options.packageRoot);
   if (refusal) throw new Error(refusal);
+  if (isVersionNamedPnpmStoreEntry(options.packageRoot)) {
+    logWarn(
+      `${options.packageRoot}: install wrote a version-named pnpm store entry. ` +
+        "Run install again after a pnpm upgrade.",
+    );
+  }
   const resolved = { ...options, home };
   if (options.dryRun) {
     return runInstall(resolved);

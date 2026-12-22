@@ -130,9 +130,12 @@ manifest and the harness files, so it still removes them after the package is
 gone.
 
 A pnpm install resolves the package into a version-named virtual store entry, so
-the resolved path does not survive an upgrade. `install` writes the
-version-independent path instead, and checks that the path it writes resolves to
-the installed package before using it.
+the resolved path does not survive an upgrade. `install` writes a
+version-independent link when one resolves to the installed package, and checks
+each candidate before using it. When none resolves, it writes the resolved store
+entry unchanged. That path still names a version and breaks after a pnpm upgrade,
+so `install` warns with the path and asks to run `install` again after the
+upgrade.
 
 - A pnpm 12 global install puts the store entry in an install directory and keeps a
   hash-named symlink beside that directory, which the `agent-loop` bin shim calls, so
@@ -147,9 +150,9 @@ the installed package before using it.
   project link there too, so the rendered path carries no version.
 
 An upgrade repoints every one of them. An npm global install, a clone, and a linked
-package have no version in their root and render unchanged, and so does any layout
-with no link that resolves to the package. See [Upgrade](#upgrade) for the step
-after an upgrade.
+package have no version in their root and render unchanged. A layout with no link
+that resolves to the package renders the version-named store entry unchanged, with
+the warning above. See [Upgrade](#upgrade) for the step after an upgrade.
 
 The pnpm 12 project layout is verified end to end on Windows 11 with pnpm 12.8.1 and on macOS 27.2 with pnpm 12.10.1 (issue #340). Linux and a project on a UNC share are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
