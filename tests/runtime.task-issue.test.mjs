@@ -200,3 +200,110 @@ test("a failed worker turn carries the field in its event and prompt", async () 
     await removePath(repo);
   }
 });
+
+// Usefulness: verifies a cancel during the pre-turn issue read starts no child and uses no step.
+test("a cancel in the pre-turn read starts no child and uses no step", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const controller = new AbortController();
+    let reads = 0;
+    const gh = async (args) => {
+      if (args[0] === "issue" && args[1] === "view") {
+        reads += 1;
+        if (reads === 2) controller.abort();
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            body: bodyRef.body,
+            url: "https://github.com/owner/repo/issues/2485",
+          }),
+          stderr: "",
+        };
+      }
+      return { status: 1, stdout: "", stderr: "unmatched" };
+    };
+    const orch = scripted([JSON.stringify({ action: "run_worker", prompt: "go" })]);
+    const work = scripted([REPORT]);
+    const events = [];
+    await expect(
+      runLoop({
+        task: "Address #2485.",
+        cwd: repo,
+        maxSteps: 5,
+        copyLocalFiles: false,
+        gh,
+        signal: controller.signal,
+        roles: roles(),
+        agents: { orch, work, rev: scripted([]) },
+        onEvent: (event) => events.push(event),
+      }),
+    ).rejects.toMatchObject({ isCanceled: true });
+    expect(work.recorded).toHaveLength(0);
+    expect(
+      events.filter((event) => event.type === "invocation" && event.role === "worker"),
+    ).toEqual([]);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a cancel during the post-worker read writes a plain result event, drops a
+// change found before the turn, and ends the run canceled.
+test("a cancel in the post-worker read writes a plain result and ends canceled", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const controller = new AbortController();
+    let reads = 0;
+    const gh = async (args) => {
+      if (args[0] === "issue" && args[1] === "view") {
+        reads += 1;
+        if (reads === 3) controller.abort();
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            body: bodyRef.body,
+            url: "https://github.com/owner/repo/issues/2485",
+          }),
+          stderr: "",
+        };
+      }
+      return { status: 1, stdout: "", stderr: "unmatched" };
+    };
+    const orch = scripted([
+      () => {
+        bodyRef.body = "owner changed the requirement";
+        return JSON.stringify({ action: "run_worker", prompt: "go" });
+      },
+    ]);
+    const work = scripted([REPORT]);
+    const events = [];
+    await expect(
+      runLoop({
+        task: "Address #2485.",
+        cwd: repo,
+        maxSteps: 5,
+        copyLocalFiles: false,
+        gh,
+        signal: controller.signal,
+        roles: roles(),
+        agents: { orch, work, rev: scripted([]) },
+        onEvent: (event) => events.push(event),
+      }),
+    ).rejects.toMatchObject({ isCanceled: true });
+    // The change before the turn reached the worker prompt.
+    expect(work.recorded[0].prompt).toContain("task issue body changed");
+    const workerResult = events.find((event) => event.type === "result" && event.role === "worker");
+    expect(workerResult).toBeDefined();
+    expect(workerResult.taskIssueChanged).toBeUndefined();
+    // No further orchestrator turn ran.
+    expect(orch.recorded).toHaveLength(1);
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});

@@ -83,6 +83,10 @@ test("a change before a worker turn is reported once and reaches its child promp
     number: 2485,
     repo: "github.com/owner/repo",
   });
+  // The settlement write holds the same field in lastResult.
+  expect((await readRepoState(repo)).lastResult.taskIssueChanged).toEqual(
+    second.payload.taskIssueChanged,
+  );
   expect(agents.fake1.recorded[1].prompt).toContain(
     "The task issue body changed since the last read. Read the live issue again before you act.",
   );
@@ -92,6 +96,7 @@ test("a change before a worker turn is reported once and reaches its child promp
   // The same body reports nothing on the next turn, so one edit is one report.
   const third = await dispatch(repo, agents, gh, []);
   expect(third.payload.taskIssueChanged).toBeUndefined();
+  expect(agents.fake1.recorded[2].prompt).not.toContain("task issue body changed");
 });
 
 // Usefulness: verifies a worker turn that edits the issue body reports the change, and its own

@@ -63,8 +63,9 @@ function repoOf(url) {
     return null;
   }
   const parts = parsed.pathname.split("/").filter(Boolean);
-  if (parts.length < 3) return null;
-  return { kind: parts[2], repo: `${parsed.host}/${parts[0]}/${parts[1]}` };
+  const number = Number(parts[3]);
+  if (parts.length < 4 || !Number.isSafeInteger(number) || number <= 0) return null;
+  return { kind: parts[2], repo: `${parsed.host}/${parts[0]}/${parts[1]}`, number };
 }
 
 // One bounded read. A pull request reply is `{ pullRequest: true }`, so the caller can skip it.
@@ -94,7 +95,7 @@ async function readOne(ref, { cwd, gh, signal, timeoutMs }) {
     }
     if (info.kind === "pull") return { pullRequest: true };
     if (info.kind !== "issues") return null;
-    return { number: ref.number, repo: info.repo, bodySha256: sha256(data.body) };
+    return { number: info.number, repo: info.repo, bodySha256: sha256(data.body) };
   } catch (err) {
     if (signal?.aborted || err?.isCanceled) return null;
     warnFailure(err?.message ?? String(err));
@@ -121,7 +122,8 @@ export async function readTaskIssue({
 }) {
   const options = { cwd, gh, signal, timeoutMs };
   if (stored) {
-    return readOne({ number: stored.number, repo: stored.repo }, options);
+    const read = await readOne({ number: stored.number, repo: stored.repo }, options);
+    return read && !read.pullRequest ? read : null;
   }
   for (const ref of refs.slice(0, 3)) {
     const read = await readOne(ref, options);

@@ -107,3 +107,27 @@ test("the tracker keeps a change pending until it commits", async () => {
   expect(tracker.field()).toBeNull();
   expect(await tracker.read(read)).toBe(false);
 });
+
+// Usefulness: verifies a moved issue takes its identity from the reply URL, reports no change
+// when the body is the same, and stores the new identity at the settlement.
+test("a moved issue stores the new identity and reports only a body change", async () => {
+  const gh = async () => issue("same body", "https://github.com/new-owner/new-repo/issues/9");
+  const stored = {
+    number: 9,
+    repo: "github.com/old-owner/old-repo",
+    bodySha256: bodyHash("same body"),
+  };
+  const refs = [{ number: 9, repo: null }];
+  const moved = await readTaskIssue({ refs, stored, cwd: "/repo", gh });
+  expect(moved).toEqual({
+    number: 9,
+    repo: "github.com/new-owner/new-repo",
+    bodySha256: bodyHash("same body"),
+  });
+
+  const tracker = createTaskIssueTracker({ baseline: stored });
+  expect(await tracker.read(async () => moved)).toBe(false);
+  expect(tracker.field()).toBeNull();
+  tracker.commit();
+  expect(tracker.stored.repo).toBe("github.com/new-owner/new-repo");
+});

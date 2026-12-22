@@ -479,18 +479,20 @@ export async function runLoop(options) {
       return stopLoop(2, { reason: "Step limit reached with work remaining." });
     }
 
-    stepsUsed += 1;
     const isWorkerDispatch = action.action === "run_worker";
-    // A change read before this turn reaches the child of the same turn, and later the parent.
+    const targetRole = isWorkerDispatch ? worker : reviewer;
+    const roleName = isWorkerDispatch ? "worker" : "reviewer";
+    // The pre-turn read runs before the step is charged. A cancel during it starts no child and
+    // uses no step.
     let taskIssueChanged = null;
     let childPrompt = action.prompt;
     if (issueTracker) {
       const changedBefore = await issueTracker.read(readIssue);
+      throwIfCanceled(signal, roleName);
       if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
       taskIssueChanged = issueTracker.field();
     }
-    const targetRole = isWorkerDispatch ? worker : reviewer;
-    const roleName = isWorkerDispatch ? "worker" : "reviewer";
+    stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
     const pendingWorkerNotes = [];
@@ -562,10 +564,13 @@ export async function runLoop(options) {
       latestChildReport = result.report;
     }
     // The post-turn read runs before the result event, so the event, the result prompt, and the
-    // field agree.
+    // field agree. A cancel during it writes the event as a plain result and ends the run, like a
+    // cancel during the later pull request lookup.
+    let canceledAfterRead = false;
     if (issueTracker && isWorkerDispatch) {
       await issueTracker.read(readIssue);
-      taskIssueChanged = issueTracker.field();
+      canceledAfterRead = Boolean(signal?.aborted);
+      taskIssueChanged = canceledAfterRead ? null : issueTracker.field();
     }
     onEvent({
       type: "result",
@@ -574,6 +579,7 @@ export async function runLoop(options) {
       stepsUsed,
       ...(taskIssueChanged ? { taskIssueChanged } : {}),
     });
+    if (canceledAfterRead) throwIfCanceled(signal, roleName);
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
