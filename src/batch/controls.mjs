@@ -42,10 +42,11 @@ export function isItemId(value) {
 // The control gate is held for a few writes only. A contender waits until this bound, measured
 // from a monotonic clock at entry, for one holder whose store reads retry. The longest normal
 // hold counts its reads, renames, and process identity reads.
-// known-limit: about 77 store reads that each use the full 385 ms retry schedule exceed this
-// bound. Two holders can pass that count with no fixed limit: batch remove rechecks every
-// checkpoint and claim under the gate, and a lease scan reads every supervisor lease. A lease
-// scan can also add one start-time query per lease.
+// known-limit: a hold longer than this bound makes the waiter fail busy, and a repeat is the
+// recovery. Retried store reads and process identity queries add to a hold. Batch remove
+// rechecks each checkpoint and claim, with an owner liveness query per claim, and scans the
+// leases; a lease scan reads every lease and can query each owner. Their number has no fixed
+// limit.
 const CONTROL_GATE_WAIT_MS = 20;
 const CONTROL_GATE_BOUND_MS = 30_000;
 
@@ -57,7 +58,8 @@ const gateWait = (ms, signal) =>
  * Runs `fn` under the batch control gate shared by a supervisor start and an offline edit.
  * A caller that must not recreate a removed store passes `createParent: false`.
  * `monotonic` and `wait` are internal seams for a test; no command option sets them.
- * An aborted `signal` ends a wait between attempts; a taken gate still runs `fn`.
+ * An aborted `signal` ends the poll wait between attempts. An attempt already in flight
+ * finishes first, and a taken gate still runs `fn`.
  */
 export async function withControlGate(
   { paths, batchId },
