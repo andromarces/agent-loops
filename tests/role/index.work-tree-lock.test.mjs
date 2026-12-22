@@ -55,8 +55,11 @@ async function linked() {
 }
 
 /** A Git result as diagnostic text: its exit code, stdout, and stderr. */
-const gitFailure = (label, { exitCode, stdout, stderr }) =>
-  `${label} failed (exit ${exitCode}):\nstdout: ${stdout}\nstderr: ${stderr}`;
+const gitResult = (label, { exitCode, stdout, stderr }) =>
+  `${label} (exit ${exitCode}):\nstdout: ${stdout}\nstderr: ${stderr}`;
+
+/** A Git result that a nonzero exit turned into an error. */
+const gitFailure = (label, result) => gitResult(`${label} failed`, result);
 
 /** Locks `tree` and fails at the call, with the Git output, when Git refuses it. */
 async function lockTree(cwd, tree, reason) {
@@ -153,7 +156,7 @@ test("a later finish keeps a lock that names another owner", async () => {
   expect(
     locked,
     [
-      gitFailure("git worktree lock", lock),
+      gitResult("git worktree lock result", lock),
       `git worktree list record:\n${record ?? "<no record>"}`,
       `case duration so far: ${Date.now() - started} ms`,
     ].join("\n"),
