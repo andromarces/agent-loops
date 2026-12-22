@@ -26,16 +26,26 @@ The CLI auto-updated from 1.0.110-3 to 1.0.111-0 between turns 1 and 2, so turn 
 
 1. A Copilot turn that is not read-only passes `--allow-tool write`. The adapter adds no shell rule.
 2. A reviewer turn and an orchestrator turn stay read-only and keep `--deny-tool write`.
-3. No shell allow rule is added. ADR 0035 decisions 2 to 5 hold, so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not verified.
+3. No shell allow rule is added. ADR 0035 decisions 2 to 5 hold, so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not guaranteed: the live probe recorded one refused shell call and one that ran (Consequences).
 4. ADR 0035 decision 1 no longer holds for a worker turn. Its `--allow-all-tools` rejection stands.
 
 ## Consequences
 
-- A Copilot worker created `note.txt` with the `create` tool under the runtime arguments on CLI 1.0.111-0. A file modification and a shell call under the rule are not verified.
+- A Copilot worker created `note.txt` with the `create` tool under the runtime arguments on CLI 1.0.111-0. A later live probe on CLI 1.0.130-1 modified a committed file with `apply_patch` and ran a shell write under the same rule (below).
 - The rule is not scoped by path, so it matches a write anywhere that the CLI can access. The default CLI access is the work tree and the system temp directory.
-- The adapter adds no shell rule. Turn 2 invoked no shell call, so a shell write under the flag is not verified.
+- The adapter adds no shell rule. In the later probe, one shell write was refused and another ran, so a shell write under the flag is possible but not reliable.
 - `shellDenied` still covers a shell denial that the assistant text repeats. Turn 1 recorded a write denial in `tool.execution_complete` that the text paraphrased, so the envelope carried no field then. That is the ADR 0035 decision 5 limit.
 - A worker that runs a validation command still needs the parent or another CLI, as ADR 0035 decision 2 states.
+
+### Live probe: file edit and shell write under `--allow-tool write` (issue #710)
+
+On 2026-12-22, two live turns ran through `role dispatch` with `--worker copilot` in a disposable Git repository under the temporary directory. `AGENT_LOOP_RUNS_ROOT` was a folder below it, and `--parent-session probe-710-copilot` named the parent. The host was Windows 11, Microsoft Windows [Version 10.0.26320.10270], x64, with Node v27.0.0-alpha.0.4.0 and GitHub Copilot CLI 1.0.130-1. The adapter passed `--session-id <uuid> -s --no-ask-user --output-format json --allow-tool write`. The default model was unavailable (`Execution failed: Model "MAI Code 2 Flash" is not available.`), so `role set-model --worker-model auto` set the model, and the retry resumed the same session.
+
+- Turn 1 asked for an edit of the committed `note.txt`. The `apply_patch` tool replaced `original line` with `turn one edit`, and `git diff` showed only that line. A `powershell` call was refused: `permission.completed` held `result.kind` `denied-no-approval-rule-and-could-not-request-from-user`, and `tool.execution_complete` held `error.code` `denied`.
+- Turn 2 asked for a new `shell.txt` through a shell redirect only. The first `powershell` call, `cmd.exe /d /c "echo shell-write > shell.txt"`, was refused with the same result kind and code. The second `powershell` call, `echo shell-write > shell.txt`, ran with exit code 0, and `shell.txt` held `shell-write`.
+- The dispatch envelope of turn 2 carried no `shellDenied`, because no assistant text repeated the denial.
+- The file state after both turns was a modified `note.txt` and an untracked `shell.txt`.
+- The tool names in the event stream were `apply_patch`, `powershell`, `glob`, and `view`.
 
 ## Alternatives
 

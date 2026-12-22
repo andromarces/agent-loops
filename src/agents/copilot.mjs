@@ -131,7 +131,7 @@ export async function runCopilot(state, prompt, options = {}) {
   } else {
     // A non-interactive Copilot turn denies a write request that no allow rule approves, and a
     // worker needs file edits (ADR 0141). known-limit: the rule is verified for a file creation
-    // only.
+    // and for a modification of an existing file.
     args.push("--allow-tool", "write");
   }
 
