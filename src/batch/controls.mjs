@@ -42,25 +42,38 @@ export function isItemId(value) {
 // The control gate is held for a few writes only. A contender waits until this bound, measured
 // from a monotonic clock at entry, for one holder whose store reads retry. The longest normal
 // hold counts its reads, renames, and process identity reads.
-// known-limit: a hold with many supervisor leases that each use the full retry schedule, or a
-// start-time query at its own bound, can exceed this bound.
+// known-limit: about 77 store reads that each use the full 385 ms retry schedule exceed this
+// bound. Two holders can pass that count with no fixed limit: batch remove rechecks every
+// checkpoint and claim under the gate, and a lease scan reads every supervisor lease. A lease
+// scan can also add one start-time query per lease.
 const CONTROL_GATE_WAIT_MS = 20;
-const CONTROL_GATE_BOUND_MS = 10_000;
+const CONTROL_GATE_BOUND_MS = 30_000;
+
+// The gate wait passes the run signal to the timer, which removes its listener when it settles.
+const gateWait = (ms, signal) =>
+  delay(ms, undefined, signal === undefined ? undefined : { signal });
 
 /**
  * Runs `fn` under the batch control gate shared by a supervisor start and an offline edit.
  * A caller that must not recreate a removed store passes `createParent: false`.
  * `monotonic` and `wait` are internal seams for a test; no command option sets them.
+ * An aborted `signal` ends a wait between attempts; a taken gate still runs `fn`.
  */
 export async function withControlGate(
   { paths, batchId },
   fn,
-  { createParent = true, monotonic = () => performance.now(), wait = delay } = {},
+  {
+    createParent = true,
+    monotonic = () => performance.now(),
+    wait = gateWait,
+    signal = undefined,
+  } = {},
 ) {
   const lockFile = paths.controlsGate(batchId);
   const deadline = monotonic() + CONTROL_GATE_BOUND_MS;
-  for (;;) {
+  for (let attempt = 0; ; attempt += 1) {
     if (monotonic() >= deadline) break;
+    if (attempt > 0 && signal?.aborted) break;
     const release = await tryStateLock(lockFile, {
       label: "Batch control",
       noun: "batch control",
@@ -74,8 +87,13 @@ export async function withControlGate(
       }
     }
     const remaining = deadline - monotonic();
-    if (remaining <= 0) break;
-    await wait(Math.min(CONTROL_GATE_WAIT_MS, remaining));
+    if (remaining <= 0 || signal?.aborted) break;
+    try {
+      await wait(Math.min(CONTROL_GATE_WAIT_MS, remaining), signal);
+    } catch (err) {
+      if (signal?.aborted && err?.name === "AbortError") break;
+      throw err;
+    }
   }
   throw Object.assign(new Error("Batch control is locked by another live process."), {
     lockBusy: true,

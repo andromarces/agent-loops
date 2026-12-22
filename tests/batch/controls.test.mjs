@@ -2550,16 +2550,16 @@ test("a one-time control-read EPERM applies the request", async () => {
   }
 });
 
-// Usefulness: a waiting command outlasts one live holder whose store reads retry, so the gate
+// Usefulness: a waiting command outlasts a live holder whose store read retries, so the gate
 // wait covers the longest hold instead of a fixed attempt count. Not redundant: it is the only
-// case where the holder keeps the gate past the former limit.
+// case where the holder releases only after the former attempt limit.
 test("a control gate wait outlasts a holder whose store reads retry", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-control-gate-"));
   const paths = batchPaths(root);
   const file = join(root, "held-record.json");
   const real = await vi.importActual("node:fs/promises");
-  let failures = 0;
-  let streak = 0;
+  let releaseRequested = false;
+  let holder;
   await writeFile(file, '{"held":true}');
   const release = await tryStateLock(paths.controlsGate("b1"), {
     label: "Batch control",
@@ -2568,41 +2568,51 @@ test("a control gate wait outlasts a holder whose store reads retry", async () =
   try {
     expect(release).not.toBeNull();
     vi.mocked(readFile).mockImplementation(async (target, ...args) => {
-      if (String(target) === file) {
-        if (streak < 5) {
-          streak += 1;
-          failures += 1;
-          throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
-        }
-        streak = 0;
+      if (String(target) === file && !releaseRequested) {
+        throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
       }
       return await real.readFile(target, ...args);
     });
-    const holder = (async () => {
-      // Three reads that each use the whole retry schedule: 3 x 385 ms.
-      await readStoreText(file);
-      await readStoreText(file);
-      await readStoreText(file);
+    holder = (async () => {
+      // The read retries until the waiting command passes the former limit.
+      for (;;) {
+        try {
+          await readStoreText(file);
+          break;
+        } catch {
+          // Keep the holder inside a retrying read.
+        }
+      }
       await release();
     })();
     holder.catch(() => {});
+    let now = 0;
+    let attempts = 0;
     const waiter = withControlGate({ paths, batchId: "b1" }, async () => "done", {
-      wait: (ms) => delay(Math.min(ms, 5)),
+      monotonic: () => now,
+      wait: async (ms) => {
+        now += ms;
+        attempts += 1;
+        if (attempts > 50 && now > 1000) releaseRequested = true;
+      },
     });
     await expect(waiter).resolves.toBe("done");
     await holder;
-    expect(failures).toBe(15);
+    expect(attempts).toBeGreaterThan(50);
+    expect(now).toBeGreaterThan(1000);
   } finally {
+    releaseRequested = true;
     vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
     await release().catch(() => {});
+    await holder?.catch(() => {});
     await removePath(root);
   }
 });
 
 // Usefulness: a holder that never releases still ends the wait with the same busy error at the
-// elapsed bound, so the longer wait does not hang a command. Not redundant: it pins the error
-// and the deadline instead of a successful takeover.
-test("a control gate wait ends at the elapsed bound with the busy error", async () => {
+// exact elapsed bound, so the longer wait does not hang a command. Not redundant: it pins the
+// error and the deadline instead of a successful takeover.
+test("a control gate wait ends exactly at the elapsed bound with the busy error", async () => {
   const root = await mkdtemp(join(tmpdir(), "batch-control-gate-bound-"));
   const paths = batchPaths(root);
   const release = await tryStateLock(paths.controlsGate("b1"), {
@@ -2612,24 +2622,60 @@ test("a control gate wait ends at the elapsed bound with the busy error", async 
   try {
     expect(release).not.toBeNull();
     let now = 0;
-    const clock = () => {
-      const value = now;
-      now += 1000;
-      return value;
-    };
     const error = await withControlGate({ paths, batchId: "b1" }, async () => "done", {
-      monotonic: clock,
-      wait: async () => {},
+      monotonic: () => now,
+      wait: async (ms) => {
+        now += ms;
+      },
     }).catch((err) => err);
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toBe("Batch control is locked by another live process.");
     expect(error.lockBusy).toBe(true);
-    // The wait stopped at the deadline, so no later poll ran.
-    expect(now).toBeGreaterThanOrEqual(10_000);
-    expect(now).toBeLessThan(12_000);
+    // The clock moves only through the wait, so the last poll ends exactly on the bound.
+    expect(now).toBe(30_000);
   } finally {
     await release();
     await removePath(root);
+  }
+});
+
+// Usefulness: a SIGINT during the gate wait ends a batch start promptly with the same busy error
+// and no lease. Not redundant: it is the only case that passes the run signal into the wait.
+test("a batch start ends the control gate wait on abort", { timeout: 8000 }, async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const release = await tryStateLock(paths.controlsGate(prepared.id), {
+    label: "Batch control",
+    noun: "batch control",
+  });
+  const controller = new AbortController();
+  try {
+    expect(release).not.toBeNull();
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        notifier: noNotify,
+        installSignal: false,
+        signal: controller.signal,
+      },
+    });
+    run.catch(() => {});
+    await delay(100);
+    controller.abort();
+    const error = await captureError(run);
+    expect(error?.message).toBe("Batch control is locked by another live process.");
+    expect(error?.lockBusy).toBe(true);
+    await expect(readdir(paths.supervisors(prepared.id))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    await release();
+    await cleanupRepo(repo);
   }
 });
 
