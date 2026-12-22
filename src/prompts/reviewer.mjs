@@ -69,6 +69,11 @@ const namedPrLine = ({ number, repo }) =>
     ? `This prompt names PR ${number}.`
     : `This prompt names PR ${repo}#${number}. Pass --repo ${repo} to each gh pr read for it.`;
 
+// The finding-class rule stays in the full prompt and the resumed reviewer delta, so one class
+// cannot return over several rounds one instance at a time.
+const FINDING_CLASS_RULE =
+  "When a blocker is one instance of a class, such as one uncovered branch of a block or one caller of a function, check the other instances in the reviewed scope in the same turn and report all of them in one blocker. This adds no scope and does not lower the blocker bar.";
+
 // The tracking gate rule stays in the full prompt and the resumed reviewer delta.
 const TRACKING_CHECK_RULE =
   "When the init task names where a check that needs a live run or another OS must be tracked, and you report such a check of this change as not verified, read that tracking issue with a read-only `gh issue view`. When no item there names that check for this change, list the missing tracking edit under Blockers, so the verdict is reject. A worker's judgment that no item is needed never overrides this. When the read fails, name the unverified tracking edit under Checks and Deferred, and list no blocker for it.";
@@ -94,6 +99,7 @@ const reviewerRules = (noReadableChecks, prWork, pr, namedPr) => {
 - For an approved contract change, do not reject for the change itself. Name the affected guard or contract in the report, and check that the docs and tests change with it.
 - A finding that is not a defect against the task, not a weakened existing guard or documented contract, and not a regression from the base branch goes in Notes, not in Blockers. A blocker needs a concrete failure scenario.
 - A blocker's failure scenario must be an input that the task or its constraints can meet in normal use. A deliberately constructed input that only defeats a heuristic goes in Notes, not in Blockers, unless the task states adversarial inputs as in scope. A weakened existing guard and a regression on an input in normal use stay blockers.
+- ${FINDING_CLASS_RULE}
 - A criterion that needs a check this turn cannot run, such as a live run against a production service, a device, or a manual step, goes in Checks as unverified and in Deferred. It is a blocker only when the task states that the check must pass in this run.
 - ${TRACKING_CHECK_RULE}
 - ${unnamedHostRule()}
@@ -324,7 +330,7 @@ export function reviewerPrompt({
       ? ""
       : `\n\n${[sandboxHeader, ...sandboxNotes[sandboxMode], noEditLine].join("\n")}`;
   if (!full) {
-    const gateBlock = `\n\n- ${TRACKING_CHECK_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}`;
+    const gateBlock = `\n\n- ${TRACKING_CHECK_RULE}\n- ${FINDING_CLASS_RULE}\n${requiredCheckRules(noReadableChecks, prWork, named?.number ?? null, namedPr)}${supplied}`;
     const testsBlock = testRun === null ? "" : `\n\n${testRunLines(testRun).join("\n")}`;
     const scratchBlock = `\n\nScratch folder, supplied by the runtime:\n- ${scratchPlacement(scratchDir)}`;
     return escapeLineSeparators(
