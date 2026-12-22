@@ -992,7 +992,8 @@ function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_E
 
 /**
  * Moves the newest read into the state, in the same write that settles the turn. A change with
- * no delivered field keeps the old hash.
+ * no delivered field keeps the old hash. With no stored hash, a first successful read is saved
+ * even on a canceled turn, because it loses no change.
  */
 function settleTaskIssue(tracker, state, field) {
   if (!tracker) return;

@@ -564,8 +564,9 @@ export async function runLoop(options) {
       latestChildReport = result.report;
     }
     // The post-turn read runs before the result event, so the event, the result prompt, and the
-    // field agree. A cancel during it writes the event as a plain result and ends the run, like a
-    // cancel during the later pull request lookup.
+    // field agree. A cancel during it writes the event as a plain result and ends the run. A cancel
+    // during the later pull request lookup keeps the event as written, but the parent sees no
+    // result prompt.
     let canceledAfterRead = false;
     if (issueTracker && isWorkerDispatch) {
       await issueTracker.read(readIssue);

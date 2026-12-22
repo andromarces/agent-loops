@@ -204,6 +204,25 @@ test("a cancel in the pre-turn read charges no step and starts no child", async 
   expect(result.exitCode).toBe(130);
   expect(agents.fake1.recorded).toHaveLength(1);
   expect((await readRepoState(repo)).stepsUsed).toBe(before.stepsUsed);
+
+  // With no stored hash, the first successful read is the baseline and is saved even when the
+  // turn is canceled, because it loses no change.
+  const statePath = statePaths({ cwd: repo }).stateFile;
+  const saved = JSON.parse(await readFile(statePath, "utf8"));
+  delete saved.taskIssue;
+  await writeFile(statePath, JSON.stringify(saved));
+  const canceling = {
+    fake1: recordingAdapter([
+      () => {
+        throw Object.assign(new Error("canceled"), { isCanceled: true });
+      },
+    ]),
+    fake2: recordingAdapter([]),
+  };
+  const canceled = await dispatch(repo, canceling, issueGh(bodyRef), []);
+  expect(canceled.exitCode).toBe(130);
+  expect(canceled.payload.taskIssueChanged).toBeUndefined();
+  expect((await readRepoState(repo)).taskIssue).toMatchObject({ number: 2485 });
 });
 
 // Usefulness: verifies a cancel during the post-turn issue read keeps the interrupted lifecycle and

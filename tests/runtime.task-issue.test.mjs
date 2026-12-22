@@ -302,6 +302,55 @@ test("a cancel in the post-worker read writes a plain result and ends canceled",
     expect(workerResult.taskIssueChanged).toBeUndefined();
     // No further orchestrator turn ran.
     expect(orch.recorded).toHaveLength(1);
+
+    // A cancel after the event, in the later pull request lookup, keeps the event's field. The run
+    // ends canceled before the parent gets a result prompt.
+    bodyRef.body = "owner text";
+    const controller2 = new AbortController();
+    const gh2 = async (args) => {
+      if (args[0] === "issue" && args[1] === "view") {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            body: bodyRef.body,
+            url: "https://github.com/owner/repo/issues/2485",
+          }),
+          stderr: "",
+        };
+      }
+      return { status: 1, stdout: "", stderr: "unmatched" };
+    };
+    const orch2 = scripted([
+      () => {
+        bodyRef.body = "owner changed again";
+        return JSON.stringify({ action: "run_worker", prompt: "go" });
+      },
+      () => {
+        throw Object.assign(new Error("canceled"), { isCanceled: true });
+      },
+    ]);
+    const events2 = [];
+    await expect(
+      runLoop({
+        task: "Address #2485.",
+        cwd: repo,
+        maxSteps: 5,
+        copyLocalFiles: false,
+        gh: gh2,
+        signal: controller2.signal,
+        roles: roles(),
+        agents: { orch: orch2, work: scripted([REPORT]), rev: scripted([]) },
+        onEvent: (event) => {
+          events2.push(event);
+          if (event.type === "result" && event.role === "worker") controller2.abort();
+        },
+      }),
+    ).rejects.toMatchObject({ isCanceled: true });
+    const keptResult = events2.find((event) => event.type === "result" && event.role === "worker");
+    expect(keptResult.taskIssueChanged).toEqual({
+      number: 2485,
+      repo: "github.com/owner/repo",
+    });
   } finally {
     gitDouble.answer = null;
     await removePath(repo);
