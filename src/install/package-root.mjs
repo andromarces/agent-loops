@@ -133,8 +133,8 @@ const MISSING = Symbol("missing");
 
 /**
  * The long name of an existing segment, `MISSING` for a missing one, or `null` when unresolved. An
- * unreadable result records the segment when its stat fails, and otherwise `parent`: a failed
- * listing, a failed stat of a sibling entry that may be a file, or a listing with no match.
+ * unreadable result records the segment when its first stat fails, and otherwise `parent`: a failed
+ * listing, or a listing with no match, also when the second stat of the segment fails.
  */
 function longName(parent, segment, failures) {
   let reading = join(parent, segment);

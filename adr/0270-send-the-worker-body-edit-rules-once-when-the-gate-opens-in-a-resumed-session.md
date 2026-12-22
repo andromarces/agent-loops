@@ -37,7 +37,7 @@ A gate can open later in the same session. A run with no PR and no issue task st
 
 - A worker that opens a PR in a session that started with the gate closed receives the body-edit rules on the next resumed turn.
 - The rules repeat only after a failed or canceled carrying turn that keeps its session id, which costs less than a lost rule.
-- Each resumed turn that carries the rules sends the measured extra bytes, and a failed or canceled carrying turn repeats them, so more than one delta in a session can grow. A turn with no mark set, or with the gate closed, sends no extra bytes. _The turn time limit clause is the only exception ([ADR 0307](0307-state-the-worker-turn-time-limit.md))._
+- Each resumed turn that carries the rules sends the measured extra bytes, and a failed or canceled carrying turn repeats them, so more than one delta in a session can grow. A turn with no mark set, or with the gate closed, sends no extra bytes of these rules. _The turn time limit clause is the only exception ([ADR 0307](0307-state-the-worker-turn-time-limit.md))._
 
 ## Alternatives
 
