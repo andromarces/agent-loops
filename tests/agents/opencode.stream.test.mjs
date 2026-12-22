@@ -388,6 +388,64 @@ test("opencode match phase refuses a reply with no match document in any message
   expect(validateMatches(parseMatches(response), [0], [7])).toBeNull();
 });
 
+const ESCAPED_JSON_REPORT_ACCEPT = "\\" + JSON_REPORT_ACCEPT;
+
+// Usefulness: verifies an escaped record governs when no message holds an exact one, and it still
+// validates (issue #2476).
+test("opencode joins an escaped json record", async () => {
+  const response = await runJsonEvents(textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-1"));
+
+  expect(response).toBe(ESCAPED_JSON_REPORT_ACCEPT);
+  expect(parseReportRecord(response, { reviewer: true }).verdict).toBe("accept");
+});
+
+// Usefulness: verifies a quoted exact tag in another message is no attempt, so it does not turn an
+// escaped attempt off (issue #2476 review).
+test("opencode lets an escaped message govern beside a quoted exact tag", async () => {
+  const quoted = `\`\`\`text\n${JSON_REPORT_ACCEPT}\n\`\`\``;
+  const response = await runJsonEvents(
+    textEvent(quoted, "msg-a"),
+    textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-b"),
+  );
+
+  expect(response).toBe(ESCAPED_JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies an exact record is never replaced by a later escaped one (issue #2476).
+test("opencode keeps an exact json record over a later escaped one", async () => {
+  const response = await runJsonEvents(
+    textEvent(JSON_REPORT_ACCEPT, "msg-1"),
+    textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-2"),
+  );
+
+  expect(response).toBe(JSON_REPORT_ACCEPT);
+});
+
+// Usefulness: verifies interleaved escaped attempts throw as exact ones do, so an escaped accept is
+// never easier to get (issue #2476).
+test("opencode refuses interleaved escaped json record attempts", async () => {
+  await expect(
+    runJsonEvents(
+      textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-a"),
+      textEvent(ESCAPED_JSON_REPORT_ACCEPT, "msg-b"),
+      textEvent("late", "msg-a"),
+    ),
+  ).rejects.toThrow("interleaved messages");
+});
+
+// Usefulness: verifies an unidentified split escaped accept throws as an exact one does (issue
+// #2476).
+test("opencode refuses an unidentified split escaped json accept", async () => {
+  const middle = Math.floor(ESCAPED_JSON_REPORT_ACCEPT.length / 2);
+
+  await expect(
+    runJsonEvents(
+      textEvent(ESCAPED_JSON_REPORT_ACCEPT.slice(0, middle)),
+      textEvent(ESCAPED_JSON_REPORT_ACCEPT.slice(middle)),
+    ),
+  ).rejects.toThrow("spans unidentified parts");
+});
+
 // Usefulness: verifies a json record split across the parts of one identified message joins and
 // validates (ADR 0190, decision 7).
 test("opencode joins a json record split across identified parts", async () => {

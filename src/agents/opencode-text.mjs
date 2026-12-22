@@ -1,5 +1,9 @@
 import { redactEnvSecrets } from "../lib/redact.mjs";
-import { hasReportRecordAttempt, parseReportRecord } from "../lib/report-record.mjs";
+import {
+  hasExactReportRecordAttempt,
+  hasReportRecordAttempt,
+  parseReportRecord,
+} from "../lib/report-record.mjs";
 import { isNonEmptyString } from "./shared.mjs";
 
 // A part that opens a report label starts its own line in the error text join. The heading form names the label
@@ -43,14 +47,19 @@ function messageGroups(events) {
 
 /**
  * The joined text of the governing json record message, or the last message when no message holds
- * a record attempt. Only one message id's parts join, so a fence or a record never crosses a
- * message boundary. A split record joins across the parts of one message id. An unidentified
+ * a record attempt. An exact attempt governs over an escaped one, and an escaped attempt governs
+ * only when no message holds an exact one. Only one message id's parts join, so a fence or a record
+ * never crosses a message boundary. A split record joins across the parts of one message id. An unidentified
  * multi-part accept fails, because its parts cannot prove they belong to one message.
  * @param {Array<{ first: number, last: number, parts: string[], unidentified: boolean }>} messages
  * @returns {string}
  */
 function joinJsonReportParts(messages) {
-  const attempts = messages.filter((group) => hasReportRecordAttempt(group.parts.join("")));
+  const exact = messages.filter((group) => hasExactReportRecordAttempt(group.parts.join("")));
+  const attempts =
+    exact.length > 0
+      ? exact
+      : messages.filter((group) => hasReportRecordAttempt(group.parts.join("")));
   for (let i = 1; i < attempts.length; i += 1) {
     if (attempts[i].first < attempts[i - 1].last) {
       throw boundedError(INTERLEAVED_MESSAGE, messages);
