@@ -77,9 +77,9 @@ disagreement. A turn that made no read carries no `prChecks` field.
 
 A worker or reviewer turn on a CLI that refuses a shell call (Copilot,
 `--no-ask-user`) can carry `"shellDenied": true`, in the dispatch envelope.
-The stream holds a refused command, or a message holds the denial text, so a
-check the turn claims may not have run. Run the validation yourself, or use
-another worker CLI. A turn with neither source carries no field, and an
+The stream holds a refused command, or a message holds the denial text as a
+fallback, so a check the turn claims may not have run. Run the validation, or
+use another worker CLI. A turn with neither source carries no field, and an
 orchestrator turn never carries it.
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head

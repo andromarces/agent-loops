@@ -39,7 +39,7 @@ Issue #2469. In the ADR 0141 probe of 2026-12-22, turn 1 and turn 2 each held on
 | `bash`, `powershell`, `shell`, `write_bash`, `write_powershell`                                              | Runs or feeds a command of the model's choice             | Yes                          | `powershell` in the local stream; the others in public tool evidence |
 | `read_bash`, `list_bash`, `stop_bash`, `read_powershell`, `list_powershell`, `stop_powershell`               | Reads, lists, or stops a shell session; starts no command | No, also with a shell marker | Public tool evidence                                                 |
 | Every other built-in name, for example `view`, `apply_patch`, `rg`, `glob`, `sql`, `web_search`, `web_fetch` | Not a shell tool (ADR 0243)                               | No                           | The local stream and ADR 0243                                        |
-| An unknown or unnamed tool                                                                                   | Not a shell tool unless the permission request marks it   | Only with that mark          | Rule above                                                           |
+| An unknown tool name                                                                                         | Not a shell tool unless the permission request marks it   | Only with that mark          | Rule above                                                           |
 
 The local stream showed `powershell` as its only shell tool. It showed no write companion and no session helper, so those names come from public tool evidence: ADR 0035 records a live `bash` capture, ADR 0243 lists `shell`, `read_powershell`, `list_powershell`, and `stop_powershell`, and the public Copilot CLI tool set names the rest. The refusal stream of the write companions was not observed.
 
@@ -68,7 +68,7 @@ No worker turn completed, so the probe produced no envelope and no event stream 
 - A parent sees a refused shell call in the result of the turn even when the assistant text does not repeat it.
 - A shell permission request can register a call with no start event, so a truncated stream that keeps that request still flags its denial. A denial with no id, and a call that no start event and no shell permission request names, set no field.
 - A model that quotes the denial text with no refused call is still flagged, because the text match stays.
-- A refused session helper starts no command and is not flagged. A POSIX helper name is unknown and is flagged only when the stream marks it.
+- A refused session helper starts no command and is not flagged: `read_bash`, `list_bash`, and `stop_bash` never set the field, and `write_bash` sets it without a marker.
 - The live envelope was not re-verified on this host, because the account refused the probe.
 
 ## Alternatives
@@ -89,5 +89,5 @@ Andro Marces
 - [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md)
 - [ADR 0141](0141-allow-the-copilot-write-tool-on-a-worker-turn.md)
 - [ADR 0243](0243-deny-the-shell-of-a-worker-turn-on-an-opt-in-run.md)
-- Implementation: `streamRefusedShell` and `SHELL_TOOL_NAMES` in `src/agents/copilot.mjs`, and tests in `tests/agents/copilot.test.mjs`. Documented in [Supported agents](../docs/reference/architecture.md#supported-agents).
+- Implementation: `streamRefusedShell`, `SHELL_COMMAND_TOOL_NAMES`, and `SHELL_SESSION_TOOL_NAMES` in `src/agents/copilot.mjs`, and tests in `tests/agents/copilot.test.mjs`. Documented in [Supported agents](../docs/reference/architecture.md#supported-agents).
 - [ADR Index](README.md)

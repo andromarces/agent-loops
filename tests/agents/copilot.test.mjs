@@ -1536,10 +1536,10 @@ test.each([
     false,
   ],
   [
-    "a denied shell call before a non-shell start",
+    "a denied shell call after a non-shell start in the other order",
     [
-      toolStart("call-shell", "powershell"),
       toolStart("call-view", "view"),
+      toolStart("call-shell", "powershell"),
       toolComplete("call-shell", DENIED),
     ],
     true,
