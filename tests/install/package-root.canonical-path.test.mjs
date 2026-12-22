@@ -376,7 +376,8 @@ test.skipIf(process.platform !== "win32")(
     const packageRoot = await aliasPath(tempRoot, target, "salias");
     // The listing holds the other name of the file, as a listing holds the long name of a short
     // segment, so the name match fails and the file-id scan runs.
-    realpathMock.readdirList = (path) => (path === tempRoot ? ["aaa-vanished", "realfile"] : null);
+    realpathMock.readdirList = (path) =>
+      basename(path) === basename(tempRoot) ? ["aaa-vanished", "realfile"] : null;
     realpathMock.lstatFail = (path) => (basename(path) === "aaa-vanished" ? "ENOENT" : null);
     const roots = { bunx: [tempRoot], yarn: [tempRoot] };
     expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(false);
@@ -394,7 +395,7 @@ test.skipIf(process.platform !== "win32")(
     await writeFile(target, "");
     const packageRoot = await aliasPath(tempRoot, target, "salias");
     realpathMock.readdirList = (path) =>
-      path === tempRoot ? ["aaa-unreadable", "realfile"] : null;
+      basename(path) === basename(tempRoot) ? ["aaa-unreadable", "realfile"] : null;
     realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
     const roots = { bunx: [tempRoot], yarn: [tempRoot] };
     expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(false);
@@ -413,7 +414,8 @@ test.skipIf(process.platform !== "win32")(
     const target = join(stableParent, "realfile");
     await writeFile(target, "");
     const packageRoot = await aliasPath(stableParent, target, "salias");
-    realpathMock.readdirList = (path) => (path === stableParent ? ["aaa-unreadable"] : null);
+    realpathMock.readdirList = (path) =>
+      basename(path) === basename(stableParent) ? ["aaa-unreadable"] : null;
     realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
     const roots = { bunx: [tempRoot], yarn: [tempRoot] };
     expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(true);
@@ -432,7 +434,8 @@ test.skipIf(process.platform !== "win32")(
     const target = join(container, "realfile");
     await writeFile(target, "");
     const tempRoot = await aliasPath(container, target, "salias");
-    realpathMock.readdirList = (path) => (path === container ? ["aaa-unreadable"] : null);
+    realpathMock.readdirList = (path) =>
+      basename(path) === basename(container) ? ["aaa-unreadable"] : null;
     realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
     realpathMock.beforeLstat = (path) =>
       basename(path) === "aaa-unreadable" && (rmSync(tempRoot), true);
