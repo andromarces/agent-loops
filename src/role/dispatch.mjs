@@ -32,6 +32,12 @@ import {
 } from "../lib/runstate.mjs";
 import { assertGitWorkTree } from "../lib/snapshot.mjs";
 import { readSparseCheckout } from "../lib/sparse-checkout.mjs";
+import {
+  createTaskIssueTracker,
+  readTaskIssueBody,
+  TASK_ISSUE_CHANGED_CHILD_LINE,
+  taskIssueRef,
+} from "../lib/task-issue.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
 import { DEFAULT_TEST_CMD_TIMEOUT_SECONDS, testCmdInput } from "../lib/test-cmd.mjs";
 import { removeAbandonedTurnTmpdir, recheckKeptTurnTmpdir } from "../lib/turn-tmpdir.mjs";
@@ -300,7 +306,28 @@ async function dispatchLocked(
     throw new RoleError(`Step budget exhausted (${state.stepsUsed}/${state.maxSteps}).`);
   }
 
-  const prompt = await readPrompt(args, stdin);
+  let prompt = await readPrompt(args, stdin);
+
+  // The body of the task issue is compared before this child turn and after a worker turn. The
+  // first successful read is the baseline, and a changed hash reaches the child prompt and the
+  // envelope once.
+  const taskIssue = taskIssueRef(state.task ?? null);
+  const issueTracker = taskIssue
+    ? createTaskIssueTracker({
+        ref: taskIssue,
+        baseline: state.taskIssue ?? null,
+        onChange: (baseline) => {
+          state.taskIssue = baseline;
+        },
+      })
+    : null;
+  const readIssue = () => readTaskIssueBody({ ref: taskIssue, cwd: args.cwd, gh, signal });
+  let taskIssueChanged = null;
+  if (issueTracker) {
+    const changedBefore = await issueTracker.read("before", readIssue);
+    if (changedBefore) prompt = `${prompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
+    taskIssueChanged = issueTracker.field();
+  }
 
   let localFiles = null;
   let localFilesDiffer = [];
@@ -412,6 +439,12 @@ async function dispatchLocked(
       gh,
       onEvent,
     });
+    // The worker turn can edit the issue body itself, so the hash is read again after it. A failed
+    // read keeps the earlier field and baseline.
+    if (issueTracker && roleName === "worker") {
+      await issueTracker.read("after", readIssue);
+      taskIssueChanged = issueTracker.field();
+    }
     // A worker envelope carries the open PR of the run branch beside the work tree state. Only a
     // caller that injects `gh` reads it, and a failed read or no match adds no field. A failed
     // turn reads it too, because the turn can commit or push before it fails (ADR 0231). A cancel
@@ -445,7 +478,11 @@ async function dispatchLocked(
     // worker turn (ADR 0122). A reviewer turn keeps the outcome of the error that ended it, so a
     // detected reviewer mutation with a cancel still halts the run.
     if (roleName === "worker") canceled = canceled || Boolean(signal?.aborted);
-    const payload = dispatchPayload(roleName, evidence);
+    if (issueTracker && roleName === "worker" && !canceled && !signal?.aborted) {
+      await issueTracker.read("after", readIssue);
+    }
+    taskIssueChanged = issueTracker?.field() ?? taskIssueChanged;
+    const payload = withTaskIssue(dispatchPayload(roleName, evidence), taskIssueChanged);
     if (firstRoleTurn && typeof refusedModel === "string") {
       refundModelRefusalStep(state, roleName);
     }
@@ -497,7 +534,7 @@ async function dispatchLocked(
     payload: withBudget(
       withSparseCheckout(
         withLocalFiles(
-          dispatchPayload(roleName, result),
+          withTaskIssue(dispatchPayload(roleName, result), taskIssueChanged),
           localFiles,
           localFilesDiffer,
           init ? null : MAX_ENTRIES,
@@ -928,6 +965,11 @@ function withLocalFiles(payload, localFiles, localFilesDiffer, differCap = MAX_E
       ? { localFilesDiffer: reportedLocalFileChanges(localFilesDiffer, differCap) }
       : {}),
   };
+}
+
+/** Adds the task issue change, when a compare point read one, to a dispatch payload. */
+function withTaskIssue(payload, field) {
+  return field ? { ...payload, taskIssueChanged: field } : payload;
 }
 
 /**

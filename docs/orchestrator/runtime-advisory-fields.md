@@ -2,6 +2,17 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a reviewer or worker envelope carries `inheritedTmpdirEntries`, a reviewer envelope carries `packageStoreEntries`, or a worker envelope carries `hookOutsideSlot`. Read it too when an envelope carries any other runtime advisory field listed below.
 
+## `taskIssueChanged`
+
+- A worker or reviewer dispatch envelope carries `taskIssueChanged` when the body hash of the task issue differs from the last recorded hash. The field is `{number, repo, when}` and never holds body text. `repo` is `owner/repo`.
+- The task issue is the first GitHub issue that the task names, as `#<digits>` or as a GitHub issue URL. A task that names no issue, or a reference that resolves to a pull request, records nothing.
+- `when` is `before-turn` when a read before the child turn found the change and no turn of this run made it, `in-turn` when a worker turn's own edit, the owner, or another process changed it, and `both` when both reads found a change.
+- The read is one bounded read-only `gh issue view`. The runtime drops `GH_REPO`, so a bare number resolves the work tree repository.
+- A failed, canceled, or timed-out read warns, changes nothing, and gives no field. An absent field then proves nothing, and it does not replace the stored hash.
+- The interactive run keeps `{number, repo, bodySha256}` in its state file. A state file without it keeps working and records no baseline. A continued headless run takes a new baseline at its start, so an edit made before the continuation is not reported.
+- The runtime cannot tell who made an in-turn change: the worker's own edit, the owner, and another process all look the same.
+- When a read before a turn finds a change, the child prompt says that the issue body changed and to read the live issue again before acting.
+
 ## `sharedGitChanged`
 
 - The `sharedGitChanged` field also names the shared `core.bare`, `core.worktree`, and `extensions.*` config keys.

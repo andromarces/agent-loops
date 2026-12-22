@@ -262,6 +262,7 @@ Apply these parent rules:
     for it.
 - A worker envelope carries `hookOutsideSlot` for a hooked commit or push outside any slot
   interval. Advisory: report it under `notes`, with no `open` item and no reject.
+- A dispatch envelope carries `taskIssueChanged` when the body of the task issue changed during the run. Before the next decision on scope, and before the reviewer turn, read the live issue body again and compare it with the text that you last read. That read is a status read. The detail is in [Runtime advisory fields](orchestrator/runtime-advisory-fields.md).
 - Treat an accept without a non-empty checks value as not accepted. Only the reviewer
   checks value is a gate input, so a worker checks value is reported evidence and
   never an accept.

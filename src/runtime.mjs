@@ -41,6 +41,12 @@ import {
 } from "./lib/evidence/turn-evidence.mjs";
 import { decide } from "./orchestrator.mjs";
 import { testCmdInput } from "./lib/test-cmd.mjs";
+import {
+  createTaskIssueTracker,
+  readTaskIssueBody,
+  TASK_ISSUE_CHANGED_CHILD_LINE,
+  taskIssueRef,
+} from "./lib/task-issue.mjs";
 import { initialPrompt, planModeRetryPrompt, resultPrompt } from "./prompts/orchestrator.mjs";
 
 /**
@@ -194,6 +200,14 @@ export async function runLoop(options) {
   const sandboxMode = reviewer?.kind === "codex" ? reviewerSandbox : null;
 
   const earlierDeclaredPr = continued ? earlierPr : null;
+
+  // The task issue body is hashed at the start and compared before each child turn and after each
+  // worker turn. A continued run takes a new baseline at its start.
+  const taskIssue = taskIssueRef(task);
+  const issueTracker = taskIssue ? createTaskIssueTracker({ ref: taskIssue }) : null;
+  const readIssue = () =>
+    readTaskIssueBody({ ref: taskIssue, cwd, gh, signal, timeoutMs: readTimeoutMs });
+  if (issueTracker) await issueTracker.read("start", readIssue);
 
   // A continued run keeps the PR that the earlier run declared. The CLI refuses a conflict first,
   // and this check holds for any other caller, before the first child spawn.
@@ -457,6 +471,16 @@ export async function runLoop(options) {
 
     stepsUsed += 1;
     const isWorkerDispatch = action.action === "run_worker";
+    // A change read before this turn reaches the child of the same turn, and later the parent.
+    let taskIssueChanged = null;
+    let childPrompt = action.prompt;
+    if (issueTracker) {
+      // One child turn is one report, so the earlier turn's flags do not carry over.
+      issueTracker.reset();
+      const changedBefore = await issueTracker.read("before", readIssue);
+      if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
+      taskIssueChanged = issueTracker.field();
+    }
     const targetRole = isWorkerDispatch ? worker : reviewer;
     const roleName = isWorkerDispatch ? "worker" : "reviewer";
     const sendWorkerNote =
@@ -474,7 +498,7 @@ export async function runLoop(options) {
         agents,
         role: targetRole,
         roleName,
-        prompt: action.prompt,
+        prompt: childPrompt,
         task,
         workerNote: sendWorkerNote ? pendingWorkerNotes.join("\n\n") : null,
         cwd,
@@ -530,6 +554,10 @@ export async function runLoop(options) {
       latestChildReport = result.report;
     }
     onEvent({ type: "result", role: roleName, result, stepsUsed });
+    if (issueTracker && isWorkerDispatch) {
+      await issueTracker.read("after", readIssue);
+      taskIssueChanged = issueTracker.field();
+    }
     if (isWorkerDispatch) {
       if (result.timedOut === true) {
         workerTimeoutStreak += 1;
@@ -605,6 +633,7 @@ export async function runLoop(options) {
       workerModelSwitched,
       declaredPr: newlyDeclared,
       undeclaredPr: newlyUndeclared,
+      taskIssueChanged,
       mode,
       orchestratorKind: orchestrator?.kind ?? null,
       timeout,

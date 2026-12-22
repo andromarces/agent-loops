@@ -236,3 +236,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — accepted
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — accepted
 - 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
+- 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — accepted

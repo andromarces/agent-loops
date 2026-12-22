@@ -1,0 +1,159 @@
+import { expect, test, vi } from "vite-plus/test";
+
+// Answers `git` from memory, so a case starts no `git` process.
+const gitDouble = vi.hoisted(() => ({ answer: null }));
+vi.mock("execa", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    execa: (command, args, options) =>
+      gitDouble.answer && command === "git"
+        ? gitDouble.answer(command, args, options)
+        : real.execa(command, args, options),
+  };
+});
+
+import { runLoop } from "../src/runtime.mjs";
+import { scripted } from "./agent-doubles.mjs";
+import { removePath } from "./fs-helpers.mjs";
+import { cleanRepoGit, createCleanRepoDir } from "./git-helpers.mjs";
+
+const REPORT =
+  "```agent-loop-report\n" +
+  JSON.stringify({ conclusion: "done", why: "ok", blockers: "none" }) +
+  "\n```";
+const ACCEPT =
+  "```agent-loop-report\n" +
+  JSON.stringify({
+    conclusion: "done",
+    why: "ok",
+    blockers: "none",
+    checks: "ran",
+    verdict: "accept",
+  }) +
+  "\n```";
+const SUMMARY = { changed: "a", verified: "b", deferred: "c", notDone: "d", open: "e" };
+const finish = JSON.stringify({ action: "finish", summary: SUMMARY });
+
+// One gh double for the task issue read and the undeclared-PR read after a worker turn.
+function issueGh(bodyRef, calls = []) {
+  return async (args) => {
+    calls.push(args.join(" "));
+    if (args[0] === "issue" && args[1] === "view") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          body: bodyRef.body,
+          url: "https://github.com/owner/repo/issues/2485",
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "repo" && args[1] === "view") {
+      return { status: 0, stdout: "owner/repo", stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return { status: 0, stdout: "[]", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: `unmatched: ${args.join(" ")}` };
+  };
+}
+
+const roles = () => ({
+  orchestrator: { kind: "orch", sessionId: null },
+  worker: { kind: "work", sessionId: null },
+  reviewer: { kind: "rev", sessionId: null },
+});
+
+// Usefulness: verifies an unchanged task issue adds no field and no rule to the parent prompt.
+test("an unchanged task issue adds no taskIssueChanged rule", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const orch = scripted([JSON.stringify({ action: "run_worker", prompt: "go" }), finish]);
+    const work = scripted([REPORT]);
+    await runLoop({
+      task: "Address #2485.",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      gh: issueGh(bodyRef),
+      roles: roles(),
+      agents: { orch, work, rev: scripted([]) },
+    });
+    expect(orch.recorded[1].prompt).not.toContain("taskIssueChanged");
+    expect(work.recorded[0].prompt).not.toContain("task issue body changed");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a change before the reviewer turn reaches the reviewer prompt, is reported
+// once as before-turn, and is not reported again on the next turn.
+test("a change before a reviewer turn reaches it and is reported once", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const orch = scripted([
+      JSON.stringify({ action: "run_worker", prompt: "go" }),
+      () => {
+        bodyRef.body = "owner changed the requirement";
+        return JSON.stringify({ action: "run_reviewer", prompt: "review" });
+      },
+      finish,
+    ]);
+    const work = scripted([REPORT]);
+    const rev = scripted([ACCEPT]);
+    await runLoop({
+      task: "Address #2485.",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      gh: issueGh(bodyRef),
+      roles: roles(),
+      agents: { orch, work, rev },
+    });
+    expect(rev.recorded[0].prompt).toContain(
+      "The task issue body changed since the last read. Read the live issue again before you act.",
+    );
+    expect(orch.recorded[2].prompt).toContain('"when":"before-turn"');
+    expect(orch.recorded[2].prompt).toContain("dispatch a child to read the live issue body");
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a worker turn that edits the issue body reports in-turn, with no change
+// line in its own prompt.
+test("a change in a worker turn is reported as in-turn", async () => {
+  gitDouble.answer = cleanRepoGit;
+  const repo = await createCleanRepoDir();
+  try {
+    const bodyRef = { body: "owner text" };
+    const orch = scripted([JSON.stringify({ action: "run_worker", prompt: "go" }), finish]);
+    const work = scripted([
+      () => {
+        bodyRef.body = "worker replaced text";
+        return REPORT;
+      },
+    ]);
+    await runLoop({
+      task: "Address #2485.",
+      cwd: repo,
+      maxSteps: 5,
+      copyLocalFiles: false,
+      gh: issueGh(bodyRef),
+      roles: roles(),
+      agents: { orch, work, rev: scripted([]) },
+    });
+    expect(work.recorded[0].prompt).not.toContain("task issue body changed");
+    expect(orch.recorded[1].prompt).toContain('"when":"in-turn"');
+  } finally {
+    gitDouble.answer = null;
+    await removePath(repo);
+  }
+});
