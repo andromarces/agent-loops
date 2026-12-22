@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md) in part: decision 2's rule that a resumed delta with the body-edit gate closed is byte-identical to the one before that ADR. It is replaced as far as it bars the turn time limit. Decision 2's short whole-change rule for an open gate stays in force. Every other decision stays in force.
 
 ## Supersedes
 
@@ -25,7 +27,7 @@ The resumed worker turn sends the ADR 0256 delta. That delta did not restate the
 ## Decision
 
 1. **Whole-change rule on a full worker turn.** The pull request body and title describe the whole change of the pushed head against the base branch. They serve a reader who saw no earlier head. A fix turn adds to or corrects that description. It never replaces it with the fix. No word refers to an earlier head. The body keeps its scope, and it holds no revision log.
-2. **Short rule on a resumed worker turn.** The delta holds one short sentence of the same rule. It renders when the run can hold an open pull request: a known PR or an issue task. That is the body-edit gate of ADR 0260. It renders on every such resumed turn, whether or not the body-edit mark is set. With that gate closed, the delta is byte-identical to the one before this ADR.
+2. **Short rule on a resumed worker turn.** The delta holds one short sentence of the same rule. It renders when the run can hold an open pull request: a known PR or an issue task. That is the body-edit gate of ADR 0260. It renders on every such resumed turn, whether or not the body-edit mark is set. With that gate closed, the delta is byte-identical to the one before this ADR. _As far as this rule bars the turn time limit, it is superseded by [ADR 0307](0307-state-the-worker-turn-time-limit.md)._
 3. **Reviewer completeness check.** For pull request work, a body or title that leaves out the main change is a blocker. A contradicted claim is a blocker too. A missing minor detail goes in `Notes`, as a wording or style finding does. The check stays absent when no pull request is named, on full and resumed turns.
 4. **Same rule in the parent text.** The headless orchestrator prompt states the rule. The orchestrator and role docs state it too. Each replaces the older sentence in place.
 

@@ -8,6 +8,10 @@ accepted
 
 This ADR partially supersedes [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md) decision 2's delta content rule. The replaced part is the list of delta content. It is replaced as far as it lists the delta content and leaves out the turn time limit. The rule applies to a resumed worker turn whose run has a limit. Decision 2's other content stays in force: the turn prompt, the worker note, the temporary-directory rule, the first-turn rules line, and the report-record restatement. The body-edit rules that ADR 0270 adds stay in force. Every other decision stays in force.
 
+This ADR partially supersedes [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md) decision 6 in two parts. The first replaced part is the rule that no other prompt byte changes on a resumed worker turn. It is replaced as far as it bars the turn time limit. The second is the rule that a first turn has no other change to its content. It is replaced as far as it bars the turn time limit. The rule that the ADR 0260 gate governs the body-edit rules on a first turn stays in force. Every other decision stays in force.
+
+This ADR partially supersedes [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md) decision 2's rule that a resumed delta with the body-edit gate closed is byte-identical to the one before that ADR. It is replaced as far as it bars the turn time limit. Decision 2's short whole-change rule for an open gate stays in force. Every other decision stays in force.
+
 ## Date
 
 2026-12-22
@@ -24,7 +28,7 @@ The worker prompt stated no turn limit. Its rules bounded CI waits and long test
 
 1. **Take the value from the run.** The limit is the `--timeout` of the run in seconds, passed from the run configuration into `workerPrompt`. No hard-coded default appears in the prompt text. A run with `--timeout 0` has no limit: its prompt states none and carries no part of this rule.
 2. **State one short rule on a full worker turn.** The rule states the limit, tells the worker to bound a probe of unknown size, and tells it to end with its report record and partial results before the limit. It renders on the first turn, a replaced conversation, a missing-session rerun, a fresh-session checkpoint, and the preamble turn.
-3. **State the value on a resumed worker turn.** The delta holds one short clause with the limit value only. A headless continuation can resume a worker session with another `--timeout`, so the value must be correct on each turn. This partially supersedes the delta content list of ADR 0256 decision 2, as ADR 0284 does.
+3. **State the value on a resumed worker turn.** The delta holds one short clause with the limit value only. A headless continuation can resume a worker session with another `--timeout`, so the value must be correct on each turn. This partially supersedes the delta content list of ADR 0256 decision 2, the no-other-prompt-byte rule of ADR 0270 decision 6, and the byte-identical rule of ADR 0284 decision 2.
 4. **Leave the other roles unchanged.** The orchestrator and reviewer prompts do not carry the rule. It is a worker rule only.
 5. **Pass the value on both paths.** The interactive role dispatch and the headless run both pass the configured value. A batch loop uses the headless path.
 6. **Keep the text minimal.** The Prompt Cost rules of `AGENTS.md` apply. The rule is short because it repeats on every turn. Code cannot cover the case: only the worker can bound its own probe and report before the kill.
@@ -51,6 +55,7 @@ Andro Marces
 - [Issue #2484: Tell the worker its turn time limit](https://github.com/andromarces/agent-loops/issues/2484)
 - [Pull request #2494: State the worker turn time limit](https://github.com/andromarces/agent-loops/pull/2494)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
+- [ADR 0270](0270-send-the-worker-body-edit-rules-once-when-the-gate-opens-in-a-resumed-session.md)
 - [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md)
 - Code: `workerPrompt` in `src/prompts/worker.mjs`, `workerTurnLimitRule` in `src/prompts/rules.mjs`, and `runChild` in `src/child-turn.mjs`
 - Tests: `tests/prompts/worker.test.mjs`, `tests/role/index.init.test.mjs`, and `tests/runtime.test.mjs`
