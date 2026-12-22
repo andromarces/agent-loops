@@ -24,22 +24,24 @@ Issue #2469. In the ADR 0141 probe of 2026-12-22, turn 1 and turn 2 each held on
 
 ## Decision
 
-1. **The denial event of the shell call sets the field.** The Copilot adapter reads `tool.execution_start` with `data.toolCallId` and `data.toolName`, and `tool.execution_complete` with `data.toolCallId`, `data.success`, and `data.error.code`. A completion with `success` false and `error.code` `denied` is matched to its own start event by `toolCallId`, never by position or by proximity. A matching call that is a shell tool sets `state.shellDenied`.
-2. **The text match stays a second source.** An assistant message that holds the denial text still sets the field, so an older CLI that reports the denial only in its text keeps its signal. One log warning covers a turn that has both sources.
-3. **The shell tools are named from evidence.** They are `bash` (the POSIX shell of the ADR 0035 stream), `powershell` (the Windows shell of the recorded streams), and `shell` (the tool name that ADR 0243 records beside its `shell` permission kind). The session helpers `read_powershell`, `list_powershell`, and `stop_powershell` read, list, or stop a shell session and start no command, so a refused one does not set the field. No recorded stream names a POSIX helper, so such a name is unknown.
-4. **An unknown tool name is not a shell tool unless the stream marks it.** The stream marks a shell request with `permission.requested.data.permissionRequest.kind` `shell` for the same `toolCallId`, or with `data.shellToolInfo` on the start event. Every other built-in tool, such as `view`, `apply_patch`, `rg`, `glob`, `web_search`, or `web_fetch`, is not a shell tool (ADR 0243).
-5. **A malformed event never throws and never sets the field.** A missing or non-string `toolCallId`, a non-object `data`, `error`, or `permissionRequest`, and a start with no tool name are ignored.
+1. **The denial event of the shell call sets the field.** The Copilot adapter reads `tool.execution_start` with `data.toolCallId` and `data.toolName`, and `tool.execution_complete` with `data.toolCallId`, `data.success`, and `data.error.code`. A completion with `success` false and `error.code` `denied` is matched to its own call by `toolCallId`, never by position or by proximity. A matching call that is a shell tool sets `state.shellDenied`. A `permission.requested` of kind `shell` can register a call with no start event.
+2. **The text match stays as a fallback.** An assistant message that holds the denial text still sets the field, so an older CLI that reports the denial only in its text keeps its signal. One log warning covers a turn that has both sources, and its wording covers a refusal by a deny rule as well as one with no approval.
+3. **The shell tools are named from evidence.** The tools that run or feed a command are `bash`, `powershell`, `shell`, `write_bash`, and `write_powershell`: a refusal of one sets the field. The session helpers `read_bash`, `list_bash`, `stop_bash`, `read_powershell`, `list_powershell`, and `stop_powershell` read, list, or stop a shell session and start no command, so a refusal of one sets no field, also when the stream marks that call as the shell permission kind.
+4. **An unknown tool name is not a shell tool unless the permission request marks it.** A `permission.requested` whose `data.permissionRequest.kind` is `shell` registers that `toolCallId` as a shell call. Every other built-in tool, such as `view`, `apply_patch`, `rg`, `glob`, `web_search`, or `web_fetch`, is not a shell tool (ADR 0243).
+5. **A malformed event never throws and never sets the field.** A start event with an absent or non-string `toolName` registers no call, also when `shellToolInfo` is an object. A start or completion with an absent or non-string `toolCallId` registers nothing, and a non-object `data`, `error`, or `permissionRequest` is ignored.
 6. **A failed command that ran is not a denial.** A completion with `error.code` `failure` (a nonzero exit) sets no field, whatever the tool.
-7. **The flag stays advisory.** A denial does not fail the turn. The field name, its envelope, and its clearing between turns stay the same, and a turn with no refused shell call carries no field.
+7. **The flag stays advisory, and the text is a fallback.** The field appears when the stream holds a refused shell call, or when an assistant message holds the denial text. The text source is a fallback, so a model that quotes the text with no refused shell call also sets the field. A turn with neither source carries no field. A denial does not fail the turn. The field name, its envelope, and its clearing between turns stay the same.
 
 ### Shell tool classification
 
-| Built-in tool                                                                                                | Effect                                                                            | Sets the field on a denial |
-| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------- |
-| `bash`, `powershell`, `shell`                                                                                | Runs a command of the model's choice                                              | Yes                        |
-| `read_powershell`, `list_powershell`, `stop_powershell`                                                      | Reads, lists, or stops a shell session; starts no command                         | No                         |
-| Every other built-in name, for example `view`, `apply_patch`, `rg`, `glob`, `sql`, `web_search`, `web_fetch` | Not a shell tool (ADR 0243)                                                       | No                         |
-| An unknown or unnamed tool                                                                                   | Not a shell tool unless the stream marks the request as the shell permission kind | Only with that mark        |
+| Built-in tool                                                                                                | Effect                                                    | Sets the field on a denial   | Evidence                                                             |
+| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | ---------------------------- | -------------------------------------------------------------------- |
+| `bash`, `powershell`, `shell`, `write_bash`, `write_powershell`                                              | Runs or feeds a command of the model's choice             | Yes                          | `powershell` in the local stream; the others in public tool evidence |
+| `read_bash`, `list_bash`, `stop_bash`, `read_powershell`, `list_powershell`, `stop_powershell`               | Reads, lists, or stops a shell session; starts no command | No, also with a shell marker | Public tool evidence                                                 |
+| Every other built-in name, for example `view`, `apply_patch`, `rg`, `glob`, `sql`, `web_search`, `web_fetch` | Not a shell tool (ADR 0243)                               | No                           | The local stream and ADR 0243                                        |
+| An unknown or unnamed tool                                                                                   | Not a shell tool unless the permission request marks it   | Only with that mark          | Rule above                                                           |
+
+The local stream showed `powershell` as its only shell tool. It showed no write companion and no session helper, so those names come from public tool evidence: ADR 0035 records a live `bash` capture, ADR 0243 lists `shell`, `read_powershell`, `list_powershell`, and `stop_powershell`, and the public Copilot CLI tool set names the rest. The refusal stream of the write companions was not observed.
 
 ## Evidence
 
@@ -64,7 +66,7 @@ No worker turn completed, so the probe produced no envelope and no event stream 
 ## Consequences
 
 - A parent sees a refused shell call in the result of the turn even when the assistant text does not repeat it.
-- The match needs the start event of the same `toolCallId`. A truncated stream that loses the start event, or a denial with no id, sets no field.
+- A shell permission request can register a call with no start event, so a truncated stream that keeps that request still flags its denial. A denial with no id, and a call that no start event and no shell permission request names, set no field.
 - A model that quotes the denial text with no refused call is still flagged, because the text match stays.
 - A refused session helper starts no command and is not flagged. A POSIX helper name is unknown and is flagged only when the stream marks it.
 - The live envelope was not re-verified on this host, because the account refused the probe.
