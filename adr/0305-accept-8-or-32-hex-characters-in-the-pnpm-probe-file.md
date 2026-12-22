@@ -37,6 +37,7 @@ Andro Marces
 ## Links
 
 - [Issue #2483](https://github.com/andromarces/agent-loops/issues/2483)
+- [Pull request #2493](https://github.com/andromarces/agent-loops/pull/2493)
 - [ADR 0291](0291-leave-the-pnpm-probe-file-out-of-the-in-turn-field.md) (decision 1 partially superseded)
 - Implementation: `startMainWorkTreeWatch` in `src/lib/evidence/main-work-tree-watch.mjs`
 - Documented in [runtime advisory fields](../docs/orchestrator/runtime-advisory-fields.md)
