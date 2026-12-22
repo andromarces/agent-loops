@@ -7,14 +7,14 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 
 // `npx` installs the package under `<npm-cache>/_npx/<hash>/node_modules` and
 // `pnpm dlx` under `<pnpm-home>/dlx/<hash>/<work>/node_modules`. `bunx` installs
-// it under `<tmp>/bunx-<uid>-<package>/node_modules`, and `yarn dlx` into a zip
-// under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that yarn deletes when the command
-// ends. On Linux, Bun 1.5.0 used its default `<home>/.bun/install/cache/.bunx-<uid>`
-// cache, which the match below does not cover, so `install` does not refuse it
-// (#2478); `BUN_INSTALL_CACHE_DIR` changes that location, and Bun 1.5.0 was not
-// observed on macOS. `<tmp>` is the system temporary directory, not a runner cache. The
-// runner or the OS can delete each directory at any time. A global install, a
-// project `node_modules`, and a linked clone all keep a stable package root.
+// it under `<tmp>/bunx-<uid>-<package>/node_modules`, under
+// `%LOCALAPPDATA%\bun-temp` on Windows, and under a `.bunx-<uid>` cache that is
+// `<home>/.bun/install/cache` by default and `BUN_INSTALL_CACHE_DIR` when set.
+// `yarn dlx` installs into a zip under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that
+// yarn deletes when the command ends. `<tmp>` is the system temporary directory,
+// not a runner cache. The runner or the OS can delete each directory at any time.
+// A global install, a project `node_modules`, and a linked clone all keep a
+// stable package root.
 // The match compares canonical paths, so a link, a `..` segment, or on Windows
 // an 8.3 short segment in the package root or a temporary root does not change
 // the result.
@@ -24,7 +24,11 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
+// The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
+const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
 const BUNX_TEMP_DIR = /^bunx-\d+-[^@]+@[^@]+$/;
+// A bunx package from a tarball, whose name holds a second @.
+const BUNX_TARBALL_TEMP_DIR = /^bunx-\d+-[^@]+@tarball@[^@]+$/;
 const BUNX_SCOPE_TEMP_DIR = /^bunx-\d+-@[^@]+$/;
 const BUNX_SCOPED_VERSION_DIR = /^[^@]+@[^@]+$/;
 const YARN_DLX_XFS_DIR = /^xfs-[0-9a-f]+$/;
@@ -216,13 +220,19 @@ function spellings(path, platform, failures, related = () => false) {
 /**
  * The temporary roots: yarn dlx uses `os.tmpdir()`, bunx also uses `/tmp`. A Codex turn replaces
  * `os.tmpdir()` with a private directory when the runtime creates one, so the temporary
- * directories that the turn inherited count too.
+ * directories that the turn inherited count too. On Windows, an existing
+ * `%LOCALAPPDATA%\bun-temp` is a bunx root only. An unset, empty, or relative
+ * `LOCALAPPDATA` adds no root.
  */
 function temporaryRoots() {
   const { valid, paths } = readInheritedTmpdirs();
   const yarn = [tmpdir(), ...paths];
+  const localAppData = process.platform === "win32" ? process.env.LOCALAPPDATA : undefined;
+  const bunTemp =
+    localAppData && win32.isAbsolute(localAppData) ? win32.join(localAppData, "bun-temp") : null;
+  const extraBunx = bunTemp !== null && existsSync(bunTemp) ? [bunTemp] : [];
   // An invalid list hides the ancestors, so `invalid` makes the check refuse every root.
-  return { yarn, bunx: [...yarn, "/tmp"], invalid: !valid };
+  return { yarn, bunx: [...yarn, "/tmp", ...extraBunx], invalid: !valid };
 }
 
 /**
@@ -244,26 +254,31 @@ function presentPrefixes(packageRoot, platform) {
 }
 
 /**
- * True when the package root sits in an npx or pnpm dlx cache: the cache
- * directory, a hash directory, then `node_modules`. On Windows the match folds
- * case, because an existing `_NPX` or `DLX` directory keeps its spelling.
+ * True when the package root sits in an npx, pnpm dlx, or bunx cache: a
+ * `.bunx-<uid>` directory with `node_modules` below it, or the cache directory, a
+ * hash directory, then `node_modules`. On Windows the match folds case, because
+ * an existing `_NPX`, `DLX`, or `.BUNX-<uid>` directory keeps its spelling.
  */
 function isCacheRoot(packageRoot, platform) {
   const segments = splitPath(platform === "win32" ? packageRoot.toLowerCase() : packageRoot);
+  const nodeModulesBelow = (index) => segments.slice(index + 1).includes("node_modules");
+  for (let i = 0; i < segments.length; i++) {
+    if (BUNX_CACHE_DIR.test(segments[i]) && nodeModulesBelow(i)) return true;
+  }
   for (let i = 0; i < segments.length - 2; i++) {
     if (!EPHEMERAL_CACHE_DIRS.has(segments[i])) continue;
     if (!/^[0-9a-f]{16,}$/.test(segments[i + 1])) continue;
-    if (segments.slice(i + 2).includes("node_modules")) return true;
+    if (nodeModulesBelow(i + 1)) return true;
   }
   return false;
 }
 
 /**
  * True when the package root sits in a bunx or yarn dlx layout directly under a
- * temporary root. The layout is `bunx-<uid>-<name>@<version>` (or
- * `bunx-<uid>-@<scope>` then `<name>@<version>`) then `node_modules`, or
- * `xfs-<hex>` then `dlx-<pid>` with `node_modules` below. The same layout under a
- * stable parent does not match.
+ * temporary root. The layout is `bunx-<uid>-<name>@<version>`, the tarball form
+ * `bunx-<uid>-<name>@tarball@<hash>` (or `bunx-<uid>-@<scope>` then
+ * `<name>@<version>`) then `node_modules`, or `xfs-<hex>` then `dlx-<pid>` with
+ * `node_modules` below. The same layout under a stable parent does not match.
  */
 function isTempRunnerRoot(packageRoot, platform, tempRoots) {
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
@@ -274,7 +289,9 @@ function isTempRunnerRoot(packageRoot, platform, tempRoots) {
   const under = (roots, i) => roots.includes(segments.slice(0, i).join("/"));
   return segments.some((segment, i) => {
     const next = segments[i + 1] ?? "";
-    if (BUNX_TEMP_DIR.test(segment)) return under(bunxRoots, i) && next === "node_modules";
+    if (BUNX_TEMP_DIR.test(segment) || BUNX_TARBALL_TEMP_DIR.test(segment)) {
+      return under(bunxRoots, i) && next === "node_modules";
+    }
     if (BUNX_SCOPE_TEMP_DIR.test(segment)) {
       return (
         under(bunxRoots, i) &&

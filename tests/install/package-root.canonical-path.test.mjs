@@ -566,6 +566,11 @@ test.skipIf(process.platform !== "win32")(
 
 const RUNNER_BUNX_LAYOUT = ["bunx-501-@andromarces", "agent-loops@0.5.0", "node_modules", "pkg"];
 const RUNNER_BUNX_UNSCOPED_LAYOUT = ["bunx-501-ccstatusline@latest", "node_modules", "pkg"];
+const BUNX_CACHE_LAYOUTS = [
+  [".bunx-501", "@", "andromarces-agent-loops-0.5.0.tgz", "node_modules", "agent-loop"],
+  [".bunx-501", "@andromarces", "agent-loops@0.5.0", "node_modules", "@andromarces", "agent-loops"],
+];
+const BUNX_TARBALL_LAYOUT = ["bunx-501-pkg@tarball@0123456789abcdef", "node_modules", "pkg"];
 const RUNNER_YARN_LAYOUT = [
   "xfs-8de51b90",
   "dlx-31536",
@@ -641,6 +646,78 @@ test("a bunx or yarn dlx layout under a stable parent is not refused", () => {
     expect(isEphemeralPackageRoot(packageRoot), packageRoot).toBe(false);
   }
 });
+
+// Usefulness: verifies #2478 — a bunx package root inside a `.bunx-<uid>` cache is refused under any parent, for the default Linux cache, a cache that BUN_INSTALL_CACHE_DIR moves, and both observed folder layouts; a non-numeric look-alike or a folder with no node_modules below stays accepted.
+test("a bunx .bunx-<uid> cache is refused under any parent", () => {
+  const roots = { bunx: [], yarn: [] };
+  for (const cache of [
+    join("home", "user", ".bun", "install", "cache"),
+    join("mnt", "moved-bun-cache"),
+  ]) {
+    for (const layout of BUNX_CACHE_LAYOUTS) {
+      const packageRoot = join(cache, ...layout);
+      expect(isEphemeralPackageRoot(packageRoot, "linux", roots), packageRoot).toBe(true);
+    }
+  }
+  for (const packageRoot of [
+    join("home", "user", ".bun", "install", "cache", ".bunx-501", "pkg"),
+    join("home", "user", ".bun", "install", "cache", ".bunx-tools", "node_modules", "pkg"),
+  ]) {
+    expect(isEphemeralPackageRoot(packageRoot, "linux", roots), packageRoot).toBe(false);
+  }
+});
+
+// Usefulness: verifies #2478 — the tarball form of a bunx folder is refused under every bunx root, and not under a stable parent, since the second @ must not hide the layout.
+test("a tarball bunx folder is refused under every bunx root", () => {
+  const roots = ["/tmp", "/var/tmp", join("home", "user", ".cache")];
+  const temp = { bunx: roots, yarn: [] };
+  for (const root of roots) {
+    const packageRoot = join(root, ...BUNX_TARBALL_LAYOUT);
+    expect(isEphemeralPackageRoot(packageRoot, "linux", temp), packageRoot).toBe(true);
+  }
+  const stable = join("home", "user", "projects", ...BUNX_TARBALL_LAYOUT);
+  expect(isEphemeralPackageRoot(stable, "linux", temp), stable).toBe(false);
+});
+
+// Usefulness: verifies #2478 — on Windows %LOCALAPPDATA%\bun-temp is a bunx root only when the value is absolute and the folder exists, and it is not a yarn dlx root; a scoped bunx layout there is refused with case folded, while an unset, empty, or relative value adds no root.
+test.skipIf(process.platform !== "win32")(
+  "a Windows bunx layout under LOCALAPPDATA bun-temp is refused",
+  async () => {
+    const base = await scratch();
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    const saved = process.env.LOCALAPPDATA;
+    const setLocalAppData = (value) => {
+      if (value === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = value;
+    };
+    try {
+      // bun-temp does not exist yet: no root is added, so a stable root stays accepted.
+      for (const value of [base, "", "relative", undefined]) {
+        setLocalAppData(value);
+        expect(installRefusal(stable), String(value)).toBe(null);
+      }
+      const bunTemp = join(base, "bun-temp");
+      const layout = ["bunx-501-@andromarces", "agent-loops@latest", "node_modules", "pkg"];
+      await mkdir(join(bunTemp, ...layout), { recursive: true });
+      // An unset, empty, or relative value adds no root: the layout sits under a stable parent.
+      for (const value of [undefined, "", "relative"]) {
+        setLocalAppData(value);
+        expect(isEphemeralPackageRoot(join(bunTemp, ...layout)), String(value)).toBe(false);
+      }
+      setLocalAppData(base);
+      expect(installRefusal(join(bunTemp, ...layout))).toBe(EPHEMERAL_ROOT_MESSAGE);
+      const upper = join(base, "BUN-TEMP", ...layout.map((segment) => segment.toUpperCase()));
+      expect(isEphemeralPackageRoot(upper), upper).toBe(true);
+      const yarnLayout = join(bunTemp, ...YARN_LAYOUT, "pkg");
+      await mkdir(yarnLayout, { recursive: true });
+      expect(installRefusal(yarnLayout), yarnLayout).toBe(null);
+    } finally {
+      if (saved === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = saved;
+    }
+  },
+);
 
 // Usefulness: verifies #207 and #625 on Windows — every runner layout compares case-insensitively there, and only there.
 test("windows folds case for every runner layout", () => {
