@@ -48,6 +48,11 @@ A second run on the same PR produced a failing check. Commit `86de92b` (`86de92b
 
 The live case where `gh pr checks` still lists a failure of an earlier head for the PR was not reproduced: after the fix push, `gh pr checks` listed no check at all, so `prFailures` stayed absent. The `prFailures` placement for a failure that `checks` of `head` does not show is covered by `tests/lib/checks/check-wait.test.mjs` only.
 
+Free-plan unreadable-source run (2026-12-22, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.4.0, gh 2.108.0, agent-loop 0.10.0, source `00fde127`). The target was the private repository `andromarces/agent-loops-live-tests` on the GitHub Free plan, with no workflow and no required check on `main`. PR 1 had head `cf03bcf039de77f41645cfcf74ffaddac3913f7a`. The `rules/branches/main`, `rulesets`, and `branches/main/protection` reads each answered HTTP 403 with `Upgrade to GitHub Pro or make this repository public to enable this feature.`, and `gh pr checks 1 --required` exited 1 with no stdout and `no checks reported on the 'probe/free-plan' branch`.
+
+- `role wait-checks --pr 1 --head cf03bcf… --timeout 120` exited 1 after 4.1 s, not at the 120 s bound, with `{"status":"error","error":"gh pr checks 1 --required reported no checks, but repository rulesets and classic branch protection did not state that it holds no required check, so the required checks of PR 1 are unresolved."}`. It carried no `timedOut`.
+- `role finish --cwd <work tree> --require-ci 1` exited 1 with `{"status":"error","error":"Finish refused: the repository rulesets could not be read, so the gate cannot tell which required checks the base branch requires."}`. The finish left the state file unchanged and ran no child turn.
+
 ## Alternatives
 
 1. **Use `readRequiredChecks` directly**: rejected. It judges the evaluated commit rather than the head, returns names only, withholds a pass on the clean-tree and merge-state rules, has its own timeout, and has no `--all` or `noRequiredChecks`. The wait shares its source-resolution rule instead.
