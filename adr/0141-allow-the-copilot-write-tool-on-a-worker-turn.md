@@ -4,7 +4,7 @@
 
 accepted
 
-Partially supersedes [ADR 0035: State that a Copilot worker cannot run shell commands and flag a denied call](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md) decision 1. Decisions 2 to 5 of ADR 0035 hold, and both ADRs record the partial supersession.
+Partially supersedes [ADR 0035: State that a Copilot worker cannot run shell commands and flag a denied call](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md) decision 1. Decisions 2 to 4 of ADR 0035 hold, and decision 5's text match holds as a second source. [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) replaces the text-only part of decision 5. Both ADRs record the partial supersession.
 
 ## Date
 
@@ -26,7 +26,7 @@ The CLI auto-updated from 1.0.110-3 to 1.0.111-0 between turns 1 and 2, so turn 
 
 1. A Copilot turn that is not read-only passes `--allow-tool write`. The adapter adds no shell rule.
 2. A reviewer turn and an orchestrator turn stay read-only and keep `--deny-tool write`.
-3. No shell allow rule is added. ADR 0035 decisions 2 to 5 hold, so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not guaranteed: the live probe recorded one refused shell call and one that ran (Consequences).
+3. No shell allow rule is added. ADR 0035 decisions 2 to 4 hold, and decision 5's text match holds as a second source ([ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md)), so a Copilot worker turn still cannot rely on a shell command. A shell call under the rule is not guaranteed: the live probe recorded one refused shell call and one that ran (Consequences).
 4. ADR 0035 decision 1 no longer holds for a worker turn. Its `--allow-all-tools` rejection stands.
 
 ## Consequences
@@ -34,7 +34,7 @@ The CLI auto-updated from 1.0.110-3 to 1.0.111-0 between turns 1 and 2, so turn 
 - A Copilot worker created `note.txt` with the `create` tool under the runtime arguments on CLI 1.0.111-0. A later live probe on CLI 1.0.130-1 modified a committed file with `apply_patch` and ran a shell write under the same rule (below).
 - The rule is not scoped by path, so it matches a write anywhere that the CLI can access. The default CLI access is the work tree and the system temp directory.
 - The adapter adds no shell rule. In the later probe, one shell write was refused and another ran, so a shell write under the flag is possible but not reliable.
-- `shellDenied` still covers a shell denial that the assistant text repeats. Turn 1 recorded a write denial in `tool.execution_complete` that the text paraphrased, so the envelope carried no field then. That is the ADR 0035 decision 5 limit.
+- `shellDenied` covers a shell denial that the assistant text repeats, and [ADR 0303](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) adds the denial event of the shell call as a source. Turn 1 recorded a write denial in `tool.execution_complete` that the text paraphrased, so the envelope carried no field then. That was the ADR 0035 decision 5 limit.
 - A worker that runs a validation command still needs the parent or another CLI, as ADR 0035 decision 2 states.
 
 ### Live probe: file edit and shell write under `--allow-tool write` (issue #710)

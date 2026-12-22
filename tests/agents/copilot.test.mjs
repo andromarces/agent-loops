@@ -1449,6 +1449,280 @@ test("copilot worker result carries no denial flag after a turn with no denial",
   expect(second).not.toHaveProperty("shellDenied");
 });
 
+const toolEvent = (type, data) => JSON.stringify({ type, data });
+const toolStart = (toolCallId, toolName, extra = {}) =>
+  toolEvent("tool.execution_start", { toolCallId, toolName, ...extra });
+const toolComplete = (toolCallId, error) =>
+  toolEvent("tool.execution_complete", { toolCallId, success: false, error });
+const COPILOT_RESULT = '{"type":"result","sessionId":"copilot-sess-1","exitCode":0}';
+
+// Usefulness: verifies a refused shell call sets the flag from its own denial event when the assistant text does not repeat the denial (issue #2469, ADR 0303), so a parent is not left trusting a check that never ran. Without the change no field is set.
+test("copilot worker result flags a refused shell call from its denial event", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-view", "view"),
+      toolStart("call-shell", "powershell"),
+      toolComplete("call-shell", {
+        code: "denied",
+        message: "Permission to run this tool was denied due to the following rules: shell",
+      }),
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result.shellDenied).toBe(true);
+  expect(role.shellDenied).toBeUndefined();
+});
+
+// Usefulness: verifies a refused non-shell tool call with no denial text carries no field (issue #2469, ADR 0303), because the flag states that a shell command was refused.
+test("copilot worker result carries no shell denial for a refused non-shell tool", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-view", "view"),
+      toolComplete("call-view", {
+        code: "denied",
+        message: "Permission to run this tool was denied",
+      }),
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result).not.toHaveProperty("shellDenied");
+});
+
+const DENIED = { code: "denied", message: "Permission to run this tool was denied" };
+
+// Usefulness: verifies a denied completion is matched to its own call by tool call id and not to the nearest start event (issue #2469, ADR 0303), because a positional match flags the wrong tool in either direction. The first and the third case fail for a nearest-start match.
+test.each([
+  [
+    "a denied shell call after a non-shell start",
+    [
+      toolStart("call-shell", "powershell"),
+      toolStart("call-view", "view"),
+      toolComplete("call-shell", DENIED),
+    ],
+    true,
+  ],
+  [
+    "a denied non-shell call after a shell start",
+    [
+      toolStart("call-shell", "powershell"),
+      toolStart("call-view", "view"),
+      toolComplete("call-view", DENIED),
+    ],
+    false,
+  ],
+  [
+    "a denied non-shell call before a shell start",
+    [
+      toolStart("call-view", "view"),
+      toolStart("call-shell", "powershell"),
+      toolComplete("call-view", DENIED),
+    ],
+    false,
+  ],
+  [
+    "a denied shell call after a non-shell start in the other order",
+    [
+      toolStart("call-view", "view"),
+      toolStart("call-shell", "powershell"),
+      toolComplete("call-shell", DENIED),
+    ],
+    true,
+  ],
+])("copilot matches a denial to its own call for %s", async (_label, events, expected) => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      ...events,
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  if (expected) expect(result.shellDenied).toBe(true);
+  else expect(result).not.toHaveProperty("shellDenied");
+});
+
+// Usefulness: verifies a refused write companion sets the field (issue #2469, ADR 0303), because it feeds a command to the shell. The refusal stream of the write companions is not observed.
+test("copilot flags a refused shell write companion", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-write", "write_powershell"),
+      toolComplete("call-write", DENIED),
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result.shellDenied).toBe(true);
+});
+
+// Usefulness: verifies a refused shell session helper carries no field even when its start carries a shell marker and its request is the shell permission kind (issue #2469, ADR 0303), because it starts no command.
+test("copilot carries no shell denial for a refused shell session helper", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-read", "read_powershell", { shellToolInfo: { possiblePaths: [] } }),
+      toolEvent("permission.requested", {
+        permissionRequest: { kind: "shell", toolCallId: "call-read" },
+      }),
+      toolComplete("call-read", DENIED),
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result).not.toHaveProperty("shellDenied");
+});
+
+// Usefulness: verifies an unknown tool name counts as a shell tool only when the stream marks its request as the shell permission kind (issue #2469, ADR 0303), so a renamed shell tool is still flagged.
+test("copilot flags a denied call that the stream marks as the shell permission kind", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-future", "future_shell"),
+      toolEvent("permission.requested", {
+        permissionRequest: { kind: "shell", toolCallId: "call-future" },
+      }),
+      toolComplete("call-future", {
+        code: "denied",
+        message: "Permission to run this tool was denied",
+      }),
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result.shellDenied).toBe(true);
+});
+
+// Usefulness: verifies a shell command that ran and failed is not reported as a denial (issue #2469, ADR 0303), because a nonzero exit means the command did run.
+test("copilot carries no shell denial for a shell command that ran and failed", async () => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      toolStart("call-shell", "powershell"),
+      toolComplete("call-shell", { code: "failure", message: "command exited with code 1" }),
+      toolEvent("assistant.message", { content: "SHELL-FAILED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result).not.toHaveProperty("shellDenied");
+});
+
+// Usefulness: verifies a malformed denial event, a missing tool call id, or a non-object field neither throws nor sets the field (issue #2469, ADR 0303), so an unreadable stream cannot fail a turn or raise a false signal.
+test.each([
+  [
+    "a completion with no tool call id",
+    [
+      toolStart("call-shell", "powershell"),
+      toolEvent("tool.execution_complete", { success: false, error: { code: "denied" } }),
+    ],
+  ],
+  [
+    "a completion whose error is not an object",
+    [
+      toolStart("call-shell", "powershell"),
+      toolEvent("tool.execution_complete", {
+        toolCallId: "call-shell",
+        success: false,
+        error: "denied",
+      }),
+    ],
+  ],
+  [
+    "a completion whose data is not an object",
+    [toolStart("call-shell", "powershell"), '{"type":"tool.execution_complete","data":"denied"}'],
+  ],
+  [
+    "a start with no tool name",
+    [toolStart("call-shell", undefined), toolComplete("call-shell", { code: "denied" })],
+  ],
+  [
+    "a start with no tool name beside a shell marker",
+    [
+      toolStart("call-shell", undefined, { shellToolInfo: {} }),
+      toolComplete("call-shell", { code: "denied" }),
+    ],
+  ],
+  [
+    "a start whose tool name is not a string beside a shell marker",
+    [
+      toolStart("call-shell", 7, { shellToolInfo: {} }),
+      toolComplete("call-shell", { code: "denied" }),
+    ],
+  ],
+  [
+    "a start with no tool call id",
+    [
+      toolEvent("tool.execution_start", { toolName: "powershell" }),
+      toolComplete("call-shell", { code: "denied" }),
+    ],
+  ],
+  [
+    "an unknown tool name with no shell marker",
+    [toolStart("call-future", "future_tool"), toolComplete("call-future", { code: "denied" })],
+  ],
+])("copilot carries no shell denial for %s", async (_label, events) => {
+  vi.mocked(exec).mockReset();
+  vi.mocked(exec).mockResolvedValueOnce({
+    stdout: [
+      ...events,
+      toolEvent("assistant.message", { content: "SHELL-REFUSED" }),
+      COPILOT_RESULT,
+    ].join("\n"),
+    stderr: "",
+  });
+  const role = { kind: "copilot", sessionId: "copilot-sess-1", model: null, effort: null };
+
+  const result = await runChild({ role, roleName: "worker", prompt: "run tests", cwd: "/dir" });
+
+  expect(result.status).toBe("ok");
+  expect(result).not.toHaveProperty("shellDenied");
+});
+
 // Usefulness: a stored non-string id that reads as a UUID (an array of one) refuses the turn with the native `join` TypeError (code and message) and starts no CLI, so a malformed state is never read as a missing session that reruns as a first turn (#732). Other non-string values are not covered.
 test("runCopilot refuses a UUID-shaped non-string unconfirmed session id with the native TypeError", async () => {
   await withCopilotHome(async () => {

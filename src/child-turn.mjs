@@ -774,7 +774,8 @@ export async function runChild(options) {
     // A cancel can also land after the adapter returned, in the post-turn snapshot. Every result of
     // this function passes here, so no caller records a canceled turn as ok.
     throwIfCanceled(signal, roleName);
-    // An adapter sets `shellDenied` when the turn reported a refused tool call (ADR 0035).
+    // An adapter sets `shellDenied` when the turn reported a refused shell call or the denial text
+    // (ADR 0035, ADR 0303).
     const shellDenied = role.shellDenied === true;
     // OpenCode sets `multiPartUnidentified` when the text arrived in several unidentified parts.
     const multiPartUnidentified = role.multiPartUnidentified === true;
