@@ -28,7 +28,7 @@ pnpm writes a probe file named `_tmp_<pid>_<hex characters>` in its current dire
 ## Alternatives
 
 1. **Accept every even hex length.** Rejected. It hides near misses that the contract keeps, with no measured source.
-2. **Match any hex length of 8 or more.** Rejected. It hides a nested path and a longer near miss that no pnpm version writes.
+2. **Match any hex length of 8 or more.** Rejected. It hides a longer near miss that no pnpm version writes.
 
 ## Authors
 
