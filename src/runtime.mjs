@@ -204,7 +204,7 @@ export async function runLoop(options) {
   // The task issue body is hashed at the start and compared before each child turn and after each
   // worker turn. A continued run takes a new baseline at its start.
   const issueRefs = taskIssueRefs(task);
-  const issueTracker = issueRefs.length > 0 ? createTaskIssueTracker({ refs: issueRefs }) : null;
+  const issueTracker = issueRefs.length > 0 ? createTaskIssueTracker() : null;
   const readIssue = () =>
     readTaskIssue({
       refs: issueRefs,

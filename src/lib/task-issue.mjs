@@ -145,9 +145,9 @@ const isBaseline = (value) =>
  * `{ number, repo }` when a read differed, and null otherwise. `commit()` moves the newest
  * successful read into the stored hash, and the caller runs it only when it delivers the report.
  * A failed read changes nothing.
- * @param {{ refs: Array<{ number: number, repo: string | null }>, baseline?: object | null }} options
+ * @param {{ baseline?: object | null }} options
  */
-export function createTaskIssueTracker({ refs, baseline = null }) {
+export function createTaskIssueTracker({ baseline = null } = {}) {
   let stored = isBaseline(baseline) ? baseline : null;
   let pending = null;
   let changed = false;

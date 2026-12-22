@@ -313,9 +313,7 @@ async function dispatchLocked(
   // first leaves the old one and the next dispatch reads the change again.
   const issueRefs = taskIssueRefs(state.task ?? null);
   const issueTracker =
-    issueRefs.length > 0
-      ? createTaskIssueTracker({ refs: issueRefs, baseline: state.taskIssue ?? null })
-      : null;
+    issueRefs.length > 0 ? createTaskIssueTracker({ baseline: state.taskIssue ?? null }) : null;
   const readIssue = () =>
     readTaskIssue({
       refs: issueRefs,

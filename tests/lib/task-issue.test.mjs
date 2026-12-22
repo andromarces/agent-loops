@@ -49,13 +49,11 @@ test("readTaskIssue pins a github.com URL and leaves a bare read to the work tre
     calls.push({ args, options });
     return issue("text", "https://github.com/owner/repo/issues/7");
   };
-  const [urlRead] = await Promise.all([
-    readTaskIssue({
-      refs: taskIssueRefs("Fix https://github.com/owner/repo/issues/7"),
-      cwd: "/repo",
-      gh,
-    }),
-  ]);
+  const urlRead = await readTaskIssue({
+    refs: taskIssueRefs("Fix https://github.com/owner/repo/issues/7"),
+    cwd: "/repo",
+    gh,
+  });
   expect(urlRead.repo).toBe("github.com/owner/repo");
   expect(calls[0].args).toEqual([
     "issue",
@@ -87,7 +85,7 @@ test("readTaskIssue returns null on a failed read", async () => {
 test("the tracker keeps a change pending until it commits", async () => {
   let body = "one";
   const read = async () => ({ number: 1, repo: "github.com/o/r", bodySha256: bodyHash(body) });
-  const tracker = createTaskIssueTracker({ refs: [{ number: 1, repo: null }] });
+  const tracker = createTaskIssueTracker();
 
   expect(await tracker.read(read)).toBe(false);
   expect(tracker.stored).toBeNull();
@@ -96,7 +94,7 @@ test("the tracker keeps a change pending until it commits", async () => {
   expect(tracker.field()).toEqual({ number: 1, repo: "github.com/o/r" });
   // Not committed: a new dispatcher reads the old hash and reports the same edit again.
   const old = { number: 1, repo: "github.com/o/r", bodySha256: bodyHash("one") };
-  const resumed = createTaskIssueTracker({ refs: [{ number: 1, repo: null }], baseline: old });
+  const resumed = createTaskIssueTracker({ baseline: old });
   expect(await resumed.read(read)).toBe(true);
   expect(resumed.field()).toEqual({ number: 1, repo: "github.com/o/r" });
 
