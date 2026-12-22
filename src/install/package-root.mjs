@@ -7,18 +7,20 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 
 // `npx` installs the package under `<npm-cache>/_npx/<hash>/node_modules` and
 // `pnpm dlx` under `<pnpm-home>/dlx/<hash>/<work>/node_modules`. `bunx` installs
-// it under `<tmp>/bunx-<uid>-<package>/node_modules`, and `yarn dlx` into a zip
-// under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that yarn deletes when the command
-// ends. `<tmp>` is the system temporary directory, not a runner cache. The
+// it under `<tmp>/bunx-<uid>-<package>/node_modules` on macOS (bun 1.2.20) and
+// Windows 11 (bun 1.3.8); on Linux bun 1.5.0 keeps it under
+// `<home>/.bun/install/cache/.bunx-<uid>/...`, which the temporary-root match
+// below does not cover, so `install` did not refuse it (#2478). `yarn dlx`
+// installs into a zip under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that yarn
+// deletes when the command ends (macOS and Linux, yarn 4.9.2). `<tmp>` is the
+// system temporary directory, not a runner cache. The
 // runner or the OS can delete each directory at any time. A global install, a
 // project `node_modules`, and a linked clone all keep a stable package root.
 // The match compares canonical paths, so a link, a `..` segment, or on Windows
 // an 8.3 short segment in the package root or a temporary root does not change
 // the result.
 // On Linux (#707, Node v24.24.0): `npx` used `<home>/.npm/_npx`, `pnpm dlx` used
-// `<home>/.cache/pnpm/dlx`, and `yarn dlx` used `/tmp/xfs-<id>/dlx-<pid>`. bun 1.5.0 kept
-// `bunx` under `<home>/.bun/install/cache/.bunx-<uid>/...`, which the temporary-root match
-// below does not cover, so `install` did not refuse it (#2478).
+// `<home>/.cache/pnpm/dlx`, and `yarn dlx` used `/tmp/xfs-<id>/dlx-<pid>`.
 // known-limit: a UNC spelling of a local drive, such as \\127.0.0.1\C$\..., stays distinct
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.

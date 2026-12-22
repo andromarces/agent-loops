@@ -64,7 +64,9 @@ The parent rule ("the orchestrator never edits files") is prompt-only, so a drif
   settings file is Claude-only: Copilot CLI reads the shared subset of a
   _repository_ `.claude/settings.json`, not a user one, so Copilot gets its own
   user hook file.
-- Every installed guard path is the package root that survives an upgrade. Node
+- Every installed guard path is the package root that survives an upgrade, except
+  for a bunx install on Linux with Bun 1.5.0, whose cache root is not refused
+  ([#2478](https://github.com/andromarces/agent-loops/issues/2478)). Node
   resolves the package into a version-named virtual store entry, and a pnpm
   upgrade replaces that entry, so `install` writes a version-independent path
   instead, and checks that the path resolves to the installed package before
