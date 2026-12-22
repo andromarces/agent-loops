@@ -1,4 +1,4 @@
-import { mkdir, rename, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, rename, symlink, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -350,6 +350,94 @@ test.skipIf(process.platform !== "win32")(
     }
     const missing = join(base, "stablenamedparent", "missing", "pkg");
     expect(isEphemeralPackageRoot(missing, "win32", roots)).toBe(false);
+  },
+);
+
+/**
+ * Creates `alias` in `parent` as a second name of the file `target`, with the same file id, so a
+ * listing that holds only `target` models a listing that holds only the long name of a short
+ * segment. Returns the alias path.
+ */
+async function aliasPath(parent, target, alias) {
+  const path = join(parent, alias);
+  await link(target, path);
+  return path;
+}
+
+// Usefulness: verifies #2492 — a listed sibling that vanishes between the listing and its stat is skipped, so a later entry with the segment's file id still resolves it and a stable package root beside a temporary root is accepted; without the skip the vanished sibling reads as a missing segment and refuses it.
+test.skipIf(process.platform !== "win32")(
+  "a sibling that vanishes during an 8.3 expansion does not refuse a stable package root",
+  async () => {
+    const base = await scratch();
+    const tempRoot = join(base, "temproot");
+    await mkdir(tempRoot);
+    const target = join(tempRoot, "realfile");
+    await writeFile(target, "");
+    const packageRoot = await aliasPath(tempRoot, target, "salias");
+    // The listing holds the other name of the file, as a listing holds the long name of a short
+    // segment, so the name match fails and the file-id scan runs.
+    realpathMock.readdirList = (path) => (path === tempRoot ? ["aaa-vanished", "realfile"] : null);
+    realpathMock.lstatFail = (path) => (basename(path) === "aaa-vanished" ? "ENOENT" : null);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(false);
+  },
+);
+
+// Usefulness: verifies #2492 decision — a sibling whose stat fails with an error other than a missing path is skipped too, so it cannot decide the result when a later entry matches; before the change EPERM failed the whole check closed.
+test.skipIf(process.platform !== "win32")(
+  "an unreadable sibling before a matching entry does not refuse a stable package root",
+  async () => {
+    const base = await scratch();
+    const tempRoot = join(base, "temproot");
+    await mkdir(tempRoot);
+    const target = join(tempRoot, "realfile");
+    await writeFile(target, "");
+    const packageRoot = await aliasPath(tempRoot, target, "salias");
+    realpathMock.readdirList = (path) =>
+      path === tempRoot ? ["aaa-unreadable", "realfile"] : null;
+    realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(false);
+  },
+);
+
+// Usefulness: verifies #2492 decision — when no entry matches, an existing segment is still an unresolved failure, so an unreadable sibling that could be the match refuses the install instead of reading as a missing segment that a stable path accepts.
+test.skipIf(process.platform !== "win32")(
+  "no matching entry with an unreadable sibling still refuses",
+  async () => {
+    const base = await scratch();
+    const tempRoot = join(base, "temproot");
+    const stableParent = join(base, "stableparent");
+    await mkdir(tempRoot);
+    await mkdir(stableParent);
+    const target = join(stableParent, "realfile");
+    await writeFile(target, "");
+    const packageRoot = await aliasPath(stableParent, target, "salias");
+    realpathMock.readdirList = (path) => (path === stableParent ? ["aaa-unreadable"] : null);
+    realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    expect(isEphemeralPackageRoot(packageRoot, "win32", roots), packageRoot).toBe(true);
+  },
+);
+
+// Usefulness: verifies #2492 decision — a segment that disappears during the scan stays a missing segment, so a temporary root spelling that vanishes while its sibling is read is kept instead of turning into an unreadable-parent refusal that fails a stable package root closed.
+test.skipIf(process.platform !== "win32")(
+  "a segment that disappears during the scan stays a missing segment",
+  async () => {
+    const base = await scratch();
+    const stable = join(base, "stableparent", "pkg");
+    await mkdir(stable, { recursive: true });
+    const container = join(base, "tempcontainer");
+    await mkdir(container);
+    const target = join(container, "realfile");
+    await writeFile(target, "");
+    const tempRoot = await aliasPath(container, target, "salias");
+    realpathMock.readdirList = (path) => (path === container ? ["aaa-unreadable"] : null);
+    realpathMock.lstatFail = (path) => (basename(path) === "aaa-unreadable" ? "EPERM" : null);
+    realpathMock.beforeLstat = (path) =>
+      basename(path) === "aaa-unreadable" && (rmSync(tempRoot), true);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    expect(isEphemeralPackageRoot(stable, "win32", roots), stable).toBe(false);
   },
 );
 
