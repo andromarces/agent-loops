@@ -49,6 +49,7 @@ Andro Marces
 ## Links
 
 - [Issue #2484: Tell the worker its turn time limit](https://github.com/andromarces/agent-loops/issues/2484)
+- [Pull request #2494: State the worker turn time limit](https://github.com/andromarces/agent-loops/pull/2494)
 - [ADR 0256](0256-send-a-delta-on-resumed-worker-and-reviewer-turns.md)
 - [ADR 0284](0284-keep-the-pr-body-a-whole-change-description-after-fix-turns.md)
 - Code: `workerPrompt` in `src/prompts/worker.mjs`, `workerTurnLimitRule` in `src/prompts/rules.mjs`, and `runChild` in `src/child-turn.mjs`
