@@ -93,6 +93,20 @@ async function lockField(cwd, path) {
 
 const removeForced = (main, tree) => git(main, ["worktree", "remove", "--force", tree]);
 
+/** Fails at the call, with the Git output, unless the lock refuses the forced removal. */
+async function expectLockedRemoval(main, tree) {
+  const result = await removeForced(main, tree);
+  const message = gitResult("git worktree remove --force", result);
+  expect(result.exitCode, message).not.toBe(0);
+  expect(result.stderr, message).toContain("cannot remove a locked working tree");
+}
+
+/** Fails at the call, with the Git output, unless the forced removal succeeds. */
+async function expectRemoval(main, tree) {
+  const result = await removeForced(main, tree);
+  expect(result.exitCode, gitResult("git worktree remove --force", result)).toBe(0);
+}
+
 const finish = (tree) =>
   executeRoleCommand(withRepo(["finish", "--cwd", "<repo>"], tree), {
     stdin: async () => JSON.stringify(SUMMARY),
@@ -111,14 +125,12 @@ test("init locks the work tree and a terminal finish unlocks it", async () => {
   expect(init.exitCode).toBe(0);
   expect(await lockField(main, tree)).toContain("agent-loop run ");
 
-  const lockedRemoval = await removeForced(main, tree);
-  expect(lockedRemoval.exitCode).not.toBe(0);
-  expect(lockedRemoval.stderr).toContain("cannot remove a locked working tree");
+  await expectLockedRemoval(main, tree);
 
   const result = await finish(tree);
   expect(result.exitCode).toBe(0);
   expect(await lockField(main, tree)).toBeNull();
-  expect((await removeForced(main, tree)).exitCode).toBe(0);
+  await expectRemoval(main, tree);
 });
 
 // Usefulness: verifies acceptance 1 for the crash window. A terminal run that still holds its
@@ -130,14 +142,14 @@ test("a later finish releases the lock of a terminal run", async () => {
   expect((await finish(tree)).exitCode).toBe(0);
   // The lock that a crash between the state write and the unlock leaves behind.
   await lockTree(main, tree, workTreeLockReason(cwdHash(tree)));
-  expect((await removeForced(main, tree)).exitCode).not.toBe(0);
+  await expectLockedRemoval(main, tree);
 
   const result = await finish(tree);
 
   expect(result.exitCode).toBe(1);
   expect(result.payload.error).toContain("already finished");
   expect(await lockField(main, tree)).toBeNull();
-  expect((await removeForced(main, tree)).exitCode).toBe(0);
+  await expectRemoval(main, tree);
 });
 
 // Usefulness: verifies acceptance 2 on the release path. A lock whose reason names another owner
@@ -161,7 +173,7 @@ test("a later finish keeps a lock that names another owner", async () => {
       `case duration so far: ${Date.now() - started} ms`,
     ].join("\n"),
   ).toBe("locked maintainer debug");
-  expect((await removeForced(main, tree)).exitCode).not.toBe(0);
+  await expectLockedRemoval(main, tree);
 });
 
 // Usefulness: verifies the release path needs a terminal run. A lock with no state file stays,
@@ -190,7 +202,7 @@ test("a later abort releases the lock of a terminal run", async () => {
 
   expect(result.exitCode).toBe(1);
   expect(await lockField(main, tree)).toBeNull();
-  expect((await removeForced(main, tree)).exitCode).toBe(0);
+  await expectRemoval(main, tree);
 });
 
 // Usefulness: verifies acceptance 2 for abort — a terminal abort unlocks the work tree, so the
@@ -203,7 +215,7 @@ test("a terminal abort unlocks the work tree", async () => {
 
   expect(result.exitCode).toBe(0);
   expect(await lockField(main, tree)).toBeNull();
-  expect((await removeForced(main, tree)).exitCode).toBe(0);
+  await expectRemoval(main, tree);
 });
 
 // Usefulness: verifies acceptance 2 for halt — a reviewer mutation ends the run halted and unlocks
@@ -226,7 +238,7 @@ test("a halted run unlocks the work tree", async () => {
   expect(halted.exitCode).toBe(1);
   expect((await readRepoState(tree)).lifecycle).toBe("halted");
   expect(await lockField(main, tree)).toBeNull();
-  expect((await removeForced(main, tree)).exitCode).toBe(0);
+  await expectRemoval(main, tree);
 });
 
 // Usefulness: verifies that a refused finish keeps the lock, so a run that is not terminal stays
@@ -306,5 +318,5 @@ test("a lock of another owner keeps its reason through init and finish", async (
 
   expect(result.exitCode).toBe(0);
   expect(await lockField(main, tree)).toBe("locked maintainer debug");
-  expect((await removeForced(main, tree)).exitCode).not.toBe(0);
+  await expectLockedRemoval(main, tree);
 });
