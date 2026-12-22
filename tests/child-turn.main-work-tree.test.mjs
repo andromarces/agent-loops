@@ -967,6 +967,35 @@ test("a worker turn that creates and removes a pnpm probe file reports nothing i
   expect(result).not.toHaveProperty("mainWorkTreeChanged");
 });
 
+// Usefulness: verifies requirement "PNPM_PROBE_FILE accepts 8 or 32 lowercase hex characters and
+// no other length" (issue #2483). One turn proves that the 32-character probe carries no field
+// while a 16- and a 33-character near miss stay reported; the 8-character test above covers 8.
+test("a worker turn leaves out a 32-character pnpm probe file and reports other lengths", async () => {
+  const probe = `_tmp_65396_${"a".repeat(32)}`;
+  const between = `_tmp_65396_${"a".repeat(16)}`;
+  const above = `_tmp_65396_${"a".repeat(33)}`;
+  const paths = [probe, between, above];
+  let watchHandle;
+  const result = await turn(
+    async () => {
+      await vi.waitFor(
+        async () => {
+          for (const path of paths) await writeFile(join(tree.main, path), "created\n");
+          expect(watchHandle.seenFileCount()).toBeGreaterThanOrEqual(paths.length);
+        },
+        { timeout: 5_000 },
+      );
+      for (const path of paths) await rm(join(tree.main, path));
+    },
+    tree.linked,
+    (handle) => {
+      watchHandle = handle;
+    },
+  );
+  expect(result.mainWorkTreeChangedInTurn).toEqual([between, above]);
+  expect(result).not.toHaveProperty("mainWorkTreeChanged");
+});
+
 // Usefulness: verifies requirement "other created and removed paths stay reported" (issue #2431).
 // A nested probe name and a near miss prove the exception stays root-level and exact.
 test("a worker turn reports other created and removed paths beside the pnpm probe exception", async () => {

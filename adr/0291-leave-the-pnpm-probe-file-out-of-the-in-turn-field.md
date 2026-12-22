@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0080: Report a main work tree change that a turn restores inside its window](0080-report-a-main-work-tree-change-inside-a-turn-window.md) decision 2's scope. It adds one exception for a root-level pnpm probe file that is absent at the turn end. It changes only decision 2; every other part of ADR 0080 keeps the status that ADR 0080 records.
+
+Decision 1's hex-length rule is superseded by [ADR 0305: Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md). The end-of-turn ENOENT condition and the end-state rule hold, with both accepted lengths.
 
 ## Date
 
@@ -12,11 +14,11 @@ Partially supersedes [ADR 0080: Report a main work tree change that a turn resto
 
 ## Context
 
-pnpm writes a probe file named `_tmp_<pid>_<8 hex characters>` in its current directory and removes it at once. A command that runs in the main work tree during a worker turn, such as `pnpm store path` or `pnpm install --frozen-lockfile`, can create and remove that file inside the turn window. The watch sees the file, and the turn reports its path in `mainWorkTreeChangedInTurn` with no work tree edit.
+pnpm writes a probe file named ~~`_tmp_<pid>_<8 hex characters>`~~ `_tmp_<pid>_<8 or 32 hex characters>` ([ADR 0305](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md)) in its current directory and removes it at once. A command that runs in the main work tree during a worker turn, such as `pnpm store path` or `pnpm install --frozen-lockfile`, can create and remove that file inside the turn window. The watch sees the file, and the turn reports its path in `mainWorkTreeChangedInTurn` with no work tree edit.
 
 ## Decision
 
-1. **End-of-turn ENOENT exception.** In `fileCandidates` of `src/lib/evidence/main-work-tree-watch.mjs`, when the end `lstat` of a candidate path returns `ENOENT` and the path relative to the main work tree root matches `^_tmp_\d+_[0-9a-f]{8}$`, the watch leaves the path out. The anchored pattern admits no nested path, uppercase hex, or other hex length.
+1. **End-of-turn ENOENT exception.** In `fileCandidates` of `src/lib/evidence/main-work-tree-watch.mjs`, when the end `lstat` of a candidate path returns `ENOENT` and the path relative to the main work tree root matches ~~`^_tmp_\d+_[0-9a-f]{8}$`~~ the probe pattern of [ADR 0305](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md), the watch leaves the path out. ~~The anchored pattern admits no nested path, uppercase hex, or other hex length.~~ [ADR 0305](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) keeps the anchored pattern, which admits no nested path or uppercase hex, and accepts exactly 8 or 32 lowercase hex characters.
 2. **End state.** The exception applies only to a file absent at the turn end. A probe-named file that exists at the turn end does not reach the `ENOENT` branch: a created or changed one appears in `mainWorkTreeChanged`, and an edited and restored one in `mainWorkTreeChangedInTurn`. A probe-named file that existed before the turn and is removed by it differs between the two Git reads, so `mainWorkTreeChanged` names it.
 3. **Limit.** An edit by any other actor that creates and removes a file with this exact name inside the turn is not reported in `mainWorkTreeChangedInTurn`. The field reports no actor for any path.
 
