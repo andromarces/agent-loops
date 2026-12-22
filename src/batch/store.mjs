@@ -4,7 +4,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { linkExclusive, removeTemp, writeFileAtomic } from "../lib/atomic-write.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  linkExclusive,
+  removeTemp,
+  RETRY_CODES,
+  RETRY_DELAYS_MS,
+  writeFileAtomic,
+} from "../lib/atomic-write.mjs";
 import { isJsonObject } from "../lib/json.mjs";
 import { ownerAlive } from "../lib/process-identity.mjs";
 import { withStateLock } from "../lib/state-lock.mjs";
@@ -58,13 +65,19 @@ export function batchPaths(runsRoot) {
   };
 }
 
-/** Reads a store file as text, or null when it is missing. */
+/**
+ * Reads a store file as text, or null when it is missing. A transient sharing failure is
+ * retried on the rename schedule; one that lasts past it is rethrown.
+ */
 export async function readStoreText(file) {
-  try {
-    return await readFile(file, "utf8");
-  } catch (err) {
-    if (err?.code === "ENOENT") return null;
-    throw err;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await readFile(file, "utf8");
+    } catch (err) {
+      if (err?.code === "ENOENT") return null;
+      if (!RETRY_CODES.has(err?.code) || attempt >= RETRY_DELAYS_MS.length) throw err;
+      await delay(RETRY_DELAYS_MS[attempt]);
+    }
   }
 }
 

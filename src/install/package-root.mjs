@@ -7,14 +7,14 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 
 // `npx` installs the package under `<npm-cache>/_npx/<hash>/node_modules` and
 // `pnpm dlx` under `<pnpm-home>/dlx/<hash>/<work>/node_modules`. `bunx` installs
-// it under `<tmp>/bunx-<uid>-<package>/node_modules`, and `yarn dlx` into a zip
-// under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that yarn deletes when the command
-// ends. On Linux, Bun 1.5.0 used its default `<home>/.bun/install/cache/.bunx-<uid>`
-// cache, which the match below does not cover, so `install` does not refuse it
-// (#2478); `BUN_INSTALL_CACHE_DIR` changes that location, and Bun 1.5.0 was not
-// observed on macOS. `<tmp>` is the system temporary directory, not a runner cache. The
-// runner or the OS can delete each directory at any time. A global install, a
-// project `node_modules`, and a linked clone all keep a stable package root.
+// it under `<tmp>/bunx-<uid>-<package>/node_modules`, under
+// `%LOCALAPPDATA%\bun-temp` on Windows, and under a `.bunx-<uid>` cache that is
+// `<home>/.bun/install/cache` by default and `BUN_INSTALL_CACHE_DIR` when set.
+// `yarn dlx` installs into a zip under `<tmp>/xfs-<id>/dlx-<pid>/.yarn/cache` that
+// yarn deletes when the command ends. `<tmp>` is the system temporary directory,
+// not a runner cache. The runner or the OS can delete each directory at any time.
+// A global install, a project `node_modules`, and a linked clone all keep a
+// stable package root.
 // The match compares canonical paths, so a link, a `..` segment, or on Windows
 // an 8.3 short segment in the package root or a temporary root does not change
 // the result.
@@ -24,7 +24,11 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
+// The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
+const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
 const BUNX_TEMP_DIR = /^bunx-\d+-[^@]+@[^@]+$/;
+// A bunx package from a tarball, whose name holds a second @.
+const BUNX_TARBALL_TEMP_DIR = /^bunx-\d+-[^@]+@tarball@[^@]+$/;
 const BUNX_SCOPE_TEMP_DIR = /^bunx-\d+-@[^@]+$/;
 const BUNX_SCOPED_VERSION_DIR = /^[^@]+@[^@]+$/;
 const YARN_DLX_XFS_DIR = /^xfs-[0-9a-f]+$/;
@@ -166,9 +170,10 @@ function isDanglingLink(path) {
  * a temporary root, meets the root's own spelling while a link below it keeps its own name.
  * A missing ancestor is skipped, except a link whose target is gone, since that link may
  * have named a temporary root. Returns `null` when a realpath fails for another reason,
- * so the caller can fail closed.
+ * so the caller can fail closed. With `bestEffort`, an ancestor that fails is dropped and the
+ * others are kept.
  */
-function resolvedParentSpellings(path, platform, failures) {
+function resolvedParentSpellings(path, platform, failures, bestEffort = false) {
   const { path: pathApi, realpath } = platformApi(platform);
   const { root, segments } = rootAndSegments(path, pathApi);
   const found = [];
@@ -182,8 +187,14 @@ function resolvedParentSpellings(path, platform, failures) {
       );
     } catch (error) {
       const ancestor = pathApi.join(root, ...segments.slice(0, depth));
-      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return failAt(failures, ancestor);
-      if (isDanglingLink(ancestor)) return failAt(failures, ancestor);
+      if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") {
+        if (bestEffort) continue;
+        return failAt(failures, ancestor);
+      }
+      if (isDanglingLink(ancestor)) {
+        if (bestEffort) continue;
+        return failAt(failures, ancestor);
+      }
     }
   }
   return found;
@@ -216,13 +227,18 @@ function spellings(path, platform, failures, related = () => false) {
 /**
  * The temporary roots: yarn dlx uses `os.tmpdir()`, bunx also uses `/tmp`. A Codex turn replaces
  * `os.tmpdir()` with a private directory when the runtime creates one, so the temporary
- * directories that the turn inherited count too.
+ * directories that the turn inherited count too. On Windows, `%LOCALAPPDATA%\bun-temp` is an
+ * optional bunx root only, which adds matches but no refusal. An unset, empty, or relative
+ * `LOCALAPPDATA` adds no root.
  */
 function temporaryRoots() {
   const { valid, paths } = readInheritedTmpdirs();
   const yarn = [tmpdir(), ...paths];
+  const localAppData = process.platform === "win32" ? process.env.LOCALAPPDATA : undefined;
+  const bunTemp =
+    localAppData && win32.isAbsolute(localAppData) ? win32.join(localAppData, "bun-temp") : null;
   // An invalid list hides the ancestors, so `invalid` makes the check refuse every root.
-  return { yarn, bunx: [...yarn, "/tmp"], invalid: !valid };
+  return { yarn, bunx: [...yarn, "/tmp"], bunTemp, invalid: !valid };
 }
 
 /**
@@ -244,26 +260,31 @@ function presentPrefixes(packageRoot, platform) {
 }
 
 /**
- * True when the package root sits in an npx or pnpm dlx cache: the cache
- * directory, a hash directory, then `node_modules`. On Windows the match folds
- * case, because an existing `_NPX` or `DLX` directory keeps its spelling.
+ * True when the package root sits in an npx, pnpm dlx, or bunx cache: a
+ * `.bunx-<uid>` directory with `node_modules` below it, or the cache directory, a
+ * hash directory, then `node_modules`. On Windows the match folds case, because
+ * an existing `_NPX`, `DLX`, or `.BUNX-<uid>` directory keeps its spelling.
  */
 function isCacheRoot(packageRoot, platform) {
   const segments = splitPath(platform === "win32" ? packageRoot.toLowerCase() : packageRoot);
+  const nodeModulesBelow = (index) => segments.slice(index + 1).includes("node_modules");
+  for (let i = 0; i < segments.length; i++) {
+    if (BUNX_CACHE_DIR.test(segments[i]) && nodeModulesBelow(i)) return true;
+  }
   for (let i = 0; i < segments.length - 2; i++) {
     if (!EPHEMERAL_CACHE_DIRS.has(segments[i])) continue;
     if (!/^[0-9a-f]{16,}$/.test(segments[i + 1])) continue;
-    if (segments.slice(i + 2).includes("node_modules")) return true;
+    if (nodeModulesBelow(i + 1)) return true;
   }
   return false;
 }
 
 /**
  * True when the package root sits in a bunx or yarn dlx layout directly under a
- * temporary root. The layout is `bunx-<uid>-<name>@<version>` (or
- * `bunx-<uid>-@<scope>` then `<name>@<version>`) then `node_modules`, or
- * `xfs-<hex>` then `dlx-<pid>` with `node_modules` below. The same layout under a
- * stable parent does not match.
+ * temporary root. The layout is `bunx-<uid>-<name>@<version>`, the tarball form
+ * `bunx-<uid>-<name>@tarball@<hash>` (or `bunx-<uid>-@<scope>` then
+ * `<name>@<version>`) then `node_modules`, or `xfs-<hex>` then `dlx-<pid>` with
+ * `node_modules` below. The same layout under a stable parent does not match.
  */
 function isTempRunnerRoot(packageRoot, platform, tempRoots) {
   const fold = platform === "win32" ? (text) => text.toLowerCase() : (text) => text;
@@ -274,7 +295,9 @@ function isTempRunnerRoot(packageRoot, platform, tempRoots) {
   const under = (roots, i) => roots.includes(segments.slice(0, i).join("/"));
   return segments.some((segment, i) => {
     const next = segments[i + 1] ?? "";
-    if (BUNX_TEMP_DIR.test(segment)) return under(bunxRoots, i) && next === "node_modules";
+    if (BUNX_TEMP_DIR.test(segment) || BUNX_TARBALL_TEMP_DIR.test(segment)) {
+      return under(bunxRoots, i) && next === "node_modules";
+    }
     if (BUNX_SCOPE_TEMP_DIR.test(segment)) {
       return (
         under(bunxRoots, i) &&
@@ -294,12 +317,34 @@ function isTempRunnerRoot(packageRoot, platform, tempRoots) {
 }
 
 /**
+ * The spellings of an optional root, which only add matches. Each spelling resolves on its own:
+ * the normalized path, the canonical path, the 8.3 expansion, and each resolved parent spelling
+ * is kept when it resolves and dropped when it fails. So a failure in one step never hides
+ * another spelling, and such a root never refuses a package root and never names a folder in
+ * another refusal.
+ */
+function optionalRootSpellings(root, platform) {
+  const failures = { unreadable: null };
+  const normalized = absolutePath(root, platform);
+  const canonical = canonicalPath(root, platform, failures);
+  const own =
+    platform === "win32" && platform === process.platform
+      ? expandShortSegments(normalized, () => false, failures)
+      : normalized;
+  const parents =
+    platform === process.platform
+      ? resolvedParentSpellings(own ?? normalized, platform, failures, true)
+      : [];
+  return [...new Set([normalized, own, canonical, ...parents].filter(Boolean))];
+}
+
+/**
  * True when the package root resolves inside an npx, pnpm dlx, yarn dlx, or bunx
  * temporary layout. On Windows every match compares case-insensitively. A path that cannot be
  * canonicalized (a realpath error other than a missing path) is refused.
  * @param {string} packageRoot
  * @param {NodeJS.Platform} [platform]
- * @param {{ bunx: string[], yarn: string[], invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `invalid` refuses every root.
+ * @param {{ bunx: string[], yarn: string[], bunTemp?: string | null, invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `bunTemp` only adds bunx matches. `invalid` refuses every root.
  */
 export function isEphemeralPackageRoot(
   packageRoot,
@@ -318,6 +363,9 @@ const EPHEMERAL = { kind: "ephemeral" };
 function packageRootRefusal(packageRoot, platform, tempRoots) {
   const failures = { unreadable: null };
   if (tempRoots.invalid === true) return EPHEMERAL;
+  // The optional root only adds matches. Its own failures are dropped, so it cannot refuse a
+  // package root or name a folder in another refusal.
+  const bunTemp = tempRoots.bunTemp ? optionalRootSpellings(tempRoots.bunTemp, platform) : [];
   // `isEphemeralPackageRoot` also looks at each prefix of the package root once, before the first
   // canonicalization. It refuses when a prefix that this look saw is missing at the second check.
   const seen = presentPrefixes(packageRoot, platform);
@@ -334,7 +382,7 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
       ...roots,
       ...roots.map((root) => canonicalPath(root, platform, failures)),
     ];
-    const roots = { bunx: resolve(tempRoots.bunx), yarn: resolve(tempRoots.yarn) };
+    const roots = { bunx: [...resolve(tempRoots.bunx), ...bunTemp], yarn: resolve(tempRoots.yarn) };
     roots.bunx = roots.bunx.filter(Boolean);
     roots.yarn = roots.yarn.filter(Boolean);
     const candidates = [
@@ -359,9 +407,12 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
   const bunx = tempRoots.bunx.map(spellingsOfRoot);
   const yarn = tempRoots.yarn.map(spellingsOfRoot);
   if (bunx.includes(null) || yarn.includes(null)) return unresolved();
+  // The optional root stays out of the 8.3 guard's root list, so a missing short segment in a
+  // stable path is not refused because bun-temp is present.
   const rootSegments = [...bunx.flat(), ...yarn.flat()].map((root) =>
     splitPath(root.toLowerCase()),
   );
+  const matchedBunx = [...bunx.flat(), ...bunTemp];
   const related = (dir) => {
     const segments = splitPath(dir.toLowerCase());
     return rootSegments.some((root) => startsWith(root, segments) || startsWith(segments, root));
@@ -370,7 +421,7 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
     list.some(
       (spelling) =>
         isCacheRoot(spelling, platform) ||
-        isTempRunnerRoot(spelling, platform, { bunx: bunx.flat(), yarn: yarn.flat() }),
+        isTempRunnerRoot(spelling, platform, { bunx: matchedBunx, yarn: yarn.flat() }),
     );
   const packageSpellings = spellings(packageRoot, platform, failures, related);
   // A path that cannot be canonicalized cannot be ruled out, so the check refuses it.

@@ -9,6 +9,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
+    readFile: vi.fn(async (...args) => await actual.readFile(...args)),
     writeFile: vi.fn(async (...args) => await actual.writeFile(...args)),
     rm: vi.fn(async (...args) => await actual.rm(...args)),
   };
@@ -20,6 +21,7 @@ import {
   listBatches,
   readLoop,
   readManifest,
+  readStoreText,
   releaseClaim,
   updateLoop,
   updateManifest,
@@ -428,6 +430,61 @@ test("a failed checkpoint update does not break the next update", async () => {
     }));
     expect(wrote).toBe(true);
     expect((await readLoop(root, "b1", 1)).attempts).toBe(1);
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a one-time sharing failure on a store read is retried, so a control or checkpoint
+// read survives it. Not redundant: the other cases cover writes and removals only.
+test("a one-time EPERM on a store read returns the content", async () => {
+  const root = await tempRoot();
+  try {
+    const file = join(root, "control.json");
+    await writeFile(file, '{"kind":"stop"}');
+    const real = await vi.importActual("node:fs/promises");
+    let failed = false;
+    vi.mocked(readFile).mockImplementation(async (target, ...args) => {
+      if (!failed && target === file) {
+        failed = true;
+        throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+      }
+      return await real.readFile(target, ...args);
+    });
+    try {
+      expect(await readStoreText(file)).toBe('{"kind":"stop"}');
+      expect(failed).toBe(true);
+    } finally {
+      vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
+    }
+  } finally {
+    await removePath(root);
+  }
+});
+
+// Usefulness: a sharing failure that lasts past the retry schedule is rethrown, never read as a
+// missing file, so the batch ends with the error instead of skipping the request.
+test("a persistent EPERM on a store read is rethrown", async () => {
+  const real = await vi.importActual("node:fs/promises");
+  vi.mocked(readFile).mockImplementation(async () => {
+    throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+  });
+  try {
+    await expect(readStoreText("C:\\work\\repo\\control.json")).rejects.toMatchObject({
+      code: "EPERM",
+    });
+  } finally {
+    vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
+  }
+});
+
+// Usefulness: a missing store file reads as null on one attempt, so ENOENT costs no retry wait.
+test("a missing store file reads as null with one attempt", async () => {
+  const root = await tempRoot();
+  try {
+    vi.mocked(readFile).mockClear();
+    expect(await readStoreText(join(root, "absent.json"))).toBeNull();
+    expect(vi.mocked(readFile)).toHaveBeenCalledTimes(1);
   } finally {
     await removePath(root);
   }

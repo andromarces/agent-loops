@@ -11,6 +11,8 @@ import {
 // The tagged opening line of the JSON report record (ADR 0190, decision 1). It holds one JSON
 // object, and only whitespace follows its closing fence.
 const RECORD_TAG = "```agent-loop-report";
+// One backslash directly before the tag. `projectReportRecord` reads it (ADR 0304).
+const ESCAPED_RECORD_TAG = `\\${RECORD_TAG}`;
 const CLOSING_FENCE = /^\s{0,3}`{3,}\s*$/;
 const REPORT_KEYS = ["conclusion", "why", "blockers", "checks", "notes", "deferred"];
 const OPTIONAL_KEYS = new Set(["checks", "notes", "deferred"]);
@@ -67,6 +69,33 @@ function taggedOpeners(response) {
 }
 
 /**
+ * The response as the record parser reads it (ADR 0304). An escaped line is exactly one backslash
+ * plus the tag at column 0.
+ * - With no exact tagged line anywhere, each escaped line becomes the exact tag. Two escaped lines
+ *   then give no report through the one-opener rule, and an escaped line inside a longer fence
+ *   stays a quote.
+ * - With an exact tagged line and an unfenced exact one, the response is unchanged.
+ * - With an exact tagged line and no unfenced exact one, each escaped line becomes a plain fence
+ *   line, so its closing fence closes it. An exact record after a complete escaped record is read,
+ *   and an exact tag quoted inside a longer fence still gives no report.
+ * @param {string} response
+ * @returns {string}
+ */
+function projectReportRecord(response) {
+  const lines = response.split(/\r?\n/);
+  if (!lines.includes(ESCAPED_RECORD_TAG)) {
+    return response;
+  }
+  if (!lines.includes(RECORD_TAG)) {
+    return lines.map((line) => (line === ESCAPED_RECORD_TAG ? RECORD_TAG : line)).join("\n");
+  }
+  if (taggedOpeners(response).length > 0) {
+    return response;
+  }
+  return lines.map((line) => (line === ESCAPED_RECORD_TAG ? "```" : line)).join("\n");
+}
+
+/**
  * The first failing acceptance check, "verdict" or "checks", or null when the review is accepted.
  * The validated verdict and report decide, and no response text is parsed again.
  * @param {object | null} report
@@ -81,11 +110,22 @@ export function acceptanceFailure(report, verdict = null) {
 }
 
 /**
- * True when `response` holds an unfenced tagged opening line, whether or not the record validates.
+ * True when the projected response holds an unfenced tagged opening line, whether or not the record
+ * validates. The projection reads an escaped opening line too (ADR 0304).
  * @param {string} response
  * @returns {boolean}
  */
 export function hasReportRecordAttempt(response) {
+  return taggedOpeners(projectReportRecord(response)).length > 0;
+}
+
+/**
+ * True when `response` holds an unfenced exact tagged opening line, before the escaped projection.
+ * Message selection uses it to keep an exact attempt ahead of an escaped one.
+ * @param {string} response
+ * @returns {boolean}
+ */
+export function hasExactReportRecordAttempt(response) {
   return taggedOpeners(response).length > 0;
 }
 
@@ -152,7 +192,7 @@ export function outsideReportRecordMatch(response, report, { exception = true } 
   if (labels.length === 0) {
     return { labels: [], exception: false };
   }
-  const before = textBeforeReportRecord(response);
+  const before = textBeforeReportRecord(projectReportRecord(response));
   if (before.trim() === "") {
     return { labels: [], exception: false };
   }
@@ -454,7 +494,8 @@ function competingVerdictsAgree(response, verdict) {
  * @returns {{ report: object | null, verdict: "accept" | "reject" | null, missingLabels: string[], unknownKeys: string[] }}
  */
 export function parseReportRecord(response, { reviewer = false, allowTrailingText = false } = {}) {
-  const body = extractReportRecord(response, { allowTrailingText });
+  const projected = projectReportRecord(response);
+  const body = extractReportRecord(projected, { allowTrailingText });
   if (body === null) {
     return { report: null, verdict: null, missingLabels: [], unknownKeys: [] };
   }
@@ -497,7 +538,7 @@ export function parseReportRecord(response, { reviewer = false, allowTrailingTex
   if (verdict !== "accept" && verdict !== "reject") {
     return { report: null, verdict: null, missingLabels, unknownKeys };
   }
-  if (!competingVerdictsAgree(response, verdict)) {
+  if (!competingVerdictsAgree(projected, verdict)) {
     return { report: null, verdict: null, missingLabels, unknownKeys };
   }
   return { report, verdict, missingLabels, unknownKeys };

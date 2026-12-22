@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { install } from "../../src/install/installer.mjs";
 import { stablePackageRoot } from "../../src/install/stable-root.mjs";
@@ -403,6 +403,136 @@ test("a root with no resolvable link is rendered unchanged", async () => {
     join(globalHome, "lib", "node_modules", "agent-loops"),
   );
   expect(stablePackageRoot(REPO_ROOT)).toBe(REPO_ROOT);
+});
+
+/** Captures the log channels a Vitest run can route a warning through. */
+function captureStderr() {
+  const lines = [];
+  const original = {
+    error: console.error,
+    warn: console.warn,
+    write: process.stderr.write,
+  };
+  const record = (...args) => lines.push(args.map(String).join(" "));
+  console.error = record;
+  console.warn = record;
+  process.stderr.write = (chunk, ...rest) => {
+    lines.push(String(chunk));
+    const callback = rest.find((value) => typeof value === "function");
+    callback?.();
+    return true;
+  };
+  return {
+    lines,
+    text: () => lines.join(""),
+    clear: () => {
+      lines.length = 0;
+    },
+    restore: () => {
+      console.error = original.error;
+      console.warn = original.warn;
+      process.stderr.write = original.write;
+    },
+  };
+}
+
+const warnings = (capture) => capture.lines.filter((line) => line.includes("warn:"));
+
+// Usefulness: verifies #2481 — a pnpm root with no resolving link stays version-named, so
+// install warns once with that path and the upgrade step, while a root that a stable link
+// resolves prints no warning. Both pnpm store shapes are covered, since either can fall back.
+test("install warns once on a version-named pnpm fallback and not on a stable link", async () => {
+  const home = await trackedTempDir("agent-loop-pnpm-warn-home-", paths);
+  const capture = captureStderr();
+  try {
+    // Prove the capture sees every channel that Vitest can route a log line through
+    // before a warning assertion depends on it.
+    console.error("probe-error");
+    console.warn("probe-warn");
+    process.stderr.write("probe-write");
+    expect(capture.text()).toContain("probe-error");
+    expect(capture.text()).toContain("probe-warn");
+    expect(capture.text()).toContain("probe-write");
+    capture.clear();
+
+    // pnpm 10: the store entry under `.pnpm` with no link to the package.
+    const legacyHome = await trackedTempDir("agent-loop-pnpm-warn-legacy-", paths);
+    const legacy = await pnpmGlobalLegacy(legacyHome, "0.3.0");
+    await populateStore(legacy.store);
+    await rm(legacy.linked, { force: true });
+    expect(stablePackageRoot(legacy.store)).toBe(legacy.store);
+    await install({ harnesses: ["claude"], home, packageRoot: legacy.store, dryRun: true });
+    expect(warnings(capture)).toHaveLength(1);
+    expect(warnings(capture)[0]).toContain(legacy.store);
+    expect(warnings(capture)[0]).toMatch(/pnpm upgrade/i);
+    capture.clear();
+
+    // A root longer than the 300-character log bound keeps the whole path and the
+    // instruction after it. The repeated `x/..` segments resolve away, so the path
+    // is real, and the suffix keeps the pnpm store shape.
+    const longPrefix = Array(80).fill(`x${sep}..`).join(sep);
+    const longRoot = `${legacyHome}${sep}${longPrefix}${sep}${relative(legacyHome, legacy.store)}`;
+    await mkdir(join(legacyHome, "x"), { recursive: true });
+    expect(longRoot.length).toBeGreaterThan(300);
+    expect(stablePackageRoot(longRoot)).toBe(longRoot);
+    await install({ harnesses: ["claude"], home, packageRoot: longRoot, dryRun: true });
+    expect(warnings(capture)).toHaveLength(1);
+    expect(warnings(capture)[0]).toContain(longRoot);
+    expect(warnings(capture)[0]).toContain("Run install again after a pnpm upgrade");
+    capture.clear();
+
+    // pnpm 12: the global virtual store entry under `links/<name>/<version>/<hash>`.
+    const project = realpathSync(await trackedTempDir("agent-loop-pnpm-warn-project-", paths));
+    const pnpmHome = await trackedTempDir("agent-loop-pnpm-warn-store-", paths);
+    const virtual = await pnpm12Project(pnpmHome, project, {
+      hash: "beacea4c4f2552abe00f58581c4a6900e467d9d2a95d9306d5f68f4d629e5f7d",
+      version: "0.4.0",
+    });
+    expect(stablePackageRoot(virtual.store, join(virtual.store, "src", "cli.mjs"))).toBe(
+      virtual.store,
+    );
+    await install({ harnesses: ["claude"], home, packageRoot: virtual.store, dryRun: true });
+    expect(warnings(capture)).toHaveLength(1);
+    expect(warnings(capture)[0]).toContain(virtual.store);
+    capture.clear();
+
+    // The same store through the project link: a stable path, so no warning.
+    expect(stablePackageRoot(virtual.store, join(virtual.linked, "src", "cli.mjs"))).toBe(
+      virtual.linked,
+    );
+    await install({ harnesses: ["claude"], home, packageRoot: virtual.linked, dryRun: true });
+    expect(warnings(capture)).toEqual([]);
+  } finally {
+    capture.restore();
+  }
+});
+
+// Usefulness: verifies #2481 — an install that a malformed settings file refuses stops
+// before any write, so it prints no pnpm fallback warning even when the root is version-named.
+test("install refused by a malformed settings file prints no warning", async () => {
+  const home = await trackedTempDir("agent-loop-pnpm-refuse-home-", paths);
+  const legacyHome = await trackedTempDir("agent-loop-pnpm-refuse-legacy-", paths);
+  const legacy = await pnpmGlobalLegacy(legacyHome, "0.3.0");
+  await populateStore(legacy.store);
+  await rm(legacy.linked, { force: true });
+  await mkdir(join(home, ".claude"), { recursive: true });
+  await writeFile(join(home, ".claude", "settings.json"), "{ not json\n");
+
+  const capture = captureStderr();
+  try {
+    const error = await install({
+      harnesses: ["claude"],
+      home,
+      packageRoot: legacy.store,
+    }).then(
+      () => null,
+      (err) => err,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(warnings(capture)).toEqual([]);
+  } finally {
+    capture.restore();
+  }
 });
 
 // Usefulness: verifies the #205 refusal still fires when a dlx layout does carry

@@ -28,6 +28,7 @@ import { sha256 } from "../lib/hash.mjs";
 import { HARNESS_ORDER } from "../lib/harnesses.mjs";
 import { buildTargets } from "./targets.mjs";
 import { installRefusal } from "./package-root.mjs";
+import { isVersionNamedPnpmStoreEntry } from "./stable-root.mjs";
 import {
   manifestLockFile,
   manifestPath,
@@ -410,6 +411,15 @@ async function runInstall({
     error.path = refusal.path;
     error.snippet = refusal.snippet;
     throw error;
+  }
+
+  // A refused install writes nothing, so it gets no fallback warning. A write that
+  // fails after this point can still leave files with the version-named path.
+  if (!refusal && isVersionNamedPnpmStoreEntry(packageRoot)) {
+    logWarnFull(
+      `${packageRoot} is a version-named pnpm store entry that a pnpm upgrade replaces. ` +
+        "Run install again after a pnpm upgrade.",
+    );
   }
 
   const reports = [];
