@@ -751,7 +751,6 @@ test("status --help before a missing flag value prints usage and exits 0", async
 let removeBase;
 let removeRunsRoot;
 let removeCounter = 0;
-let guardCalls = 0;
 let guardRan = false;
 let guardRuns = 0;
 
@@ -773,7 +772,6 @@ function nextRemoveId() {
 // One real runs-root guard result covers every remove fixture, so no remove test starts a process
 // per case.
 async function sharedGuard(runsRoot) {
-  guardCalls += 1;
   if (!guardRan) {
     guardRuns += 1;
     await refuseRootInGitWorkTree(runsRoot, "runs root");

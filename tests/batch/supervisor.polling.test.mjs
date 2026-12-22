@@ -261,7 +261,6 @@ test("a failed poll read retries on the next poll", async () => {
 test("a closed issue while waiting is skipped and not launched", async () => {
   const prepared = await waitPrepared([1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
-  let blockedReads = 0;
   const gh = (args) => {
     if (args[0] === "issue" && args[1] === "view") {
       if (args.includes("state,blockedBy")) {
@@ -272,7 +271,6 @@ test("a closed issue while waiting is skipped and not launched", async () => {
         };
       }
       if (args.some((arg) => arg.includes("blockedBy"))) {
-        blockedReads += 1;
         if (args.includes("state,blockedBy,body,title")) {
           return {
             status: 0,
