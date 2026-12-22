@@ -1,6 +1,6 @@
 import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { install } from "../../src/install/installer.mjs";
 import { stablePackageRoot } from "../../src/install/stable-root.mjs";
@@ -467,6 +467,20 @@ test("install warns once on a version-named pnpm fallback and not on a stable li
     expect(warnings(capture)[0]).toMatch(/pnpm upgrade/i);
     capture.clear();
 
+    // A root longer than the 300-character log bound keeps the whole path and the
+    // instruction after it. The repeated `x/..` segments resolve away, so the path
+    // is real, and the suffix keeps the pnpm store shape.
+    const longPrefix = Array(80).fill(`x${sep}..`).join(sep);
+    const longRoot = `${legacyHome}${sep}${longPrefix}${sep}${relative(legacyHome, legacy.store)}`;
+    await mkdir(join(legacyHome, "x"), { recursive: true });
+    expect(longRoot.length).toBeGreaterThan(300);
+    expect(stablePackageRoot(longRoot)).toBe(longRoot);
+    await install({ harnesses: ["claude"], home, packageRoot: longRoot, dryRun: true });
+    expect(warnings(capture)).toHaveLength(1);
+    expect(warnings(capture)[0]).toContain(longRoot);
+    expect(warnings(capture)[0]).toContain("Run install again after a pnpm upgrade");
+    capture.clear();
+
     // pnpm 12: the global virtual store entry under `links/<name>/<version>/<hash>`.
     const project = realpathSync(await trackedTempDir("agent-loop-pnpm-warn-project-", paths));
     const pnpmHome = await trackedTempDir("agent-loop-pnpm-warn-store-", paths);
@@ -487,6 +501,34 @@ test("install warns once on a version-named pnpm fallback and not on a stable li
       virtual.linked,
     );
     await install({ harnesses: ["claude"], home, packageRoot: virtual.linked, dryRun: true });
+    expect(warnings(capture)).toEqual([]);
+  } finally {
+    capture.restore();
+  }
+});
+
+// Usefulness: verifies #2481 — an install that a malformed settings file refuses stops
+// before any write, so it prints no pnpm fallback warning even when the root is version-named.
+test("install refused by a malformed settings file prints no warning", async () => {
+  const home = await trackedTempDir("agent-loop-pnpm-refuse-home-", paths);
+  const legacyHome = await trackedTempDir("agent-loop-pnpm-refuse-legacy-", paths);
+  const legacy = await pnpmGlobalLegacy(legacyHome, "0.3.0");
+  await populateStore(legacy.store);
+  await rm(legacy.linked, { force: true });
+  await mkdir(join(home, ".claude"), { recursive: true });
+  await writeFile(join(home, ".claude", "settings.json"), "{ not json\n");
+
+  const capture = captureStderr();
+  try {
+    const error = await install({
+      harnesses: ["claude"],
+      home,
+      packageRoot: legacy.store,
+    }).then(
+      () => null,
+      (err) => err,
+    );
+    expect(error).toBeInstanceOf(Error);
     expect(warnings(capture)).toEqual([]);
   } finally {
     capture.restore();

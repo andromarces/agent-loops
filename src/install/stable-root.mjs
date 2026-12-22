@@ -197,7 +197,7 @@ function pnpmStoreShape(packageRoot) {
  * install, a clone, a linked package) has no version in its root and returns
  * `packageRoot` unchanged. A pnpm layout with no link that resolves to this same
  * package also returns `packageRoot` unchanged, and that root still names a
- * version, so a pnpm upgrade replaces it; `install` warns when it writes one.
+ * version, so a pnpm upgrade replaces it; `install` warns when it renders one.
  */
 export function stablePackageRoot(packageRoot, scriptPath) {
   const shape = pnpmStoreShape(packageRoot);

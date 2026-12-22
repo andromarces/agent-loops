@@ -305,12 +305,6 @@ export async function install(options = {}) {
   const home = options.home ?? resolveHome();
   const refusal = installRefusal(options.packageRoot);
   if (refusal) throw new Error(refusal);
-  if (isVersionNamedPnpmStoreEntry(options.packageRoot)) {
-    logWarn(
-      `${options.packageRoot}: install wrote a version-named pnpm store entry. ` +
-        "Run install again after a pnpm upgrade.",
-    );
-  }
   const resolved = { ...options, home };
   if (options.dryRun) {
     return runInstall(resolved);
@@ -417,6 +411,15 @@ async function runInstall({
     error.path = refusal.path;
     error.snippet = refusal.snippet;
     throw error;
+  }
+
+  // A refused install writes nothing, so it gets no fallback warning. A write that
+  // fails after this point can still leave files with the version-named path.
+  if (!refusal && isVersionNamedPnpmStoreEntry(packageRoot)) {
+    logWarnFull(
+      `${packageRoot} is a version-named pnpm store entry that a pnpm upgrade replaces. ` +
+        "Run install again after a pnpm upgrade.",
+    );
   }
 
   const reports = [];
