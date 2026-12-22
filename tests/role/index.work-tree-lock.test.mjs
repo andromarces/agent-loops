@@ -54,18 +54,38 @@ async function linked() {
   return tree;
 }
 
-/** The `locked` field of `path` in `git worktree list`, or null. */
-async function lockField(cwd, path) {
+/** A Git result as diagnostic text: its exit code, stdout, and stderr. */
+const gitFailure = (label, { exitCode, stdout, stderr }) =>
+  `${label} failed (exit ${exitCode}):\nstdout: ${stdout}\nstderr: ${stderr}`;
+
+/** Locks `tree` and fails at the call, with the Git output, when Git refuses it. */
+async function lockTree(cwd, tree, reason) {
+  const result = await git(cwd, ["worktree", "lock", "--reason", reason, tree]);
+  if (result.exitCode !== 0) throw new Error(gitFailure("git worktree lock", result));
+  return result;
+}
+
+/** The `worktree list --porcelain` record of `path` and its `locked` field, or null. */
+async function lockRecord(cwd, path) {
   const wanted = await realpath(path);
-  const { stdout } = await git(cwd, ["worktree", "list", "--porcelain", "-z"]);
-  for (const record of stdout.split("\0\0")) {
+  const result = await git(cwd, ["worktree", "list", "--porcelain", "-z"]);
+  if (result.exitCode !== 0) throw new Error(gitFailure("git worktree list", result));
+  for (const record of result.stdout.split("\0\0")) {
     const fields = record.split("\0").filter(Boolean);
     const entry = fields[0]?.slice("worktree ".length);
     // Git prints forward slashes on Windows, so both sides compare as canonical paths.
     if (entry === undefined || (await realpath(entry).catch(() => entry)) !== wanted) continue;
-    return fields.find((field) => field === "locked" || field.startsWith("locked ")) ?? null;
+    return {
+      record: record.replaceAll("\0", "\n"),
+      locked: fields.find((field) => field === "locked" || field.startsWith("locked ")) ?? null,
+    };
   }
-  return null;
+  return { record: null, locked: null };
+}
+
+/** The `locked` field of `path` in `git worktree list`, or null. Fails when the list fails. */
+async function lockField(cwd, path) {
+  return (await lockRecord(cwd, path)).locked;
 }
 
 const removeForced = (main, tree) => git(main, ["worktree", "remove", "--force", tree]);
@@ -106,7 +126,7 @@ test("a later finish releases the lock of a terminal run", async () => {
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
   expect((await finish(tree)).exitCode).toBe(0);
   // The lock that a crash between the state write and the unlock leaves behind.
-  await git(main, ["worktree", "lock", "--reason", workTreeLockReason(cwdHash(tree)), tree]);
+  await lockTree(main, tree, workTreeLockReason(cwdHash(tree)));
   expect((await removeForced(main, tree)).exitCode).not.toBe(0);
 
   const result = await finish(tree);
@@ -120,15 +140,24 @@ test("a later finish releases the lock of a terminal run", async () => {
 // Usefulness: verifies acceptance 2 on the release path. A lock whose reason names another owner
 // stays through a later finish. Not redundant: the own-lock case releases the lock.
 test("a later finish keeps a lock that names another owner", async () => {
+  const started = Date.now();
   const { main, linked: tree } = await linked();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
   expect((await finish(tree)).exitCode).toBe(0);
-  await git(main, ["worktree", "lock", "--reason", "maintainer debug", tree]);
+  const lock = await lockTree(main, tree, "maintainer debug");
 
   const result = await finish(tree);
 
   expect(result.exitCode).toBe(1);
-  expect(await lockField(main, tree)).toBe("locked maintainer debug");
+  const { record, locked } = await lockRecord(main, tree);
+  expect(
+    locked,
+    [
+      gitFailure("git worktree lock", lock),
+      `git worktree list record:\n${record ?? "<no record>"}`,
+      `case duration so far: ${Date.now() - started} ms`,
+    ].join("\n"),
+  ).toBe("locked maintainer debug");
   expect((await removeForced(main, tree)).exitCode).not.toBe(0);
 });
 
@@ -137,7 +166,7 @@ test("a later finish keeps a lock that names another owner", async () => {
 test("a later finish with no state file keeps the lock", async () => {
   const { main, linked: tree } = await linked();
   const reason = workTreeLockReason(cwdHash(tree));
-  await git(main, ["worktree", "lock", "--reason", reason, tree]);
+  await lockTree(main, tree, reason);
 
   const result = await finish(tree);
 
@@ -152,7 +181,7 @@ test("a later abort releases the lock of a terminal run", async () => {
   const { main, linked: tree } = await linked();
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
   expect((await abort(tree)).exitCode).toBe(0);
-  await git(main, ["worktree", "lock", "--reason", workTreeLockReason(cwdHash(tree)), tree]);
+  await lockTree(main, tree, workTreeLockReason(cwdHash(tree)));
 
   const result = await abort(tree);
 
@@ -267,7 +296,7 @@ test("init in the main work tree succeeds with no lock and a log line", async ()
 // reason through init and a terminal finish. Not redundant: the lib test never runs role commands.
 test("a lock of another owner keeps its reason through init and finish", async () => {
   const { main, linked: tree } = await linked();
-  await git(main, ["worktree", "lock", "--reason", "maintainer debug", tree]);
+  await lockTree(main, tree, "maintainer debug");
 
   await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), tree), basicDeps());
   const result = await finish(tree);
