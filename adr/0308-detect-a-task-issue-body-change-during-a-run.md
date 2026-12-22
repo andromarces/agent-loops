@@ -50,6 +50,7 @@ Andro Marces
 ## Links
 
 - [Issue #2485](https://github.com/andromarces/agent-loops/issues/2485)
+- [Pull request #2497](https://github.com/andromarces/agent-loops/pull/2497)
 - Implementation:
   - Source: `taskIssueRef`, `readTaskIssueBody`, and `createTaskIssueTracker` in `src/lib/task-issue.mjs`
   - Source: `dispatch` in `src/role/dispatch.mjs`
