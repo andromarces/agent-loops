@@ -75,11 +75,11 @@ status it read beside the reviewer result, in the dispatch envelope and in the
 state file, so compare it with the reviewer checks value and act on a
 disagreement. A turn that made no read carries no `prChecks` field.
 
-A worker or reviewer turn on a CLI that refuses a tool call (Copilot, under
+A worker or reviewer turn on a CLI that refuses a shell call (Copilot, under
 `--no-ask-user`) can carry `"shellDenied": true`, in the dispatch envelope.
-It means the turn text reports a refused command, so
+It means the turn reports a refused command, so
 a check that the turn claims may not have run. Run the validation yourself, or
-choose another worker CLI, before you rely on it. A turn with no denial carries
+choose another worker CLI, before you rely on it. A turn with no refusal carries
 no field, and an orchestrator turn never carries it.
 
 The runtime reads the PR head and compares it with the local reviewed head. A read whose PR head

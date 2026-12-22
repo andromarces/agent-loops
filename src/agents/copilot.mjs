@@ -47,6 +47,11 @@ export const COPILOT_NO_BROWSER_EXCLUDED_TOOLS = [
 // Text Copilot returns for a tool call that `--no-ask-user` leaves without an approval.
 const SHELL_DENIAL_TEXT = "Permission denied because no interactive user response was available";
 
+// The built-in Copilot tools that run a shell command. ADR 0243 classifies the shell session
+// helpers (`read_powershell`, `list_powershell`, `stop_powershell`) beside them, and a refusal of
+// one starts no command.
+const SHELL_TOOL_NAMES = new Set(["bash", "powershell", "shell"]);
+
 // Copilot CLI 1.0.106-2 writes the provider HTTP status on the terminal `session.error` event of
 // a failed turn. A provider capacity reply is status 529.
 /**
@@ -107,7 +112,8 @@ async function keepSavedPreassignedId(state, sessionId, error, cwd) {
  * `state.sessionUnconfirmed` (ADR 0030).
  * A resume of an unconfirmed id checks for a saved turn, and a missing one reruns the turn as a
  * first turn. A result or a reported id clears the mark.
- * A refused tool call in the assistant text sets `state.shellDenied` (ADR 0035).
+ * A refused shell call in the event stream or in the assistant text sets `state.shellDenied`
+ * (ADR 0035, ADR 0303).
  * A turn that is not read-only passes `--allow-tool write` (ADR 0141).
  */
 export async function runCopilot(state, prompt, options = {}) {
@@ -236,9 +242,12 @@ export async function runCopilot(state, prompt, options = {}) {
     throw new Error("Copilot did not return response text.");
   }
 
-  if (messages.some((message) => message.includes(SHELL_DENIAL_TEXT))) {
-    // The runtime reports this flag on the result. A denial that the text does not repeat is not
-    // flagged.
+  if (
+    streamRefusedShell(events) ||
+    messages.some((message) => message.includes(SHELL_DENIAL_TEXT))
+  ) {
+    // The runtime reports this flag on the result. The event stream and the assistant text are
+    // two sources, and one log line covers a turn that has both.
     state.shellDenied = true;
     logWarn("Copilot refused a tool call for lack of an interactive approval");
   }
@@ -264,6 +273,43 @@ function resultSessionId(result) {
 function readAssistantMessage(event) {
   const content = event?.data?.content;
   return typeof content === "string" ? content : "";
+}
+
+/**
+ * True when the turn stream reports a refused shell call. A `tool.execution_complete` whose
+ * `data.success` is false and whose `data.error.code` is `denied` is matched to its own
+ * `tool.execution_start` by `data.toolCallId`, never by position (ADR 0303). The call is a shell
+ * call when its tool name is a shell tool, or when the stream marks it through `shellToolInfo` on
+ * the start event or a `permission.requested` of kind `shell`. A malformed event, a missing id,
+ * and a non-object field are ignored.
+ * @param {unknown[]} events the turn's parsed output lines, in order
+ */
+function streamRefusedShell(events) {
+  const shellCalls = new Set();
+  for (const event of events) {
+    if (!isJsonObject(event)) continue;
+    const data = event.data;
+    if (!isJsonObject(data)) continue;
+    if (event.type === "tool.execution_start") {
+      const id = data.toolCallId;
+      if (typeof id !== "string" || id === "") continue;
+      if (SHELL_TOOL_NAMES.has(data.toolName) || isJsonObject(data.shellToolInfo))
+        shellCalls.add(id);
+    } else if (event.type === "permission.requested") {
+      const request = data.permissionRequest;
+      if (!isJsonObject(request) || request.kind !== "shell") continue;
+      if (typeof request.toolCallId === "string" && request.toolCallId !== "") {
+        shellCalls.add(request.toolCallId);
+      }
+    }
+  }
+  return events.some((event) => {
+    if (!isJsonObject(event) || event.type !== "tool.execution_complete") return false;
+    const data = event.data;
+    if (!isJsonObject(data) || data.success !== false) return false;
+    if (!isJsonObject(data.error) || data.error.code !== "denied") return false;
+    return typeof data.toolCallId === "string" && shellCalls.has(data.toolCallId);
+  });
 }
 
 /** Copilot reports usage as an object; any other shape counts as absent. */
