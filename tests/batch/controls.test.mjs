@@ -50,6 +50,16 @@ import {
   waitForStatus,
 } from "./supervisor-helpers.mjs";
 
+// The store read retry is exercised by failing one real read. Every other file system call stays
+// the real one.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    readFile: vi.fn(async (...args) => await actual.readFile(...args)),
+  };
+});
+
 async function runQuiet(argv, options) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2474,6 +2484,66 @@ test("a one-time control-file EPERM recovers the replacement", async () => {
     await expect(stat(paths.control(prepared.id, 1))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     for (const gate of child.pending) gate.resolve({ exitCode: 0 });
+    await cleanupRepo(repo);
+  }
+});
+
+// Usefulness: a one-time EPERM on the control request read is retried, so the request is applied
+// and the batch finishes. Not redundant: the other EPERM cases cover removals, not reads.
+test("a one-time control-read EPERM applies the request", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const paths = batchPaths(runsRoot);
+  const manifest = {
+    id: prepared.id,
+    repo: prepared.repo,
+    repoKey: prepared.repoKey,
+    base: prepared.base,
+    workTreeRoot: prepared.workTreeRoot,
+    issues: [1],
+    items: [{ kind: "issue", number: 1, key: 1, mode: "work-first", task: null }],
+    status: "running",
+    createdAt: new Date().toISOString(),
+    settings: { loops: 1, maxSteps: 10 },
+  };
+  const loop = queuedLoop(paths, prepared.id, manifest.items[0], 10);
+  const controlFile = paths.control(prepared.id, 1);
+  const real = await vi.importActual("node:fs/promises");
+  let failed = false;
+  try {
+    await createBatchStore(runsRoot, manifest, [loop]);
+    await createControlRequest({
+      paths,
+      batchId: prepared.id,
+      record: {
+        kind: "stop",
+        batchId: prepared.id,
+        item: 1,
+        reason: null,
+        keepClaim: true,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    vi.mocked(readFile).mockImplementation(async (target, ...args) => {
+      if (!failed && String(target) === controlFile) {
+        failed = true;
+        throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+      }
+      return await real.readFile(target, ...args);
+    });
+    const run = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...fakeGitDeps, notifier: noNotify, installSignal: false },
+    });
+    expect(failed).toBe(true);
+    expect((await readLoop(runsRoot, prepared.id, 1)).status).toBe("stopped");
+    await expect(stat(controlFile)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(run.summary.loops.map((entry) => entry.status)).toEqual(["stopped"]);
+  } finally {
+    vi.mocked(readFile).mockImplementation(async (...args) => await real.readFile(...args));
     await cleanupRepo(repo);
   }
 });
