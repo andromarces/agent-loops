@@ -111,9 +111,17 @@ running process. It also asks to check a reported PID-reuse window.
      with a wall-clock step, so Linux does not use it. The macOS and Windows kernels
      store the creation time once at process creation, and the tools format it, so a
      clock step afterward should not change it. This comes from the platform
-     documentation and source, and no test steps a clock, so it is unverified. The
-     kinds `darwin-lstart` and `win32-creation` compare with a 2 s tolerance that
-     covers their one-second resolution only, not a clock step.
+     documentation and source. On macOS, one probe on 2026-12-23 (macOS 26.7.3
+     build 25G342, Node v26.15.1, commit `e0aa8c20`) read "Network Time: Off" before
+     the off command, read "Network Time: Off" after it, stepped the clock forward
+     by 34560001 s and backward by 69120001 s with `sudo date`, restored the clock,
+     ran the on command, and read "Network Time: On" after it. The `ps -o lstart=`
+     value of the same live process stayed `Wed Dec 23 09:31:26 2026`, and a process
+     started after each step showed the stepped clock, 0 s from it. Probe:
+     https://github.com/andromarces/agent-loops/actions/runs/51298543077. The Windows
+     behavior is unverified. The kinds `darwin-lstart` and `win32-creation` compare
+     with a 2 s tolerance that covers their one-second resolution only, not a clock
+     step.
    - Validity. A stamp is valid only in exactly the forms above: digits for the
      namespace and the ticks, a UUID for the boot id, and 1 to 15 digits for epoch
      seconds (no sign, fraction, exponent, or non-finite value). Both the recorded and
@@ -156,7 +164,7 @@ running process. It also asks to check a reported PID-reuse window.
      older version's marker is never removed.
    - Remaining limits (`known-limit` in `src/lib/state-lock.mjs` and `src/lib/process-identity.mjs`): the one-second
      resolution on macOS and Windows, a file without a stamp, the unverified
-     clock-step behavior on macOS and Windows, the Windows startup cost, and the
+     clock-step behavior on Windows, the Windows startup cost, and the
      lock with a valid `linux-proc` stamp of a crashed owner of another PID namespace,
      or of this one while the reader cannot read its own namespace, that is never
      taken over.
