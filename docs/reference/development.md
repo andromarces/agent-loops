@@ -20,7 +20,7 @@ depends on, then runs `pnpm install`. `tests/pnpm-workspace.overrides.test.mjs` 
 
 `vite.config.mjs` sets `lint.options.denyWarnings`, so a lint warning fails `pnpm lint`, the CI lint step, and the `pre-push` hook ([ADR 0311](https://github.com/andromarces/agent-loops/blob/main/adr/0311-fail-lint-on-a-warning-in-every-entry-point.md)). A `vite-plus` upgrade that adds a default rule can therefore fail lint, and the upgrade pull request must resolve it.
 
-`.markdownlint-cli2.jsonc` holds the Markdown lint rules. `pnpm lint`, the CI lint step, and the `pre-push` hook read it ([ADR 0312](https://github.com/andromarces/agent-loops/blob/main/adr/0312-lint-markdown-with-markdownlint-cli2.md)). Oxfmt removes the blank line between a table and a list that follows it in the same list item, and `MD058` requires that line. Put a paragraph between them.
+`.markdownlint-cli2.mjs` holds the Markdown lint rules and asks Git for the Markdown files to lint, so every Git exclude source applies. `pnpm lint`, the CI lint step, and the `pre-push` hook read it ([ADR 0312](https://github.com/andromarces/agent-loops/blob/main/adr/0312-lint-markdown-with-markdownlint-cli2.md)). Oxfmt removes the blank line between a table and a list that follows it in the same list item, and `MD058` requires that line. Put a paragraph between them.
 
 ### From a clone (development)
 
