@@ -8,9 +8,10 @@ export default defineConfig({
     setupFiles: ["./tests/setup-tmpdir.mjs"],
     sequence: { sequencer: ShardSequencer },
   },
-  // Oxfmt and Oxlint defaults. The empty blocks keep both tools on this file.
+  // Oxfmt keeps its defaults. Oxlint fails on a warning. Both blocks keep the
+  // tools on this file.
   fmt: {},
-  lint: {},
+  lint: { options: { denyWarnings: true } },
   // Format only: the pre-commit hook never lints. Oxfmt selects the file types it
   // supports, and the flag keeps a commit with no supported file from failing.
   staged: {

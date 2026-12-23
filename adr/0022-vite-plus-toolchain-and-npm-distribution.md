@@ -25,6 +25,11 @@ Partially superseded by [ADR 0310: Format and lint every supported file in the G
 
 - Decision 5's JS/TS-only file selection in both hooks and its lint of the pushed range. Superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md): the hooks pass every supported file to the tools, which select the types they support, and `pre-push` lints the repository.
 
+Partially superseded by [ADR 0311: Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md). The superseded parts are:
+
+- Decision 2's empty `lint` block that keeps the tool defaults. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings` is `true`, so a warning fails lint.
+- The consequence that a warning still does not fail the run. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): a warning fails the run.
+
 Every other decision and consequence stays in force.
 
 ## Date
@@ -56,7 +61,9 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
    1.0.0. Remove `oxfmt`, `oxlint`, `vitest`, `lint-staged`, and `husky`.
 2. Replace `vitest.config.mjs` and `.oxfmtrc.json` with `vite.config.mjs`. It holds
    the `test` block, empty `fmt` and `lint` blocks (tool defaults, as before), and a
-   `staged` block. Test files import from `vite-plus/test`.
+   `staged` block. The empty `lint` block and its tool defaults are superseded by
+   [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings`
+   is `true`. Test files import from `vite-plus/test`.
 3. Scripts call the project-local `vp`: `vp fmt`, `vp fmt --check`, `vp lint`,
    `vp test run`, `vp test watch`. No global `vp` install is required.
 4. `pnpm-workspace.yaml` overrides `vite` to the `npm:@voidzero-dev/vite-plus-core`
@@ -121,7 +128,8 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
 - The tool versions go back to the ones Vite+ pins. On this change, the repo-wide
   format check passes under both `oxfmt` 0.71.0 and 0.70.0 on the same file set.
   `oxlint` 1.86.0 and 1.85.0 both report 0 warnings and 0 errors on 122 files with
-  96 rules. A warning still does not fail the run. The Vitest 5.0.2 and 5.0.3 fixes
+  96 rules. A warning still does not fail the run. That is superseded by
+  [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): a warning fails the run. The Vitest 5.0.2 and 5.0.3 fixes
   cover features this suite does not use (browser mode, jsdom, UI, `repeats`,
   `test.fails`, `expect.extend`).
 - A `vite-plus` upgrade must re-pin the `vite` and `vitest` overrides by hand.
