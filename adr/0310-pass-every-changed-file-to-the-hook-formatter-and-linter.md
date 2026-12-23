@@ -42,6 +42,7 @@ Andro Marces
 
 ## Links
 
+- [Pull Request #2507](https://github.com/andromarces/agent-loops/pull/2507)
 - Partially supersedes [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md)
 - [Implementation: toolchain config](../vite.config.mjs)
 - [Implementation: pre-push hook](../.vite-hooks/pre-push)
