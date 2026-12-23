@@ -1,5 +1,5 @@
 # Push gate: repo-wide formatting check, then lint the files changed in the
-# commit range that is being pushed.
+# pushed range.
 
 # Check formatting repo-wide. vp staged sees only the staged files of a commit
 # made with the hook installed, so CI is otherwise the first place another
@@ -8,31 +8,50 @@ pnpm exec vp fmt --check || exit 1
 
 zero='0000000000000000000000000000000000000000'
 
+# Lint the pushed commit, not the checkout: a branch can be pushed while another
+# one is checked out. The temporary index and export directory leave the real
+# index and work tree untouched.
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+export GIT_INDEX_FILE="$tmp/index"
+
 while read -r _local_ref local_sha _remote_ref remote_sha; do
-  # Branch deletion carries no content to lint.
+  # Ref deletion carries no content to lint.
   if [ "$local_sha" = "$zero" ]; then
     continue
   fi
 
+  # A pushed tag names a tag object, so peel it to its commit.
+  commit=$(git rev-parse --verify "$local_sha^{commit}") || exit 1
+
   if [ "$remote_sha" = "$zero" ]; then
-    # New remote branch: compare against the default branch when it exists.
-    base=$(git merge-base "$local_sha" origin/HEAD 2>/dev/null || true)
+    # New remote ref: compare against the default branch when it exists.
+    base=$(git merge-base "$commit" origin/HEAD 2>/dev/null || true)
   else
     base="$remote_sha"
   fi
 
-  # A NUL stream cannot sit in a variable, so xargs -0 reads it from the pipe.
-  # GNU xargs runs the command once on empty input and BSD xargs does not, so
-  # the inner shell skips the lint when it gets no file. xargs -r is not used,
-  # because a minimum macOS version that supports it is not established.
-  # Oxlint selects the file types it supports, and the flag keeps a batch with
-  # no supported file from failing. -s keeps each batch below the 8191-character
-  # command line limit of cmd.exe, which runs the vp shim on Windows.
-  {
-    if [ -n "$base" ]; then
-      git diff -z --name-only --diff-filter=ACMR "$base" "$local_sha"
-    else
-      git ls-files -z
-    fi
-  } | xargs -0 -s 6000 sh -c '[ "$#" -eq 0 ] || exec pnpm exec vp lint --no-error-on-unmatched-pattern "$@"' sh || exit 1
+  # Read the pushed commit into the temporary index.
+  rm -f "$GIT_INDEX_FILE"
+  git read-tree "$commit" || exit 1
+
+  # The file list goes to a file first, because a pipe would hide a failure of
+  # git diff or git ls-tree.
+  list="$tmp/list"
+  if [ -n "$base" ]; then
+    git diff -z --name-only --diff-filter=ACMR "$base" "$commit" > "$list" || exit 1
+  else
+    git ls-tree -r -z --name-only "$commit" > "$list" || exit 1
+  fi
+
+  # Export those files from the pushed commit, outside the work tree.
+  export_dir="$tmp/export"
+  rm -rf "$export_dir"
+  mkdir -p "$export_dir" || exit 1
+  git checkout-index -z --stdin --prefix="$export_dir/" < "$list" || exit 1
+
+  # Oxlint selects the file types it supports, and the flag keeps an export with
+  # no supported file from failing. Run from the repository root for its config.
+  pnpm exec vp lint --no-error-on-unmatched-pattern "$export_dir" || exit 1
 done
