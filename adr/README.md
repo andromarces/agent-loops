@@ -166,7 +166,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0209 — [Remove the state directory of a terminal role run](0209-remove-the-state-directory-of-a-terminal-role-run.md) — accepted
 - 0210 — [Prove a push from an open pull request and name a failed remote read](0210-prove-a-push-from-an-open-pull-request.md) — accepted
 - 0211 — [Name the GitHub repository slug in a batch task template](0211-name-the-github-repository-slug-in-a-batch-task-template.md) — accepted
-- 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — accepted
+- 0213 — [Filter Windows descendants of a dead turn by process creation time](0213-filter-windows-descendants-by-creation-time.md) — partially-superseded — Partially superseded by [ADR 0309](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md).
 - 0217 — [Reserve the ADR number of each batch loop](0217-reserve-the-adr-number-of-each-batch-loop.md) — partially-superseded — Partially superseded by [ADR 0220](0220-count-the-adr-numbers-of-fork-pull-request-heads.md). Partially superseded by [ADR 0294](0294-let-a-batch-skip-an-adr-number-that-an-open-issue-reserves.md).
 - 0218 — [Accept a failed batch status in batch remove](0218-accept-a-failed-batch-status-in-batch-remove.md) — partially-superseded — Partially superseded by [ADR 0285](0285-release-a-kept-claim-of-a-stopped-batch-loop.md).
 - 0219 — [Continue a batch loop with a fallback reviewer after a provider-safety refusal](0219-continue-a-batch-loop-with-a-fallback-reviewer-after-a-provider-safety-refusal.md) — partially-superseded — Partially superseded by [ADR 0274](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
@@ -239,3 +239,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
 - 0307 — [State the worker turn time limit](0307-state-the-worker-turn-time-limit.md) — accepted
 - 0308 — [Detect an owner edit of the task issue during a run](0308-detect-a-task-issue-body-change-during-a-run.md) — accepted
+- 0309 — [Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md) — accepted

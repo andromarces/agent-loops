@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md). Supersedes: the Windows process-table rule of decision 1. In force: the POSIX portion of decision 1, and decisions 2 to 5.
+
+Superseded by: the exclusion clause of decision 2, replaced by [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md). In force: the whole-second filter of decision 2 for a row created before the child, and decisions 1 and 3 to 6.
 
 ## Date
 
@@ -21,7 +23,7 @@ ADR 0020 already records a `win32-creation:<epoch seconds>` start-time stamp fro
 ## Decision
 
 1. **Creation time in the Windows read.** A Windows-only process-table read adds `CreationSeconds`, the epoch seconds of `Win32_Process.CreationDate`, through a calculated PowerShell property. The value is a number, so it does not depend on how Windows PowerShell serializes a CIM datetime. `readProcessTable` keeps its pid, parent pid, and name columns, and the POSIX read is unchanged.
-2. **Whole-second filter.** A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second, parsed from a valid `win32-creation` stamp. A descendant created in the same second still matches, because the stamp has whole-second resolution.
+2. **Whole-second filter.** A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second, parsed from a valid `win32-creation` stamp. The `only when` exclusion is partially superseded by [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md): a direct child of a later process at the recorded child pid is also left out when its creation second is strictly after that later process. A descendant created in the same second still matches, because the stamp has whole-second resolution.
 3. **Fail safe.** A missing or unparseable candidate creation time keeps the row. A child without a valid `win32-creation` stamp keeps every row. The directory then stays as it does today.
 4. **Every link.** The filter applies at each step of the descendant walk. A process created before the child started cannot descend from it, and neither can a process below it.
 5. **Turn check only.** Only the turn-tmpdir descendant check requests the creation column. The ancestry walk, `nearestHarness`, and the POSIX `ps` path keep their columns and behavior.

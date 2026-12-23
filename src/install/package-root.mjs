@@ -23,6 +23,12 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // known-limit: a UNC spelling of a local drive, such as \\127.0.0.1\C$\..., stays distinct
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.
+// Verified (2026-12-23, Windows 11 Pro Insider Preview 10.0.26320.10270, Node
+// v27.0.0-alpha.0.4.0, commit e0aa8c20): a bunx layout whose temporary root and
+// package root were both spelled through one native directory symlink was refused
+// by `install --harness claude --dry-run`, as the canonical spelling was, and a
+// stable parent was accepted. The run used `--preserve-symlinks` so the link
+// spelling reached the check.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
 // The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
 const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
@@ -113,6 +119,16 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * directory, which is when its name has no 8.3 shape, or when `related` says that its existing
  * parent is neither at, above, nor below a temporary root. Every segment below a kept one is
  * missing too and is kept.
+ *
+ * Result (2026-12-23, Ubuntu 26.04.1 LTS on `ubuntu-latest`, runner image ubuntu-26.04 version
+ * 20261214.36.1, Node v24.24.0, commit e0aa8c20): passed. A `--require` shim tagged each
+ * `fs.realpathSync` read with its JavaScript caller stack and acted only on the first read tagged
+ * `canonicalPath` at `package-root.mjs:88`. A rename of the temporary-root link refused 20 of 20
+ * bunx and 5 of 5 yarn dlx runs; a delete of the layout directory reached through a link refused 20
+ * of 20 and 5 of 5. Each repeat checked that the mutation had succeeded, and a non-zero exit counted
+ * only with the guard's refusal text. The control acted before that same tagged read, and the
+ * install refused too. A stable package root was accepted.
+ * https://github.com/andromarces/agent-loops/actions/runs/51305674144
  */
 function expandShortSegments(path, related, failures) {
   const { root, segments } = rootAndSegments(path, win32);
