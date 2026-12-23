@@ -41,8 +41,8 @@ afterEach(async () => {
 
 // Usefulness: verifies the mode lookup and the write use the same resolved file, so a parent link
 // that is retargeted between the two cannot make the writer apply one file's mode to another. The
-// retarget count and the final link target prove the hook ran once, so the case fails when the link
-// is never moved.
+// retarget count and the final link target are asserted directly after the write, before any call
+// that can reach the mocked stat, so a pending hook cannot run late and pass the case.
 test("writeTextAtomic replaces the file whose mode it read when a parent link is retargeted", async (ctx) => {
   const root = await trackedTempDir("agent-loop-retarget-", dirs);
   const first = join(root, "first");
@@ -68,10 +68,10 @@ test("writeTextAtomic replaces the file whose mode it read when a parent link is
 
   await writeTextAtomic(join(link, "settings.json"), "written");
 
+  expect(retargets).toBe(1);
+  expect(await realpath(link)).toBe(await realpath(second));
   expect(await readFile(join(first, "settings.json"), "utf8")).toBe("written");
   expect(await readFile(join(second, "settings.json"), "utf8")).toBe("second");
   expect((await stat(join(second, "settings.json"))).mode & 0o777).toBe(0o444);
-  expect(retargets).toBe(1);
-  expect(await realpath(link)).toBe(await realpath(second));
   await chmod(join(second, "settings.json"), 0o644);
 });
