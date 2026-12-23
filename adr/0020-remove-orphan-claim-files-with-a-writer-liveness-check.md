@@ -111,9 +111,15 @@ running process. It also asks to check a reported PID-reuse window.
      with a wall-clock step, so Linux does not use it. The macOS and Windows kernels
      store the creation time once at process creation, and the tools format it, so a
      clock step afterward should not change it. This comes from the platform
-     documentation and source, and no test steps a clock, so it is unverified. The
-     kinds `darwin-lstart` and `win32-creation` compare with a 2 s tolerance that
-     covers their one-second resolution only, not a clock step.
+     documentation and source. On macOS, a probe on 2026-12-23 (macOS 26.7.3 build
+     25G342, Node v26.15.1, commit `e0aa8c20`) stopped network time sync with `sudo`,
+     stepped the clock forward and backward with `sudo date`, and read the same live
+     process before and after each step: the `ps -o lstart=` value did not change,
+     and a process started after the forward step showed the stepped clock. The
+     clock was restored and network time sync was turned on again. The Windows
+     behavior is unverified. The kinds `darwin-lstart` and `win32-creation` compare
+     with a 2 s tolerance that covers their one-second resolution only, not a clock
+     step.
    - Validity. A stamp is valid only in exactly the forms above: digits for the
      namespace and the ticks, a UUID for the boot id, and 1 to 15 digits for epoch
      seconds (no sign, fraction, exponent, or non-finite value). Both the recorded and
@@ -156,7 +162,7 @@ running process. It also asks to check a reported PID-reuse window.
      older version's marker is never removed.
    - Remaining limits (`known-limit` in `src/lib/state-lock.mjs` and `src/lib/process-identity.mjs`): the one-second
      resolution on macOS and Windows, a file without a stamp, the unverified
-     clock-step behavior on macOS and Windows, the Windows startup cost, and the
+     clock-step behavior on Windows, the Windows startup cost, and the
      lock with a valid `linux-proc` stamp of a crashed owner of another PID namespace,
      or of this one while the reader cannot read its own namespace, that is never
      taken over.
