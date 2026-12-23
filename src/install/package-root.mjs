@@ -113,6 +113,14 @@ const SHORT_NAME_SHAPE = /^[^.\s]{1,8}(\.[^.\s]{1,3})?$/;
  * directory, which is when its name has no 8.3 shape, or when `related` says that its existing
  * parent is neither at, above, nor below a temporary root. Every segment below a kept one is
  * missing too and is kept.
+ *
+ * Result (2026-12-23, Ubuntu 26.04.1 LTS on `ubuntu-latest`, Node v24.24.0, commit `72aa2ce9`,
+ * https://github.com/andromarces/agent-loops/actions/runs/51299580851): passed. A `readlink` shim
+ * acted only after the first read of the link that follows the module-load reads, which is the first
+ * canonicalization of the check. A rename of the symlink spelling of the temporary root refused 20
+ * of 20 bunx runs and 5 of 5 yarn dlx runs; a delete of the layout directory reached through a
+ * symlink refused 20 of 20 and 5 of 5. The same shim before that read was accepted in both layouts,
+ * and a stable package root was accepted.
  */
 function expandShortSegments(path, related, failures) {
   const { root, segments } = rootAndSegments(path, win32);
