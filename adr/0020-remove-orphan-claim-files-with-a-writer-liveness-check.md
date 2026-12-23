@@ -111,12 +111,15 @@ running process. It also asks to check a reported PID-reuse window.
      with a wall-clock step, so Linux does not use it. The macOS and Windows kernels
      store the creation time once at process creation, and the tools format it, so a
      clock step afterward should not change it. This comes from the platform
-     documentation and source. On macOS, a probe on 2026-12-23 (macOS 26.7.3 build
-     25G342, Node v26.15.1, commit `e0aa8c20`) stopped network time sync with `sudo`,
-     stepped the clock forward and backward with `sudo date`, and read the same live
-     process before and after each step: the `ps -o lstart=` value did not change,
-     and a process started after the forward step showed the stepped clock. The
-     clock was restored and network time sync was turned on again. The Windows
+     documentation and source. On macOS, one probe on 2026-12-23 (macOS 26.7.3
+     build 25G342, Node v26.15.1, commit `e0aa8c20`) read the network time setting as
+     "Network Time: Off" before the off command, "Network Time: Off" after it, and
+     "Network Time: On" after the on command. It then stepped the clock forward by
+     34560001 s and backward by 69120001 s with `sudo date`: the `ps -o lstart=`
+     value of the same live process stayed `Wed Dec 23 09:31:26 2026`, and a process
+     started after each step showed the stepped clock, 0 s from it. The clock was
+     restored. Probe:
+     https://github.com/andromarces/agent-loops/actions/runs/51298543077. The Windows
      behavior is unverified. The kinds `darwin-lstart` and `win32-creation` compare
      with a 2 s tolerance that covers their one-second resolution only, not a clock
      step.
