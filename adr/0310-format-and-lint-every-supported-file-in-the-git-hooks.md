@@ -49,6 +49,7 @@ Andro Marces
 
 - [Pull Request #2507](https://github.com/andromarces/agent-loops/pull/2507)
 - Partially supersedes [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md)
+- [ADR 0311: Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md)
 - [Implementation: toolchain config](../vite.config.mjs)
 - [Implementation: pre-push hook](../.vite-hooks/pre-push)
 - [ADR Index](README.md)

@@ -5,7 +5,7 @@
 ```bash
 pnpm fmt         # Format files with vp fmt (Oxfmt)
 pnpm fmt:check   # Check formatting
-pnpm lint        # Lint files with vp lint (Oxlint)
+pnpm lint        # Lint files with vp lint (Oxlint); a warning fails
 pnpm test        # Run the test suite with vp test (Vitest)
 pnpm test:duration  # Print total time and the 20 slowest files and tests
 ```
@@ -17,6 +17,8 @@ The Windows and macOS CI test jobs pass `--shard=<index>/<count>`. Vitest's defa
 The toolchain config lives in `vite.config.mjs`. A `vite-plus` upgrade re-pins the
 `vite` and `vitest` overrides in `pnpm-workspace.yaml` to the values that `vite-plus`
 depends on, then runs `pnpm install`. `tests/pnpm-workspace.overrides.test.mjs` fails when an override differs ([ADR 0022](https://github.com/andromarces/agent-loops/blob/main/adr/0022-vite-plus-toolchain-and-npm-distribution.md)).
+
+`vite.config.mjs` sets `lint.options.denyWarnings`, so a lint warning fails `pnpm lint`, the CI lint step, and the `pre-push` hook ([ADR 0311](https://github.com/andromarces/agent-loops/blob/main/adr/0311-fail-lint-on-a-warning-in-every-entry-point.md)). A `vite-plus` upgrade that adds a default rule can therefore fail lint, and the upgrade pull request must resolve it.
 
 ### From a clone (development)
 
@@ -55,7 +57,7 @@ node "<repo>/src/cli.mjs" install --harness claude --yes
 
 `pnpm agent-loop` still runs the CLI entry from the repository root. The
 repository Git hooks format staged files on commit, and check formatting and
-lint on push. They need `pnpm install` to have completed, because its `prepare`
+lint on push. A lint warning blocks the push. They need `pnpm install` to have completed, because its `prepare`
 script installs the Vite+ hook dispatcher (`vp config`). The hook scripts live
 in `.vite-hooks/`.
 
