@@ -54,9 +54,10 @@ node "<repo>/src/cli.mjs" install --harness claude --yes
 ```
 
 `pnpm agent-loop` still runs the CLI entry from the repository root. The
-repository Git hooks run formatting and linting on commit and push. They need
-`pnpm install` to have completed, because its `prepare` script installs the
-Vite+ hook dispatcher (`vp config`). The hook scripts live in `.vite-hooks/`.
+repository Git hooks format staged files on commit, and check formatting and
+lint on push. They need `pnpm install` to have completed, because its `prepare`
+script installs the Vite+ hook dispatcher (`vp config`). The hook scripts live
+in `.vite-hooks/`.
 
 `prepare` exits 0 in CI, in production, with `VP_GIT_HOOKS=0`, and when
 `vite-plus` is absent. `prepare` writes nothing to stdout. When the dispatcher

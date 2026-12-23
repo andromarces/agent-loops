@@ -21,9 +21,9 @@ Partially superseded by [ADR 0133: Drop the Husky hooks-path migration from the 
 - Decision 9's Husky `core.hooksPath` unset. Superseded by [ADR 0133](0133-drop-the-husky-hooks-path-migration.md): the guard runs no Git probe and changes no hooks path.
 - The consequence that a clone set up under Husky migrates on its next `pnpm install`. Superseded by [ADR 0133](0133-drop-the-husky-hooks-path-migration.md): a clone that still holds that value keeps it.
 
-Partially superseded by [ADR 0310: Pass every changed file to the hook formatter and linter](0310-pass-every-changed-file-to-the-hook-formatter-and-linter.md). The superseded part is:
+Partially superseded by [ADR 0310: Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md). The superseded parts are:
 
-- Decision 5's JS/TS-only file selection in both hooks. Superseded by [ADR 0310](0310-pass-every-changed-file-to-the-hook-formatter-and-linter.md): the hooks pass every changed file, and Oxfmt and Oxlint select the types they support.
+- Decision 5's JS/TS-only file selection in both hooks and its lint of the pushed range. Superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md): the hooks pass every supported file to the tools, which select the types they support, and `pre-push` lints the repository.
 
 Every other decision and consequence stays in force.
 
@@ -67,8 +67,8 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
 5. Keep separate steps. `vp check` is not adopted, because it also lints. The
    `pre-commit` hook runs `vp staged`, whose rule formats staged JS/TS files only.
    The `pre-push` hook runs `vp fmt --check` repo-wide and `vp lint` over the JS/TS
-   files of the pushed range. The JS/TS-only selection is superseded by
-   [ADR 0310](0310-pass-every-changed-file-to-the-hook-formatter-and-linter.md).
+   files of the pushed range. The JS/TS-only selection and the pushed-range
+   lint are superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md).
 6. CI keeps its shape (`pull_request` trigger, concurrency group, three-OS matrix,
    `pnpm/action-setup`, no pnpm cache per #38, install retry) and runs the same three
    scripts. `voidzero-dev/setup-vp` is not adopted.
