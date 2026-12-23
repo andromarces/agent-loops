@@ -45,6 +45,7 @@ Andro Marces
 - [Issue #2499](https://github.com/andromarces/agent-loops/issues/2499)
 - [Issue #2437](https://github.com/andromarces/agent-loops/issues/2437)
 - [Issue #1544](https://github.com/andromarces/agent-loops/issues/1544)
+- [Pull request #2500](https://github.com/andromarces/agent-loops/pull/2500)
 - Partially supersedes [ADR 0213](0213-filter-windows-descendants-by-creation-time.md)
 - Depends on [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - Implementation: `liveBelow`, `laterProcessSecond`, and `foundProcessText` in `src/lib/turn-tmpdir.mjs`; tests in `tests/lib/turn-tmpdir.test.mjs` and `tests/role/index.dead-turn-tmpdir.test.mjs`
