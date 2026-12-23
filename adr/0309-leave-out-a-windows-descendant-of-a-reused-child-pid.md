@@ -22,14 +22,14 @@ ADR 0020 records a `win32-creation:<epoch seconds>` start-time stamp from a sour
 2. **Direct child.** When the row is a later process, a direct child of the recorded pid is left out only when its own readable creation second is strictly after the creation second of the later process. A child created before it, a child created in the same second, and a child with no readable creation second stay counted.
 3. **Below a left-out row.** A left-out row is never reached, so nothing below it counts unless another counted row reaches it.
 4. **Existing filters.** The exclusion of a row created before the child start second stays unchanged, and the POSIX path stays unchanged.
-5. **Warning.** The kept-directory warning for a found process names its pid, its parent pid, and its creation second, or states that the creation time is unreadable. `recheckKeptTurnTmpdir` gives the same warning.
+5. **Warning.** The kept-directory warning for a found process names its pid, its parent pid, and its creation second, or states that the creation time is unreadable. `recheckKeptTurnTmpdir` gives the same warning. The warning is diagnostic evidence only: it does not show whether the pid was reused, because the same orphan gives the same values either way.
 6. **Test copy.** The `liveBelow` copy of `tests/role/index.dead-turn-tmpdir.test.mjs` applies the same rule, with no wait bound raised and no assertion weakened.
 
 ## Consequences
 
 - A reused child pid whose later process started a child after it no longer keeps the turn directory.
 - An orphan of the dead child, a same-second child, and a row with no readable creation time keep it: the change can leak a directory, never delete one that a live process uses.
-- The warning carries the parent pid and the creation time, so a later failure shows whether the pid was reused.
+- The warning carries the parent pid and the creation time as diagnostic evidence only. It cannot show whether the pid was reused: the same orphan gives the same pid, parent pid, and creation time when the recorded pid is free and when it is reused.
 
 ## Alternatives
 

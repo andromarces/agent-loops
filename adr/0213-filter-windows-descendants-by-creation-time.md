@@ -23,7 +23,7 @@ ADR 0020 already records a `win32-creation:<epoch seconds>` start-time stamp fro
 ## Decision
 
 1. **Creation time in the Windows read.** A Windows-only process-table read adds `CreationSeconds`, the epoch seconds of `Win32_Process.CreationDate`, through a calculated PowerShell property. The value is a number, so it does not depend on how Windows PowerShell serializes a CIM datetime. `readProcessTable` keeps its pid, parent pid, and name columns, and the POSIX read is unchanged.
-2. **Whole-second filter.** A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second, parsed from a valid `win32-creation` stamp. A descendant created in the same second still matches, because the stamp has whole-second resolution.
+2. **Whole-second filter.** A candidate row is excluded as a descendant only when its creation second is strictly less than the child start second, parsed from a valid `win32-creation` stamp. Partially superseded by [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md): a direct child of a later process at the recorded child pid is also left out when its creation second is strictly after that later process. The before-start filter stays in force. A descendant created in the same second still matches, because the stamp has whole-second resolution.
 3. **Fail safe.** A missing or unparseable candidate creation time keeps the row. A child without a valid `win32-creation` stamp keeps every row. The directory then stays as it does today.
 4. **Every link.** The filter applies at each step of the descendant walk. A process created before the child started cannot descend from it, and neither can a process below it.
 5. **Turn check only.** Only the turn-tmpdir descendant check requests the creation column. The ancestry walk, `nearestHarness`, and the POSIX `ps` path keep their columns and behavior.
@@ -32,7 +32,7 @@ ADR 0020 already records a `win32-creation:<epoch seconds>` start-time stamp fro
 ## Consequences
 
 - A reused parent pid whose row predates the child no longer keeps the turn directory, so the directory is removed after the child has ended.
-- A genuine descendant created at or after the child start second still keeps the directory, including one created in the same second.
+- A genuine descendant created at or after the child start second still keeps the directory, including one created in the same second. Partially superseded by [ADR 0309](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md): a direct child of a later process at the recorded child pid is left out when its creation second is strictly after that later process.
 - A process-table row with no readable creation time, or a child with no valid start-time stamp, keeps the directory: the change can leak a directory, never delete one that a live process uses.
 - The Windows descendant read carries one more property per process and no extra process.
 
