@@ -31,10 +31,14 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // spelling reached the check.
 // Verified (2026-12-24, Windows 11 Pro Insider Preview 10.0.26320.10270, Node
 // v27.0.0-alpha.0.4.0, yarn 4.9.2, bun 1.3.8, commit 1341d600): with TEMP and TMP set to the
-// plain, the 8.3 short spelling, or a junction of one long temporary root, `yarn dlx` placed
-// `xfs-<hex>/dlx-<pid>` under the root and `bunx` placed
-// `bunx-<uid>-agent-loop@tarball@<hash>/node_modules/agent-loop` under it, with `os.tmpdir()`
-// equal to each spelling, and `install --harness claude --dry-run` refused in all six runs.
+// plain, the 8.3 short spelling, or a junction of one long temporary root, `yarn dlx` (PnP
+// linker) placed its package at
+// `<temp>/xfs-<hex>/dlx-<pid>/.yarn/cache/@andromarces-agent-loops-file-<hash>-<hash>.zip/node_modules/@andromarces/agent-loops`
+// and `bunx` placed its package at
+// `<temp>/bunx-<uid>-agent-loop@tarball@<hash>/node_modules/agent-loop`. `os.tmpdir()` was each
+// set spelling, except that under the junction both package roots held the real long spelling
+// while `os.tmpdir()` held the junction spelling. `install --harness claude --dry-run` exited 1
+// with the refusal line in all six runs.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
 // The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
 const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
