@@ -416,18 +416,29 @@ async function readTurnLiveness(
 function liveBelow(rootPid, table, childStartTime) {
   const match = /^win32-creation:(\d{1,15})$/.exec(childStartTime ?? "");
   const childSecond = match === null ? null : Number(match[1]);
-  const predates = (created) => {
+  const second = (created) => {
     const value = typeof created === "string" && /^\d+$/.test(created) ? Number(created) : created;
-    return childSecond !== null && Number.isInteger(value) && value < childSecond;
+    return Number.isInteger(value) ? value : null;
   };
+  const predates = (created) => {
+    const value = second(created);
+    return childSecond !== null && value !== null && value < childSecond;
+  };
+  const rootRow = table.find((row) => row.pid === rootPid);
+  const rootSecond = rootRow === undefined ? null : second(rootRow.created);
+  const laterSecond =
+    childSecond !== null && rootSecond !== null && rootSecond > childSecond ? rootSecond : null;
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
     for (const { pid, ppid, created } of table) {
-      if (reached.has(ppid) && !reached.has(pid) && !predates(created)) {
-        reached.add(pid);
-        grew = true;
+      if (!reached.has(ppid) || reached.has(pid) || predates(created)) continue;
+      if (ppid === rootPid && laterSecond !== null) {
+        const value = second(created);
+        if (value !== null && value > laterSecond) continue;
       }
+      reached.add(pid);
+      grew = true;
     }
   }
   reached.delete(rootPid);
@@ -2507,6 +2518,52 @@ test("the dead-turn wait keeps a nonzero descendant read from counting as gone",
     "descendants not read (the process-table read exited with code 1)",
   );
   expect(failure.message).toContain("bound");
+});
+
+// Usefulness: issue #2499 acceptance for the wait's copy of the rule, that a direct child of a
+// later process with the recorded child pid is not a live descendant.
+// In-process: the table reader returns parsed rows; no process is started.
+test("the dead-turn wait does not count a process below a reused child pid", () => {
+  const childSecond = 1_790_000_000;
+  const rows = JSON.stringify([
+    {
+      ProcessId: 2345,
+      ParentProcessId: 1,
+      CreationSeconds: childSecond + 60,
+      Name: "explorer.exe",
+    },
+    { ProcessId: 4244, ParentProcessId: 2345, CreationSeconds: childSecond + 61, Name: "node.exe" },
+  ]);
+  const result = descendantReadResult(
+    { code: 0, signal: null },
+    rows,
+    2345,
+    `win32-creation:${childSecond}`,
+  );
+  expect(result.value).toBeNull();
+});
+
+// Usefulness: issue #2499 fail-closed case for the wait's copy, that an orphan created before the
+// later process still counts as a live descendant.
+// In-process: the table reader returns parsed rows; no process is started.
+test("the dead-turn wait counts an orphan that predates the reused child pid", () => {
+  const childSecond = 1_790_000_000;
+  const rows = JSON.stringify([
+    {
+      ProcessId: 2345,
+      ParentProcessId: 1,
+      CreationSeconds: childSecond + 60,
+      Name: "explorer.exe",
+    },
+    { ProcessId: 4244, ParentProcessId: 2345, CreationSeconds: childSecond + 5, Name: "node.exe" },
+  ]);
+  const result = descendantReadResult(
+    { code: 0, signal: null },
+    rows,
+    2345,
+    `win32-creation:${childSecond}`,
+  );
+  expect(result.value).toEqual({ pid: 4244, name: "node.exe" });
 });
 
 // Usefulness: verifies issue #2148 finding 3, that the failure report keeps the last completed
