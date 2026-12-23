@@ -55,3 +55,9 @@ Andro Marces
 ## Live probe on macOS
 
 On 2026-11-08, a live probe ran on macOS 27.3 (build 26C5035r) with Node v27.0.0-alpha.0.0.0, opencode v0.0.0-dev-973, and agent-loop head e57daf0e2247dd67dc5e297fe6e17ad653398501. A worker turn in a linked work tree restored `file1.txt` by `git checkout` and `file2.txt` by a Vim `:w` save. It rewrote `file3.txt` at the same size, restored its original bytes, and read `file4.txt` with `cat`. The envelope field `mainWorkTreeChangedInTurn` held `["file1.txt","file2.txt","file3.txt"]`, and the envelope carried no `mainWorkTreeChanged` key. Every file ended equal to its start state.
+
+## Live probe on Linux
+
+On 2026-12-23, a live probe ran on Ubuntu 26.04.1 LTS (GitHub Actions `ubuntu-latest`) with Node v24.24.0, pnpm 12.21.0, and agent-loop commit 1341d600cee75a83e4818eb1636efc544da65814. The root file system was ext4, mounted with the `relatime` access-time option, so a read can leave the access time unchanged. A real `git worktree add` linked work tree drove a worker turn through `agent-loop role dispatch`. A scripted stand-in for the `claude` CLI on PATH made the accesses and printed a Claude-shaped result. It restored `probe1.txt` by `git checkout`, `probe2.txt` by two Vim `:wq` saves, rewrote `probe3.txt` at the same size and restored its bytes, and read `probe4.txt`, whose access time was set three hours back before the turn.
+
+The envelope field `mainWorkTreeChangedInTurn` held `["probe1.txt","probe2.txt","probe3.txt"]`, and `probe4.txt` was absent. The envelope carried no `mainWorkTreeChanged` key, and `git status` of the main work tree was clean after the turn. The read of `probe4.txt` left its access time unchanged, because the pre-turn snapshot had already read the file under `relatime`, so that read produced no watch event. Run: https://github.com/andromarces/agent-loops/actions/runs/51420086852.

@@ -153,7 +153,7 @@ package have no version in their root and render unchanged. A layout with no lin
 that resolves to the package renders the version-named store entry unchanged, with
 the warning above. See [Upgrade](#upgrade) for the step after an upgrade.
 
-The pnpm 12 project layout is verified end to end on Windows 11 with pnpm 12.8.1 and on macOS 27.2 with pnpm 12.10.1 (issue #340). Linux and a project on a UNC share are not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
+The pnpm 12 project layout is verified end to end on Windows 11 with pnpm 12.8.1, on macOS 27.2 with pnpm 12.10.1, and on Linux (Ubuntu 26.04.1 LTS, Node v24.24.0, pnpm 12.21.0, commit 1341d600cee75a83e4818eb1636efc544da65814) (issue #340). On Linux, a project install of the packed package rendered `node "<project>/node_modules/@andromarces/agent-loops/src/hook/parent-guard.mjs"`, which carries no store path and no version, and the command exited 0. After an upgrade to a second packed version and `pnpm store prune`, the path existed and the command exited 0 (https://github.com/andromarces/agent-loops/actions/runs/51420086852). A project on a UNC share is not verified. The probe logs are in [ADR 0105](https://github.com/andromarces/agent-loops/blob/main/adr/0105-keep-probe-evidence-in-the-linked-issue-or-adr.md#package-root-layout-probes).
 
 Install the entry points for two harnesses without a prompt, then remove them:
 
