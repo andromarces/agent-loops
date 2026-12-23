@@ -310,6 +310,228 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
+// Usefulness: issue #2499 acceptance — when the row that now has the recorded child pid was
+// created after the child, the pid was reused, and its new child is not a descendant of the dead
+// child, so the directory is removed. Not redundant: no other case has a later process at the
+// recorded child pid, and this one fails while every row below the root is counted.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose only descendant belongs to a later process with the child pid is removed",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 61, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(record.dir)).toBe(false);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — a direct child created before the later process is
+// an orphan that the dead child started, so the directory stays. Not redundant: the row passes the
+// existing child filter, and only the later-process rule can decide it.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose orphan predates the later process with the child pid is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — a direct child created in the same second as the later
+// process cannot be told from it by whole seconds, so the directory stays. Not redundant: it is
+// the boundary that the strict comparison must keep.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose descendant is in the later process's second is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 60, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — a direct child with no readable creation time may be
+// an orphan of the dead child, so the directory stays. Not redundant: no other case leaves the
+// descendant's creation time unreadable.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose descendant has no readable creation time is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: null, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — a row of the child pid with no readable creation time
+// proves no reuse, so the directory stays. Not redundant: the root row is present but unreadable.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose child-pid row has no readable creation time is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: null, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 61, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — with no row for the child pid, no reuse is proven, so
+// the directory stays. Not redundant: the only table row is the descendant.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory with no child-pid row is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: 4244, ppid: record.child.pid, created: childSecond + 61, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 fail-closed case — a child record with no valid `win32-creation` stamp
+// keeps every row, so the directory stays. Not redundant: the start time cannot be parsed.
+test.skipIf(process.platform !== "win32")(
+  "an abandoned directory whose child record has no valid start stamp is kept",
+  async () => {
+    await withRoot(async (root) => {
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: "win32-creation:not-a-second",
+      });
+      await removeAbandonedTurnTmpdir(record, undefined, {
+        readTable: async () => [
+          { pid: record.child.pid, ppid: 1, created: 1_790_000_060, name: "explorer.exe" },
+          { pid: 4244, ppid: record.child.pid, created: 1_790_000_061, name: "node.exe" },
+        ],
+      });
+      expect(existsSync(join(record.dir, "sentinel.txt"))).toBe(true);
+    });
+  },
+);
+
+// Usefulness: issue #2499 task 3 — the kept-directory warning names the pid, parent pid, and
+// creation time of the found process, so a later failure shows whether the pid was reused.
+test.skipIf(process.platform !== "win32")(
+  "a kept directory warns with the pid, parent pid, and creation time of the found process",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await removeAbandonedTurnTmpdir(record, undefined, {
+          readTable: async () => [
+            { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+            { pid: 4244, ppid: record.child.pid, created: childSecond + 5, name: "node.exe" },
+          ],
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        const kept = warnings.find((line) =>
+          line.includes("process of the dead turn may still run"),
+        );
+        expect(kept).toContain("pid 4244");
+        expect(kept).toContain(`parent pid ${record.child.pid}`);
+        expect(kept).toContain(`created ${childSecond + 5}`);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
+// Usefulness: issue #2499 task 3 and the recheck rule — `recheckKeptTurnTmpdir` gives the same
+// warning, and states an unreadable creation time instead of a number.
+test.skipIf(process.platform !== "win32")(
+  "a later re-check warns when the kept process's creation time is unreadable",
+  async () => {
+    await withRoot(async (root) => {
+      const childSecond = 1_790_000_000;
+      const record = abandonedRecord(root, {
+        pid: await deadPid(),
+        startTime: `win32-creation:${childSecond}`,
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await recheckKeptTurnTmpdir(record, {
+          readTable: async () => [
+            { pid: record.child.pid, ppid: 1, created: childSecond + 60, name: "explorer.exe" },
+            { pid: 4244, ppid: record.child.pid, created: null, name: "node.exe" },
+          ],
+        });
+        const warnings = errorSpy.mock.calls.map(([line]) => String(line));
+        const kept = warnings.find((line) =>
+          line.includes("process of the dead turn may still run"),
+        );
+        expect(kept).toContain("pid 4244");
+        expect(kept).toContain("creation time unreadable");
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+  },
+);
+
 // Usefulness: verifies issue #1216 POSIX descendants, that a descendant which outlives a dead child
 // keeps the directory. The child leads its own process group (execa `killDescendants`), and the
 // group stays while any member runs, which the table no longer shows after the reparent. Not

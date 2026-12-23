@@ -199,8 +199,11 @@ async function removeTurnTmpdir({ dir, parentReal, device, inode }, boundMs) {
  * process of the dead turn may still use it: a record with no child, a child that `ownerAlive`
  * reads as running or cannot read, on POSIX, a live process group that the child led, and, on
  * Windows, a live process below the recorded pid whose creation time does not precede the child
- * start time. A row of the table that carries no readable creation time, and a child without a
- * valid `win32-creation` stamp, keep the row as a possible descendant. The group is the one that
+ * start time. When the row that now has the recorded pid was created strictly after the child, the
+ * pid was reused, and a direct child of it is left out only when it was created strictly after that
+ * later process. A row of the table that carries no readable creation time, a direct child created
+ * in the same second as the later process, and a child without a valid `win32-creation` stamp,
+ * keep the row as a possible descendant. The group is the one that
  * `exec` makes with `killDescendants`: its id is the pid of the child and stays reserved while
  * any member runs, so the group names a descendant that was reparented. A Windows `.cmd` shim ends with its dispatcher
  * while the CLI that it started keeps running, and the table keeps the parent pid of that CLI. A
@@ -268,7 +271,7 @@ export async function removeAbandonedTurnTmpdir(
     }
     if (below !== null) {
       logWarn(
-        `turn temporary directory kept, a process of the dead turn may still run (pid ${below}): ${dir}`,
+        `turn temporary directory kept, a process of the dead turn may still run (${foundProcessText(below)}): ${dir}`,
       );
       return;
     }
@@ -318,33 +321,73 @@ function childCreationSecond(startTime) {
   return match === null ? null : Number(match[1]);
 }
 
-// True only when the creation second of `row` is readable and strictly precedes the child start
-// second. A missing or unparseable creation time never excludes a row.
-function predatesChild(row, childSecond) {
-  if (childSecond === null) return false;
+// The whole creation second of a process-table row, or null when it is absent or unparseable.
+function rowCreationSecond(row) {
   const created =
     typeof row.created === "string" && /^\d+$/.test(row.created)
       ? Number(row.created)
       : row.created;
-  return Number.isInteger(created) && created < childSecond;
+  return Number.isInteger(created) ? created : null;
 }
 
-// The pid of a live process that descends from `rootPid` through the parent pids of `table` and
-// was created at or after `childStartTime`, or null. Each link of the walk applies the creation
-// filter: a process created before the child started cannot descend from it.
+// True only when the creation second of `row` is readable and strictly precedes the child start
+// second. A missing or unparseable creation time never excludes a row.
+function predatesChild(row, childSecond) {
+  if (childSecond === null) return false;
+  const created = rowCreationSecond(row);
+  return created !== null && created < childSecond;
+}
+
+// The creation second of the live row that now has `rootPid` when it is proven to be a later
+// process than the recorded child, or null. Only a readable second strictly after the child start
+// second proves that the pid was reused.
+function laterProcessSecond(rootPid, table, childSecond) {
+  if (childSecond === null) return null;
+  const row = table.find((entry) => entry.pid === rootPid);
+  if (row === undefined) return null;
+  const created = rowCreationSecond(row);
+  return created !== null && created > childSecond ? created : null;
+}
+
+/**
+ * The first live process that descends from `rootPid` through the parent pids of `table`, with
+ * the pid, parent pid, and creation time of its row, or null.
+ * Each link of the walk applies the creation filter: a process created before the child started
+ * cannot descend from it. When the row of `rootPid` is proven to be a later process, a direct
+ * child of `rootPid` is also left out only when it was created strictly after that later process;
+ * a row with no readable creation time, or one created in the same second, stays. A left-out row
+ * is never reached, so nothing below it counts unless another counted row reaches it.
+ */
 function liveBelow(rootPid, table, childStartTime) {
   const childSecond = childCreationSecond(childStartTime);
+  const laterSecond = laterProcessSecond(rootPid, table, childSecond);
   const reached = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;
     for (const row of table) {
       const { pid, ppid } = row;
-      if (reached.has(ppid) && !reached.has(pid) && !predatesChild(row, childSecond)) {
-        reached.add(pid);
-        grew = true;
+      if (!reached.has(ppid) || reached.has(pid) || predatesChild(row, childSecond)) {
+        continue;
       }
+      if (ppid === rootPid && laterSecond !== null) {
+        const created = rowCreationSecond(row);
+        if (created !== null && created > laterSecond) continue;
+      }
+      reached.add(pid);
+      grew = true;
     }
   }
   reached.delete(rootPid);
-  return reached.values().next().value ?? null;
+  const pid = reached.values().next().value;
+  if (pid === undefined) return null;
+  const row = table.find((entry) => entry.pid === pid);
+  return { pid, ppid: row?.ppid, created: row?.created };
+}
+
+// The warning text for one found process: its pid, parent pid, and creation time, or that the
+// creation time is unreadable.
+function foundProcessText(found) {
+  const created = rowCreationSecond({ created: found.created });
+  const creation = created === null ? "creation time unreadable" : `created ${created}`;
+  return `pid ${found.pid}, parent pid ${found.ppid ?? "unknown"}, ${creation}`;
 }

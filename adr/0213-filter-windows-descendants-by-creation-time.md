@@ -2,9 +2,11 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0063: Close the limits of the abandoned turn directory removal that the process group and the record origin cover](0063-close-the-limits-of-the-abandoned-turn-directory-removal-that-the-process-group-and-the-record-origin-cover.md). Supersedes: the Windows process-table rule of decision 1. In force: the POSIX portion of decision 1, and decisions 2 to 5.
+
+Superseded by: the exclusion clause of decision 2, replaced by [ADR 0309: Leave out a Windows descendant of a reused child pid](0309-leave-out-a-windows-descendant-of-a-reused-child-pid.md). In force: the whole-second filter of decision 2 for a row created before the child, and decisions 1 and 3 to 6.
 
 ## Date
 
