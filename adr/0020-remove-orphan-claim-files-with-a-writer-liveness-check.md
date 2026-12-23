@@ -118,7 +118,7 @@ running process. It also asks to check a reported PID-reuse window.
      ran the on command, and read "Network Time: On" after it. The `ps -o lstart=`
      value of the same live process stayed `Wed Dec 23 09:31:26 2026`, and a process
      started after each step showed the stepped clock, 0 s from it. Probe:
-     https://github.com/andromarces/agent-loops/actions/runs/51298543077. The Windows
+     <https://github.com/andromarces/agent-loops/actions/runs/51298543077>. The Windows
      behavior is unverified. The kinds `darwin-lstart` and `win32-creation` compare
      with a 2 s tolerance that covers their one-second resolution only, not a clock
      step.

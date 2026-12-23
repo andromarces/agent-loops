@@ -14,8 +14,8 @@ Superseded by [ADR 0023: Restore the headless gate state on a continued run](002
 
 A headless run that reaches its step limit exits 2 and keeps its work tree, but a
 new invocation builds every role with `sessionId: null`. The orchestrator, worker,
-and reviewer lose their conversation history and provider prompt cache (issue
-#362). The `--transcript` file already records each role's final session id,
+and reviewer lose their conversation history and provider prompt cache (issue #362).
+The `--transcript` file already records each role's final session id,
 because the loop mutates the same role objects. The completion gate state
 (`workerRan`, `reviewerRan`, `acceptedSinceWorker`, `lastReviewed`) lives only in
 memory in `runLoop`.

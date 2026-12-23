@@ -31,7 +31,7 @@
     "agent-loop": "node ./src/cli.mjs",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
-    "lint": "vp lint",
+    "lint": "vp lint && markdownlint-cli2",
     "test": "vp test run",
     "test:duration": "node ./scripts/test-duration.mjs",
     "prepare": "node .vite-hooks/install.mjs",
@@ -42,6 +42,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "markdownlint-cli2": "0.25.0",
     "vite-plus": "1.11.1"
   },
   "engines": {

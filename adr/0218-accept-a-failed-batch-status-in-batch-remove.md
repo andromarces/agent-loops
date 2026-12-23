@@ -51,8 +51,8 @@ state unreachable in practice: a batch with one failed loop kept its store with 
 On 2026-12-09 batch `20261208-230004-2e85d882` had four succeeded loops and one loop that failed on
 a provider safety refusal of its reviewer. The batch work-tree root was gone, no claim of the batch
 was left, and no lock or supervisor lease held it. `batch remove` exited 1 with
-`the batch is failed`, so the owner had to delete the store by hand ([issue
-#2222](https://github.com/andromarces/agent-loops/issues/2222)).
+`the batch is failed`, so the owner had to delete the store by hand
+([issue #2222](https://github.com/andromarces/agent-loops/issues/2222)).
 
 ## Decision
 

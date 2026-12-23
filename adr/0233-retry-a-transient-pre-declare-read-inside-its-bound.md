@@ -32,8 +32,8 @@ end only through `abort`.
 The six other loops in the same batch hit the 403 before declaring, stayed undeclared, and finished
 through the head compare. Only the transient 504 separated the failed loop from them. The read that
 the check wait already retries has the same failure classes: a clean server error and a known
-transport failure. The pre-declare read used none of that retry. The wait introduced this retry in
-#1025 and #1312. Its ADRs record the bound and the state rules, and no ADR records the retry
+transport failure. The pre-declare read used none of that retry. The wait introduced this retry
+in #1025 and #1312. Its ADRs record the bound and the state rules, and no ADR records the retry
 itself.
 
 ## Decision

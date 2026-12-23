@@ -64,8 +64,8 @@ because the loop had already ended as `stopped`, and `batch remove` deletes only
 leaves the claim in place (ADR 0205 decision 5). A later batch could not take the dead claim,
 because the launch stale rule reclaims a dead claim only from a `failed` owner checkpoint
 (`src/batch/launch.mjs`). The eligibility check still accepted the item, so a launch skipped it
-with `claimed by batch <old id>` and the owner had to delete the claim file by hand (issue
-#2438).
+with `claimed by batch <old id>` and the owner had to delete the claim file by hand
+(issue #2438).
 
 ## Decision
 

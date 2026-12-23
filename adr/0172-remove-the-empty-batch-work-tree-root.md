@@ -11,7 +11,7 @@ accepted
 ## Context
 
 A batch creates its work-tree root when missing, by default
-<repo parent>/<repo name>-batch-<batch id> ([ADR 0106](0106-foreground-batch-scheduling.md)
+`<repo parent>/<repo name>-batch-<batch id>` ([ADR 0106](0106-foreground-batch-scheduling.md)
 decision 8). Cleanup removes a succeeded loop's work tree ([ADR 0106](0106-foreground-batch-scheduling.md)
 decision 13), but nothing removes the root that held it. After three completed batches the owner
 found three empty root directories beside the repository.

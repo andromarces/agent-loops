@@ -5,7 +5,7 @@
 ```bash
 pnpm fmt         # Format files with vp fmt (Oxfmt)
 pnpm fmt:check   # Check formatting
-pnpm lint        # Lint files with vp lint (Oxlint); a warning fails
+pnpm lint        # Lint files with vp lint (Oxlint) and markdownlint-cli2; a warning fails
 pnpm test        # Run the test suite with vp test (Vitest)
 pnpm test:duration  # Print total time and the 20 slowest files and tests
 ```
@@ -19,6 +19,8 @@ The toolchain config lives in `vite.config.mjs`. A `vite-plus` upgrade re-pins t
 depends on, then runs `pnpm install`. `tests/pnpm-workspace.overrides.test.mjs` fails when an override differs ([ADR 0022](https://github.com/andromarces/agent-loops/blob/main/adr/0022-vite-plus-toolchain-and-npm-distribution.md)).
 
 `vite.config.mjs` sets `lint.options.denyWarnings`, so a lint warning fails `pnpm lint`, the CI lint step, and the `pre-push` hook ([ADR 0311](https://github.com/andromarces/agent-loops/blob/main/adr/0311-fail-lint-on-a-warning-in-every-entry-point.md)). A `vite-plus` upgrade that adds a default rule can therefore fail lint, and the upgrade pull request must resolve it.
+
+`.markdownlint-cli2.jsonc` holds the Markdown lint rules. `pnpm lint`, the CI lint step, and the `pre-push` hook read it ([ADR 0312](https://github.com/andromarces/agent-loops/blob/main/adr/0312-lint-markdown-with-markdownlint-cli2.md)). Oxfmt removes the blank line between a table and a list that follows it in the same list item, and `MD058` requires that line. Put a paragraph between them.
 
 ### From a clone (development)
 

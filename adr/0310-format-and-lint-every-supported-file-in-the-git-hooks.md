@@ -2,7 +2,14 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md). The superseded parts are:
+
+- Decision 2's list of two `pre-push` checks. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs `pnpm exec markdownlint-cli2`.
+- The consequence that both `pre-push` checks read the checkout. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three checks read it.
+
+Every other decision and consequence stays in force.
 
 ## Supersedes
 

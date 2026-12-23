@@ -1,3 +1,4 @@
-# Both checks are repo-wide and match CI, and both read the checkout.
+# Each check is repo-wide, matches CI, and reads the checkout.
 pnpm exec vp fmt --check || exit 1
 pnpm exec vp lint || exit 1
+pnpm exec markdownlint-cli2 || exit 1

@@ -30,6 +30,10 @@ Partially superseded by [ADR 0311: Fail lint on a warning in every entry point](
 - Decision 2's empty `lint` block that keeps the tool defaults. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings` is `true`, so a warning fails lint.
 - The consequence that a warning still does not fail the run. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): a warning fails the run.
 
+Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md). The superseded part is:
+
+- Decision 1's one toolchain devDependency. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `markdownlint-cli2` is a second one.
+
 Every other decision and consequence stays in force.
 
 ## Date
@@ -57,7 +61,8 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
 
 ### Toolchain
 
-1. Add `vite-plus` as the one toolchain devDependency. The original adoption used
+1. Add `vite-plus` as the one toolchain devDependency. The "one" is superseded by
+   [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md). The original adoption used
    1.0.0. Remove `oxfmt`, `oxlint`, `vitest`, `lint-staged`, and `husky`.
 2. Replace `vitest.config.mjs` and `.oxfmtrc.json` with `vite.config.mjs`. It holds
    the `test` block, empty `fmt` and `lint` blocks (tool defaults, as before), and a
