@@ -29,6 +29,12 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // by `install --harness claude --dry-run`, as the canonical spelling was, and a
 // stable parent was accepted. The run used `--preserve-symlinks` so the link
 // spelling reached the check.
+// Verified (2026-12-24, Windows 11 Pro Insider Preview 10.0.26320.10270, Node
+// v27.0.0-alpha.0.4.0, yarn 4.9.2, bun 1.3.8, commit 1341d600): with TEMP and TMP set to the 8.3
+// short spelling or a junction of one long temporary root, `yarn dlx` placed
+// `xfs-<hex>/dlx-<pid>` under the root, and `install --harness claude --dry-run` refused. `bunx`
+// of the same packed package resolved to the global Bun cache in each spelling, so it did not
+// refuse. The bunx temporary-runner layout is covered by the tests, not by this live run.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
 // The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
 const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
