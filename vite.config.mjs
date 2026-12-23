@@ -11,9 +11,9 @@ export default defineConfig({
   // Oxfmt and Oxlint defaults. The empty blocks keep both tools on this file.
   fmt: {},
   lint: {},
-  // Format only, JS/TS only: the pre-commit hook never lints and never touches
-  // Markdown, YAML, TOML, or lockfiles.
+  // Format only: the pre-commit hook never lints. Oxfmt selects the file types it
+  // supports, and the flag keeps a commit with no supported file from failing.
   staged: {
-    "*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}": "vp fmt",
+    "*": "vp fmt --no-error-on-unmatched-pattern",
   },
 });
