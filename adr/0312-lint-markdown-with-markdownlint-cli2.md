@@ -52,6 +52,7 @@ Andro Marces
 
 ## Links
 
+- [Pull Request #2515](https://github.com/andromarces/agent-loops/pull/2515)
 - Partially supersedes [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md), [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md), and [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md)
 - [Implementation: Markdown lint config](../.markdownlint-cli2.jsonc)
 - [Implementation: pre-push hook](../.vite-hooks/pre-push)
