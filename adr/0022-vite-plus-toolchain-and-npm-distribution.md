@@ -25,9 +25,10 @@ Partially superseded by [ADR 0310: Format and lint every supported file in the G
 
 - Decision 5's JS/TS-only file selection in both hooks and its lint of the pushed range. Superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md): the hooks pass every supported file to the tools, which select the types they support, and `pre-push` lints the repository.
 
-Partially superseded by [ADR 0311: Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md). The superseded part is:
+Partially superseded by [ADR 0311: Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md). The superseded parts are:
 
 - Decision 2's empty `lint` block that keeps the tool defaults. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings` is `true`, so a warning fails lint.
+- The consequence that a warning still does not fail the run. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): a warning fails the run.
 
 Every other decision and consequence stays in force.
 

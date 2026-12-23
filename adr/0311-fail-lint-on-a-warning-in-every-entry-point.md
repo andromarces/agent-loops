@@ -6,7 +6,7 @@ accepted
 
 ## Supersedes
 
-This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced part is decision 2's statement that the `lint` block is empty and keeps the tool defaults. The `fmt` block stays empty, and every other decision stays in force.
+This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks through Vite+](0022-vite-plus-toolchain-and-npm-distribution.md). The replaced parts are decision 2's statement that the `lint` block is empty and keeps the tool defaults, and the consequence that a warning does not fail the run. The `fmt` block stays empty, and every other decision and consequence stays in force.
 
 ## Date
 
@@ -27,7 +27,7 @@ This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks thr
 ## Consequences
 
 - A `vite-plus` upgrade that adds a default rule can fail lint. The upgrade pull request must resolve it.
-- A warning blocks `pnpm lint`, CI, and a push.
+- A warning blocks `pnpm lint`, CI, and a push, in place of the former default where a warning passed.
 - The clean repository passes all three.
 
 ## Alternatives
