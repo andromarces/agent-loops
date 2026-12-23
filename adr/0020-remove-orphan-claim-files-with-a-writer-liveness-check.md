@@ -112,13 +112,12 @@ running process. It also asks to check a reported PID-reuse window.
      store the creation time once at process creation, and the tools format it, so a
      clock step afterward should not change it. This comes from the platform
      documentation and source. On macOS, one probe on 2026-12-23 (macOS 26.7.3
-     build 25G342, Node v26.15.1, commit `e0aa8c20`) read the network time setting as
-     "Network Time: Off" before the off command, "Network Time: Off" after it, and
-     "Network Time: On" after the on command. It then stepped the clock forward by
-     34560001 s and backward by 69120001 s with `sudo date`: the `ps -o lstart=`
+     build 25G342, Node v26.15.1, commit `e0aa8c20`) read "Network Time: Off" before
+     the off command, read "Network Time: Off" after it, stepped the clock forward
+     by 34560001 s and backward by 69120001 s with `sudo date`, restored the clock,
+     ran the on command, and read "Network Time: On" after it. The `ps -o lstart=`
      value of the same live process stayed `Wed Dec 23 09:31:26 2026`, and a process
-     started after each step showed the stepped clock, 0 s from it. The clock was
-     restored. Probe:
+     started after each step showed the stepped clock, 0 s from it. Probe:
      https://github.com/andromarces/agent-loops/actions/runs/51298543077. The Windows
      behavior is unverified. The kinds `darwin-lstart` and `win32-creation` compare
      with a 2 s tolerance that covers their one-second resolution only, not a clock
