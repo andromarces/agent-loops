@@ -44,6 +44,7 @@ Andro Marces
 - Partially supersedes [ADR 0022](0022-vite-plus-toolchain-and-npm-distribution.md)
 - [ADR 0310: Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md)
 - [Issue #2508](https://github.com/andromarces/agent-loops/issues/2508)
+- [Pull Request #2510](https://github.com/andromarces/agent-loops/pull/2510)
 - [Implementation: toolchain config](../vite.config.mjs)
 - [Implementation: development docs](../docs/reference/development.md)
 - [ADR Index](README.md)
