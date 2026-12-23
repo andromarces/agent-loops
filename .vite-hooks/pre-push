@@ -1,16 +1,12 @@
-# Push gate: repo-wide formatting check, then lint the JS/TS files changed
-# in the commit range that is being pushed.
+# Push gate: repo-wide formatting check, then lint the files changed in the
+# commit range that is being pushed.
 
-# Check formatting repo-wide. vp fmt covers Markdown, which vp staged
-# (JS/TS-only on pre-commit) never sees, so CI is otherwise the first place
-# a formatting failure surfaces. This runs the same check CI runs; it is a
-# check, not a formatter, so it processes no files.
+# Check formatting repo-wide. vp staged sees only the staged files of a commit
+# made with the hook installed, so CI is otherwise the first place another
+# formatting failure surfaces. This is the check CI runs, and it writes no file.
 pnpm exec vp fmt --check || exit 1
 
 zero='0000000000000000000000000000000000000000'
-
-# The JS/TS globs, set once as the positional parameters.
-set -- '*.js' '*.mjs' '*.cjs' '*.ts' '*.mts' '*.cts' '*.jsx' '*.tsx'
 
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   # Branch deletion carries no content to lint.
@@ -29,12 +25,14 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   # GNU xargs runs the command once on empty input and BSD xargs does not, so
   # the inner shell skips the lint when it gets no file. xargs -r is not used,
   # because a minimum macOS version that supports it is not established.
-  # The inner "$@" is the file list of xargs, not the globs above.
+  # Oxlint selects the file types it supports, and the flag keeps a batch with
+  # no supported file from failing. -s keeps each batch below the 8191-character
+  # command line limit of cmd.exe, which runs the vp shim on Windows.
   {
     if [ -n "$base" ]; then
-      git diff -z --name-only --diff-filter=ACMR "$base" "$local_sha" -- "$@"
+      git diff -z --name-only --diff-filter=ACMR "$base" "$local_sha"
     else
-      git ls-files -z -- "$@"
+      git ls-files -z
     fi
-  } | xargs -0 sh -c '[ "$#" -eq 0 ] || exec pnpm exec vp lint "$@"' sh || exit 1
+  } | xargs -0 -s 6000 sh -c '[ "$#" -eq 0 ] || exec pnpm exec vp lint --no-error-on-unmatched-pattern "$@"' sh || exit 1
 done
