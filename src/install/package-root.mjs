@@ -23,6 +23,12 @@ import { INHERITED_TMPDIR_ENV, readInheritedTmpdirs } from "../lib/inherited-tmp
 // known-limit: a UNC spelling of a local drive, such as \\127.0.0.1\C$\..., stays distinct
 // from C:\... because no realpath maps an administrative share to its drive. Such a package
 // root is rare. Add a share-to-drive mapping if one is ever observed.
+// Verified (2026-12-23, Windows 11 Pro Insider Preview 10.0.26320.10270, Node
+// v27.0.0-alpha.0.4.0, commit e0aa8c20): a bunx layout whose temporary root and
+// package root were both spelled through one native directory symlink was refused
+// by `install --harness claude --dry-run`, as the canonical spelling was, and a
+// stable parent was accepted. The run used `--preserve-symlinks` so the link
+// spelling reached the check.
 const EPHEMERAL_CACHE_DIRS = new Set(["_npx", "dlx"]);
 // The bunx cache folder on Linux, with a numeric uid. It sits under any parent.
 const BUNX_CACHE_DIR = /^\.bunx-\d+$/;
