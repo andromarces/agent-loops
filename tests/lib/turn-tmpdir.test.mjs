@@ -468,7 +468,8 @@ test.skipIf(process.platform !== "win32")(
 );
 
 // Usefulness: issue #2499 task 3 — the kept-directory warning names the pid, parent pid, and
-// creation time of the found process, so a later failure shows whether the pid was reused.
+// creation time of the found process as diagnostic evidence only. It does not show whether the pid
+// was reused, because the same orphan gives the same values either way.
 test.skipIf(process.platform !== "win32")(
   "a kept directory warns with the pid, parent pid, and creation time of the found process",
   async () => {
