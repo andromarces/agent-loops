@@ -2,7 +2,7 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before you pass `--pr`, when a declared run refuses a finish, or when the PR does not exist at init.
 
-### A run declared with `--pr` at init
+## A run declared with `--pr` at init
 
 `--pr <pr>` on the init call declares that this run's work is delivered on that
 pull request. The declaration is the run's PR input, so such a run can only end
@@ -53,7 +53,7 @@ through the gate: `agent-loop role finish --require-ci <pr>`, with the same PR n
 The conditions that the `--require-accept` and `--require-ci` gates check at `finish` are in
 [Finish gates](finish-gates.md).
 
-### A task whose worker opens the PR
+## A task whose worker opens the PR
 
 The PR does not exist at init when the task is "address issue N through a PR".
 Declare the PR after the worker opens it:

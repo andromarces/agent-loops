@@ -2,7 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md). The superseded part is:
+
+- Decision 2's unchanged commands of `pnpm lint` and the `pre-push` hook. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): each also runs `markdownlint-cli2`. The shared Oxlint config and its effect stay in force.
+
+Every other decision and consequence stays in force.
 
 ## Supersedes
 
@@ -21,7 +27,7 @@ This ADR partially supersedes [ADR 0022: Run the dev toolchain and Git hooks thr
 ## Decision
 
 1. `vite.config.mjs` sets `lint: { options: { denyWarnings: true } }`. This is the one shared setting. `fmt` stays empty.
-2. `pnpm lint` (`vp lint`), the CI lint step (`pnpm lint`), and the `pre-push` hook (`pnpm exec vp lint`) keep their commands. All three read the same config, so a warning fails each of them and they cannot differ.
+2. `pnpm lint` (`vp lint`), the CI lint step (`pnpm lint`), and the `pre-push` hook (`pnpm exec vp lint`) keep their commands. That is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): each also runs `markdownlint-cli2`. All three read the same config, so a warning fails each of them and they cannot differ.
 3. No other rule or category is enabled.
 
 ## Consequences

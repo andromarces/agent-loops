@@ -113,6 +113,8 @@ A Claude output whose single `init` model differs from its one `modelUsage` mode
   | ------------------ | ----------------------- | ------------------------- | -------------- | ---- | ------------------ |
   | claude (all roles) | `claude-opus-5-5`       | `claude-haiku-5-5`        | yes            | 1    | no                 |
   | copilot (reviewer) | `mai-code-1.1-flash`    | `gpt-5.4`                 | yes            | 1    | no                 |
+
+  Results:
   - The Claude run refused on the orchestrator with `orchestrator resolved to "claude-opus-5-5" in the earlier run, not "claude-haiku-5-5"`.
   - The Copilot run passed the unchanged Claude orchestrator probe. It then refused on the reviewer with `reviewer resolved to "mai-code-1.1-flash" in the earlier run, not "gpt-5.4"`.
   - Both logs showed the probe turn (`probing the model that <role> (<kind>) resolves now`, then the CLI start and finish). Neither showed a later turn.

@@ -2,7 +2,14 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md). The superseded parts are:
+
+- Decision 2's list of two `pre-push` checks and its sentence that both checks are repo-wide and read the checkout. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs `pnpm exec markdownlint-cli2`, so all three checks are repo-wide and read the checkout.
+- The consequence that both `pre-push` checks read the checkout. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three checks read it.
+
+Every other decision and consequence stays in force.
 
 ## Supersedes
 
@@ -23,7 +30,7 @@ A lint of the changed files from the checkout skips a changed file that is absen
 ## Decision
 
 1. **Format on commit.** The `staged` rule in `vite.config.mjs` is `"*": "vp fmt --no-error-on-unmatched-pattern"`.
-2. **Lint the repository on push.** `pre-push` runs `pnpm exec vp fmt --check` and `pnpm exec vp lint`. Each blocks the push on failure. Both checks are repo-wide and match CI, and both read the checkout.
+2. **Lint the repository on push.** `pre-push` runs `pnpm exec vp fmt --check` and `pnpm exec vp lint`. The list of two checks is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs `pnpm exec markdownlint-cli2`. Each blocks the push on failure. Both checks are repo-wide and match CI, and both read the checkout. That is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three checks are repo-wide, match CI, and read the checkout.
 3. **The tool selects.** The hooks hold no extension list. Oxfmt and Oxlint select the types they support.
 
 ## Consequences
@@ -33,7 +40,7 @@ A lint of the changed files from the checkout skips a changed file that is absen
 - A commit or push that holds only unsupported files or only deletions passes both file-selecting steps.
 - Oxfmt still skips lockfiles.
 - A commit of a partially staged Markdown, YAML, or JSON file can fail when the formatter changes lines next to an unstaged edit, as it does for JS/TS, and `vp staged` then restores the original state.
-- Both `pre-push` checks read the checkout. A lint error in a pushed branch that is not checked out is caught by the required CI check and not by the hook.
+- Both `pre-push` checks read the checkout. That is superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): all three `pre-push` checks read it. A lint error in a pushed branch that is not checked out is caught by the required CI check and not by the hook.
 
 ## Alternatives
 

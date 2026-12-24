@@ -30,6 +30,13 @@ Partially superseded by [ADR 0311: Fail lint on a warning in every entry point](
 - Decision 2's empty `lint` block that keeps the tool defaults. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings` is `true`, so a warning fails lint.
 - The consequence that a warning still does not fail the run. Superseded by [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): a warning fails the run.
 
+Partially superseded by [ADR 0312: Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md). The superseded parts are:
+
+- Decision 1's one toolchain devDependency. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `markdownlint-cli2` is a second one.
+- Decision 3's `vp lint` lint script. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pnpm lint` runs `vp lint` and then `markdownlint-cli2`.
+- Decision 5's two `pre-push` checks. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs `pnpm exec markdownlint-cli2`.
+- The consequence that one config file and one devDependency replace five devDependencies and two config files. Superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `.markdownlint-cli2.mjs` is a second config file and `markdownlint-cli2` a second devDependency.
+
 Every other decision and consequence stays in force.
 
 ## Date
@@ -57,7 +64,8 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
 
 ### Toolchain
 
-1. Add `vite-plus` as the one toolchain devDependency. The original adoption used
+1. Add `vite-plus` as the one toolchain devDependency. The "one" is superseded by
+   [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md). The original adoption used
    1.0.0. Remove `oxfmt`, `oxlint`, `vitest`, `lint-staged`, and `husky`.
 2. Replace `vitest.config.mjs` and `.oxfmtrc.json` with `vite.config.mjs`. It holds
    the `test` block, empty `fmt` and `lint` blocks (tool defaults, as before), and a
@@ -65,7 +73,9 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
    [ADR 0311](0311-fail-lint-on-a-warning-in-every-entry-point.md): `lint.options.denyWarnings`
    is `true`. Test files import from `vite-plus/test`.
 3. Scripts call the project-local `vp`: `vp fmt`, `vp fmt --check`, `vp lint`,
-   `vp test run`, `vp test watch`. No global `vp` install is required.
+   `vp test run`, `vp test watch`. The `vp lint` lint script is superseded by
+   [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pnpm lint` runs
+   `vp lint` and then `markdownlint-cli2`. No global `vp` install is required.
 4. `pnpm-workspace.yaml` overrides `vite` to the `npm:@voidzero-dev/vite-plus-core`
    alias and `vitest` to a fixed version, so test files and the `vp test` runner
    share one Vitest copy. Each `vite-plus` upgrade re-pins `vite` and `vitest` to the values
@@ -76,6 +86,9 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
    The `pre-push` hook runs `vp fmt --check` repo-wide and `vp lint` over the JS/TS
    files of the pushed range. The JS/TS-only selection and the pushed-range
    lint are superseded by [ADR 0310](0310-format-and-lint-every-supported-file-in-the-git-hooks.md).
+   The two `pre-push` checks are superseded by
+   [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `pre-push` also runs
+   `pnpm exec markdownlint-cli2`.
 6. CI keeps its shape (`pull_request` trigger, concurrency group, three-OS matrix,
    `pnpm/action-setup`, no pnpm cache per #38, install retry) and runs the same three
    scripts. `voidzero-dev/setup-vp` is not adopted.
@@ -124,7 +137,10 @@ Node `^22.18.0 || ^24.11.0 || >=26.0.0`.
 ## Consequences
 
 - One config file and one devDependency replace five devDependencies and two config
-  files. The packed file list does not change.
+  files. The count of one config file and one devDependency is superseded by
+  [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md): `.markdownlint-cli2.mjs`
+  is a second config file and `markdownlint-cli2` a second devDependency. The packed
+  file list does not change.
 - The tool versions go back to the ones Vite+ pins. On this change, the repo-wide
   format check passes under both `oxfmt` 0.71.0 and 0.70.0 on the same file set.
   `oxlint` 1.86.0 and 1.85.0 both report 0 warnings and 0 errors on 122 files with

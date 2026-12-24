@@ -2,8 +2,6 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this before a run that ends with `--require-ci` or `--compare-head` waits for checks, and when a reviewer reports a pending required check. Read it when `wait-checks` returns an error, `noRequiredChecks`, or `noCheckSource`.
 
-## Waiting for required checks
-
 When a run will end with `--require-ci`, wait for the required checks on the new
 PR head to complete before you dispatch the reviewer. When a reviewer turn
 reports a pending required check in `Checks`, wait for those checks to complete
