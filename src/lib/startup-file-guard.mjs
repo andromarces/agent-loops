@@ -718,7 +718,7 @@ function collectAndExpandOpenCodeRefs(value, baseDir, home, env, addFile, p) {
   return value;
 }
 
-function addOpenCodeConfigRefs(configFile, addPath, addFile, home, env, p) {
+function addOpenCodeConfigRefs(configFile, resolvedRoot, platform, addPath, addFile, home, env, p) {
   const parsed = readJsonStrictIfPresent(configFile);
   if (!parsed) return;
   const baseDir = p.dirname(configFile);
@@ -740,8 +740,13 @@ function addOpenCodeConfigRefs(configFile, addPath, addFile, home, env, p) {
             : isJsonObject(entry)
               ? (entry.package ?? entry.path)
               : null;
-      const target = resolveLocalRef(expand(spec), baseDir, p);
-      if (target) addPath(target, "auto");
+      const expanded = expand(spec);
+      const target = resolveLocalRef(expanded, baseDir, p);
+      if (!target) continue;
+      if (coversWorkTree(target, resolvedRoot, platform)) {
+        throw workTreePluginRefusal(String(expanded), canonicalDisplay(target, p));
+      }
+      addPath(target, "auto");
     }
   }
   for (const key of ["provider", "providers"]) {
@@ -792,15 +797,8 @@ const MARKETPLACE_CATALOG_PATHS = {
     ".github/plugin/marketplace.json",
     ".claude-plugin/marketplace.json",
   ],
-  claude: [".claude-plugin/marketplace.json", "marketplace.json"],
+  claude: [".claude-plugin/marketplace.json"],
 };
-
-const PLUGIN_MANIFEST_PATHS = [
-  ".claude-plugin/plugin.json",
-  ".github/plugin/plugin.json",
-  ".plugin/plugin.json",
-  "plugin.json",
-];
 
 function marketplaceRootForCatalog(catalogPath, p) {
   const dir = p.dirname(catalogPath);
@@ -812,38 +810,77 @@ function marketplaceRootForCatalog(catalogPath, p) {
   return dir;
 }
 
-function addManifestRelativePaths(value, pluginDir, addFn, p) {
-  const items = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
-  for (const item of items) {
-    if (typeof item !== "string" || item.trim() === "" || item.includes("://")) continue;
-    addFn(p.resolve(pluginDir, item));
+function canonicalDisplay(target, p) {
+  const resolved = p.resolve(target);
+  try {
+    return realpathSync.native(resolved);
+  } catch {
+    return resolved;
   }
 }
 
-function addScopedPluginPaths(pluginDir, addEntry, addFile, p) {
-  addEntry(p.join(pluginDir, "hooks"), "dir", { perFile: "hooks" });
-  addEntry(p.join(pluginDir, "extensions"), "dir", { perFile: "extensions" });
-  addFile(p.join(pluginDir, ".mcp.json"));
-  addFile(p.join(pluginDir, ".lsp.json"));
-  for (const rel of PLUGIN_MANIFEST_PATHS) {
-    const manifestPath = p.join(pluginDir, rel);
-    addFile(manifestPath);
-    const manifest = readJsonStrictIfPresent(manifestPath);
-    if (!manifest) continue;
-    addManifestRelativePaths(
-      manifest.hooks,
-      pluginDir,
-      (target) => addEntry(target, "auto", { perFile: "hooks" }),
-      p,
-    );
-    addManifestRelativePaths(
-      manifest.extensions,
-      pluginDir,
-      (target) => addEntry(target, "auto", { perFile: "extensions" }),
-      p,
-    );
-    addManifestRelativePaths(manifest.mcpServers, pluginDir, addFile, p);
-    addManifestRelativePaths(manifest.lspServers, pluginDir, addFile, p);
+function workTreePluginRefusal(pluginName, pluginDir) {
+  return new StartupFileGuardError(
+    `Startup file guard refused to start because plugin "${pluginName}" loads from "${pluginDir}", ` +
+      `which is the work tree root or contains it. ` +
+      `Disable the plugin, or run in a linked work tree outside that directory.`,
+  );
+}
+
+function collectEnabledPlugins(parsed, targetSet) {
+  if (!isJsonObject(parsed?.enabledPlugins)) return;
+  for (const [id, enabled] of Object.entries(parsed.enabledPlugins)) {
+    if (enabled === true) targetSet.add(id);
+  }
+}
+
+function extractInstallRecords(cli, parsed) {
+  const out = [];
+  if (cli === "claude" && isJsonObject(parsed?.plugins)) {
+    for (const [id, entries] of Object.entries(parsed.plugins)) {
+      if (!Array.isArray(entries) || entries.length === 0) out.push({ id, dir: null });
+      else
+        for (const item of entries) {
+          out.push({
+            id,
+            dir:
+              typeof item?.installPath === "string" && item.installPath ? item.installPath : null,
+          });
+        }
+    }
+  } else if (cli === "copilot") {
+    const entries = Array.isArray(parsed?.installedPlugins)
+      ? parsed.installedPlugins.map((item) => [null, item])
+      : isJsonObject(parsed?.installedPlugins)
+        ? Object.entries(parsed.installedPlugins)
+        : [];
+    for (const [key, item] of entries) {
+      const id =
+        isJsonObject(item) && typeof item.name === "string" && typeof item.marketplace === "string"
+          ? `${item.name}@${item.marketplace}`
+          : isJsonObject(item) && typeof item.id === "string"
+            ? item.id
+            : key;
+      const dir = isJsonObject(item)
+        ? (item.cachePath ?? item.cache_path ?? item.installPath ?? item.path ?? null)
+        : null;
+      out.push({
+        id: typeof id === "string" && id !== "" ? id : null,
+        dir: typeof dir === "string" && dir !== "" ? dir : null,
+      });
+    }
+  }
+  return out;
+}
+
+function collectInstallRecordPlugins(cli, filePath, resolvedRoot, platform, targetSet, p) {
+  const parsed = readJsonStrictIfPresent(filePath);
+  if (!parsed) return;
+  for (const { id, dir } of extractInstallRecords(cli, parsed)) {
+    if (id) targetSet.add(id);
+    if (dir && coversWorkTree(dir, resolvedRoot, platform)) {
+      throw workTreePluginRefusal(id || dir, canonicalDisplay(dir, p));
+    }
   }
 }
 
@@ -851,10 +888,9 @@ function addLocalMarketplacePluginDirs(
   mktRoot,
   catalogPath,
   mktName,
-  enabledPlugins,
+  selectedSet,
   resolvedRoot,
   platform,
-  addEntry,
   addDir,
   addFile,
   p,
@@ -868,14 +904,11 @@ function addLocalMarketplacePluginDirs(
       ? p.resolve(mktRoot, catalog.metadata.pluginRoot)
       : null;
   for (const plugin of catalog.plugins) {
-    if (
-      enabledPlugins &&
-      mktName &&
-      typeof plugin?.name === "string" &&
-      enabledPlugins[`${plugin.name}@${mktName}`] === false
-    ) {
-      continue;
-    }
+    const pluginName = typeof plugin?.name === "string" ? plugin.name : null;
+    if (!pluginName || !mktName) continue;
+    const pluginId = `${pluginName}@${mktName}`;
+    // Union of enabled settings layers and install records; unselected plugins do not count.
+    if (!selectedSet.has(pluginId)) continue;
     const src = plugin?.source;
     if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
     let pluginDir = null;
@@ -887,65 +920,19 @@ function addLocalMarketplacePluginDirs(
       pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
     }
     if (!pluginDir) continue;
-    // When a plugin source directory is the work tree or contains it, cover only plugin code and
-    // command-naming files so ordinary repository edits and in-tree transcripts do not refuse.
     if (coversWorkTree(pluginDir, resolvedRoot, platform)) {
-      addScopedPluginPaths(pluginDir, addEntry, addFile, p);
-    } else {
-      addDir(pluginDir);
+      throw workTreePluginRefusal(pluginId, canonicalDisplay(pluginDir, p));
     }
+    addDir(pluginDir);
   }
   return true;
 }
 
-function addMarketplaceCatalogsForDir(
-  mktDir,
-  mktName,
-  enabledPlugins,
-  cli,
-  resolvedRoot,
-  platform,
-  addEntry,
-  addDir,
-  addFile,
-  p,
-) {
-  const lookup = MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude;
-  for (const rel of lookup) {
-    if (
-      addLocalMarketplacePluginDirs(
-        mktDir,
-        p.join(mktDir, rel),
-        mktName,
-        enabledPlugins,
-        resolvedRoot,
-        platform,
-        addEntry,
-        addDir,
-        addFile,
-        p,
-      )
-    ) {
-      break;
-    }
-  }
-}
-
-function addLocalMarketplacesFromJson(
-  filePath,
-  isKnownMarketplaces,
-  cli,
-  resolvedRoot,
-  platform,
-  addEntry,
-  addDir,
-  addFile,
-  p,
-) {
+function collectMarketplacesFromJson(filePath, isKnownMarketplaces, cli, selectedSet, pending, p) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
+  collectEnabledPlugins(parsed, selectedSet);
   const baseDir = p.dirname(filePath);
-  const enabledPlugins = isJsonObject(parsed.enabledPlugins) ? parsed.enabledPlugins : null;
   const named = [];
   if (isJsonObject(parsed.extraKnownMarketplaces)) {
     named.push(...Object.entries(parsed.extraKnownMarketplaces));
@@ -957,49 +944,7 @@ function addLocalMarketplacesFromJson(
     named.push(...Object.entries(parsed));
   }
   for (const [mktName, entry] of named) {
-    const src = isJsonObject(entry?.source) ? entry.source : null;
-    if (src?.source === "directory" && typeof src.path === "string") {
-      addMarketplaceCatalogsForDir(
-        p.resolve(baseDir, src.path),
-        mktName,
-        enabledPlugins,
-        cli,
-        resolvedRoot,
-        platform,
-        addEntry,
-        addDir,
-        addFile,
-        p,
-      );
-    } else if (src?.source === "file" && typeof src.path === "string") {
-      const catalogPath = p.resolve(baseDir, src.path);
-      addLocalMarketplacePluginDirs(
-        marketplaceRootForCatalog(catalogPath, p),
-        catalogPath,
-        mktName,
-        enabledPlugins,
-        resolvedRoot,
-        platform,
-        addEntry,
-        addDir,
-        addFile,
-        p,
-      );
-    }
-    if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
-      addMarketplaceCatalogsForDir(
-        entry.installLocation,
-        mktName,
-        enabledPlugins,
-        cli,
-        resolvedRoot,
-        platform,
-        addEntry,
-        addDir,
-        addFile,
-        p,
-      );
-    }
+    pending.push({ mktName, entry, baseDir, cli });
   }
 }
 
@@ -1037,21 +982,29 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     opencode: openCodeRoots,
   };
 
+  const selectedPlugins = { copilot: new Set(), claude: new Set() };
+  const pendingMarketplaces = [];
+  collectInstallRecordPlugins(
+    "copilot",
+    p.join(copilotHome, "config.json"),
+    resolvedRoot,
+    platform,
+    selectedPlugins.copilot,
+    p,
+  );
+
   for (const spec of STARTUP_PATH_SPECS) {
     if (spec.scope === "project") {
       for (const dir of projDirs) {
         const full = p.join(dir, spec.rel);
         addEntry(full, spec.kind, spec.perFile ? { perFile: spec.perFile } : {});
         if (spec.marketplaces) {
-          addLocalMarketplacesFromJson(
+          collectMarketplacesFromJson(
             full,
             false,
             spec.cli,
-            resolvedRoot,
-            platform,
-            addEntry,
-            addDir,
-            addFile,
+            selectedPlugins[spec.cli],
+            pendingMarketplaces,
             p,
           );
         }
@@ -1061,7 +1014,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         const full = p.join(dir, spec.rel);
         addEntry(full, spec.kind);
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, addAuto, addFile, home, env, p);
+          addOpenCodeConfigRefs(full, resolvedRoot, platform, addAuto, addFile, home, env, p);
         }
       }
     } else if (spec.scope === "user") {
@@ -1076,18 +1029,15 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
           ...(spec.perFile ? { perFile: spec.perFile } : {}),
         });
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, addAuto, addFile, home, env, p);
+          addOpenCodeConfigRefs(full, resolvedRoot, platform, addAuto, addFile, home, env, p);
         }
         if (spec.marketplaces) {
-          addLocalMarketplacesFromJson(
+          collectMarketplacesFromJson(
             full,
             false,
             spec.cli,
-            resolvedRoot,
-            platform,
-            addEntry,
-            addDir,
-            addFile,
+            selectedPlugins[spec.cli],
+            pendingMarketplaces,
             p,
           );
         }
@@ -1100,6 +1050,14 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const cacheRootOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, p);
   if (cacheRootOverride) pluginRoots.push(cacheRootOverride);
   for (const proot of pluginRoots) {
+    collectInstallRecordPlugins(
+      "claude",
+      p.join(proot, "installed_plugins.json"),
+      resolvedRoot,
+      platform,
+      selectedPlugins.claude,
+      p,
+    );
     for (const pspec of CLAUDE_PLUGIN_ROOT_SPECS) {
       const full = p.join(proot, pspec.rel);
       addEntry(full, pspec.kind, {
@@ -1108,18 +1066,47 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
       });
       if (pspec.marketplaces) {
-        addLocalMarketplacesFromJson(
+        collectMarketplacesFromJson(
           full,
           true,
           "claude",
-          resolvedRoot,
-          platform,
-          addEntry,
-          addDir,
-          addFile,
+          selectedPlugins.claude,
+          pendingMarketplaces,
           p,
         );
       }
+    }
+  }
+
+  // Resolve registered marketplaces after collecting the union of enabled settings and install records.
+  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet) =>
+    addLocalMarketplacePluginDirs(
+      mktRoot,
+      catalogPath,
+      mktName,
+      selectedSet,
+      resolvedRoot,
+      platform,
+      addDir,
+      addFile,
+      p,
+    );
+  const scanDir = (mktDir, mktName, cli, selectedSet) => {
+    for (const rel of MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude) {
+      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet)) break;
+    }
+  };
+  for (const { mktName, entry, baseDir, cli } of pendingMarketplaces) {
+    const selectedSet = selectedPlugins[cli];
+    const src = isJsonObject(entry?.source) ? entry.source : null;
+    if (src?.source === "directory" && typeof src.path === "string") {
+      scanDir(p.resolve(baseDir, src.path), mktName, cli, selectedSet);
+    } else if (src?.source === "file" && typeof src.path === "string") {
+      const catalogPath = p.resolve(baseDir, src.path);
+      scanCatalog(marketplaceRootForCatalog(catalogPath, p), catalogPath, mktName, selectedSet);
+    }
+    if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
+      scanDir(entry.installLocation, mktName, cli, selectedSet);
     }
   }
 
@@ -1134,7 +1121,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
   if (openCodeFile) {
     addFile(openCodeFile, { profile: "opencode-config", baseWorkTree: resolvedRoot });
-    addOpenCodeConfigRefs(openCodeFile, addAuto, addFile, home, env, p);
+    addOpenCodeConfigRefs(openCodeFile, resolvedRoot, platform, addAuto, addFile, home, env, p);
   }
   for (const mdir of machineDirsFor("opencode", env, platform, p)) {
     addFile(p.join(mdir, "opencode.json"), {
@@ -1406,57 +1393,23 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
 
 async function activePluginDirs(kind, cacheDir, deps) {
   const p = pathApi(deps.platform);
-  const dirs = [];
-  if (kind === "claude") {
-    const manifestPath = p.join(p.dirname(cacheDir), "installed_plugins.json");
-    let raw;
-    try {
-      raw = await deps.readFileFn(manifestPath, "utf8");
-    } catch (err) {
-      if (isAbsentError(err)) return [];
-      throw new StartupFileGuardError(
-        `Startup file guard could not read plugin manifest (${err?.code ?? "error"}): ${manifestPath}.`,
-        { cause: err },
-      );
-    }
-    const parsed = parseStrictJson(raw, { label: manifestPath });
-    if (isJsonObject(parsed?.plugins)) {
-      for (const entries of Object.values(parsed.plugins)) {
-        if (!Array.isArray(entries)) continue;
-        for (const item of entries) {
-          if (typeof item?.installPath === "string" && item.installPath !== "") {
-            dirs.push(item.installPath);
-          }
-        }
-      }
-    }
-    return dirs;
+  const fileName =
+    kind === "claude" ? "installed_plugins.json" : kind === "copilot" ? "config.json" : null;
+  if (!fileName) return [];
+  const manifestPath = p.join(p.dirname(cacheDir), fileName);
+  let raw;
+  try {
+    raw = await deps.readFileFn(manifestPath, "utf8");
+  } catch (err) {
+    if (isAbsentError(err)) return [];
+    throw new StartupFileGuardError(
+      `Startup file guard could not read plugin manifest (${err?.code ?? "error"}): ${manifestPath}.`,
+      { cause: err },
+    );
   }
-  if (kind === "copilot") {
-    const configPath = p.join(p.dirname(cacheDir), "config.json");
-    let raw;
-    try {
-      raw = await deps.readFileFn(configPath, "utf8");
-    } catch (err) {
-      if (isAbsentError(err)) return [];
-      throw new StartupFileGuardError(
-        `Startup file guard could not read plugin manifest (${err?.code ?? "error"}): ${configPath}.`,
-        { cause: err },
-      );
-    }
-    const parsed = parseStrictJson(raw, { label: configPath });
-    const records = Array.isArray(parsed?.installedPlugins)
-      ? parsed.installedPlugins
-      : isJsonObject(parsed?.installedPlugins)
-        ? Object.values(parsed.installedPlugins)
-        : [];
-    for (const item of records) {
-      const target = item?.cachePath ?? item?.cache_path ?? item?.installPath ?? item?.path;
-      if (typeof target === "string" && target !== "") dirs.push(target);
-    }
-    return dirs;
-  }
-  return dirs;
+  return extractInstallRecords(kind, parseStrictJson(raw, { label: manifestPath }))
+    .map((r) => r.dir)
+    .filter(Boolean);
 }
 
 async function recordPerFileDir(readPath, perFileKind, record, deps, seenRealDirs = new Set()) {

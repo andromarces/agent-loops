@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -604,95 +604,325 @@ test("refuses files in this run's Copilot session-state extensions dir while ign
   expect(check.paths.some((p) => p.includes("sess-other"))).toBe(false);
 });
 
-// Usefulness: verifies a work tree registered as a local marketplace allows ordinary edits/transcripts while refusing catalog, manifest, and hook edits for both Copilot and Claude Code.
-test("scopes plugin entries when a work tree is a registered local marketplace for Copilot and Claude Code", async () => {
+// Usefulness: verifies marketplace plugin selection (union of enabled settings layers and install records, unselected ignored), work-tree plugin source start refusal (naming plugin/dir and clear hint), disabled start, linked work tree outside plugin source, OpenCode work-tree plugin refusal, later settings change, and removal of Claude Code directory-source root marketplace.json fallback.
+test("selects only enabled or installed marketplace plugins and refuses work-tree plugin sources", async () => {
   const cases = [
     {
-      name: "copilot-marketplace",
+      name: "copilot",
       configRel: join(".github", "copilot", "settings.json"),
+      overrideRel: join(".github", "copilot", "settings.local.json"),
       catalogRel: join(".plugin", "marketplace.json"),
-      manifestRel: join(".github", "plugin", "plugin.json"),
-      hookRel: join("hooks", "hooks.json"),
+      installSetup: async ({ copilotHome, installedDir }) => {
+        await mkdir(copilotHome, { recursive: true });
+        await writeFile(
+          join(copilotHome, "config.json"),
+          JSON.stringify({
+            installedPlugins: [
+              { name: "installed-p", marketplace: "local", cachePath: installedDir },
+            ],
+          }),
+          "utf8",
+        );
+      },
+      installSetupCatalogOnly: async ({ copilotHome }) => {
+        await mkdir(copilotHome, { recursive: true });
+        await writeFile(
+          join(copilotHome, "config.json"),
+          JSON.stringify({
+            installedPlugins: [{ name: "installed-p", marketplace: "local" }],
+          }),
+          "utf8",
+        );
+      },
     },
     {
-      name: "claude-marketplace",
+      name: "claude",
       configRel: join(".claude", "settings.json"),
+      overrideRel: join(".claude", "settings.local.json"),
       catalogRel: join(".claude-plugin", "marketplace.json"),
-      manifestRel: join(".claude-plugin", "plugin.json"),
-      hookRel: join("hooks", "hooks.json"),
+      installSetup: async ({ claudeHome, installedDir }) => {
+        await mkdir(join(claudeHome, "plugins"), { recursive: true });
+        await writeFile(
+          join(claudeHome, "plugins", "installed_plugins.json"),
+          JSON.stringify({
+            version: 2,
+            plugins: { "installed-p@local": [{ installPath: installedDir }] },
+          }),
+          "utf8",
+        );
+      },
+      installSetupCatalogOnly: async ({ claudeHome }) => {
+        await mkdir(join(claudeHome, "plugins"), { recursive: true });
+        await writeFile(
+          join(claudeHome, "plugins", "installed_plugins.json"),
+          JSON.stringify({
+            version: 2,
+            plugins: { "installed-p@local": [{ scope: "user" }] },
+          }),
+          "utf8",
+        );
+      },
     },
   ];
+
+  // Selection: unselected ignored, enabled and install-record plugins refuse, union ignores disable override.
   for (const c of cases) {
-    const { repo, env } = await makeTempEnv();
-    const realRepo = await realpath(repo);
+    const { base, repo, copilotHome, claudeHome, env } = await makeTempEnv();
+    const mktDir = join(base, `mkt-${c.name}`);
+    const enabledDir = join(mktDir, "plugins", "enabled-p");
+    const installedDir = join(mktDir, "plugins", "installed-p");
+    const unselectedDir = join(mktDir, "plugins", "unselected-p");
+    const catalog = join(mktDir, c.catalogRel);
     const cfg = join(repo, c.configRel);
-    const catalog = join(repo, c.catalogRel);
-    const manifest = join(repo, c.manifestRel);
-    const hook = join(repo, c.hookRel);
+    const overrideCfg = join(repo, c.overrideRel);
     await Promise.all([
-      mkdir(join(cfg, ".."), { recursive: true }),
+      mkdir(enabledDir, { recursive: true }),
+      mkdir(installedDir, { recursive: true }),
+      mkdir(unselectedDir, { recursive: true }),
       mkdir(join(catalog, ".."), { recursive: true }),
-      mkdir(join(manifest, ".."), { recursive: true }),
-      mkdir(join(hook, ".."), { recursive: true }),
+      mkdir(join(cfg, ".."), { recursive: true }),
+      mkdir(join(overrideCfg, ".."), { recursive: true }),
     ]);
-    await writeFile(join(repo, "README.md"), "v1\n", "utf8");
-    await writeFile(
-      cfg,
-      JSON.stringify({
-        extraKnownMarketplaces: {
-          local: { source: { source: "directory", path: realRepo } },
-        },
-        enabledPlugins: { "wt-plugin@local": true },
-      }),
-      "utf8",
-    );
-    await writeFile(
-      catalog,
-      JSON.stringify({
-        name: "local",
-        plugins: [{ name: "wt-plugin", source: "./" }],
-      }),
-      "utf8",
-    );
-    await writeFile(manifest, JSON.stringify({ name: "wt-plugin", version: "1.0.0" }), "utf8");
-    await writeFile(hook, JSON.stringify({ hooks: {} }), "utf8");
-
-    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
-
-    // Ordinary README edit, new source file, and in-tree transcript do NOT refuse.
-    await writeFile(join(repo, "README.md"), "v2\n", "utf8");
-    await mkdir(join(repo, "src"), { recursive: true });
-    await writeFile(join(repo, "src", "new.js"), "export const x = 1;\n", "utf8");
-    await writeFile(join(repo, "transcript.json"), '{"events":[]}', "utf8");
-    expect(
-      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
-      `${c.name} ordinary edits`,
-    ).toBe(false);
-
-    // Catalog, manifest, and hook edits DO refuse.
-    for (const [label, target, next] of [
-      [
-        "catalog",
+    await Promise.all([
+      writeFile(join(enabledDir, "index.js"), "v1\n", "utf8"),
+      writeFile(join(installedDir, "index.js"), "v1\n", "utf8"),
+      writeFile(join(unselectedDir, "index.js"), "v1\n", "utf8"),
+      writeFile(
         catalog,
         JSON.stringify({
           name: "local",
           plugins: [
-            { name: "wt-plugin", source: "./" },
-            { name: "x", source: "./x" },
+            { name: "enabled-p", source: "./plugins/enabled-p" },
+            { name: "installed-p", source: "./plugins/installed-p" },
+            { name: "unselected-p", source: "./plugins/unselected-p" },
           ],
         }),
-      ],
-      ["manifest", manifest, JSON.stringify({ name: "wt-plugin", version: "1.0.1" })],
-      ["hook", hook, JSON.stringify({ hooks: { sessionStart: [] } })],
+        "utf8",
+      ),
+      writeFile(
+        cfg,
+        JSON.stringify({
+          extraKnownMarketplaces: { local: { source: { source: "directory", path: mktDir } } },
+          enabledPlugins: { "enabled-p@local": true },
+        }),
+        "utf8",
+      ),
+      // Disabling in another layer does not remove a plugin enabled in another layer (union rule).
+      writeFile(
+        overrideCfg,
+        JSON.stringify({ enabledPlugins: { "enabled-p@local": false } }),
+        "utf8",
+      ),
+    ]);
+    await c.installSetupCatalogOnly({ copilotHome, claudeHome });
+
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+
+    // Edit in unselected plugin does NOT refuse.
+    await writeFile(join(unselectedDir, "index.js"), "v2\n", "utf8");
+    expect(
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
+      `${c.name} unselected plugin edit`,
+    ).toBe(false);
+
+    // Edit in enabled plugin and install-record-only plugin DO refuse and name their canonical dir.
+    for (const [label, dir] of [
+      ["enabled-p", enabledDir],
+      ["installed-p", installedDir],
     ]) {
-      const prev = await readFile(target, "utf8");
-      await writeFile(target, next, "utf8");
-      expect(
-        (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
-        `${c.name} ${label}`,
-      ).toBe(true);
-      await writeFile(target, prev, "utf8");
+      const realDir = await realpath(dir);
+      await writeFile(join(dir, "index.js"), "v2\n", "utf8");
+      const check = await checkStartupFilesAgainstBaseline({
+        baseline,
+        cwd: repo,
+        root: repo,
+        env,
+      });
+      expect(check.refused, `${c.name} ${label}`).toBe(true);
+      expect(check.paths, `${c.name} ${label} path`).toContain(realDir);
+      await writeFile(join(dir, "index.js"), "v1\n", "utf8");
     }
+  }
+
+  // Work-tree plugin source refusal at start, disabled start, and linked work tree outside source.
+  for (const c of cases) {
+    const { base, repo, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    const linked = join(base, `linked-${c.name}`);
+    const cfg = join(repo, c.configRel);
+    const catalog = join(repo, c.catalogRel);
+    await Promise.all([
+      mkdir(linked, { recursive: true }),
+      mkdir(join(cfg, ".."), { recursive: true }),
+      mkdir(join(catalog, ".."), { recursive: true }),
+    ]);
+    await writeFile(join(repo, "README.md"), "v1\n", "utf8");
+    await writeFile(join(linked, "README.md"), "v1\n", "utf8");
+    await writeFile(
+      catalog,
+      JSON.stringify({ name: "local", plugins: [{ name: "wt-plugin", source: "./" }] }),
+      "utf8",
+    );
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+        enabledPlugins: { "wt-plugin@local": true },
+      }),
+      "utf8",
+    );
+
+    // Run in the work tree that is the source of an enabled plugin refuses at start.
+    let err;
+    try {
+      await captureStartupBaseline({ cwd: repo, root: repo, env });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, `${c.name} work-tree plugin start refusal`).toBeInstanceOf(StartupFileGuardError);
+    expect(err.message).toContain("wt-plugin");
+    expect(err.message).toContain(realRepo);
+    expect(err.message).toMatch(/disable the plugin/i);
+    expect(err.message).toMatch(/linked work tree/i);
+
+    // Linked work tree outside the primary checkout (plugin source) starts and allows ordinary edits.
+    const linkedCfg = join(linked, c.configRel);
+    await mkdir(join(linkedCfg, ".."), { recursive: true });
+    await writeFile(
+      linkedCfg,
+      JSON.stringify({
+        extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+        enabledPlugins: { "wt-plugin@local": true },
+      }),
+      "utf8",
+    );
+    const linkedBaseline = await captureStartupBaseline({ cwd: linked, root: linked, env });
+    await writeFile(join(linked, "README.md"), "v2\n", "utf8");
+    expect(
+      (
+        await checkStartupFilesAgainstBaseline({
+          baseline: linkedBaseline,
+          cwd: linked,
+          root: linked,
+          env,
+        })
+      ).refused,
+      `${c.name} linked work tree ordinary edit`,
+    ).toBe(false);
+
+    // Same repo with plugin disabled starts, ordinary edit does not refuse, later enabling refuses.
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+        enabledPlugins: { "wt-plugin@local": false },
+      }),
+      "utf8",
+    );
+    const disabledBaseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    await writeFile(join(repo, "README.md"), "v2\n", "utf8");
+    expect(
+      (
+        await checkStartupFilesAgainstBaseline({
+          baseline: disabledBaseline,
+          cwd: repo,
+          root: repo,
+          env,
+        })
+      ).refused,
+      `${c.name} disabled plugin ordinary edit`,
+    ).toBe(false);
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+        enabledPlugins: { "wt-plugin@local": true },
+      }),
+      "utf8",
+    );
+    await expect(
+      checkStartupFilesAgainstBaseline({ baseline: disabledBaseline, cwd: repo, root: repo, env }),
+    ).rejects.toThrow(StartupFileGuardError);
+  }
+
+  // OpenCode local plugin covering work tree refuses at start; single-file plugin inside keeps its digest.
+  {
+    const { repo, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    await writeFile(join(repo, "opencode.json"), JSON.stringify({ plugin: ["./"] }), "utf8");
+    let ocErr;
+    try {
+      await captureStartupBaseline({ cwd: repo, root: repo, env });
+    } catch (e) {
+      ocErr = e;
+    }
+    expect(ocErr, "opencode work-tree plugin start refusal").toBeInstanceOf(StartupFileGuardError);
+    expect(ocErr.message).toContain(realRepo);
+    expect(ocErr.message).toMatch(/disable the plugin/i);
+    expect(ocErr.message).toMatch(/linked work tree/i);
+    const singleFile = join(repo, "my-plugin.js");
+    await writeFile(singleFile, "export default {};\n", "utf8");
+    await writeFile(
+      join(repo, "opencode.json"),
+      JSON.stringify({ plugin: ["./my-plugin.js"] }),
+      "utf8",
+    );
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    await writeFile(singleFile, "export default { changed: true };\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused).toBe(true);
+    expect(check.paths).toContain(await realpath(singleFile));
+  }
+
+  // Claude Code directory source no longer falls back to root marketplace.json; explicit file source still works.
+  {
+    const { base, repo, claudeHome, env } = await makeTempEnv();
+    const rootOnlyDir = join(base, "root-only-mkt");
+    const rootOnlyPlugin = join(rootOnlyDir, "p-dir");
+    const fileDir = join(base, "file-root-mkt");
+    const filePlugin = join(fileDir, "p-file");
+    await Promise.all([
+      mkdir(rootOnlyPlugin, { recursive: true }),
+      mkdir(filePlugin, { recursive: true }),
+      mkdir(join(claudeHome, "plugins"), { recursive: true }),
+    ]);
+    await Promise.all([
+      writeFile(join(rootOnlyPlugin, "index.js"), "v1\n", "utf8"),
+      writeFile(join(filePlugin, "index.js"), "v1\n", "utf8"),
+      writeFile(
+        join(rootOnlyDir, "marketplace.json"),
+        JSON.stringify({ name: "root-only", plugins: [{ name: "p-dir", source: "./p-dir" }] }),
+        "utf8",
+      ),
+      writeFile(
+        join(fileDir, "marketplace.json"),
+        JSON.stringify({ name: "file-root", plugins: [{ name: "p-file", source: "./p-file" }] }),
+        "utf8",
+      ),
+      writeFile(
+        join(claudeHome, "plugins", "known_marketplaces.json"),
+        JSON.stringify({
+          "root-only": { source: { source: "directory", path: rootOnlyDir } },
+          "file-root": { source: { source: "file", path: join(fileDir, "marketplace.json") } },
+        }),
+        "utf8",
+      ),
+      writeFile(
+        join(claudeHome, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "p-dir@root-only": true, "p-file@file-root": true } }),
+        "utf8",
+      ),
+    ]);
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    await writeFile(join(rootOnlyPlugin, "index.js"), "v2\n", "utf8");
+    expect(
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
+      "claude directory source root marketplace.json ignored",
+    ).toBe(false);
+    await writeFile(join(filePlugin, "index.js"), "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused, "claude explicit file source marketplace.json covered").toBe(true);
+    expect(check.paths).toContain(await realpath(filePlugin));
   }
 });
 
@@ -828,6 +1058,21 @@ test("follows Claude Code directory and file marketplace catalogs using document
     "utf8",
   );
   await mkdir(join(claudeHome, "plugins"), { recursive: true });
+  await writeFile(
+    join(claudeHome, "settings.json"),
+    JSON.stringify({
+      enabledPlugins: { "root-p@dir-mkt": true, "bare-p@dir-mkt": true },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    join(claudeHome, "plugins", "installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: { "cat-p@file-mkt": [{ scope: "user" }] },
+    }),
+    "utf8",
+  );
   await writeFile(
     join(claudeHome, "plugins", "known_marketplaces.json"),
     JSON.stringify({

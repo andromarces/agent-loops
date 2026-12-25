@@ -931,3 +931,44 @@ test("role dispatch refuses turn 2 when a Copilot worker writes a session-state 
   expect((await readRepoState(repo)).stepsUsed).toBe(1);
   expect(t2.payload.error).toContain(realExtFile);
 });
+
+// Usefulness: verifies role dispatch refuses at init with no step charged when an enabled plugin loads from the work tree root, naming the plugin and its directory.
+test("role dispatch refuses init when an enabled plugin loads from the work tree root", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const realRepo = await realpath(repo);
+  const cfg = join(repo, ".github", "copilot", "settings.json");
+  const catalog = join(repo, ".plugin", "marketplace.json");
+  await Promise.all([
+    mkdir(join(cfg, ".."), { recursive: true }),
+    mkdir(join(catalog, ".."), { recursive: true }),
+  ]);
+  await writeFile(
+    catalog,
+    JSON.stringify({ name: "local", plugins: [{ name: "wt-plugin", source: "./" }] }),
+    "utf8",
+  );
+  await writeFile(
+    cfg,
+    JSON.stringify({
+      extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+      enabledPlugins: { "wt-plugin@local": true },
+    }),
+    "utf8",
+  );
+  const worker = {
+    calls: 0,
+    async run() {
+      this.calls += 1;
+      return REPORT;
+    },
+  };
+  const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  const t1 = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(t1.exitCode).toBe(1);
+  expect(worker.calls).toBe(0);
+  expect(await readState(statePaths({ cwd: repo }).stateFile)).toBeNull();
+  expect(t1.payload.error).toContain("wt-plugin");
+  expect(t1.payload.error).toContain(realRepo);
+  expect(t1.payload.error).toMatch(/disable the plugin/i);
+  expect(t1.payload.error).toMatch(/linked work tree/i);
+});
