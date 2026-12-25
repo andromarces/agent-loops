@@ -9,5 +9,7 @@ trustPolicy: no-downgrade
 # pins must match the `vite` and `vitest` dependencies of vite-plus; a test
 # fails when they differ.
 overrides:
+  # GHSA-238p-pmpm-9mq7: pin katex for micromark-extension-math; remove when upstream accepts >=0.18.2.
+  "micromark-extension-math>katex": 0.18.2
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
   vitest: 5.1.2
