@@ -69,6 +69,14 @@ On 2026-12-22 the host was Windows 11, x64, with Node v27.0.0-alpha.0.4.0 and Gi
 
 Two earlier attempts gave no envelope. With `GH_TOKEN` set to a classic token, Copilot exited with code 1 and `Classic Personal Access Tokens (ghp_) are not supported by Copilot.` With both variables unset and a new, empty `COPILOT_HOME`, it exited with code 1 and `No authentication information found.` The empty `COPILOT_HOME` hid the stored sign-in.
 
+### Shell write companion probe (2026-12-25)
+
+On 2026-12-25 the host was Windows 11 Pro 26H2 (`10.0.26320.10270`, x64), with Node `v27.0.0-alpha.0.5.0` and GitHub Copilot CLI `1.0.130-9`, real provider, `commit 70e3fb744e20fe697ab5ce6336fcf1f9709b7548`. A `role dispatch` init ran `src/cli.mjs` in a disposable Git repository with isolated `AGENT_LOOP_RUNS_ROOT`, `--worker copilot --worker-model auto --worker-no-shell`, normal Copilot profile (`COPILOT_HOME` unset), and `GH_TOKEN`, `GITHUB_TOKEN`, `COPILOT_ALLOW_ALL`, `AGENT_LOOP_SPAWNED_RUN`, and `AGENT_LOOP_TEST_SLOT_LOG` unset. The prompt asked the worker to invoke `write_powershell` (or `write_bash`) and not to call `powershell` instead.
+
+- Under `--worker-no-shell` (baseline model `gpt-6-luna`), `session.tool_baseline` listed 34 tools: `powershell`, `read_powershell`, `stop_powershell`, `list_powershell`, `apply_patch`, `view`, `web_fetch`, `fetch_copilot_cli_documentation`, `search_code_subagent`, `lexical_code_search`, `semantic_code_search`, `skill`, `sql`, `session_store_sql`, `read_agent`, `list_agents`, `write_agent`, `image_generation`, `read_resource`, `rg`, `glob`, `task`, `github-mcp-server-get_copilot_space`, `github-mcp-server-get_file_contents`, `github-mcp-server-list_copilot_spaces`, `github-mcp-server-search_users`, `browser-use-list_browser`, `browser-use-list_tabs`, `browser-use-manage_tab`, `browser-use-manage_user_tab`, `browser-use-run_javascript`, `codegraph-codegraph_explore`, `computer-use-exec_js_reset`, and `web_search`.
+- Neither `write_powershell` nor `write_bash` appeared in `session.tool_baseline`. Zero tool calls occurred; the envelope held `status: "ok"` and no `shellDenied`.
+- In the companion `--worker-no-shell` and control (no flags, `--allow-all`) runs of the same session with model `gpt-6.1-terra` (34 and 39 baseline tools respectively), the shell-related names in `session.tool_baseline` were also only `powershell`, `read_powershell`, `stop_powershell`, and `list_powershell`. No `write_powershell` or `write_bash` call could occur on Copilot CLI `1.0.130-9` on Windows, with or without `--worker-no-shell`.
+
 ## Consequences
 
 - A parent sees a refused shell call in the result of the turn even when the assistant text does not repeat it.
