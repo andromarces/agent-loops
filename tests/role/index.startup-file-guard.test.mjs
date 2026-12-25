@@ -969,6 +969,6 @@ test("role dispatch refuses init when an enabled plugin loads from the work tree
   expect(await readState(statePaths({ cwd: repo }).stateFile)).toBeNull();
   expect(t1.payload.error).toContain("wt-plugin");
   expect(t1.payload.error).toContain(realRepo);
-  expect(t1.payload.error).toMatch(/disable the plugin/i);
-  expect(t1.payload.error).toMatch(/linked work tree/i);
+  expect(t1.payload.error).toMatch(/uninstall the plugin and remove each setting/i);
+  expect(t1.payload.error).toMatch(/work tree outside/i);
 });

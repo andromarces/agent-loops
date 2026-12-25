@@ -718,7 +718,7 @@ function collectAndExpandOpenCodeRefs(value, baseDir, home, env, addFile, p) {
   return value;
 }
 
-function addOpenCodeConfigRefs(configFile, resolvedRoot, platform, addPath, addFile, home, env, p) {
+function addOpenCodeConfigRefs(configFile, addPluginDir, addPath, addFile, home, env, p) {
   const parsed = readJsonStrictIfPresent(configFile);
   if (!parsed) return;
   const baseDir = p.dirname(configFile);
@@ -743,10 +743,7 @@ function addOpenCodeConfigRefs(configFile, resolvedRoot, platform, addPath, addF
       const expanded = expand(spec);
       const target = resolveLocalRef(expanded, baseDir, p);
       if (!target) continue;
-      if (coversWorkTree(target, resolvedRoot, platform)) {
-        throw workTreePluginRefusal(String(expanded), canonicalDisplay(target, p));
-      }
-      addPath(target, "auto");
+      addPluginDir(target, { name: String(expanded), kind: "auto", source: { configFile } });
     }
   }
   for (const key of ["provider", "providers"]) {
@@ -819,11 +816,15 @@ function canonicalDisplay(target, p) {
   }
 }
 
-function workTreePluginRefusal(pluginName, pluginDir) {
+function workTreePluginRefusal(pluginName, pluginDir, source = null, p = pathApi()) {
+  const remedy = source?.envVar
+    ? `Remove "${pluginDir}" from ${source.envVar}, or run in a work tree outside its directory.`
+    : source?.configFile
+      ? `Remove the plugin entry from ${canonicalDisplay(source.configFile, p)}, or run in a work tree outside its directory.`
+      : `Uninstall the plugin and remove each setting that enables it, or run in a work tree outside its directory.`;
   return new StartupFileGuardError(
     `Startup file guard refused to start because plugin "${pluginName}" loads from "${pluginDir}", ` +
-      `which is the work tree root or contains it. ` +
-      `Disable the plugin, or run in a linked work tree outside that directory.`,
+      `which is the work tree root or contains it. ${remedy}`,
   );
 }
 
@@ -873,14 +874,12 @@ function extractInstallRecords(cli, parsed) {
   return out;
 }
 
-function collectInstallRecordPlugins(cli, filePath, resolvedRoot, platform, targetSet, p) {
+function collectInstallRecordPlugins(cli, filePath, targetSet, addPluginDir, extra = {}) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   for (const { id, dir } of extractInstallRecords(cli, parsed)) {
     if (id) targetSet.add(id);
-    if (dir && coversWorkTree(dir, resolvedRoot, platform)) {
-      throw workTreePluginRefusal(id || dir, canonicalDisplay(dir, p));
-    }
+    if (dir) addPluginDir(dir, { name: id || dir, extra });
   }
 }
 
@@ -889,9 +888,7 @@ function addLocalMarketplacePluginDirs(
   catalogPath,
   mktName,
   selectedSet,
-  resolvedRoot,
-  platform,
-  addDir,
+  addPluginDir,
   addFile,
   p,
 ) {
@@ -920,10 +917,7 @@ function addLocalMarketplacePluginDirs(
       pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
     }
     if (!pluginDir) continue;
-    if (coversWorkTree(pluginDir, resolvedRoot, platform)) {
-      throw workTreePluginRefusal(pluginId, canonicalDisplay(pluginDir, p));
-    }
-    addDir(pluginDir);
+    addPluginDir(pluginDir, { name: pluginId });
   }
   return true;
 }
@@ -967,6 +961,17 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const addDir = (path, extra = {}) => addEntry(path, "dir", extra);
   const addFile = (path, extra = {}) => addEntry(path, "file", extra);
   const addAuto = (path) => addEntry(path, "auto");
+  // Single entry function for every non-container plugin directory: checks work tree containment
+  // before adding the digest with `.git` skipped.
+  const addPluginDir = (
+    pluginPath,
+    { name = pluginPath, kind = "dir", source = null, extra = {} } = {},
+  ) => {
+    if (coversWorkTree(pluginPath, resolvedRoot, platform)) {
+      throw workTreePluginRefusal(name, canonicalDisplay(pluginPath, p), source, p);
+    }
+    addEntry(pluginPath, kind, { ...extra, skipGit: true });
+  };
 
   const copilotHome = copilotHomeDir(cwd, env, platform);
   const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
@@ -987,13 +992,12 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   collectInstallRecordPlugins(
     "copilot",
     p.join(copilotHome, "config.json"),
-    resolvedRoot,
-    platform,
     selectedPlugins.copilot,
-    p,
+    addPluginDir,
   );
 
   for (const spec of STARTUP_PATH_SPECS) {
+    if (spec.activeCache) continue;
     if (spec.scope === "project") {
       for (const dir of projDirs) {
         const full = p.join(dir, spec.rel);
@@ -1012,9 +1016,13 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     } else if (spec.scope === "ancestors") {
       for (const dir of ancestorDirs) {
         const full = p.join(dir, spec.rel);
-        addEntry(full, spec.kind);
+        addEntry(
+          full,
+          spec.kind,
+          spec.cli === "opencode" && spec.kind === "dir" ? { skipGit: true } : {},
+        );
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, resolvedRoot, platform, addAuto, addFile, home, env, p);
+          addOpenCodeConfigRefs(full, addPluginDir, addAuto, addFile, home, env, p);
         }
       }
     } else if (spec.scope === "user") {
@@ -1025,11 +1033,11 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
             : p.join(uroot, spec.rel);
         addEntry(full, spec.kind, {
           ...(spec.profile ? { profile: spec.profile, baseWorkTree: resolvedRoot } : {}),
-          ...(spec.activeCache ? { activeCache: spec.activeCache } : {}),
           ...(spec.perFile ? { perFile: spec.perFile } : {}),
+          ...(spec.cli === "opencode" && spec.kind === "dir" ? { skipGit: true } : {}),
         });
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, resolvedRoot, platform, addAuto, addFile, home, env, p);
+          addOpenCodeConfigRefs(full, addPluginDir, addAuto, addFile, home, env, p);
         }
         if (spec.marketplaces) {
           collectMarketplacesFromJson(
@@ -1046,6 +1054,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   }
 
   // Claude Code plugin roots: default ~/.claude/plugins plus $CLAUDE_CODE_PLUGIN_CACHE_DIR.
+  // These roots and their synced/marketplaces/repos/mcpb subdirectories are fixed containers.
   const pluginRoots = [p.join(claudeHome, "plugins")];
   const cacheRootOverride = envPath(env.CLAUDE_CODE_PLUGIN_CACHE_DIR, base, p);
   if (cacheRootOverride) pluginRoots.push(cacheRootOverride);
@@ -1053,17 +1062,17 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     collectInstallRecordPlugins(
       "claude",
       p.join(proot, "installed_plugins.json"),
-      resolvedRoot,
-      platform,
       selectedPlugins.claude,
-      p,
+      addPluginDir,
+      { skipInUseDepth: 0 },
     );
     for (const pspec of CLAUDE_PLUGIN_ROOT_SPECS) {
+      if (pspec.activeCache) continue;
       const full = p.join(proot, pspec.rel);
       addEntry(full, pspec.kind, {
-        ...(pspec.activeCache ? { activeCache: pspec.activeCache } : {}),
         ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
+        ...(pspec.kind === "dir" ? { skipGit: true } : {}),
       });
       if (pspec.marketplaces) {
         collectMarketplacesFromJson(
@@ -1085,9 +1094,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       catalogPath,
       mktName,
       selectedSet,
-      resolvedRoot,
-      platform,
-      addDir,
+      addPluginDir,
       addFile,
       p,
     );
@@ -1111,9 +1118,12 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   }
 
   // Additional environment-variable and machine-level paths.
-  for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, platform, p)) addDir(dir);
-  for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p))
-    addDir(seed);
+  for (const dir of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_DIRS, base, platform, p)) {
+    addPluginDir(dir, { source: { envVar: "CLAUDE_CODE_PLUGIN_DIRS" } });
+  }
+  for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p)) {
+    addPluginDir(seed, { source: { envVar: "CLAUDE_CODE_PLUGIN_SEED_DIR" } });
+  }
   for (const mdir of machineDirsFor("claude", env, platform, p)) {
     addFile(p.join(mdir, "managed-settings.json"));
     addDir(p.join(mdir, "managed-settings.d"));
@@ -1121,18 +1131,17 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
   if (openCodeFile) {
     addFile(openCodeFile, { profile: "opencode-config", baseWorkTree: resolvedRoot });
-    addOpenCodeConfigRefs(openCodeFile, resolvedRoot, platform, addAuto, addFile, home, env, p);
+    addOpenCodeConfigRefs(openCodeFile, addPluginDir, addAuto, addFile, home, env, p);
   }
   for (const mdir of machineDirsFor("opencode", env, platform, p)) {
-    addFile(p.join(mdir, "opencode.json"), {
-      profile: "opencode-config",
-      baseWorkTree: resolvedRoot,
-    });
-    addFile(p.join(mdir, "opencode.jsonc"), {
-      profile: "opencode-config",
-      baseWorkTree: resolvedRoot,
-    });
-    for (const sub of ["plugins", "plugin", "tools", "tool"]) addDir(p.join(mdir, sub));
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      const cfg = p.join(mdir, name);
+      addFile(cfg, { profile: "opencode-config", baseWorkTree: resolvedRoot });
+      addOpenCodeConfigRefs(cfg, addPluginDir, addAuto, addFile, home, env, p);
+    }
+    for (const sub of ["plugins", "plugin", "tools", "tool"]) {
+      addDir(p.join(mdir, sub), { skipGit: true });
+    }
   }
   return list;
 }
@@ -1279,6 +1288,7 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
     baseWorkTree,
     label = entryPath,
     skipSyncedMeta = false,
+    skipGit = false,
     skipInUseDepth,
     depth = 0,
     inInUseDir = false,
@@ -1338,6 +1348,9 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
       );
     }
     const filtered = entries.filter((entry) => {
+      if (skipGit && entry.name === ".git") {
+        return false;
+      }
       if (
         inInUseDir &&
         !entry.isDirectory() &&
@@ -1362,6 +1375,7 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
       const childDigest = await readEntryDigest(childPath, deps, {
         label: childLabel,
         skipSyncedMeta,
+        skipGit,
         skipInUseDepth,
         depth: depth + 1,
         inInUseDir:
@@ -1389,27 +1403,6 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
     return hashJsonProfile(bytes, label, profile, { baseWorkTree, platform: deps.platform });
   }
   return sha256(bytes);
-}
-
-async function activePluginDirs(kind, cacheDir, deps) {
-  const p = pathApi(deps.platform);
-  const fileName =
-    kind === "claude" ? "installed_plugins.json" : kind === "copilot" ? "config.json" : null;
-  if (!fileName) return [];
-  const manifestPath = p.join(p.dirname(cacheDir), fileName);
-  let raw;
-  try {
-    raw = await deps.readFileFn(manifestPath, "utf8");
-  } catch (err) {
-    if (isAbsentError(err)) return [];
-    throw new StartupFileGuardError(
-      `Startup file guard could not read plugin manifest (${err?.code ?? "error"}): ${manifestPath}.`,
-      { cause: err },
-    );
-  }
-  return extractInstallRecords(kind, parseStrictJson(raw, { label: manifestPath }))
-    .map((r) => r.dir)
-    .filter(Boolean);
 }
 
 async function recordPerFileDir(readPath, perFileKind, record, deps, seenRealDirs = new Set()) {
@@ -1511,13 +1504,6 @@ async function fingerprintAll({ cwd, root, env, deps }) {
   const entries = {};
   const record = makeRecorder(entries, deps);
   for (const item of specs) {
-    if (item.activeCache) {
-      const activeDirs = await activePluginDirs(item.activeCache, item.path, deps);
-      for (const adir of activeDirs) {
-        await record(adir, { skipInUseDepth: item.skipInUseDepth });
-      }
-      continue;
-    }
     if (item.perFile) {
       const canonRoot = await readPathCanonical(item.path, deps);
       await recordPerFileDir(canonRoot, item.perFile, record, deps);
@@ -1527,6 +1513,7 @@ async function fingerprintAll({ cwd, root, env, deps }) {
       profile: item.profile,
       baseWorkTree: item.baseWorkTree,
       skipSyncedMeta: item.skipSyncedMeta === true,
+      skipGit: item.skipGit === true,
       skipInUseDepth: item.skipInUseDepth,
     });
   }

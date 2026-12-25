@@ -782,8 +782,8 @@ test("selects only enabled or installed marketplace plugins and refuses work-tre
     expect(err, `${c.name} work-tree plugin start refusal`).toBeInstanceOf(StartupFileGuardError);
     expect(err.message).toContain("wt-plugin");
     expect(err.message).toContain(realRepo);
-    expect(err.message).toMatch(/disable the plugin/i);
-    expect(err.message).toMatch(/linked work tree/i);
+    expect(err.message).toMatch(/uninstall the plugin and remove each setting/i);
+    expect(err.message).toMatch(/work tree outside/i);
 
     // Linked work tree outside the primary checkout (plugin source) starts and allows ordinary edits.
     const linkedCfg = join(linked, c.configRel);
@@ -858,8 +858,9 @@ test("selects only enabled or installed marketplace plugins and refuses work-tre
     }
     expect(ocErr, "opencode work-tree plugin start refusal").toBeInstanceOf(StartupFileGuardError);
     expect(ocErr.message).toContain(realRepo);
-    expect(ocErr.message).toMatch(/disable the plugin/i);
-    expect(ocErr.message).toMatch(/linked work tree/i);
+    expect(ocErr.message).toContain(await realpath(join(repo, "opencode.json")));
+    expect(ocErr.message).toMatch(/remove the plugin entry from/i);
+    expect(ocErr.message).toMatch(/work tree outside/i);
     const singleFile = join(repo, "my-plugin.js");
     await writeFile(singleFile, "export default {};\n", "utf8");
     await writeFile(
@@ -924,6 +925,179 @@ test("selects only enabled or installed marketplace plugins and refuses work-tre
     expect(check.refused, "claude explicit file source marketplace.json covered").toBe(true);
     expect(check.paths).toContain(await realpath(filePlugin));
   }
+});
+
+// Usefulness: verifies one entry function guards every plugin directory source (env vars, install records, OpenCode configs) with source-specific remedies that clear the refusal, while fixed container roots containing the work tree still start.
+test("guards every plugin dir source with clearing remedies and allows fixed container roots", async () => {
+  // Env-var sources: CLAUDE_CODE_PLUGIN_DIRS and CLAUDE_CODE_PLUGIN_SEED_DIR.
+  for (const envVar of ["CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR"]) {
+    const { repo, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    const badEnv = { ...env, [envVar]: realRepo };
+    let err;
+    try {
+      await captureStartupBaseline({ cwd: repo, root: repo, env: badEnv });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, envVar).toBeInstanceOf(StartupFileGuardError);
+    expect(err.message).toContain(envVar);
+    expect(err.message).toContain(realRepo);
+    expect(err.message).toMatch(/remove .* from/i);
+    expect(err.message).toMatch(/work tree outside/i);
+    // Stated remedy: removing the path from the env var clears the refusal.
+    const cleanEnv = { ...env };
+    delete cleanEnv[envVar];
+    await expect(
+      captureStartupBaseline({ cwd: repo, root: repo, env: cleanEnv }),
+    ).resolves.toBeTruthy();
+  }
+
+  // OpenCode config sources: project, ancestor, and user config.
+  for (const kind of ["project", "ancestor", "user"]) {
+    const { base, repo, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    const xdgDir = join(base, "xdg-oc", "opencode");
+    const ocEnv = { ...env, XDG_CONFIG_HOME: join(base, "xdg-oc") };
+    const cfgPath =
+      kind === "project"
+        ? join(repo, "opencode.json")
+        : kind === "ancestor"
+          ? join(base, "opencode.json")
+          : join(xdgDir, "opencode.json");
+    await mkdir(join(cfgPath, ".."), { recursive: true });
+    await writeFile(cfgPath, JSON.stringify({ plugin: [realRepo] }), "utf8");
+    const realCfg = await realpath(cfgPath);
+    let err;
+    try {
+      await captureStartupBaseline({ cwd: repo, root: repo, env: ocEnv });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, `opencode ${kind}`).toBeInstanceOf(StartupFileGuardError);
+    expect(err.message).toContain(realCfg);
+    expect(err.message).toContain(realRepo);
+    expect(err.message).toMatch(/remove the plugin entry from/i);
+    // Stated remedy: removing the plugin entry clears the refusal.
+    await writeFile(cfgPath, JSON.stringify({ plugin: [] }), "utf8");
+    await expect(
+      captureStartupBaseline({ cwd: repo, root: repo, env: ocEnv }),
+    ).resolves.toBeTruthy();
+  }
+
+  // Fixed container root (CLAUDE_CODE_PLUGIN_CACHE_DIR) containing the work tree still starts.
+  {
+    const { base, repo, env } = await makeTempEnv();
+    const containerEnv = { ...env, CLAUDE_CODE_PLUGIN_CACHE_DIR: base };
+    await expect(
+      captureStartupBaseline({ cwd: repo, root: repo, env: containerEnv }),
+    ).resolves.toBeTruthy();
+  }
+
+  // Union install-record + settings disable: setting false does not clear while install record exists;
+  // uninstalling AND removing each enabling setting clears the refusal.
+  for (const kind of ["claude", "copilot"]) {
+    const { repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    const settingsPath =
+      kind === "claude"
+        ? join(repo, ".claude", "settings.json")
+        : join(repo, ".github", "copilot", "settings.json");
+    const recordPath =
+      kind === "claude"
+        ? join(claudeHome, "plugins", "installed_plugins.json")
+        : join(copilotHome, "config.json");
+    await Promise.all([
+      mkdir(join(settingsPath, ".."), { recursive: true }),
+      mkdir(join(recordPath, ".."), { recursive: true }),
+    ]);
+    const writeRecord = (present) =>
+      writeFile(
+        recordPath,
+        JSON.stringify(
+          kind === "claude"
+            ? { version: 2, plugins: present ? { "wt-p@local": [{ installPath: realRepo }] } : {} }
+            : {
+                installedPlugins: present
+                  ? [{ name: "wt-p", marketplace: "local", cachePath: realRepo }]
+                  : [],
+              },
+        ),
+        "utf8",
+      );
+    await writeRecord(true);
+    await writeFile(
+      settingsPath,
+      JSON.stringify({ enabledPlugins: { "wt-p@local": false } }),
+      "utf8",
+    );
+    let err;
+    try {
+      await captureStartupBaseline({ cwd: repo, root: repo, env });
+    } catch (e) {
+      err = e;
+    }
+    expect(err, `${kind} install record still refuses`).toBeInstanceOf(StartupFileGuardError);
+    expect(err.message).toMatch(/uninstall the plugin and remove each setting/i);
+    // Uninstalling clears when no enabling setting exists.
+    await writeRecord(false);
+    await expect(captureStartupBaseline({ cwd: repo, root: repo, env })).resolves.toBeTruthy();
+  }
+});
+
+// Usefulness: verifies plugin directory digests skip .git (file or directory) so commits in a linked work tree do not refuse while editing a plugin file in the primary checkout does.
+test("skips .git in plugin directory digests during linked work tree commits", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { base, repo, env } = await makeTempEnv();
+  const realRepo = await realpath(repo);
+  const linked = join(base, "linked-wt");
+  const git = (args, cwd) => execFileSync("git", args, { cwd, stdio: "pipe" });
+  git(["init", "-b", "main"], repo);
+  git(["config", "user.email", "test@example.com"], repo);
+  git(["config", "user.name", "Test"], repo);
+  await mkdir(join(repo, ".plugin"), { recursive: true });
+  await mkdir(join(repo, ".github", "copilot"), { recursive: true });
+  await writeFile(join(repo, "plugin-file.js"), "export const v = 1;\n", "utf8");
+  await writeFile(
+    join(repo, ".plugin", "marketplace.json"),
+    JSON.stringify({ name: "local", plugins: [{ name: "wt-plugin", source: "./" }] }),
+    "utf8",
+  );
+  git(["add", "."], repo);
+  git(["commit", "-m", "init"], repo);
+  git(["worktree", "add", "-b", "wt", linked], repo);
+  await mkdir(join(linked, ".github", "copilot"), { recursive: true });
+  await writeFile(
+    join(linked, ".github", "copilot", "settings.json"),
+    JSON.stringify({
+      extraKnownMarketplaces: { local: { source: { source: "directory", path: realRepo } } },
+      enabledPlugins: { "wt-plugin@local": true },
+    }),
+    "utf8",
+  );
+
+  const baseline = await captureStartupBaseline({ cwd: linked, root: linked, env });
+
+  // A commit in the linked work tree mutates primary/.git and must NOT refuse.
+  await writeFile(join(linked, "work.txt"), "hello\n", "utf8");
+  git(["add", "work.txt"], linked);
+  git(["commit", "-m", "work commit"], linked);
+  expect(
+    (await checkStartupFilesAgainstBaseline({ baseline, cwd: linked, root: linked, env })).refused,
+    "commit in linked work tree",
+  ).toBe(false);
+
+  // Editing a plugin file in the primary checkout MUST refuse and name the primary dir.
+  await writeFile(join(repo, "plugin-file.js"), "export const v = 2;\n", "utf8");
+  const check = await checkStartupFilesAgainstBaseline({
+    baseline,
+    cwd: linked,
+    root: linked,
+    env,
+  });
+  expect(check.refused, "plugin file edit in primary checkout").toBe(true);
+  expect(check.paths).toContain(realRepo);
+  git(["worktree", "remove", "--force", linked], repo);
 });
 
 // Usefulness: verifies no STARTUP_PATH_SPECS entry uses a parse profile with an empty key filter and no reference reader, and mcp-config.json / lsp-config.json hash by bytes.
