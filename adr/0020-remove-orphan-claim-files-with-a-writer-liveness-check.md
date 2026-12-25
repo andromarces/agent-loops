@@ -225,12 +225,12 @@ Issue #707, for issue #511 and PRs #508 and #518.
 Environment:
 
 - Tested product: commit `fb722f48e69a782d4d138364f8062a9b7a69d3d3`.
+- `agent-loop` ran from source (`node src/cli.mjs`) at the tested product commit, with patches only in the two patched controls. `package.json` at that commit has version `0.10.0`. The probe did not capture an `agent-loop --version` output.
 - GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`.
 - Host versions that the run captured: Node `v24.24.0`, pnpm `12.21.0`, npm `11.21.3`, git `2.56.1`, gh `2.107.0`, Docker `29.4.2`, `ps` from procps-ng `4.0.4`, `date` (uutils coreutils) `0.10.0`, systemd `259.9-0ubuntu0.1` (`systemctl`, `timedatectl`), chrony `4.8`.
 - Host versions from the [published manifest of the runner image](https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md), not captured by the run: Bash `5.3.9(1)-release`, `sudo` `1.9.17p2-1ubuntu3.2`.
 - Container image `node:24-bookworm`, digest `sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f`: Debian 12, Node `v24.24.0`, git `2.39.5`, `setpriv` from util-linux `2.38.1`.
-- The run did not capture a version of these host CLIs: `setpriv`, `env`, `kill`, `sleep`, `cat`, `mkdir`, `mktemp`, `dirname`, `tee`, `cut`, `uname`, `awk`, `grep`, `tr`, `readlink`, `diff`, `pgrep`.
-- The run did not capture a version of these container CLIs: `bash`, `env`, `grep`, `mount`, `readlink`, `sleep`, `tr`.
+- Apart from the `agent-loop` version, the versions listed are the ones that the run captured or that the linked runner image manifest names. No version was captured for any other host or container command that the probe scripts ran, for example `setpriv` on the host and `cat` in the container.
 
 Runs:
 
@@ -280,7 +280,7 @@ Wall-clock step:
 - These checks did not run again during the steps.
 - 20 s after each step, the wall clock was 20 s past the step target.
 - A trap set the clock again from the monotonic delta, and started time sync.
-- The probe launched the owner dispatch at 16:36:28 UTC, and the owner wrote its lock in the same second. `ps -o lstart=` read 16:36:27 UTC for that owner before each step.
+- The probe launched the owner dispatch at 16:36:28 UTC, and the owner wrote its lock in the same second.
 - A second owner ran a patched copy of the product that reads the `ps -o lstart=` source on Linux. Its recorded stamp was `1798216588`.
 - Each row is one reading. "Owner `ps -o lstart=`" is the first owner. "`ps` source" is the value that the patched copy read for its own owner.
 

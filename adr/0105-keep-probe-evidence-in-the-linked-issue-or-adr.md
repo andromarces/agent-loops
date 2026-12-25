@@ -304,7 +304,9 @@ Moved from `docs/reference/session-resume.md` on 2026-11-08.
 - The host was GitHub Actions `ubuntu-latest`: Ubuntu 26.04.1 LTS, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`, and `7.0.0-1021-aws` for `Retry-After: 0`.
 - Node was `v24.24.0`, pnpm `12.21.0`, and git `2.56.1`. The tested product was commit `fb722f48e69a782d4d138364f8062a9b7a69d3d3`.
 - The version script also ran `gh` `2.107.0`, `ps` from procps-ng `4.0.4`, `date` (uutils coreutils) `0.10.0`, and Docker `29.4.2`.
-- The run did not capture a version of `bash`, `cat`, `uname`, `mkdir`, or `tee`. The [published manifest of the runner image](https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md) names Bash `5.3.9(1)-release`.
+- The [published manifest of the runner image](https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md) names Bash `5.3.9(1)-release`.
+- Apart from the `agent-loop` version, the versions listed for these runs are the ones that a run captured or that this manifest names. No version was captured for any other command that the probe scripts ran, for example `cat`.
+- `agent-loop` ran from source (`node src/cli.mjs`) at the tested product commit. `package.json` at that commit has version `0.10.0`. The probe did not capture an `agent-loop --version` output.
 - Each run used a disposable Git repository and isolated `XDG_*` directories. Each dispatch run had its own runs root.
 - A local mock on 127.0.0.1 was a custom `providers` entry in the repository `opencode.jsonc`, with a dummy key. In each `Retry-After` case, it answered every request of the direct run and the dispatch run with HTTP 429 and a `rate_limit_error` body.
 - Each case ran `opencode run --standalone --format json --model mock/m` directly, then `agent-loop role dispatch --role worker --worker opencode --worker-model mock/m --timeout 900`.
