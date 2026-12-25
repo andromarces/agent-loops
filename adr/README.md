@@ -251,3 +251,4 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0318 — [Require Git 2.36.0 and name it when the work tree list refuses -z](0318-require-git-2-36-and-name-it-when-worktree-list-refuses-z.md) — accepted
 - 0321 — [Accept an empty row as a separator in a body-lock append file](0321-accept-an-empty-row-as-a-separator-in-a-body-lock-append-file.md) — accepted
 - 0322 — [Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md) — accepted
+- 0323 — [State the bound of an open-ended finding class at its first valid reject](0323-state-the-bound-of-an-open-ended-finding-class.md) — accepted
