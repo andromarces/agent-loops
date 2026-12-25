@@ -122,25 +122,23 @@ export async function repoIdentity(
 
 const HEAD_ARGS = ["rev-parse", "--verify", "-q", "HEAD"];
 
-// A state read that failed or timed out. Its message is the whole refusal reason.
-class WorkTreeReadError extends Error {}
+// The errors of failed state reads, held by identity, so a thrown value is never inspected.
+const readFailures = new WeakSet();
 
-const failedRead = (args, result) => new WorkTreeReadError(workTreeReadFailure(args, result));
+/** The error of a failed or timed-out state read. Its message is the whole refusal reason. */
+function failedRead(args, result) {
+  const error = new Error(workTreeReadFailure(args, result));
+  readFailures.add(error);
+  return error;
+}
 
-/** `gitRead` for one state read, where a timeout throws a `WorkTreeReadError`. */
+/** `gitRead` for one state read. A timeout throws a `failedRead` error. */
 const boundedRead = (cwd, args, options) =>
   gitRead(cwd, args, {
     ...options,
     createError: (reason, context) =>
       reason === "timeout" ? failedRead(args, context.result) : gitReadError(reason, context),
   });
-
-/** A state read whose answer is one of the `answers` exit codes. Any other end throws. */
-async function stateRead(cwd, args, { answers = [0], ...options }) {
-  const result = await boundedRead(cwd, args, options);
-  if (!answers.includes(result.exitCode)) throw failedRead(args, result);
-  return result;
-}
 
 /**
  * The head commit of a settled `HEAD` read, or null on an unborn branch. A read that failed with an
@@ -163,43 +161,52 @@ async function readHead(cwd, result, signal) {
 
 /**
  * Reads the Git state for the PR match: the branch, the branch remote, the remote repository
- * identity, and the work tree head. A detached head gives a null branch, a URL that names no
- * repository or a missing remote gives a null `repo`, and an unborn branch gives a null head. A
- * failed or timed-out read throws a `WorkTreeReadError`, and a cancel throws the `gitRead` error. A
- * detached head or a null `repo` returns without judging the head read.
- * The resolver reads it before and after the `gh` read and compares the two. The remote host
- * resolves through `ssh`.
+ * identity, and the settled `HEAD` read. The remote host resolves through `ssh`. The resolver reads
+ * this state before and after the `gh` read and compares the two.
+ *
+ * A cancel or a timeout of any read throws, and the branch, config, and URL reads throw ahead of
+ * the `HEAD` read. A failed branch read throws too. A detached head returns a null `branch` and does
+ * not judge the `HEAD` read. A config or URL read that ends in another way does not throw: `failure`
+ * holds the reason of the first one. A URL that names no repository or a missing remote gives a
+ * null `repo`, and so does a `failure`. `headResult` is judged by the caller through `readHead`.
+ * @returns {Promise<{ branch: string | null, remote?: string, repo?: string | null, failure?: string | null, headResult?: object }>}
  */
 async function readRunState(cwd, signal, { ssh = runSsh, timeoutMs } = {}) {
-  // The head read does not depend on the branch chain, so it runs beside it. A failure of the chain
-  // throws first, as in sequential reads, and the head read settles before the throw.
+  // The head read does not depend on the branch chain, so it runs beside it, and it settles before
+  // the function returns or throws.
   const headRead = boundedRead(cwd, HEAD_ARGS, { signal });
   headRead.catch(() => {});
   try {
+    // Exit 1 is a detached head.
     const branch = await readHeadBranch(
-      (dir, args, options) => stateRead(dir, args, { ...options, answers: [0, 1] }),
+      async (dir, args, options) => {
+        const result = await boundedRead(dir, args, options);
+        if (result.exitCode !== 0 && result.exitCode !== 1) throw failedRead(args, result);
+        return result;
+      },
       cwd,
       { signal },
     );
-    if (branch === "") return { branch: null, remote: null, repo: null, head: null };
+    if (branch === "") return { branch: null };
+    // The first failed read of the config and URL reads. The reads after it still run, so their
+    // cancel or timeout still throws.
+    let failure = null;
+    const chainRead = async (args, answers) => {
+      const result = await boundedRead(cwd, args, { signal });
+      if (!answers.includes(result.exitCode)) failure ??= failedRead(args, result).message;
+      return result;
+    };
     // Exit 1 is an unset key.
-    const remoteRead = await stateRead(cwd, ["config", "--get", `branch.${branch}.remote`], {
-      signal,
-      answers: [0, 1],
-    });
+    const remoteRead = await chainRead(["config", "--get", `branch.${branch}.remote`], [0, 1]);
     const configured = remoteRead.exitCode === 0 ? remoteRead.stdout.trim() : "";
     const remote = configured === "" || configured === "." ? "origin" : configured;
     // Exit 2 is a missing remote.
-    const urlRead = await stateRead(cwd, ["remote", "get-url", remote], {
-      signal,
-      answers: [0, 2],
-    });
+    const urlRead = await chainRead(["remote", "get-url", remote], [0, 2]);
     const repo =
-      urlRead.exitCode === 0
+      failure === null && urlRead.exitCode === 0
         ? await repoIdentity(urlRead.stdout.trim(), { ssh, cwd, signal, timeoutMs })
         : null;
-    const head = repo === null ? null : await readHead(cwd, await headRead, signal);
-    return { branch, remote, repo, head };
+    return { branch, remote, repo, failure, headResult: await headRead };
   } finally {
     await headRead.catch(() => {});
   }
@@ -219,8 +226,13 @@ const isListEntry = (entry) =>
  * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a failed read
  * keeps the literal host.
  * A detached branch, a remote that names no repository, a failed or timed-out Git read, a failed or
- * malformed reply, no match, several matches, or a moving head leaves the run undeclared. The reason
- * of a failed or timed-out Git read names that read.
+ * malformed reply, no match, several matches, or a moving head leaves the run undeclared.
+ * A canceled Git read gives `the PR read failed: ...`, and a timed-out one names that read. Both win
+ * over every Git fact, except that a detached head does not judge the `HEAD` read. A Git read that
+ * fails in another way names that read only when no earlier fact settles the result. The order
+ * before the `gh` read is: branch read, detached head, config read, URL read, repository, `HEAD`
+ * read, head. The order after it is: branch read, branch change, config read, URL read, repository
+ * change, `HEAD` read, head change.
  * @param {{ cwd: string, head: string | null, gh?: Function, ssh?: Function, signal?: AbortSignal, timeoutMs?: number, confirm?: (pr: number) => Promise<string | null> }} options
  * @returns {Promise<{ pr: number, repo: string } | { pr: null, reason: string, quiet?: true, trusted?: true, undeclaredPr?: number, repo?: string }>}
  */
@@ -242,10 +254,13 @@ export async function resolveWorkerPr({
     if (branch === null) {
       return { pr: null, reason: "the work tree has no checked-out branch" };
     }
+    if (before.failure) {
+      return { pr: null, reason: before.failure };
+    }
     if (runRepo === null) {
       return { pr: null, reason: `remote ${remote} names no GitHub repository` };
     }
-    if (before.head !== head) {
+    if ((await readHead(cwd, before.headResult, signal)) !== head) {
       return { pr: null, reason: "the work tree head changed after the worker turn" };
     }
     const read = await readOpenBranchPrs({
@@ -281,8 +296,13 @@ export async function resolveWorkerPr({
     // the runtime-owned reason that sets `trusted` and `undeclaredPr` for ADR 0052.
     const refusal = confirm ? await confirm(entry.number) : null;
     const after = await readRunState(cwd, signal, { ssh, timeoutMs });
-    if (after.branch !== branch || after.repo !== runRepo || after.head !== head) {
-      return { pr: null, reason: "the branch, remote, or head changed during the PR read" };
+    const changed = { pr: null, reason: "the branch, remote, or head changed during the PR read" };
+    if (after.branch !== branch) return changed;
+    if (after.failure) {
+      return { pr: null, reason: after.failure };
+    }
+    if (after.repo !== runRepo || (await readHead(cwd, after.headResult, signal)) !== head) {
+      return changed;
     }
     // `gh --repo` takes `[HOST/]OWNER/REPO`, so the full form pins the host the PR was read from.
     const repo = runRepo;
@@ -291,7 +311,7 @@ export async function resolveWorkerPr({
     }
     return { pr: entry.number, repo };
   } catch (err) {
-    if (err instanceof WorkTreeReadError) return { pr: null, reason: err.message };
+    if (readFailures.has(err)) return { pr: null, reason: err.message };
     return { pr: null, reason: `the PR read failed: ${readableErrorText(err)}` };
   }
 }

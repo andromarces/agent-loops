@@ -271,18 +271,24 @@ const ended = (exitCode, { stdout = "", stderr = "", ...rest } = {}) => ({
 const confirmed = (oid) => ended(0, { stdout: `# branch.oid ${oid}\n# branch.head ${BRANCH}\n` });
 
 // Replaces the answers of some reads from their `from`th call on. `from` 2 is the read after the
-// `gh` call. The unborn confirmation answers a commit unless `answers` sets it.
+// `gh` call, and a third entry item sets `from` for one answer. The unborn confirmation answers a
+// commit unless `answers` sets it. `calls` counts the reads by argument list.
 function withReads(answers, { from = 1 } = {}) {
   const base = runState(HTTPS_REMOTE);
   const calls = new Map();
-  const table = new Map(answers.map(([args, result]) => [JSON.stringify(args), result]));
-  return (args) => {
+  const table = new Map(
+    answers.map(([args, result, first = from]) => [JSON.stringify(args), { result, first }]),
+  );
+  const answer = (args) => {
     const key = JSON.stringify(args);
     const count = (calls.get(key) ?? 0) + 1;
     calls.set(key, count);
-    if (key === JSON.stringify(CONFIRM_ARGS)) return table.get(key) ?? confirmed(HEAD);
-    return table.has(key) && count >= from ? table.get(key) : base(args);
+    const entry = table.get(key);
+    if (key === JSON.stringify(CONFIRM_ARGS)) return entry?.result ?? confirmed(HEAD);
+    return entry && count >= entry.first ? entry.result : base(args);
   };
+  answer.calls = calls;
+  return answer;
 }
 
 const resolve = (options = {}) =>
@@ -395,4 +401,125 @@ test.each([
   gitDouble.answer = withReads(answers, { from });
 
   expect(await resolve()).toEqual({ pr: null, reason });
+});
+
+const CANCELED = ended(undefined, { isCanceled: true });
+const TIMED_OUT = ended(undefined, { timedOut: true });
+const canceledRead = (command) => `the PR read failed: git ${command} was canceled`;
+const CHANGED = "the branch, remote, or head changed during the PR read";
+const NO_REPO = [URL_ARGS, ended(2)];
+
+// Usefulness: verifies a canceled or timed-out read throws past a missing remote or a failed config
+// or URL read, so that fact never hides it (#2542).
+test.each(
+  [
+    [
+      "a missing remote and a canceled head",
+      [NO_REPO, [HEAD_ARGS, CANCELED]],
+      canceledRead("rev-parse"),
+    ],
+    [
+      "a missing remote and a head timeout",
+      [NO_REPO, [HEAD_ARGS, TIMED_OUT]],
+      `${failureOf(HEAD_ARGS)} timed out`,
+    ],
+    [
+      "a failed config read and a canceled URL read",
+      [
+        [CONFIG_ARGS, ended(128)],
+        [URL_ARGS, CANCELED],
+      ],
+      canceledRead("remote"),
+    ],
+    [
+      "a failed config read and a URL timeout",
+      [
+        [CONFIG_ARGS, ended(128)],
+        [URL_ARGS, TIMED_OUT],
+      ],
+      `${failureOf(URL_ARGS)} timed out`,
+    ],
+    [
+      "a failed config read and a head timeout",
+      [
+        [CONFIG_ARGS, ended(128)],
+        [HEAD_ARGS, TIMED_OUT],
+      ],
+      `${failureOf(HEAD_ARGS)} timed out`,
+    ],
+    [
+      "a failed URL read and a canceled head",
+      [
+        [URL_ARGS, ended(128)],
+        [HEAD_ARGS, CANCELED],
+      ],
+      canceledRead("rev-parse"),
+    ],
+    [
+      "a URL timeout and a canceled head",
+      [
+        [URL_ARGS, TIMED_OUT],
+        [HEAD_ARGS, CANCELED],
+      ],
+      `${failureOf(URL_ARGS)} timed out`,
+    ],
+  ].flatMap(([name, answers, reason]) => [
+    [name, 1, answers, reason],
+    [name, 2, answers, reason],
+  ]),
+)("%s in read %i", async (_name, from, answers, reason) => {
+  gitDouble.answer = withReads(answers, { from });
+
+  expect(await resolve()).toEqual({ pr: null, reason });
+});
+
+const OTHER_CONFIG = ["config", "--get", "branch.other.remote"];
+const OTHER_BRANCH = [
+  [BRANCH_ARGS, ended(0, { stdout: "other\n" }), 2],
+  [OTHER_CONFIG, ended(1), 1],
+];
+const OTHER_REPO = [URL_ARGS, ended(0, { stdout: "https://github.com/other/repo.git\n" }), 2];
+
+// Usefulness: verifies a branch or repository fact settles the result ahead of a later failed read,
+// with no unborn confirmation (#2542).
+test.each([
+  [
+    "a missing remote and a failed head",
+    [NO_REPO, [HEAD_ARGS, ended(1)]],
+    "remote origin names no GitHub repository",
+  ],
+  ["a changed branch and a failed head", [...OTHER_BRANCH, [HEAD_ARGS, ended(1), 2]], CHANGED],
+  ["a changed repository and a failed head", [OTHER_REPO, [HEAD_ARGS, ended(128), 2]], CHANGED],
+  [
+    "a changed branch and a failed config read",
+    [...OTHER_BRANCH, [OTHER_CONFIG, ended(128), 1]],
+    CHANGED,
+  ],
+  ["a changed branch and a failed URL read", [...OTHER_BRANCH, [URL_ARGS, ended(128), 2]], CHANGED],
+])("%s keeps the settled reason", async (_name, answers, reason) => {
+  const git = withReads(answers);
+  gitDouble.answer = git;
+
+  expect(await resolve()).toEqual({ pr: null, reason });
+  expect(git.calls.has(JSON.stringify(CONFIRM_ARGS))).toBe(false);
+});
+
+// Usefulness: verifies the resolver never inspects a thrown value in a way that can throw (#2542).
+test("a gh rejection whose prototype lookup throws gives a readable refusal", async () => {
+  const hostile = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error("trap");
+      },
+    },
+  );
+
+  const result = await resolve({
+    gh: async () => {
+      throw hostile;
+    },
+  });
+
+  expect(result).toEqual({ pr: null, reason: expect.stringMatching(/^the PR read failed: \S/) });
 });
