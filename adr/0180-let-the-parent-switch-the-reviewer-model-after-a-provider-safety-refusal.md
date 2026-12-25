@@ -8,6 +8,8 @@ Superseded by [ADR 0183: Let the parent switch the reviewer CLI after a provider
 
 Partially superseded by [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md). The replaced parts are decision 1's rule that the reviewer is the only exception and that every other role and turn keeps ADR 0070's no-`ok` precondition, and the consequence that a provider refusal an adapter does not mark with `refusal: "provider-safety"` keeps the ADR 0070 rule for every role. Each replaced part applies only to the worker whose latest turn failed with `refusedModel` after an earlier `ok` turn. Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md): the same parts apply to that worker when its latest turn failed with `transient: "no-route"`. Every other part stays in force.
 
+Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The replaced parts are decision 1's rule that every other role and turn keeps ADR 0070's no-`ok` precondition, for the approved worker `ok`-turn path, and the consequence that a provider refusal an adapter does not mark with `refusal: "provider-safety"` keeps the ADR 0070 rule for every role, for that same path. Every other decision, consequence, and alternative of ADR 0180 stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

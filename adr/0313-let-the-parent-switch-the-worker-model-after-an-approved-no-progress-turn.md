@@ -14,8 +14,22 @@ The replaced parts, for a worker with an `ok` turn and an approved change, are:
 - Decision 5's rule that the stored session id of the role stays, for that path.
 - Alternative 2's rejection of replacing the model of a role with an `ok` turn, for that path.
 - The consequence that a model rejected after an `ok` turn is not covered, for that worker path.
+- The consequence that the parent asks the user for the valid model on a first-turn refusal, when a same-CLI fallback worker model is named in the invocation.
 
 Every other decision, consequence, and alternative of ADR 0070 stays in force.
+
+This ADR partially supersedes
+[ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md).
+The replaced parts are:
+
+- Decision 1's rule that every other role and turn keeps ADR 0070's no-`ok` precondition, for the approved worker `ok`-turn path.
+- The consequence that a provider refusal an adapter does not mark with `refusal: "provider-safety"` keeps the ADR 0070 rule for every role, for that same path.
+
+Every other decision, consequence, and alternative of ADR 0180 stays in force.
+
+This ADR partially supersedes
+[ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md).
+The replaced part is decision 6's rule that the parent asks the user to name a valid model after the no-route retries, when a same-CLI fallback worker model is named in the invocation. Every other decision, consequence, and alternative of ADR 0276 stays in force.
 
 ## Date
 
@@ -67,6 +81,7 @@ Andro Marces
 ## Links
 
 - [Issue #2518: Let the parent switch the worker model when an ok worker stops making progress](https://github.com/andromarces/agent-loops/issues/2518)
+- [Pull request #2523: fix: allow approved worker model switch after ok turn](https://github.com/andromarces/agent-loops/pull/2523)
 - [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
 - [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
 - [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md)

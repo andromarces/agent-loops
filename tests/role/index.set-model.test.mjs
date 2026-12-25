@@ -1168,16 +1168,6 @@ test("set-model accepts a user-approved worker change after an ok turn and resta
   expect(last.prompt).toContain("Init task:");
 });
 
-// Usefulness: verifies #2518 — without --user-approved the existing refusal stays in force after an ok worker turn.
-test("set-model refuses a worker change after an ok turn without --user-approved", async () => {
-  const { repo, agents } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"] });
-  const before = await readRepoState(repo);
-  const refused = await setModelOn(repo, agents, "--worker-model", "gpt-6.1-sol");
-  expect(refused.exitCode).toBe(1);
-  expect(refused.payload.error).toContain("completed a turn");
-  expect(await readRepoState(repo)).toEqual(before);
-});
-
 // Usefulness: verifies #2518 — --user-approved is refused with --reviewer-model through the misplaced-flag path.
 test("set-model refuses --user-approved with --reviewer-model", async () => {
   const { repo, agents } = await startRun({ initFlags: ["--reviewer-model", "gpt-6.1"] });

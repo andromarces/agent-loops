@@ -17,7 +17,7 @@ Partially superseded by [ADR 0274: Continue a batch with another worker model af
 
 Partially superseded by [ADR 0276](0276-classify-a-no-route-and-a-go-active-worker-reply.md). The same parts apply to the worker whose latest turn failed with `transient: "no-route"`, with or without an earlier `ok` turn.
 
-Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The same parts apply to the worker after an `ok` turn when the user approved the change with `--user-approved`. Every other decision, consequence, and alternative stays in force: decisions 1, 2, 4, and 6, alternatives 1 and 3, and every consequence except the ones stated here.
+Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The same parts apply to the worker after an `ok` turn when the user approved the change with `--user-approved`. The consequence that the parent asks the user for the valid model on a first-turn refusal also yields when a same-CLI fallback worker model is named in the invocation. Every other decision, consequence, and alternative stays in force: decisions 1, 2, 4, and 6, alternatives 1 and 3, and every consequence except the ones stated here.
 
 ## Date
 

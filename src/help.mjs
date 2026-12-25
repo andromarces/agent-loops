@@ -297,8 +297,8 @@ Role operations:
                                 path or a worker exception starts a new session with
                                 the init task. A run with no ok worker turn keeps its
                                 present rule for refusedModel. Needs the stored
-                                --parent-session id. Refuses a role with an ok turn
-                                otherwise.
+                                --parent-session id. Without --user-approved, a role
+                                with an ok turn is refused otherwise.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry
