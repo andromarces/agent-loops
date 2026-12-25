@@ -1,6 +1,7 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 // Counts the sleep-helper starts, so a refusal can prove it started none.
 const sleepHelpers = vi.hoisted(() => ({ calls: 0 }));
@@ -49,11 +50,28 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { main } from "../src/cli.mjs";
+import { captureStartupBaseline } from "../src/lib/startup-file-guard.mjs";
+import { isolateCliHomes, restoreCliHomes } from "./env-helpers.mjs";
+import { removePath } from "./fs-helpers.mjs";
 import { createWithContinueRepo } from "./git-helpers.mjs";
 
-afterEach(() => {
+let savedHomes = null;
+let homeDir = null;
+
+beforeEach(async () => {
+  homeDir = await mkdtemp(join(tmpdir(), "cli-no-shell-home-"));
+  ({ saved: savedHomes } = await isolateCliHomes(homeDir));
+});
+
+afterEach(async () => {
   gitDouble.answer = null;
   heldSessions.refuse = false;
+  restoreCliHomes(savedHomes);
+  savedHomes = null;
+  if (homeDir) {
+    await removePath(homeDir);
+    homeDir = null;
+  }
 });
 
 const withContinueRepo = createWithContinueRepo(gitDouble);
@@ -274,7 +292,9 @@ test("--continue-from keeps the stored worker shell policy and refuses a changed
 test("a continued worker model probe carries the stored shell denial", async () => {
   await withContinueRepo(async (repo) => {
     const path = join(repo, "probe.json");
-    await writeFile(path, probeTranscript(repo, { workerNoShell: true }));
+    const transcript = JSON.parse(probeTranscript(repo, { workerNoShell: true }));
+    transcript.startupFileGuard = await captureStartupBaseline({ cwd: repo, root: repo });
+    await writeFile(path, JSON.stringify(transcript));
     const calls = [];
     await main(
       [...BASE, "--cwd", repo, "--max-steps", "2", "--continue-from", path],

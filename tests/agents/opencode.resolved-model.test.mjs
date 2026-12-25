@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { runOpenCode } from "../../src/agents/opencode.mjs";
 import { verifyResolvedModels } from "../../src/lib/continuation.mjs";
 import { exec } from "../../src/lib/exec.mjs";
-import { logDebug, logInfo } from "../../src/lib/log.mjs";
+import { logDebug, logInfo, logWarn } from "../../src/lib/log.mjs";
 import { readState, statePaths } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
 import { runLoop } from "../../src/runtime.mjs";
@@ -665,3 +665,26 @@ test.each(POST_EXIT_STREAMS)(
     expect(vi.mocked(exec)).toHaveBeenCalledTimes(1);
   },
 );
+
+// Usefulness: verifies opencode skips session export with a warning and keeps the turn result when the startup file guard refuses.
+test("skips opencode session export with a warning and keeps the turn result when startup files changed", async () => {
+  vi.mocked(logWarn).mockReset();
+  const state = { kind: "opencode", sessionId: null };
+  const text = await runResolvedTurn(
+    state,
+    ["m1"],
+    exportJson(assistantMessage("m1", { providerID: "p", id: "m" })),
+    {
+      cwd: "/dir",
+      checkStartupFiles: async () => ({
+        refused: true,
+        error: "Startup file guard refused: /dir/.opencode/plugins changed.",
+      }),
+    },
+  );
+  expect(text).toBe("reply");
+  expect(state.sessionId).toBe("sess-oc");
+  expect(state.resolvedModel).toBeNull();
+  expect(vi.mocked(exec)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(logWarn)).toHaveBeenCalledWith(expect.stringContaining("session export"));
+});

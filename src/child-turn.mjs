@@ -12,6 +12,10 @@ import { readRequiredChecks } from "./lib/checks/ci-gate.mjs";
 import { DEFAULT_READ_TIMEOUT_MS } from "./lib/checks/gh-api.mjs";
 import { clearGitIdentityReads } from "./lib/git-read.mjs";
 import { logError, logInfo, logWarn } from "./lib/log.mjs";
+import {
+  checkStartupFilesAgainstBaseline,
+  StartupFileGuardError,
+} from "./lib/startup-file-guard.mjs";
 import { createReviewerScratch, removeReviewerScratch } from "./lib/reviewer-scratch.mjs";
 import { logTimedOutTurnAsleep, readAsleepMs } from "./lib/sleep-assertion.mjs";
 import {
@@ -109,9 +113,44 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
     );
     onEvent(event);
   };
+  const { startupGuard, ...agentOpts } = opts ?? {};
+  if (startupGuard?.baseline) {
+    const getCopilotSessionIds = () => [
+      ...(typeof startupGuard.getCopilotSessionIds === "function"
+        ? startupGuard.getCopilotSessionIds()
+        : []),
+      ...(state?.kind === "copilot" && typeof state.sessionId === "string" && state.sessionId !== ""
+        ? [state.sessionId]
+        : []),
+    ];
+    // Compare the current startup files against the immutable run baseline directly before
+    // every agent CLI spawn (ADR 0317).
+    const check = await checkStartupFilesAgainstBaseline({
+      baseline: startupGuard.baseline,
+      cwd: startupGuard.cwd,
+      root: startupGuard.root,
+      env: startupGuard.env,
+      roleName,
+      copilotSessionIds: getCopilotSessionIds(),
+      deps: startupGuard.deps,
+    });
+    if (check.refused) {
+      throw new StartupFileGuardError(check.error);
+    }
+    agentOpts.checkStartupFiles = () =>
+      checkStartupFilesAgainstBaseline({
+        baseline: startupGuard.baseline,
+        cwd: startupGuard.cwd,
+        root: startupGuard.root,
+        env: startupGuard.env,
+        roleName: "opencode-export",
+        copilotSessionIds: getCopilotSessionIds(),
+        deps: startupGuard.deps,
+      });
+  }
   let response;
   try {
-    response = await runAgent(state, prompt, { ...opts, role: roleName }, agents);
+    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents);
   } catch (err) {
     emit("error");
     throw err;
@@ -146,6 +185,7 @@ export async function runProbeTurn({
   signal,
   workerNoShell = false,
   workerNoBrowser = false,
+  startupGuard = null,
 }) {
   await withMutationCheck(
     cwd,
@@ -161,6 +201,7 @@ export async function runProbeTurn({
           readOnly: true,
           ...(roleName === "worker" && workerNoShell === true ? { noShell: true } : {}),
           ...(roleName === "worker" && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(startupGuard ? { startupGuard } : {}),
           timeout,
           signal,
           onInitModel: (model) => {
@@ -252,6 +293,9 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // Context object passed to `invoke()` so every agent CLI spawn compares startup files against
+    // the immutable run baseline directly before launch (ADR 0317).
+    startupGuard = null,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.
     // An absent or empty list reads no source.
@@ -373,6 +417,7 @@ export async function runChild(options) {
           readOnly,
           ...(isWorker && workerNoShell === true ? { noShell: true } : {}),
           ...(isWorker && workerNoBrowser === true ? { noBrowser: true } : {}),
+          ...(startupGuard ? { startupGuard } : {}),
           ...(sandbox ? { sandbox } : {}),
           ...(onSessionAssigned
             ? {

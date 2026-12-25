@@ -32,6 +32,11 @@ import {
   resetGate,
 } from "./lib/gate.mjs";
 import { withMutationCheck } from "./lib/snapshot.mjs";
+import { readTopLevel } from "./lib/git-read.mjs";
+import {
+  captureStartupBaseline,
+  checkStartupFilesAgainstBaseline,
+} from "./lib/startup-file-guard.mjs";
 import { resolveWorkerPr } from "./lib/worker-pr.mjs";
 import { invoke, knownRunPr, runChild } from "./child-turn.mjs";
 import {
@@ -171,6 +176,9 @@ export async function runLoop(options) {
     // The worker browser policy of the run (ADR 0244, ADR 0249). Every worker turn then denies its
     // browser tools through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
+    // Immutable startup-file baseline loaded from `--continue-from` or captured before start (ADR 0317).
+    startupFileGuard = null,
+    onStartupFileGuardInit = null,
     // The configured session prompt-byte bound (ADR 0255). Null disables it.
     sessionPromptBytes = null,
     mode = null,
@@ -194,6 +202,13 @@ export async function runLoop(options) {
   } = options;
 
   const { orchestrator, worker, reviewer } = roles;
+  const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
+  if (continued && guardPolicyActive && !startupFileGuard) {
+    throw new Error(
+      "This continued policy run has no startupFileGuard baseline. Earlier turns ran without the guard, so start a new run.",
+    );
+  }
+  let startupGuard = null;
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
@@ -275,6 +290,22 @@ export async function runLoop(options) {
       copiedLocalFiles = report.copied;
       onEvent({ type: "local-files", ...report });
     }
+  }
+
+  // Capture the immutable startup-file baseline after copying ignored local files and before the
+  // first agent process, outside every mutation check (ADR 0317).
+  const getCopilotSessionIds = () =>
+    [orchestrator, worker, reviewer]
+      .filter((r) => r?.kind === "copilot" && typeof r.sessionId === "string" && r.sessionId !== "")
+      .map((r) => r.sessionId);
+  if (guardPolicyActive) {
+    const top = await readTopLevel(cwd, { signal });
+    const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
+    const baseline = startupFileGuard ?? (await captureStartupBaseline({ cwd, root }));
+    if (!startupFileGuard) {
+      await onStartupFileGuardInit?.(baseline);
+    }
+    startupGuard = { baseline, cwd, root, getCopilotSessionIds };
   }
 
   function stopLoop(exitCode, detail) {
@@ -387,6 +418,7 @@ export async function runLoop(options) {
     cwd,
     buildInstructions,
     assignedHook,
+    startupGuard,
     onEvent,
     getStepsUsed: () => stepsUsed,
     getCheckpoint: () =>
@@ -492,6 +524,27 @@ export async function runLoop(options) {
       if (changedBefore) childPrompt = `${childPrompt}\n\n${TASK_ISSUE_CHANGED_CHILD_LINE}`;
       taskIssueChanged = issueTracker.field();
     }
+    // Compare startup files against the immutable baseline before charging a step or spawning (ADR 0317).
+    if (startupGuard) {
+      let startupCheck;
+      try {
+        startupCheck = await checkStartupFilesAgainstBaseline({
+          baseline: startupGuard.baseline,
+          cwd: startupGuard.cwd,
+          root: startupGuard.root,
+          roleName,
+          copilotSessionIds: startupGuard.getCopilotSessionIds(),
+        });
+      } catch (err) {
+        const reason = errorLine(err);
+        onEvent({ type: "refusal", reason, stepsUsed });
+        return stopLoop(1, { reason });
+      }
+      if (startupCheck.refused) {
+        onEvent({ type: "refusal", reason: startupCheck.error, stepsUsed });
+        return stopLoop(1, { reason: startupCheck.error });
+      }
+    }
     stepsUsed += 1;
     const sendWorkerNote =
       isWorkerDispatch && (workerNotePending || worker.timeoutWorkerNotePending === true);
@@ -532,6 +585,7 @@ export async function runLoop(options) {
         reviewerSandbox: sandboxMode,
         workerNoShell,
         workerNoBrowser,
+        startupGuard,
         localFilesCopied: copiedLocalFiles,
         lastReport: targetRole.lastReport ?? null,
         maxSteps,
@@ -686,6 +740,7 @@ function createOrchestratorAdapter({
   cwd,
   buildInstructions,
   assignedHook,
+  startupGuard = null,
   onEvent,
   getStepsUsed,
   getCheckpoint,
@@ -702,14 +757,16 @@ function createOrchestratorAdapter({
           "orchestrator",
           async () => {
             try {
+              const invokeOpts = assignedHook
+                ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
+                : { ...opts };
+              if (startupGuard) invokeOpts.startupGuard = startupGuard;
               return await invoke({
                 agents,
                 state,
                 roleName: "orchestrator",
                 prompt: text,
-                opts: assignedHook
-                  ? { ...opts, onSessionAssigned: assignedHook("orchestrator") }
-                  : opts,
+                opts: invokeOpts,
                 onEvent,
                 stepsUsed: getStepsUsed(),
               });

@@ -17,6 +17,7 @@ import {
   reviewerSandboxError,
 } from "./args.mjs";
 import { sha256 } from "./hash.mjs";
+import { validateStartupFileGuard } from "./startup-file-guard.mjs";
 import { readSessionRecord } from "./session-record.mjs";
 
 /**
@@ -328,6 +329,17 @@ export function resolveWorkerNoBrowser(held, requested) {
     );
   }
   return held || requested;
+}
+
+/**
+ * The startup file guard state that the earlier run recorded in its transcript (ADR 0317).
+ * Absent or null returns null; a malformed field throws so a recorded refusal is never dropped.
+ * @param {{ startupFileGuard?: unknown }} transcript
+ * @param {string} path the transcript path, for the refusal text
+ * @returns {object | null}
+ */
+export function earlierStartupFileGuard(transcript, path) {
+  return validateStartupFileGuard(transcript.startupFileGuard, `--continue-from ${path}`);
 }
 
 /**

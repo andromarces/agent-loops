@@ -246,4 +246,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0313 — [Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md) — partially-superseded — Partially superseded by [ADR 0314](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md).
 - 0314 — [Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md) — accepted
 - 0315 — [Close a finding class at the first valid reject](0315-close-a-finding-class-at-the-first-valid-reject.md) — accepted
-- 0316 — [Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md) — accepted
+- 0316 — [Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md) — partially-superseded — Partially superseded by [ADR 0317](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md).
+- 0317 — [Refuse later turns after a startup file change on policy runs](0317-refuse-later-turns-after-a-startup-file-change-on-policy-runs.md) — accepted

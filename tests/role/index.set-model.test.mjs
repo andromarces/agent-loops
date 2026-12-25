@@ -1,8 +1,12 @@
-import { stat } from "node:fs/promises";
+import { mkdtemp, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { SPAWNED_RUN_ENV, spawnedRunMarker } from "../../src/lib/exec.mjs";
 import { statePaths, writeState } from "../../src/lib/runstate.mjs";
 import { executeRoleCommand, parseRoleArgs } from "../../src/role/index.mjs";
+import { isolateCliHomes, restoreCliHomes } from "../env-helpers.mjs";
+import { removePath } from "../fs-helpers.mjs";
 import {
   cleanup,
   dispatchArgv,
@@ -1414,32 +1418,39 @@ test("set-model refuses a worker CLI change without an allowed signal", async ()
 
 // Usefulness: verifies #2524 worker CLI change is refused when stored worker restriction blocks target.
 test("set-model refuses a worker CLI change that drops a stored worker restriction", async () => {
-  const worker = recordingAdapter([]);
-  worker.run = async (state) => {
-    state.sessionId ??= "worker-old";
-    throw noRouteFailure();
-  };
-  const agents = { claude: worker, fake2: recordingAdapter([]), codex: recordingAdapter([]) };
-  const { repo } = await startRun({
-    initFlags: ["--worker", "claude", "--worker-model", "gpt-6.1", "--worker-no-shell"],
-    agents,
-  });
-  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
-    agents,
-    stdin: stdinPrompt,
-  });
-  const before = await readRepoState(repo);
-  const refused = await setModelOn(
-    repo,
-    agents,
-    "--worker",
-    "codex",
-    "--worker-model",
-    "gpt-6.1-sol",
-  );
-  expect(refused.exitCode).toBe(1);
-  expect(refused.payload.error).toContain("--worker-no-shell");
-  expect(await readRepoState(repo)).toEqual(before);
+  const homeDir = await mkdtemp(join(tmpdir(), "role-set-model-home-"));
+  const { saved } = await isolateCliHomes(homeDir);
+  try {
+    const worker = recordingAdapter([]);
+    worker.run = async (state) => {
+      state.sessionId ??= "worker-old";
+      throw noRouteFailure();
+    };
+    const agents = { claude: worker, fake2: recordingAdapter([]), codex: recordingAdapter([]) };
+    const { repo } = await startRun({
+      initFlags: ["--worker", "claude", "--worker-model", "gpt-6.1", "--worker-no-shell"],
+      agents,
+    });
+    await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+      agents,
+      stdin: stdinPrompt,
+    });
+    const before = await readRepoState(repo);
+    const refused = await setModelOn(
+      repo,
+      agents,
+      "--worker",
+      "codex",
+      "--worker-model",
+      "gpt-6.1-sol",
+    );
+    expect(refused.exitCode).toBe(1);
+    expect(refused.payload.error).toContain("--worker-no-shell");
+    expect(await readRepoState(repo)).toEqual(before);
+  } finally {
+    restoreCliHomes(saved);
+    await removePath(homeDir);
+  }
 });
 
 // Usefulness: verifies #2524 worker and reviewer flags in one set-model call stay refused.

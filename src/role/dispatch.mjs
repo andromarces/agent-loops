@@ -31,6 +31,11 @@ import {
   writeState,
 } from "../lib/runstate.mjs";
 import { assertGitWorkTree } from "../lib/snapshot.mjs";
+import { readTopLevel } from "../lib/git-read.mjs";
+import {
+  captureStartupBaseline,
+  checkStartupFilesAgainstBaseline,
+} from "../lib/startup-file-guard.mjs";
 import { readSparseCheckout } from "../lib/sparse-checkout.mjs";
 import {
   createTaskIssueTracker,
@@ -331,17 +336,77 @@ async function dispatchLocked(
     taskIssueChanged = issueTracker.field();
   }
 
+  const policyActive = state.workerNoShell === true || state.workerNoBrowser === true;
+  if (!init && policyActive && !state.startupFileGuard) {
+    throw new RoleError(
+      "This policy run has no startupFileGuard baseline in its state file. Earlier turns ran without the guard, so start a new run.",
+    );
+  }
+  let startupRoot = args.cwd;
+  let startupGuard = null;
+  if (policyActive || state.startupFileGuard) {
+    const top = await readTopLevel(args.cwd, { signal });
+    startupRoot = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
+  }
+
   let localFiles = null;
   let localFilesDiffer = [];
+  const getCopilotSessionIds = () =>
+    Object.values(state.roles ?? {})
+      .filter((r) => r?.kind === "copilot" && typeof r.sessionId === "string" && r.sessionId !== "")
+      .map((r) => r.sessionId);
   if (init) {
     ({ localFiles, localFilesDiffer } = await applyInitSideEffects(state, existing, args, {
       paths,
       signal,
       onEvent,
       readProcessCommands,
+      afterLocalFilesCopy: policyActive
+        ? async () => {
+            try {
+              state.startupFileGuard = await captureStartupBaseline({
+                cwd: args.cwd,
+                root: startupRoot,
+              });
+            } catch (err) {
+              throw new RoleError(readableErrorMessage(err));
+            }
+          }
+        : null,
     }));
+    if (state.startupFileGuard) {
+      startupGuard = {
+        baseline: state.startupFileGuard,
+        cwd: args.cwd,
+        root: startupRoot,
+        getCopilotSessionIds,
+      };
+    }
   } else {
     localFilesDiffer = await differingLocalFiles(state, args.cwd, signal);
+    if (state.startupFileGuard) {
+      let startupCheck;
+      try {
+        startupCheck = await checkStartupFilesAgainstBaseline({
+          baseline: state.startupFileGuard,
+          cwd: args.cwd,
+          root: startupRoot,
+          roleName,
+          copilotSessionIds: getCopilotSessionIds(),
+        });
+      } catch (err) {
+        throw new RoleError(readableErrorMessage(err));
+      }
+      if (startupCheck.refused) {
+        throw new RoleError(startupCheck.error);
+      }
+      startupGuard = {
+        baseline: state.startupFileGuard,
+        cwd: args.cwd,
+        root: startupRoot,
+        getCopilotSessionIds,
+      };
+    }
   }
   // Read after the init side effects, before the first child turn, and never change the setting.
   const sparseCheckout = init ? await readSparseCheckout(args.cwd) : null;
@@ -389,6 +454,7 @@ async function dispatchLocked(
       // only `init` writes it.
       workerNoShell: state.workerNoShell === true,
       workerNoBrowser: state.workerNoBrowser === true,
+      startupGuard,
       // The copied local paths that the turn window hashes. An absent list reads no source.
       localFilesCopied: state.localFilesCopied ?? [],
       lastReport: role.lastReport ?? null,
@@ -790,7 +856,7 @@ async function applyInitSideEffects(
   state,
   existing,
   args,
-  { paths, signal, onEvent, readProcessCommands },
+  { paths, signal, onEvent, readProcessCommands, afterLocalFilesCopy = null },
 ) {
   let localFiles = null;
   let localFilesDiffer = [];
@@ -843,6 +909,11 @@ async function applyInitSideEffects(
       state.localFilesCopiedSha256 = { ...copiedHashes, ...adopted.hashes };
       onEvent({ type: "local-files", ...localFiles });
     }
+  }
+  // Capture the startup-file baseline after copying ignored local files and before archiving the
+  // prior state or publishing the session entry (ADR 0317).
+  if (afterLocalFilesCopy) {
+    await afterLocalFilesCopy();
   }
   // Now archive the old terminal state file, if any, then publish the entry before the active
   // state. The guard reads without the session lock, so this order keeps an active state from
