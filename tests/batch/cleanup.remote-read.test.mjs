@@ -11,15 +11,23 @@ import { removePath } from "../fs-helpers.mjs";
 
 const SECRET = "user:secret";
 const TOKEN = "token=secret";
-const remoteRead = vi.hoisted(() => ({ stderr: "" }));
+const remoteRead = vi.hoisted(() => ({ stderr: "", registered: false, removals: 0 }));
 
 // The stub keeps the remote base read failing with the current credential-bearing URL, while every
-// other Git call of the cleanup checks stays real.
+// other Git call of the cleanup checks stays real unless a case replaces it.
 vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
     ...real,
     fetchRemoteBranch: async () => null,
+    findRegisteredWorkTrees: async (...args) =>
+      remoteRead.registered
+        ? { own: [{ locked: false }], reason: null }
+        : real.findRegisteredWorkTrees(...args),
+    removeWorkTree: async (...args) => {
+      remoteRead.removals += 1;
+      return real.removeWorkTree(...args);
+    },
     git: async (args, cwd, options) => {
       if (args[0] === "ls-remote") {
         return { exitCode: 128, stdout: "", stderr: remoteRead.stderr, timedOut: false };
@@ -72,8 +80,9 @@ afterAll(async () => {
   if (runsRoot) await removePath(runsRoot);
 });
 
-function runCleanup() {
+function runCleanup(options = {}) {
   return cleanupLoop({
+    ...options,
     manifest: {
       id: "b1",
       repo: repo.main,
@@ -326,5 +335,85 @@ test("a remote read error masks a nested scheme inside a fragment", async () => 
   expect(result.reason).not.toContain("#frag");
   expect(result.reason).not.toContain("SECRETTOKEN");
   expect(result.reason).not.toContain("secret");
+  expect((await stat(workTree)).isDirectory()).toBe(true);
+});
+
+const BRANCH_ARGS = ["rev-parse", "--abbrev-ref", "HEAD"];
+const STATUS_ARGS = ["status", "--porcelain"];
+const CONFIRM_ARGS = ["status", "--porcelain=v2", "--branch", "--untracked-files=no"];
+
+const ended = (exitCode, { stdout = "", stderr = "", timedOut = false } = {}) => ({
+  exitCode,
+  stdout,
+  stderr,
+  timedOut,
+});
+
+// A state read runner that answers from memory: a clean work tree on the recorded branch, with the
+// reads of `answers` replaced.
+function stateRunner(answers) {
+  const table = new Map(answers.map(([args, result]) => [args.join(" "), result]));
+  return async (args) => {
+    const key = args.join(" ");
+    if (table.has(key)) return table.get(key);
+    if (key === BRANCH_ARGS.join(" ")) return ended(0, { stdout: recorded.branch });
+    if (key === "rev-parse HEAD") return ended(0, { stdout: "a".repeat(40) });
+    if (key === STATUS_ARGS.join(" ")) return ended(0);
+    return ended(0, { stdout: `# branch.oid ${"a".repeat(40)}` });
+  };
+}
+
+const failureOf = (args) => `the work tree read failed: git ${args.join(" ")}`;
+const NOT_CHECKED_OUT = "the recorded branch is not checked out";
+
+// Usefulness: verifies a failed or timed-out branch or status read names itself, a real difference
+// keeps its reason, and the work tree stays with no removal (#2542). One test keeps the cleanup to
+// one registration read stub and no Git process.
+test("the cleanup state reads name a failed read and keep the work tree", async () => {
+  const cases = [
+    [[[BRANCH_ARGS, ended(1)]], `${failureOf(BRANCH_ARGS)} exit 1`],
+    [[[BRANCH_ARGS, ended(3221225794)]], `${failureOf(BRANCH_ARGS)} exit 3221225794`],
+    [[[BRANCH_ARGS, ended(0, { timedOut: true })]], `${failureOf(BRANCH_ARGS)} timed out`],
+    [
+      [[BRANCH_ARGS, ended(128, { stderr: `fatal: 'https://${SECRET}@host/o/r.git' failed` })]],
+      `${failureOf(BRANCH_ARGS)} exit 128: fatal: '<remote>' failed`,
+    ],
+    [
+      [
+        [BRANCH_ARGS, ended(128)],
+        [CONFIRM_ARGS, ended(128)],
+      ],
+      `${failureOf(BRANCH_ARGS)} exit 128`,
+    ],
+    [
+      [
+        [BRANCH_ARGS, ended(128, { stdout: "HEAD" })],
+        [CONFIRM_ARGS, ended(0, { stdout: "# branch.oid (initial)" })],
+      ],
+      NOT_CHECKED_OUT,
+    ],
+    [[[BRANCH_ARGS, ended(0, { stdout: "other" })]], NOT_CHECKED_OUT],
+    [[[STATUS_ARGS, ended(1)]], `${failureOf(STATUS_ARGS)} exit 1`],
+    [[[STATUS_ARGS, ended(3221225794)]], `${failureOf(STATUS_ARGS)} exit 3221225794`],
+    [
+      [[STATUS_ARGS, ended(128, { stderr: "fatal: index\nerror: more" })]],
+      `${failureOf(STATUS_ARGS)} exit 128: fatal: index error: more`,
+    ],
+    [[[STATUS_ARGS, ended(0, { timedOut: true })]], `${failureOf(STATUS_ARGS)} timed out`],
+    [[[STATUS_ARGS, ended(0, { stdout: "?? a" })]], "the work tree is not clean"],
+  ];
+  remoteRead.registered = true;
+  remoteRead.removals = 0;
+  try {
+    for (const [answers, reason] of cases) {
+      expect(await runCleanup({ runner: stateRunner(answers) })).toEqual({
+        removed: false,
+        reason,
+      });
+    }
+  } finally {
+    remoteRead.registered = false;
+  }
+  expect(remoteRead.removals).toBe(0);
   expect((await stat(workTree)).isDirectory()).toBe(true);
 });

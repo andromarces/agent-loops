@@ -4,6 +4,7 @@
 // pull request proves it only on the remote-base-read-failure path; every readable-base path
 // keeps the earlier behavior and reasons exactly.
 import { canonicalPath, isInside } from "../lib/canonical-path.mjs";
+import { workTreeReadFailure } from "../lib/git-read.mjs";
 import { redactAndClean } from "../lib/redact.mjs";
 import {
   commitsAhead,
@@ -15,6 +16,9 @@ import {
   pathIdentity,
   readWorkTreeGitState,
   removeWorkTree,
+  isFailedRead,
+  isUnbornHeadRead,
+  WORK_TREE_READ_ARGS,
 } from "./git.mjs";
 import { readGhJson } from "./gh-read.mjs";
 import { readClaim, releaseClaim } from "./store.mjs";
@@ -181,9 +185,10 @@ async function prProof({ loop, repo, base, gh, head, allowOpen = false }) {
 
 /**
  * Removes one successful loop's work tree when its push, identity, claim, and lock proofs pass.
+ * `runner` serves the branch, head, and status reads and the unborn confirmation.
  * @returns {Promise<{ removed: boolean, reason: string | null }>}
  */
-export async function cleanupLoop({ manifest, loop, runsRoot, gh = null }) {
+export async function cleanupLoop({ manifest, loop, runsRoot, gh = null, runner = git }) {
   if (loop.status !== "succeeded") return keep(`the loop is ${loop.status}`);
   const workTree = loop.workTree;
   if (!workTree?.path) return keep("the recorded work tree is missing");
@@ -212,13 +217,21 @@ export async function cleanupLoop({ manifest, loop, runsRoot, gh = null }) {
   if (found.own.length !== 1) return keep("the path is not the registered work tree of this batch");
   if (found.own[0].locked) return keep("the work tree is locked by a live run");
 
-  const reads = await readWorkTreeGitState(workTree.path);
+  const reads = await readWorkTreeGitState(workTree.path, { runner });
   const branch = reads.branch;
-  if (branch.exitCode !== 0 || branch.stdout !== workTree.branch) {
+  const failed = (key) =>
+    keep(workTreeReadFailure(WORK_TREE_READ_ARGS[key], reads[key], { mask: maskRemoteUrls }));
+  if (isFailedRead(branch)) {
+    return (await isUnbornHeadRead(branch, workTree.path, { runner }))
+      ? keep("the recorded branch is not checked out")
+      : failed("branch");
+  }
+  if (branch.stdout !== workTree.branch) {
     return keep("the recorded branch is not checked out");
   }
   const status = reads.status;
-  if (status.exitCode !== 0 || status.stdout !== "") {
+  if (isFailedRead(status)) return failed("status");
+  if (status.stdout !== "") {
     return keep("the work tree is not clean");
   }
   const head = reads.head.stdout;

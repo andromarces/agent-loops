@@ -2,7 +2,8 @@ import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 import { expect, test, vi } from "vite-plus/test";
-import { git } from "../../src/batch/git.mjs";
+import { git, pathIdentity } from "../../src/batch/git.mjs";
+import { canonicalPath } from "../../src/lib/canonical-path.mjs";
 import {
   answerDecision,
   createDecision,
@@ -3850,5 +3851,104 @@ test("a launch crash before the transcript segment does not offer the decision",
     expect(resumed.summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
   } finally {
     await cleanupRepo();
+  }
+});
+
+// A work tree double that is a plain directory with its real identity, so no Git process runs.
+async function createPlainWorkTree({ workTree, branch }) {
+  await mkdir(workTree, { recursive: true });
+  const identity = await pathIdentity(workTree);
+  return {
+    path: workTree,
+    canonicalPath: await canonicalPath(workTree),
+    dev: String(identity.dev),
+    ino: String(identity.ino),
+    branch,
+  };
+}
+
+// Usefulness: verifies the resume check names a failed branch or head read, keeps each real and
+// unborn difference reason, and launches no child (#2542).
+test("the resume check names a failed branch or head read and launches nothing", async () => {
+  const prepared = await waitPrepared([1]);
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const run = runBatch({
+    prepared,
+    runsRoot,
+    gh: fakeGh(),
+    deps: {
+      ...fakeGitDeps,
+      createWorkTree: createPlainWorkTree,
+      notifier: noNotify,
+      spawn: child.spawn,
+      installSignal: false,
+      signal: controller.signal,
+    },
+  });
+  await waitForLaunch(child);
+  controller.abort();
+  await run;
+  // With no transcript, a queued loop takes the path that checks its recorded work tree.
+  await removePath(child.calls[0].transcript);
+  const { branch } = (await readLoop(runsRoot, prepared.id, 1)).workTree;
+  const branchRead = ["rev-parse", "--abbrev-ref", "HEAD"];
+  const headRead = ["rev-parse", "HEAD"];
+  const ended = (exitCode, stdout = "", stderr = "", timedOut = false) => ({
+    exitCode,
+    stdout,
+    stderr,
+    timedOut,
+  });
+  const head = "a".repeat(40);
+  const cases = [];
+  for (const [detached, args, difference] of [
+    [false, branchRead, "the recorded branch is not checked out"],
+    [true, headRead, "the recorded head is not checked out"],
+  ]) {
+    const failure = `the work tree read failed: git ${args.join(" ")}`;
+    cases.push(
+      [detached, args, ended(1), `${failure} exit 1`],
+      [detached, args, ended(3221225794), `${failure} exit 3221225794`],
+      [detached, args, ended(128, "HEAD", "fatal: bad"), `${failure} exit 128: fatal: bad`],
+      [detached, args, ended(0, "", "", true), `${failure} timed out`],
+      [detached, args, ended(128, "HEAD"), difference, "(initial)"],
+      [detached, args, ended(0, "other"), difference],
+    );
+  }
+  for (const [detached, args, result, reason, oid = head] of cases) {
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      // A queued loop with no attempt takes the launch path, which checks the recorded tree.
+      status: "queued",
+      attempts: 0,
+      setupDone: true,
+      pid: null,
+      startTime: null,
+      decision: null,
+      workTree: { ...loop.workTree, detached, head },
+    }));
+    const resumeChild = childDouble();
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        verifyWorkTree: undefined,
+        git: async (gitArgs) => {
+          const key = gitArgs.join(" ");
+          if (key === args.join(" ")) return result;
+          if (gitArgs[1] === "--porcelain=v2") return ended(0, `# branch.oid ${oid}`);
+          return ended(0, key === branchRead.join(" ") ? branch : head);
+        },
+        notifier: noNotify,
+        spawn: resumeChild.spawn,
+        installSignal: false,
+      },
+    });
+    expect(resumeChild.calls).toHaveLength(0);
+    expect(resumed.summary.loops[0]).toMatchObject({ status: "needs-owner", reason });
   }
 });

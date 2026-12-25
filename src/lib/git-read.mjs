@@ -1,13 +1,52 @@
-// One bounded `git` read, its error, the shared line-feed strip, and the work tree list parser, for
-// every module.
+// One bounded `git` read, its error, the reason of a failed work tree read, the unborn `HEAD`
+// confirmation, the shared line-feed strip, and the work tree list parser, for every module.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { oneLine } from "./error-message.mjs";
 import { execBounded } from "./exec.mjs";
+import { isFullSha } from "./git-sha.mjs";
+import { redactAndClean } from "./redact.mjs";
 
 // Milliseconds that one snapshot `git` read waits before it ends the child.
 export const GIT_READ_TIMEOUT_MS = 120_000;
 
 // Milliseconds that one work tree `git` read waits before it ends the child.
 export const WORK_TREE_READ_TIMEOUT_MS = 60_000;
+
+// Characters of Git stderr that the reason of a failed work tree read keeps.
+const REASON_STDERR_LIMIT = 200;
+
+/**
+ * The reason of a failed or timed-out work tree read: the command, how it ended, and its stderr as
+ * one redacted line of at most 200 characters. `mask` rewrites each redacted stderr line before the
+ * cut.
+ */
+export function workTreeReadFailure(
+  args,
+  { exitCode, timedOut, stderr },
+  { mask = (line) => line } = {},
+) {
+  let end = `exit ${exitCode}`;
+  if (timedOut) end = "timed out";
+  else if (!Number.isInteger(exitCode)) end = "ended with no exit code";
+  const lines = redactAndClean(String(stderr ?? ""))
+    .split("\n")
+    .map(mask);
+  // The line join can form a secret value, so a second redaction runs before the cut.
+  const text = redactAndClean(oneLine(lines.join("\n"))).slice(0, REASON_STDERR_LIMIT);
+  return `the work tree read failed: git ${args.join(" ")} ${end}${text && `: ${text}`}`;
+}
+
+/** The read that tells an unborn branch from a failed `HEAD` read. */
+export const CONFIRM_HEAD_ARGS = ["status", "--porcelain=v2", "--branch", "--untracked-files=no"];
+
+/** `unborn`, the commit id, or null when the `CONFIRM_HEAD_ARGS` output gives neither. */
+export function parseConfirmedHead(stdout) {
+  const prefix = "# branch.oid ";
+  const line = stdout.split(/\r?\n/).find((entry) => entry.startsWith(prefix));
+  const oid = line?.slice(prefix.length).trim();
+  if (oid === "(initial)") return "unborn";
+  return isFullSha(oid) ? oid : null;
+}
 
 // Snapshot failure: a turn's mutation state is unknown, so no verdict exists.
 // SnapshotError wins when a canceled turn's post-turn snapshot also fails. The caller then exits 1,
