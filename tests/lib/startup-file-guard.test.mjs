@@ -851,6 +851,13 @@ test("covers local marketplace sources regardless of install record and filters 
         "utf8",
       );
     }
+    await mkdir(join(localNoRec, "plugins", "p1", ".claude-plugin"), { recursive: true });
+    const innerCat = join(localNoRec, "plugins", "p1", ".claude-plugin", "marketplace.json");
+    await writeFile(
+      innerCat,
+      JSON.stringify({ name: "inner", description: "v1", plugins: [] }),
+      "utf8",
+    );
     await mkdir(cacheDir, { recursive: true });
     await writeFile(join(cacheDir, "index.js"), "v1\n", "utf8");
     await mkdir(localWithCacheDir, { recursive: true });
@@ -930,6 +937,31 @@ test("covers local marketplace sources regardless of install record and filters 
       expect(await isRefused(), `${cli} refuse: ${label}`).toBe(true);
       await writeFile(file, "v1\n", "utf8");
     }
+
+    // A display-only edit of a catalog inside a loaded plugin directory falls under the directory
+    // digest, so it refuses and names the directory (ADR 0317 decision 5).
+    await writeFile(
+      innerCat,
+      JSON.stringify({ name: "inner", description: "v2", plugins: [] }),
+      "utf8",
+    );
+    const innerCheck = await checkStartupFilesAgainstBaseline({
+      baseline,
+      cwd: repo,
+      root: repo,
+      env: runEnv,
+    });
+    expect(innerCheck.refused, `${cli} refuse: display edit of catalog inside plugin dir`).toBe(
+      true,
+    );
+    expect(innerCheck.paths, `${cli} names loaded plugin dir for inner catalog edit`).toContain(
+      await realpath(join(localNoRec, "plugins", "p1")),
+    );
+    await writeFile(
+      innerCat,
+      JSON.stringify({ name: "inner", description: "v1", plugins: [] }),
+      "utf8",
+    );
 
     // Refreshed clone source of a cached plugin MUST NOT refuse.
     await writeFile(join(cloneRoot, "plugins", "cp", "index.js"), "v2\n", "utf8");
