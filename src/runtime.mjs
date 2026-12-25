@@ -203,16 +203,12 @@ export async function runLoop(options) {
 
   const { orchestrator, worker, reviewer } = roles;
   const guardPolicyActive = workerNoShell || workerNoBrowser || startupFileGuard !== null;
-  let startupGuard = null;
-  if (guardPolicyActive) {
-    const top = await readTopLevel(cwd, { signal });
-    const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
-    const baseline = startupFileGuard ?? (await captureStartupBaseline({ cwd, root }));
-    if (!startupFileGuard) {
-      await onStartupFileGuardInit?.(baseline);
-    }
-    startupGuard = { baseline, cwd, root };
+  if (continued && guardPolicyActive && !startupFileGuard) {
+    throw new Error(
+      "This continued policy run has no startupFileGuard baseline. Earlier turns ran without the guard, so start a new run.",
+    );
   }
+  let startupGuard = null;
   let workerNotePending = typeof workerNote === "string" && workerNote.trim() !== "";
   let workerTimeoutStreak = 0;
   // Only the Codex adapter applies a mode, so any other reviewer has none.
@@ -294,6 +290,18 @@ export async function runLoop(options) {
       copiedLocalFiles = report.copied;
       onEvent({ type: "local-files", ...report });
     }
+  }
+
+  // Capture the immutable startup-file baseline after copying ignored local files and before the
+  // first agent process, outside every mutation check (ADR 0317).
+  if (guardPolicyActive) {
+    const top = await readTopLevel(cwd, { signal });
+    const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
+    const baseline = startupFileGuard ?? (await captureStartupBaseline({ cwd, root }));
+    if (!startupFileGuard) {
+      await onStartupFileGuardInit?.(baseline);
+    }
+    startupGuard = { baseline, cwd, root };
   }
 
   function stopLoop(exitCode, detail) {

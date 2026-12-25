@@ -655,10 +655,48 @@ function resolveLocalRef(ref, baseDir, p) {
   return null;
 }
 
-function addOpenCodeConfigRefs(configFile, addPath, p) {
+function resolveOpenCodeFileRef(rawRef, baseDir, home, p) {
+  const ref = rawRef.trim();
+  if (ref === "") return null;
+  if (ref === "~") return home;
+  if (ref.startsWith("~/") || ref.startsWith("~\\")) return p.join(home, ref.slice(2));
+  return p.resolve(baseDir, ref);
+}
+
+function collectAndExpandOpenCodeFileRefs(value, baseDir, home, addFile, p) {
+  if (typeof value === "string") {
+    if (!value.includes("{file:")) return value;
+    return value.replace(/\{file:([^}]+)\}/g, (_match, rawRef) => {
+      const target = resolveOpenCodeFileRef(rawRef, baseDir, home, p);
+      if (!target) return "";
+      addFile(target);
+      try {
+        return readFileSync(target, "utf8").trim();
+      } catch {
+        return "";
+      }
+    });
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectAndExpandOpenCodeFileRefs(item, baseDir, home, addFile, p);
+  } else if (isJsonObject(value)) {
+    for (const item of Object.values(value)) {
+      collectAndExpandOpenCodeFileRefs(item, baseDir, home, addFile, p);
+    }
+  }
+  return value;
+}
+
+function addOpenCodeConfigRefs(configFile, addPath, addFile, home, p) {
   const parsed = readJsonIfPresent(configFile, { jsonc: true });
   if (!parsed) return;
   const baseDir = p.dirname(configFile);
+  // Collect all `{file:...}` entries across the entire config so edits to referenced files refuse.
+  collectAndExpandOpenCodeFileRefs(parsed, baseDir, home, addFile, p);
+  const expand = (val) =>
+    typeof val === "string"
+      ? collectAndExpandOpenCodeFileRefs(val, baseDir, home, addFile, p)
+      : val;
   for (const key of ["plugin", "plugins"]) {
     const arr = parsed[key];
     if (!Array.isArray(arr)) continue;
@@ -671,7 +709,7 @@ function addOpenCodeConfigRefs(configFile, addPath, p) {
             : isJsonObject(entry)
               ? (entry.package ?? entry.path)
               : null;
-      const target = resolveLocalRef(spec, baseDir, p);
+      const target = resolveLocalRef(expand(spec), baseDir, p);
       if (target) addPath(target, "auto");
     }
   }
@@ -681,21 +719,38 @@ function addOpenCodeConfigRefs(configFile, addPath, p) {
     for (const prov of Object.values(map)) {
       if (!isJsonObject(prov)) continue;
       for (const field of ["npm", "package"]) {
-        const target = resolveLocalRef(prov[field], baseDir, p);
+        const target = resolveLocalRef(expand(prov[field]), baseDir, p);
         if (target) addPath(target, "auto");
       }
       if (!isJsonObject(prov.models)) continue;
       for (const model of Object.values(prov.models)) {
         if (!isJsonObject(model)) continue;
-        const pkg = resolveLocalRef(model.package, baseDir, p);
+        const pkg = resolveLocalRef(expand(model.package), baseDir, p);
         if (pkg) addPath(pkg, "auto");
         if (isJsonObject(model.provider)) {
           for (const field of ["npm", "package"]) {
-            const target = resolveLocalRef(model.provider[field], baseDir, p);
+            const target = resolveLocalRef(expand(model.provider[field]), baseDir, p);
             if (target) addPath(target, "auto");
           }
         }
       }
+    }
+  }
+}
+
+function addLocalMarketplacePluginDirs(mktDir, addDir, p) {
+  const catalog = readJsonIfPresent(p.join(mktDir, ".claude-plugin", "marketplace.json"), {
+    jsonc: false,
+  });
+  if (!catalog || !Array.isArray(catalog.plugins)) return;
+  const pluginRoot =
+    typeof catalog.metadata?.pluginRoot === "string" && catalog.metadata.pluginRoot.trim() !== ""
+      ? p.resolve(mktDir, catalog.metadata.pluginRoot)
+      : mktDir;
+  for (const plugin of catalog.plugins) {
+    const src = plugin?.source;
+    if (typeof src === "string" && (src.startsWith("./") || src.startsWith("../"))) {
+      addDir(p.resolve(pluginRoot, src));
     }
   }
 }
@@ -712,10 +767,13 @@ function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, p) 
   for (const entry of sources) {
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
-      addDir(p.resolve(baseDir, src.path));
+      const mktDir = p.resolve(baseDir, src.path);
+      addDir(mktDir);
+      addLocalMarketplacePluginDirs(mktDir, addDir, p);
     }
     if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
       addDir(entry.installLocation);
+      addLocalMarketplacePluginDirs(entry.installLocation, addDir, p);
     }
   }
 }
@@ -762,7 +820,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         const full = p.join(dir, spec.rel);
         addEntry(full, spec.kind);
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, addAuto, p);
+          addOpenCodeConfigRefs(full, addAuto, addFile, home, p);
         }
       }
     } else if (spec.scope === "user") {
@@ -776,7 +834,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
           ...(spec.activeCache ? { activeCache: spec.activeCache } : {}),
         });
         if (spec.cli === "opencode" && spec.kind === "file") {
-          addOpenCodeConfigRefs(full, addAuto, p);
+          addOpenCodeConfigRefs(full, addAuto, addFile, home, p);
         }
         if (
           spec.cli === "claude" &&
@@ -815,7 +873,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
   if (openCodeFile) {
     addFile(openCodeFile, { profile: "opencode-config", baseWorkTree: resolvedRoot });
-    addOpenCodeConfigRefs(openCodeFile, addAuto, p);
+    addOpenCodeConfigRefs(openCodeFile, addAuto, addFile, home, p);
   }
   for (const mdir of machineDirsFor("opencode", env, platform, p)) {
     addFile(p.join(mdir, "opencode.json"), {

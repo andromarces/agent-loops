@@ -283,8 +283,8 @@ export async function runChild(options) {
     // The worker browser policy of the run (ADR 0244). A worker turn then denies its browser tools
     // through the adapter, and no reviewer turn receives the option.
     workerNoBrowser = false,
-    // Context object passed to `invoke()` so every agent CLI spawn checks and captures startup
-    // files directly before launch (ADR 0317).
+    // Context object passed to `invoke()` so every agent CLI spawn compares startup files against
+    // the immutable run baseline directly before launch (ADR 0317).
     startupGuard = null,
     requiredCheckSourceUnreadable = false,
     // The copied local paths whose sources the turn window hashes before and after the child call.

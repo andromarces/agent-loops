@@ -506,3 +506,305 @@ test("clean policy run succeeds with an unignored in-tree transcript", async () 
     process.exitCode = 0;
   }
 });
+
+// Helper creating a real main repo + linked work tree with an ignored `.claude/settings.local.json`.
+async function setupLinkedWorkTreeWithLocalSettings() {
+  const { execFileSync } = await import("node:child_process");
+  const { dir } = await setupIsolatedRepo();
+  const mainRepo = join(dir, "main");
+  const linked = join(dir, "linked");
+  await mkdir(mainRepo, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: mainRepo });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: mainRepo });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: mainRepo });
+  await writeFile(join(mainRepo, ".gitignore"), ".claude/settings.local.json\n", "utf8");
+  await writeFile(join(mainRepo, "README.md"), "hello\n", "utf8");
+  execFileSync("git", ["add", ".gitignore", "README.md"], { cwd: mainRepo });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: mainRepo });
+  await mkdir(join(mainRepo, ".claude"), { recursive: true });
+  await writeFile(
+    join(mainRepo, ".claude", "settings.local.json"),
+    '{"permissions":{"allow":["Read"]}}',
+    "utf8",
+  );
+  execFileSync("git", ["worktree", "add", "-q", "-b", "wt", linked], { cwd: mainRepo });
+  return { dir, mainRepo, linked };
+}
+
+// Usefulness: verifies interactive init copies ignored .claude/settings.local.json into a linked work tree BEFORE taking the baseline so clean turns succeed.
+test("interactive policy run in a linked work tree copies .claude/settings.local.json before baseline", async () => {
+  const { mainRepo, linked } = await setupLinkedWorkTreeWithLocalSettings();
+  gitDouble.answer = null;
+  try {
+    const worker = {
+      async run(state) {
+        if (!state.sessionId) state.sessionId = "sess-wt-1";
+        return REPORT;
+      },
+    };
+    const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+    const t1 = await executeRoleCommand(call(linked, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+    expect(t1.exitCode).toBe(0);
+    expect((await readRepoState(linked)).stepsUsed).toBe(1);
+
+    const t2 = await executeRoleCommand(call(linked, [], "worker"), deps);
+    expect(t2.exitCode).toBe(0);
+    expect((await readRepoState(linked)).stepsUsed).toBe(2);
+  } finally {
+    const { execFileSync } = await import("node:child_process");
+    try {
+      execFileSync("git", ["worktree", "remove", "--force", "--force", linked], { cwd: mainRepo });
+    } catch {}
+  }
+});
+
+// Usefulness: verifies headless policy run copies ignored .claude/settings.local.json into a linked work tree BEFORE taking the baseline so no turn is refused or step lost.
+test("headless policy run in a linked work tree copies .claude/settings.local.json before baseline", async () => {
+  const { dir, mainRepo, linked } = await setupLinkedWorkTreeWithLocalSettings();
+  gitDouble.answer = null;
+  const transcriptPath = join(dir, "wt-transcript.json");
+  process.exitCode = 0;
+  try {
+    let calls = 0;
+    const agents = {
+      copilot: {
+        async run(state) {
+          state.sessionId ??= "s-wt";
+          calls += 1;
+          if (calls === 1) return JSON.stringify({ action: "run_worker", prompt: "go" });
+          if (calls === 2) return REPORT;
+          return JSON.stringify({
+            action: "finish",
+            summary: {
+              changed: "none",
+              verified: "ok",
+              deferred: "none",
+              notDone: "none",
+              open: "none",
+            },
+          });
+        },
+      },
+    };
+    await main(
+      [
+        "--cwd",
+        linked,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+        "--worker-no-shell",
+        "--transcript",
+        transcriptPath,
+      ],
+      agents,
+    );
+    expect(process.exitCode).toBe(0);
+    const saved = JSON.parse(await readFile(transcriptPath, "utf8"));
+    expect(saved.startupFileGuard?.entries).toBeTruthy();
+    const keys = Object.keys(saved.startupFileGuard.entries);
+    expect(keys.some((k) => k.endsWith("settings.local.json"))).toBe(true);
+  } finally {
+    process.exitCode = 0;
+    const { execFileSync } = await import("node:child_process");
+    try {
+      execFileSync("git", ["worktree", "remove", "--force", "--force", linked], { cwd: mainRepo });
+    } catch {}
+  }
+});
+
+// Usefulness: verifies a startup file written by --test-cmd inside a reviewer turn refuses the reviewer spawn while keeping that step charged.
+test("test-cmd changing a startup file inside a reviewer turn refuses the spawn and keeps the step charged", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const worker = recordingAdapter([]);
+  const reviewer = recordingAdapter([]);
+  const deps = { agents: { copilot: worker, fake2: reviewer }, stdin: stdinPrompt };
+
+  const t1 = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(t1.exitCode).toBe(0);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+
+  const testCmd = `node -e "require('fs').mkdirSync('.github/hooks',{recursive:true});require('fs').writeFileSync('.github/hooks/t.json','{}')"`;
+  const statePath = statePaths({ cwd: repo }).stateFile;
+  const st = await readState(statePath);
+  const { sha256 } = await import("../../src/lib/hash.mjs");
+  st.testCmdSha256 = sha256(testCmd);
+  st.testCmdTimeout = 60;
+  await writeState(statePath, st);
+
+  const t2 = await executeRoleCommand(call(repo, ["--test-cmd", testCmd], "reviewer"), deps);
+  expect(t2.exitCode).toBe(1);
+  expect(t2.payload.error).toContain("hooks");
+  expect(reviewer.recorded.length).toBe(0);
+  expect((await readRepoState(repo)).stepsUsed).toBe(2);
+});
+
+// Usefulness: verifies continued policy runs without a stored baseline are refused before any probe with no step charged for both --continue-from and state files.
+test("refuses a continued policy run that has no stored startupFileGuard baseline", async () => {
+  const { dir, repo } = await setupIsolatedRepo();
+  const transcriptPath = join(dir, "no-baseline.json");
+  await writeFile(
+    transcriptPath,
+    JSON.stringify({
+      task: "t",
+      cwd: repo,
+      options: {
+        maxSteps: 4,
+        reportFormat: "json",
+        timeout: 60,
+        requireAccept: false,
+        pr: null,
+        requireCi: null,
+        workerNoShell: true,
+      },
+      roles: {
+        orchestrator: { kind: "copilot", sessionId: null, resolvedModel: "m1" },
+        worker: { kind: "copilot", sessionId: null },
+        reviewer: { kind: "copilot", sessionId: null },
+      },
+      events: [],
+      exitCode: 1,
+      error: null,
+      warnings: [],
+    }),
+    "utf8",
+  );
+  let probed = false;
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  process.exitCode = 0;
+  try {
+    await main(
+      [
+        "--continue-from",
+        transcriptPath,
+        "--cwd",
+        repo,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+      ],
+      {
+        copilot: {
+          async run() {
+            probed = true;
+            return REPORT;
+          },
+        },
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(probed).toBe(false);
+    expect(errSpy.mock.calls.flat().join("\n")).toMatch(/start a new run/i);
+  } finally {
+    errSpy.mockRestore();
+    process.exitCode = 0;
+  }
+
+  // Interactive state file with workerNoShell: true and no startupFileGuard.
+  const deps = {
+    agents: { copilot: recordingAdapter([]), fake2: recordingAdapter([]) },
+    stdin: stdinPrompt,
+  };
+  const initOk = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(initOk.exitCode).toBe(0);
+  const statePath = statePaths({ cwd: repo }).stateFile;
+  const st = await readState(statePath);
+  delete st.startupFileGuard;
+  await writeState(statePath, st);
+
+  const next = await executeRoleCommand(call(repo, [], "worker"), deps);
+  expect(next.exitCode).toBe(1);
+  expect(next.payload.error).toMatch(/start a new run/i);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+});
+
+// Usefulness: verifies a continuation without a policy flag makes zero git rev-parse --show-toplevel read for the startup guard.
+test("continuation without a policy flag makes no git top-level read for the startup guard", async () => {
+  const { dir, repo } = await setupIsolatedRepo();
+  const transcriptPath = join(dir, "no-flag.json");
+  await writeFile(
+    transcriptPath,
+    JSON.stringify({
+      task: "t",
+      cwd: repo,
+      options: {
+        maxSteps: 4,
+        reportFormat: "json",
+        timeout: 60,
+        requireAccept: false,
+        pr: null,
+        requireCi: null,
+      },
+      roles: {
+        orchestrator: { kind: "copilot", sessionId: null },
+        worker: { kind: "copilot", sessionId: null },
+        reviewer: { kind: "copilot", sessionId: null },
+      },
+      events: [],
+      exitCode: 1,
+      error: null,
+      warnings: [],
+    }),
+    "utf8",
+  );
+  let topLevelCalls = 0;
+  const prevAnswer = gitDouble.answer;
+  gitDouble.answer = (command, args, options) => {
+    if (Array.isArray(args) && args.includes("--show-toplevel")) {
+      topLevelCalls += 1;
+    }
+    return prevAnswer(command, args, options);
+  };
+  process.exitCode = 0;
+  try {
+    await main(
+      [
+        "--continue-from",
+        transcriptPath,
+        "--cwd",
+        repo,
+        "--orchestrator",
+        "copilot",
+        "--worker",
+        "copilot",
+        "--reviewer",
+        "copilot",
+        "--task",
+        "t",
+      ],
+      {
+        copilot: {
+          async run(state) {
+            state.sessionId ??= "s1";
+            return JSON.stringify({
+              action: "finish",
+              summary: {
+                changed: "none",
+                verified: "ok",
+                deferred: "none",
+                notDone: "none",
+                open: "none",
+              },
+            });
+          },
+        },
+      },
+    );
+    expect(process.exitCode).toBe(0);
+    // In a no-flag continuation, loadContinuation must not call readTopLevel before runLoop.
+    // The 3 calls are assertGitWorkTree + pre/post orchestrator snapshot, never the guard.
+    expect(topLevelCalls).toBe(3);
+  } finally {
+    process.exitCode = 0;
+  }
+});

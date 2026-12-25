@@ -49,6 +49,7 @@ vi.mock("execa", async (importOriginal) => {
 });
 
 import { main } from "../src/cli.mjs";
+import { captureStartupBaseline } from "../src/lib/startup-file-guard.mjs";
 import { createWithContinueRepo } from "./git-helpers.mjs";
 
 afterEach(() => {
@@ -303,7 +304,9 @@ test("--continue-from keeps the stored worker browser policy and refuses a chang
 test("a continued worker model probe carries the stored browser denial", async () => {
   await withContinueRepo(async (repo) => {
     const path = join(repo, "probe.json");
-    await writeFile(path, probeTranscript(repo, { workerNoBrowser: true }));
+    const transcript = JSON.parse(probeTranscript(repo, { workerNoBrowser: true }));
+    transcript.startupFileGuard = await captureStartupBaseline({ cwd: repo, root: repo });
+    await writeFile(path, JSON.stringify(transcript));
     const calls = [];
     await main(
       [...BASE, "--cwd", repo, "--max-steps", "2", "--continue-from", path],

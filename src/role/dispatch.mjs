@@ -336,36 +336,17 @@ async function dispatchLocked(
     taskIssueChanged = issueTracker.field();
   }
 
-  // Capture the immutable baseline once at init before any state write or init side effects, or
-  // compare against it before charging a step on every dispatch of a policy run (ADR 0317).
   const policyActive = state.workerNoShell === true || state.workerNoBrowser === true;
+  if (!init && policyActive && !state.startupFileGuard) {
+    throw new RoleError(
+      "This policy run has no startupFileGuard baseline in its state file. Earlier turns ran without the guard, so start a new run.",
+    );
+  }
+  let startupRoot = args.cwd;
   let startupGuard = null;
   if (policyActive || state.startupFileGuard) {
     const top = await readTopLevel(args.cwd, { signal });
-    const root = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
-    if (!state.startupFileGuard) {
-      try {
-        state.startupFileGuard = await captureStartupBaseline({ cwd: args.cwd, root });
-      } catch (err) {
-        throw new RoleError(readableErrorMessage(err));
-      }
-    } else {
-      let startupCheck;
-      try {
-        startupCheck = await checkStartupFilesAgainstBaseline({
-          baseline: state.startupFileGuard,
-          cwd: args.cwd,
-          root,
-          roleName,
-        });
-      } catch (err) {
-        throw new RoleError(readableErrorMessage(err));
-      }
-      if (startupCheck.refused) {
-        throw new RoleError(startupCheck.error);
-      }
-    }
-    startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root };
+    startupRoot = top.exitCode === 0 && top.stdout ? top.stdout : args.cwd;
   }
 
   let localFiles = null;
@@ -376,9 +357,41 @@ async function dispatchLocked(
       signal,
       onEvent,
       readProcessCommands,
+      afterLocalFilesCopy: policyActive
+        ? async () => {
+            try {
+              state.startupFileGuard = await captureStartupBaseline({
+                cwd: args.cwd,
+                root: startupRoot,
+              });
+            } catch (err) {
+              throw new RoleError(readableErrorMessage(err));
+            }
+          }
+        : null,
     }));
+    if (state.startupFileGuard) {
+      startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root: startupRoot };
+    }
   } else {
     localFilesDiffer = await differingLocalFiles(state, args.cwd, signal);
+    if (state.startupFileGuard) {
+      let startupCheck;
+      try {
+        startupCheck = await checkStartupFilesAgainstBaseline({
+          baseline: state.startupFileGuard,
+          cwd: args.cwd,
+          root: startupRoot,
+          roleName,
+        });
+      } catch (err) {
+        throw new RoleError(readableErrorMessage(err));
+      }
+      if (startupCheck.refused) {
+        throw new RoleError(startupCheck.error);
+      }
+      startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root: startupRoot };
+    }
   }
   // Read after the init side effects, before the first child turn, and never change the setting.
   const sparseCheckout = init ? await readSparseCheckout(args.cwd) : null;
@@ -828,7 +841,7 @@ async function applyInitSideEffects(
   state,
   existing,
   args,
-  { paths, signal, onEvent, readProcessCommands },
+  { paths, signal, onEvent, readProcessCommands, afterLocalFilesCopy = null },
 ) {
   let localFiles = null;
   let localFilesDiffer = [];
@@ -881,6 +894,11 @@ async function applyInitSideEffects(
       state.localFilesCopiedSha256 = { ...copiedHashes, ...adopted.hashes };
       onEvent({ type: "local-files", ...localFiles });
     }
+  }
+  // Capture the startup-file baseline after copying ignored local files and before archiving the
+  // prior state or publishing the session entry (ADR 0317).
+  if (afterLocalFilesCopy) {
+    await afterLocalFilesCopy();
   }
   // Now archive the old terminal state file, if any, then publish the entry before the active
   // state. The guard reads without the session lock, so this order keeps an active state from

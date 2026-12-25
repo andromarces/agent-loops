@@ -557,3 +557,86 @@ test("validates persisted startupFileGuard baseline for --continue-from", () => 
   ).toThrow(/startupFileGuard/);
   expect(() => validateStartupFileGuard({ pending: {} }, "test")).toThrow(/startupFileGuard/);
 });
+
+// Usefulness: verifies OpenCode {file:...} references are tracked directly and substituted before resolving local plugin/provider paths.
+test("resolves OpenCode {file:...} references and tracks referenced files and resolved targets", async () => {
+  const { base, repo, home, env } = await makeTempEnv();
+  const pluginDir = join(base, "oc-file-plugin");
+  const providerDir = join(base, "oc-file-provider");
+  const homeSecret = join(home, "oc-home-ref.txt");
+  await Promise.all([
+    mkdir(pluginDir, { recursive: true }),
+    mkdir(providerDir, { recursive: true }),
+  ]);
+  await writeFile(join(pluginDir, "index.js"), "export default {};\n", "utf8");
+  await writeFile(join(providerDir, "index.js"), "export default {};\n", "utf8");
+  await writeFile(join(repo, "plugin-path.txt"), pluginDir, "utf8");
+  await writeFile(join(repo, "provider-ref.txt"), providerDir, "utf8");
+  await writeFile(homeSecret, "v1\n", "utf8");
+  await writeFile(
+    join(repo, "opencode.json"),
+    JSON.stringify({
+      plugins: ["{file:./plugin-path.txt}"],
+      provider: {
+        custom: {
+          npm: "{file:./provider-ref.txt}",
+          options: { apiKey: "{file:~/oc-home-ref.txt}" },
+        },
+      },
+    }),
+    "utf8",
+  );
+
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+
+  for (const target of [
+    join(repo, "plugin-path.txt"),
+    join(pluginDir, "index.js"),
+    join(providerDir, "index.js"),
+    homeSecret,
+  ]) {
+    await writeFile(target, "changed\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused).toBe(true);
+    await writeFile(
+      target,
+      target === join(repo, "plugin-path.txt")
+        ? pluginDir
+        : target === homeSecret
+          ? "v1\n"
+          : "export default {};\n",
+      "utf8",
+    );
+  }
+});
+
+// Usefulness: verifies Claude Code local marketplaces follow relative plugin source directories declared in marketplace.json.
+test("follows relative plugin directories loaded in place from a local Claude Code marketplace", async () => {
+  const { base, repo, claudeHome, env } = await makeTempEnv();
+  const mktDir = join(base, "local-mkt");
+  const relPlugin = join(base, "in-place-plugin");
+  await mkdir(join(mktDir, ".claude-plugin"), { recursive: true });
+  await mkdir(relPlugin, { recursive: true });
+  await writeFile(join(relPlugin, "index.js"), "v1\n", "utf8");
+  await writeFile(
+    join(mktDir, ".claude-plugin", "marketplace.json"),
+    JSON.stringify({
+      name: "local-mkt",
+      metadata: { pluginRoot: ".." },
+      plugins: [{ name: "in-place", source: "./in-place-plugin" }],
+    }),
+    "utf8",
+  );
+  await mkdir(join(claudeHome, "plugins"), { recursive: true });
+  await writeFile(
+    join(claudeHome, "plugins", "known_marketplaces.json"),
+    JSON.stringify({ "local-mkt": { source: { source: "directory", path: mktDir } } }),
+    "utf8",
+  );
+
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  await writeFile(join(relPlugin, "index.js"), "v2\n", "utf8");
+  const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+  expect(check.refused).toBe(true);
+  expect(check.paths.some((p) => p.includes("in-place-plugin"))).toBe(true);
+});
