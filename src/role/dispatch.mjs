@@ -1165,8 +1165,8 @@ export async function recordUncertainTurn(state, fallbackRole = "worker") {
  * Appends one turn entry to `turns`, which survives every later overwrite of
  * `lastDispatch` and `lastResult`. The entry records the turn's identity, not
  * its text: `role`, `status`, `verdict`, the reviewed `head`, `at`, a
- * provider `refusal` class when the turn failed with one, and the `no-route`
- * transient class. Report and response text stay out of it, so the state file
+ * provider `refusal` class when the turn failed with one, the `no-route`
+ * transient class, and the `quotaExhausted` mark. Report and response text stay out of it, so the state file
  * cannot grow with the text a child returns.
  *
  * Exactly one entry exists per dispatched turn. A first turn that a recognized model refusal ends
@@ -1196,6 +1196,8 @@ function recordTurn(state, roleName, result, at) {
     ...(result.transient === "no-route" ? { transient: "no-route" } : {}),
     // A context-limit failure keeps its error kind for a later call (ADR 0255).
     ...(result.errorKind === "context-limit" ? { errorKind: "context-limit" } : {}),
+    // An exhausted quota keeps its mark for a later `set-model` call.
+    ...(result.quotaExhausted === true ? { quotaExhausted: true } : {}),
     // Only a reviewer turn carries a verdict; the word never comes from a
     // worker response.
     verdict: ok && roleName === "reviewer" ? resultVerdict(result) : null,
@@ -1248,6 +1250,7 @@ function dispatchPayload(roleName, result) {
         "refusal",
         "refusedModel",
         "errorKind",
+        "quotaExhausted",
         ...TURN_EVIDENCE_FIELDS,
       ]),
     };

@@ -889,6 +889,27 @@ test("no remaining step prevents the switch after repeated timeouts", async () =
 });
 
 // 2. Usefulness: verifies orchestrator dispatches reviewer first.
+// Usefulness: verifies issue #2543: the headless transcript result event keeps quotaExhausted.
+test("the headless result event keeps quotaExhausted", async () => {
+  const repo = await cleanRepo();
+  const state = await runTimeoutCase({
+    cwd: repo,
+    workerReplies: [
+      () => {
+        throw Object.assign(new Error("quota"), { quotaExhausted: true });
+      },
+    ],
+    orchestratorReplies: [workAction("one"), WORKER_TIMEOUT_FINISH],
+  });
+  try {
+    const event = state.events.find((entry) => entry.type === "result");
+    expect(event.result).toMatchObject({ status: "error", quotaExhausted: true });
+    expect(state.orchestrator.recorded[1].prompt).toContain("quota stop");
+  } finally {
+    await removePath(repo);
+  }
+});
+
 test("orchestrator dispatches reviewer first", async () => {
   const repo = await cleanRepo();
   try {

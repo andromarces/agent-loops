@@ -21,6 +21,8 @@ Partially superseded by [ADR 0313: Let the parent switch the worker model after 
 
 Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced parts are decision 3's precondition, decision 5's rule that the stored session id stays, and the consequence that a model refused after an `ok` turn is not covered, each as it applies to a worker CLI change on an allowed interactive exception. The consequence that the parent asks the user for the valid model on a first-turn refusal also yields for a fallback whose CLI and model are named in the invocation. Every other decision, consequence, and alternative of ADR 0070 stays in force.
 
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's no-`ok` precondition, decision 5's rule that the stored session id stays, alternative 2, and the consequence about a model refused after an `ok` turn, each for the worker whose latest turn has `quotaExhausted`. Every other decision, consequence, and alternative stays in force.
+
 ## Date
 
 2026-10-30

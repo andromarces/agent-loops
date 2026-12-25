@@ -805,6 +805,60 @@ test("opencode does not mark a provider quota failure transient", async () => {
   expect(caught.transient).toBeUndefined();
 });
 
+const quotaRejection = async (stdout, overrides) => {
+  vi.mocked(exec).mockRejectedValueOnce(failedTurn(stdout, overrides));
+  return runOpenCode(ocState(), "oc prompt", { cwd: "/dir" }).catch((e) => e);
+};
+
+const classesOf = ({ quotaExhausted, transient, refusal, refusedModel, errorKind }) => ({
+  quotaExhausted,
+  transient,
+  refusal,
+  refusedModel,
+  errorKind,
+});
+
+// Usefulness: verifies issue #2543: the provider.quota type alone sets quotaExhausted and no other
+// class, also when its message reads as a context limit or a reset, and on a handled shutdown exit.
+test.each([
+  ["the recorded quota event", QUOTA_ERROR, {}],
+  [
+    "context-limit text",
+    { ...QUOTA_ERROR, message: "prompt is too long: 9 tokens > 1 maximum" },
+    {},
+  ],
+  ["reset text", { ...QUOTA_ERROR, message: "read ECONNRESET" }, {}],
+  ["exit 130", QUOTA_ERROR, { exitCode: 130 }],
+  ["exit 143", QUOTA_ERROR, { exitCode: 143 }],
+])("opencode marks quota exhausted for %s", async (_name, error, overrides) => {
+  const caught = await quotaRejection(errorEvent(error), overrides);
+
+  expect(classesOf(caught)).toEqual({ quotaExhausted: true });
+});
+
+// Usefulness: verifies issue #2543: a rate limit, an overload, and a quota event that a later error
+// replaces are not quota stops.
+test.each([
+  ["a plain rate limit", errorEvent(PLAIN_RATE_LIMIT_ERROR)],
+  ["an overload", errorEvent(OVERLOAD_ERROR)],
+  ["a later error", [errorEvent(QUOTA_ERROR), errorEvent(PLAIN_RATE_LIMIT_ERROR)].join("\n")],
+])("opencode does not mark quota exhausted for %s", async (_name, stdout) => {
+  const caught = await quotaRejection(stdout);
+
+  expect(caught.quotaExhausted).toBeUndefined();
+});
+
+// Usefulness: verifies issue #2543: a timeout, cancel, or signal turn is never marked.
+test.each([
+  ["a timeout", { timedOut: true }],
+  ["a cancel", { isCanceled: true }],
+  ["a signal", { isTerminated: true }],
+])("opencode does not mark a quota event on %s", async (_name, overrides) => {
+  const caught = await quotaRejection(errorEvent(QUOTA_ERROR), overrides);
+
+  expect(caught.quotaExhausted).toBeUndefined();
+});
+
 // Usefulness: verifies requirement "a 429 that is not an overload stays unmarked" (issue #1614), so
 // a plain rate limit still needs operator approval.
 test("opencode does not mark a plain rate limit transient", async () => {

@@ -285,15 +285,16 @@ Role operations:
                                 --parent-session id.
                                 --reviewer <cli> changes the reviewer CLI on a latest
                                 provider-safety refusal. --worker <cli> changes the
-                                worker CLI on a latest refusedModel or no-route turn,
-                                or with --user-approved.
+                                worker CLI on a latest refusedModel, no-route, or
+                                quotaExhausted turn, or with --user-approved.
                                 --worker requires --worker-model. A changed CLI needs
                                 a supported target and valid model and effort. A
                                 worker CLI target must keep stored worker restrictions.
                                 An omitted effort clears it. The same CLI is not a CLI
                                 change. A same-CLI model change keeps the session when the role
                                 has no ok turn, except a worker whose latest turn has
-                                transient no-route and a reviewer whose latest turn has
+                                transient no-route or quotaExhausted and a reviewer whose
+                                latest turn has
                                 refusal provider-safety. Every other allowed change
                                 starts a new session for the changed role.
                                 A recognized model refusal on the first turn of the

@@ -1567,6 +1567,95 @@ test("set-model accepts worker CLI change on refusedModel with no earlier ok tur
   });
 });
 
+const quotaFailure = () => Object.assign(new Error("quota"), { quotaExhausted: true });
+
+/** A run whose worker replies follow `replies`: a thrown error, or a report in a kept session. */
+async function startWorkerRun(replies) {
+  const seen = [];
+  const run = async (state, prompt) => {
+    seen.push({ kind: state.kind, incomingSessionId: state.sessionId, prompt });
+    state.sessionId ??= `worker-${seen.length}`;
+    const failure = replies[seen.length - 1];
+    if (failure) throw failure();
+    return REPORT;
+  };
+  const oldWorker = recordingAdapter([]);
+  oldWorker.run = run;
+  const reviewer = recordingAdapter([]);
+  const agents = { fake1: oldWorker, fake2: reviewer, fake3: { run } };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  const worker = () =>
+    executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), { agents, stdin: stdinPrompt });
+  for (let turn = 1; turn < replies.length; turn += 1) await worker();
+  return { repo, agents, reviewer, seen, worker };
+}
+
+// Usefulness: verifies issue #2543: a latest quota worker turn allows a CLI change and a same-CLI
+// model change without --user-approved, with or without an earlier ok turn, in a new session.
+test.each([
+  ["a CLI change with no ok turn", [quotaFailure], ["--worker", "fake3"]],
+  ["a CLI change after an ok turn", [null, quotaFailure], ["--worker", "fake3"]],
+  ["a model change with no ok turn", [quotaFailure], []],
+  ["a model change after an ok turn", [null, quotaFailure], []],
+])("set-model accepts a quota worker turn for %s", async (_name, replies, cliFlags) => {
+  const run = await startWorkerRun(replies);
+
+  const changed = await setModelOn(
+    run.repo,
+    run.agents,
+    ...cliFlags,
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+
+  expect(changed.exitCode).toBe(0);
+  expect((await run.worker()).exitCode).toBe(0);
+  expect(run.seen.at(-1)).toMatchObject({
+    kind: cliFlags.length ? "fake3" : "fake1",
+    incomingSessionId: null,
+  });
+  expect(run.seen.at(-1).prompt).toContain("Init task:");
+});
+
+// Usefulness: verifies issue #2543: a later worker turn without the field closes the signal, and
+// the refusal names quotaExhausted.
+test("set-model refuses a worker CLI change after a later turn without the quota field", async () => {
+  const run = await startWorkerRun([quotaFailure, () => new Error("other")]);
+
+  const refused = await setModelOn(
+    run.repo,
+    run.agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain(
+    "refusedModel, transient no-route, or quotaExhausted, or --user-approved",
+  );
+});
+
+// Usefulness: verifies issue #2543: a reviewer quota turn after an ok reviewer turn opens no
+// reviewer exception.
+test("set-model refuses a reviewer change after a reviewer quota turn", async () => {
+  const run = await startWorkerRun([null]);
+  let call = 0;
+  run.reviewer.run = async () => {
+    call += 1;
+    if (call === 2) throw quotaFailure();
+    return ACCEPT;
+  };
+  await reviewerTurn(run.repo, run.agents);
+  await reviewerTurn(run.repo, run.agents);
+
+  const refused = await setModel(run.repo, "--reviewer-model", "gpt-6.1-sol");
+
+  expect(refused.exitCode).toBe(1);
+  expect(refused.payload.error).toContain("reviewer completed a turn");
+});
+
 // Usefulness: verifies #2524 worker CLI change accepts no-route with no earlier ok turn.
 test("set-model accepts worker CLI change on no-route with no earlier ok turn", async () => {
   const oldWorker = recordingAdapter([]);

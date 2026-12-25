@@ -242,6 +242,9 @@ const MODEL_REFUSAL_RULE =
 const NO_ROUTE_RULE =
   "- A worker turn ended with a no-route failure: send the same turn again at most two times, then abort and name the no-route failure in the reason.";
 
+const QUOTA_RULE =
+  "- A quota stop ended this turn: do not send the turn again, and abort with the quota stop in the reason.";
+
 const TRANSIENT_DIRTY_WORK_TREE_RULE =
   "- A worker turn ended transiently with a dirty work tree: when the turn is sent again, tell the worker to read `git status` and `git diff` first, then keep and finish the uncommitted edits.";
 
@@ -302,6 +305,8 @@ function resultFieldRules(result, mode) {
     !carriesField(result.mainWorkTreeChanged)
   )
     rules.push(NO_ROUTE_RULE);
+  if (result.quotaExhausted === true && !carriesField(result.mainWorkTreeChanged))
+    rules.push(QUOTA_RULE);
   if (
     result.role === "worker" &&
     carriesField(result.transient) &&
@@ -1040,6 +1045,7 @@ export function resultPrompt({
       "transient",
       "refusal",
       ...(result.role === "worker" ? ["refusedModel"] : []),
+      "quotaExhausted",
       "reviewed",
       "workTree",
       "prChecks",

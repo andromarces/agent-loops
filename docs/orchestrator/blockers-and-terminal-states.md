@@ -22,8 +22,8 @@ Part of the [orchestrator instructions](../orchestrator-instructions.md). Read t
 - `declare-pr` sets the run PR once after init, as the section on declaring a PR
   run states. The caller must pass the stored `--parent-session` id, as for `extend`.
 - A CLI refuses a role model (for example `The 'gpt-6.1' model is not supported`, or a worker error envelope with `refusedModel`): do not resend that turn. Run the command that fits, then dispatch again. It needs an `active` run.
-  - Worker on the same CLI: `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --worker-model <model>`. After an `ok` worker turn, it needs a latest worker turn with `refusedModel` or `transient: "no-route"`, or `--user-approved` after the user approved the change.
-  - Worker on another CLI: the same command with `--worker <cli> --worker-model <model>`. It needs that latest worker turn or `--user-approved` after the user approved the change, with or without an `ok` turn. The target must keep the stored worker restrictions.
+  - Worker on the same CLI: `agent-loop role set-model --cwd "<work tree>" --parent-session "<parent session id>" --worker-model <model>`. After an `ok` worker turn, it needs a latest worker turn with `refusedModel`, `transient: "no-route"`, or `quotaExhausted`, or `--user-approved` after the user approved the change.
+  - Worker on another CLI: the same command with `--worker <cli> --worker-model <model>`. It needs that latest worker turn (`quotaExhausted` included) or `--user-approved` after the user approved the change, with or without an `ok` turn. The target must keep the stored worker restrictions.
   - Reviewer: the same command with `--reviewer-model <model>`, only while the reviewer has no `ok` turn. After one, only the provider-safety rule in [Dispatch error replies](#dispatch-error-replies) allows a change.
   - Ask the user for the model, and for the CLI when it changes. A fallback worker named in the invocation counts as approval and answers it: a model for the same CLI, or a CLI with its model for another CLI.
 - A worker turn that ends `ok` with an unchanged `workTree.head` and a clean work tree is unproven when the prompt asked for a change. After two such turns in a row, ask the user about a model or CLI change. A fallback worker named as above counts as approval, so ask nothing. Only with that approval, run the worker command above that fits, with `--user-approved`.
@@ -69,6 +69,10 @@ tree, not the work in it.
     edits.
   - The provider failures that each adapter marks, and the `transient` value it sets, are in
     [Supported agents](../reference/architecture.md#supported-agents).
+- `"quotaExhausted": true` means the CLI account has no quota left. Do not send the turn again.
+  A `mainWorkTreeChanged` stop comes first. Else keep the run active and the edits in place.
+  - For a worker, use the `set-model` worker command above with a fallback worker that the invocation names, else stop and ask the user.
+  - For a reviewer, stop and ask the user.
 - An error envelope can carry `"refusal": "provider-safety"`. It means the last
   failure event of the turn was a provider safety refusal. The turn charged its step
   and gave no review result. An envelope with this field carries no `transient` field.

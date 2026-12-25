@@ -355,8 +355,8 @@ async function refreshLocal(args, { signal } = {}) {
  * turn starts a new session with the init task again. A CLI change also requires
  * `--reviewer <cli>`, a CLI that an adapter supports, and a model and effort that the new CLI
  * accepts. The worker is another exception: when its latest turn failed with `refusedModel` after an
- * earlier `ok` turn, or with `transient: "no-route"` with or without one, a changed model clears its
- * session id, so the next worker turn starts a new session with the init task. The reviewer session,
+ * earlier `ok` turn, or with `transient: "no-route"` or `quotaExhausted` with or without one, a
+ * changed model clears its session id, so the next worker turn starts a new session with the init task. The reviewer session,
  * the step count, and the turn history stay. A changed `--worker-model` with `--user-approved`
  * also clears the worker session after an `ok` worker turn, when the user approved the change.
  */
@@ -443,12 +443,13 @@ async function setModel(args, { agents = {} } = {}) {
       // A no-route failure can mean that the provider retired the model, so it opens the same
       // worker exception, with or without an earlier `ok` turn. A first failed turn can keep a
       // session id, and that session must not resume on the new model. Other transient classes
-      // keep the exception closed.
-      const afterWorkerNoRoute =
+      // keep the exception closed. An exhausted quota opens it the same way, because the worker
+      // model cannot run.
+      const afterWorkerModelUnavailable =
         roleName === "worker" &&
         latestTurn?.status === "error" &&
-        latestTurn.transient === "no-route";
-      const afterWorkerException = afterWorkerModelRefusal || afterWorkerNoRoute;
+        (latestTurn.transient === "no-route" || latestTurn.quotaExhausted === true);
+      const afterWorkerException = afterWorkerModelRefusal || afterWorkerModelUnavailable;
       // An explicit user approval lets the parent switch the worker model after an ok turn that
       // made no progress. The new session starts with the init task, like the other worker exception.
       const afterApprovedWorkerReset =
@@ -457,6 +458,7 @@ async function setModel(args, { agents = {} } = {}) {
         roleName === "worker" &&
         latestTurn?.status === "error" &&
         (latestTurn.transient === "no-route" ||
+          latestTurn.quotaExhausted === true ||
           (typeof latestTurn.refusedModel === "string" && latestTurn.refusedModel !== ""));
       if (
         roleTurns === null ||
@@ -476,7 +478,7 @@ async function setModel(args, { agents = {} } = {}) {
       }
       if (cliChangedWorker && !(workerCliSignal || args.userApproved === true)) {
         throw new RoleError(
-          "set-model is refused: a worker CLI change needs a latest worker turn with refusedModel or transient no-route, or --user-approved.",
+          "set-model is refused: a worker CLI change needs a latest worker turn with refusedModel, transient no-route, or quotaExhausted, or --user-approved.",
         );
       }
       const nextKind = cliChangedReviewer

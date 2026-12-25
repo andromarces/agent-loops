@@ -331,6 +331,7 @@ export function childDouble({
   workerRefusalModel = null,
   refusalMainWorkTreeChanged = null,
   workerNoRoute = false,
+  workerQuota = false,
   noRouteMainWorkTreeChanged = null,
   mainWorkTreeChanged = null,
   beforeWrite = null,
@@ -416,7 +417,7 @@ export function childDouble({
         },
       );
     }
-    if (workerNoRoute) {
+    if (workerNoRoute || workerQuota) {
       nextEvents.push(
         { type: "action", action: { action: "run_worker" }, stepsUsed: workerOkTurn ? 1 : 0 },
         {
@@ -426,7 +427,7 @@ export function childDouble({
           result: {
             role: "worker",
             status: "error",
-            transient: "no-route",
+            ...(workerQuota ? { quotaExhausted: true } : { transient: "no-route" }),
             ...(noRouteMainWorkTreeChanged === null
               ? {}
               : { mainWorkTreeChanged: noRouteMainWorkTreeChanged }),

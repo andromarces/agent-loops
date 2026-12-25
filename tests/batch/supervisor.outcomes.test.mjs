@@ -1568,6 +1568,44 @@ test("a no-route abort continues with the fallback and a queued item keeps the p
   }
 });
 
+// Usefulness: verifies issue #2543: a quota abort starts no fallback worker model, unlike a
+// no-route abort.
+test("a quota abort starts no fallback worker model", async () => {
+  const repo = await batchRepo();
+  const prepared = await preparedFor(repo, [1], {
+    loops: 1,
+    worker: "opencode",
+    workerModel: "p/m1",
+    fallbackWorkerModel: "p/m2",
+  });
+  const failed = childDouble({
+    exitCode: 1,
+    steps: 2,
+    workerOkTurn: true,
+    workerQuota: true,
+    abort: "quota stop",
+    pr: 42,
+  });
+  try {
+    const { summary } = await runBatch({
+      prepared,
+      runsRoot: join(prepared.workTreeRoot, "runs"),
+      gh: fakeGh(),
+      deps: {
+        ...fakeGitDeps,
+        reconcileLoop: async () => ({ status: "resume", reason: null, pr: 42 }),
+        notifier: noNotify,
+        spawn: failed.spawn,
+        installSignal: false,
+      },
+    });
+    expect(failed.calls).toHaveLength(1);
+    expect(summary.loops[0]).toMatchObject({ status: "failed", reason: "aborted" });
+  } finally {
+    await cleanupRepo();
+  }
+});
+
 // Usefulness: verifies a no-route fallback that another loop refused before the final store read
 // does not start, restores the checkpoint, and leaves the loop failed with the abort outcome.
 test("a no-route fallback that another loop refuses does not start", async () => {

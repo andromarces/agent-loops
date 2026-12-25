@@ -2,7 +2,9 @@
 
 ## Status
 
-accepted
+partially-superseded
+
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's reset-text and reset-code rules, for a terminal `provider.quota` event. Every other error type and every other decision, consequence, and alternative stay in force.
 
 ## Supersedes
 

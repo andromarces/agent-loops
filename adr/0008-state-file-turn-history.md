@@ -16,6 +16,8 @@ Partially superseded by [ADR 0255: Track role context use and recover from a con
 
 The rest of the entry shape, the status values, the append points, the recovery entry, decision 5's recovery accounting and no-truncation rule, decisions 3, 4, 6 to 10, and every other consequence stay in force.
 
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 1's entry shape, which gains `quotaExhausted: true` on a failed turn. The rest of the entry shape and every other decision and consequence stay in force.
+
 ## Date
 
 2026-09-28

@@ -5,6 +5,7 @@ import {
   asSessionId,
   keepFailedSessionId,
   markCapacityFailure,
+  markQuotaExhausted,
   reportText,
   setMainLoopUsage,
   turnExecOptions,
@@ -12,17 +13,19 @@ import {
 
 // agy 1.4.12 writes one machine line to stderr for a failed turn: `AGY_ERROR: {...}`. Its
 // `short_error` field opens with the provider status and code, for example
-// `UNAVAILABLE (code 529): ...`. A provider capacity reply carries code 529.
+// `UNAVAILABLE (code 529): ...`. A provider capacity reply carries code 529. A quota reply carries
+// `status` `RESOURCE_EXHAUSTED` and `retryable` false.
 const AGY_ERROR_PREFIX = "AGY_ERROR: ";
 const CAPACITY_SHORT_ERROR = /^(?:[A-Z_]+ )?\(code 529\): /;
 
 /**
- * Marks a failed turn whose terminal failure is a provider capacity reply. The terminal failure is
- * the last complete `AGY_ERROR` line, so an earlier failure followed by another cause is never
- * marked. A truncated or malformed line is dropped, so an earlier line stays decisive.
+ * Marks a failed turn whose terminal failure is an exhausted quota or a provider capacity reply.
+ * The terminal failure is the last complete `AGY_ERROR` line, so an earlier failure followed by
+ * another cause is never marked. A truncated or malformed line is dropped, so an earlier line stays
+ * decisive. The quota check comes first, so one turn never gets both marks.
  * @param {unknown} err the error `exec` threw
  */
-function flagCapacityFailure(err) {
+function flagTerminalFailure(err) {
   const payloads = String(err?.stderr ?? "")
     .split(/\r?\n/)
     .filter((line) => line.startsWith(AGY_ERROR_PREFIX))
@@ -33,8 +36,11 @@ function flagCapacityFailure(err) {
       // not parse is dropped, so an earlier capacity line never becomes decisive.
       return payload === null && text.trim() !== "null" ? [] : [payload];
     });
-  const shortError = payloads.at(-1)?.short_error;
-  if (typeof shortError === "string" && CAPACITY_SHORT_ERROR.test(shortError)) {
+  const terminal = payloads.at(-1);
+  const shortError = terminal?.short_error;
+  if (terminal?.status === "RESOURCE_EXHAUSTED" && terminal.retryable === false) {
+    markQuotaExhausted(err);
+  } else if (typeof shortError === "string" && CAPACITY_SHORT_ERROR.test(shortError)) {
     markCapacityFailure(err);
   }
 }
@@ -74,7 +80,7 @@ export async function runAgy(state, prompt, options = {}) {
     // A failed turn can print a result object with an empty `conversation_id`. Keep a non-empty one on a
     // first turn; keepFailedSessionId never replaces an id already on the state.
     keepFailedSessionId(state, tryParseJson(err?.stdout ?? "")?.conversation_id);
-    flagCapacityFailure(err);
+    flagTerminalFailure(err);
     throw err;
   }
   const result = parseJson(stdout, "Antigravity CLI");

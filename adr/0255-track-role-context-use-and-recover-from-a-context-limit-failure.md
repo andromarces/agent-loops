@@ -2,11 +2,13 @@
 
 ## Status
 
-accepted
+partially-superseded
 
 Partially supersedes [ADR 0008: Keep the turn history in the state file](0008-state-file-turn-history.md), decision 1. A failed turn entry now carries `errorKind: "context-limit"` when the adapter classifies the failure.
 
 Partially supersedes [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md), decision 4. The one-rerun rule gains a context-limit case. The missing-session rerun rule stays in force.
+
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's OpenCode context-limit classification, for a terminal `provider.quota` event. Every other error type, the recovery rules, and every other decision, consequence, and alternative stay in force.
 
 ## Date
 
