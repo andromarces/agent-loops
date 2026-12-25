@@ -54,6 +54,15 @@ A working directory match was also examined. Probed on Windows 11 Pro 10.0.26220
   5. After the refusal, the state directory held only `state.json`, and `session-runs` held only the first parent session. The init archived and wrote nothing.
   6. The `ps` read ended in 20 ms with exit 0.
   7. The probe ended the orphan tree by exact pid.
+- Windows record with a real forced end (issue #697, item of the Windows checklist of issue #709, probe on 2026-12-25 UTC). Host: Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, Claude Code 2.1.358, Git 2.56.1.windows.1, commit `fb722f48`. The work tree was a disposable Git repository under the temporary directory, `AGENT_LOOP_RUNS_ROOT` named a directory beside it, and every role used `haiku`. The driver removed the `CLAUDE*` variables of its own session from the probe environment.
+  1. A worker turn of `role dispatch` on `claude` ran one long `Bash` call, `node -e "setTimeout(()=>{},150000)"`. The process table listed the `claude -p --session-id <id>` child.
+  2. `taskkill /F /PID <pid>` on the dispatch process only, without `/T`, exited 0. The dispatch process exited 1.
+  3. The first check, after a 1.5 s wait, found no `claude` process with the id, and the `claude` pid was gone. Three `bash.exe`, one `node.exe` (the delay), and one `conhost.exe` of the `Bash` call stayed alive.
+  4. `role abort` exited 0 with `{"status":"ok","lifecycle":"aborted"}`.
+  5. A fresh `role dispatch` init in the same work tree exited 0 while those five processes ran. It archived the aborted state and ran a worker turn under a new session id. Those processes pass no id through a session flag, so the check of decision 2 does not find them.
+  6. The probe ended the five processes by exact pid.
+  - The forced end left no `claude` orphan, so the init refusal against a real orphan is not verified on Windows.
+  - Supplementary sample with a holder that the probe started, not an orphan. A second run had a force-ended dispatch, a resumed turn, and `role abort`. The probe then started `claude -p --resume <id>` on the recorded worker id. A fresh init exited 1 with `init: the worker session <id> is held by process <pid>, a leftover of an earlier run. End that process, or wait for it to finish, and run again.`, with the pid of that holder. The state directory kept only `state.json`, and the lifecycle stayed `aborted`. The holder had the same pid and creation time before and after the call. Control: after the holder ended, the same init exited 0 and archived the state.
 - Live SIGINT during the init process-table read on macOS, 2026-11-02 (decision 1). Host: macOS 27.2 (Darwin 27.2.0, arm64), build 26B123, Node v27.0.0-alpha.0.0.0, agent-loop source `7274986`. The record holds `sw_vers -productVersion` 27.2, the build, the source revision, and the shell identity. It holds the environment fields `AGENT_LOOP_TEST_SLOT_HELD`, `AGENT_LOOP_RUNS_ROOT`, `AGENT_LOOP_SESSION_RECORDS_ROOT`, `AGENT_LOOP_TEST_SLOTS_ROOT`, `TMPDIR`, and `PATH_prefix`. A logging `ps` shim on `PATH` slept 6 s and wrote its pid, parent pid, start time, and arguments to a file. The probe waited for the shim line with `-eo pid=,command=`, the holder read, then sent one SIGINT to the dispatch pid.
   - The disposable repository held an aborted state with the earlier Claude session id `c0d06c61-d46d-4108-9e46-da71ba4ed809`, so the init read the table.
   - The dispatch pid was 54529, and the shim pid 54546 was alive at the signal time `2026-11-01T21:15:59.794Z`.
@@ -62,7 +71,7 @@ A working directory match was also examined. Probed on Windows 11 Pro 10.0.26220
   - The observed descendants were pids 54546 and 54548. Each had `alive: false` at a fresh check 300 ms after the exit.
   - Mutant: a source copy with the `isCanceled` branch of `errorResult` removed exited 1 with `process table read was canceled`. The check failed as required.
 - Not verified:
-  - A real `claude` orphan of a hard-killed `role dispatch` on Windows and Linux.
+  - A real `claude` orphan of a hard-killed `role dispatch` on Linux. On Windows, the forced end of the dispatch process left no `claude` process (Windows record above), so the init did not run against a real orphan.
   - The npm package layout of Claude Code.
   - A Linux process table.
   - The Windows bound of the read.
@@ -87,6 +96,7 @@ Andro Marces
 
 - [Issue #673](https://github.com/andromarces/agent-loops/issues/673)
 - [Issue #647](https://github.com/andromarces/agent-loops/issues/647)
+- [Issue #709: Verification checklist: Windows](https://github.com/andromarces/agent-loops/issues/709)
 - [PR #680: Refuse role init while a live process holds an earlier Claude session](https://github.com/andromarces/agent-loops/pull/680)
 - [ADR 0031: Refuse --continue-from and --resume-interrupted while a live process holds a Claude session](0031-refuse-continue-from-and-resume-interrupted-while-a-live-process-holds-a-claude-session.md)
 - [ADR 0027: Save the session id of an in-tree transcript outside the work tree](0027-save-the-session-id-of-an-in-tree-transcript-outside-the-work-tree.md)
