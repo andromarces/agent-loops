@@ -1622,3 +1622,41 @@ test("set-model accepts worker CLI change with --user-approved and no earlier ok
     sessionId: null,
   });
 });
+
+// Usefulness: verifies #2524 CLI change clears stale resolved model fields from the old CLI.
+test("set-model clears resolved model fields on a worker CLI change", async () => {
+  const worker = recordingAdapter([]);
+  worker.run = async (state) => {
+    state.sessionId ??= "worker-old";
+    throw noRouteFailure();
+  };
+  const newWorker = {
+    async run(state) {
+      state.sessionId = "worker-new";
+      return REPORT;
+    },
+  };
+  const agents = { fake1: worker, fake2: recordingAdapter([]), fake3: newWorker };
+  const { repo } = await startRun({ initFlags: ["--worker-model", "gpt-6.1"], agents });
+  await executeRoleCommand(withRepo(dispatchArgv([], "worker"), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const { stateFile } = statePaths({ cwd: repo });
+  const seeded = await readRepoState(repo);
+  seeded.roles.worker.resolvedModel = "old/model";
+  seeded.roles.worker.resolvedModelSource = "init";
+  await writeState(stateFile, seeded);
+  const changed = await setModelOn(
+    repo,
+    agents,
+    "--worker",
+    "fake3",
+    "--worker-model",
+    "gpt-6.1-sol",
+  );
+  expect(changed.exitCode).toBe(0);
+  const after = await readRepoState(repo);
+  expect(after.roles.worker.resolvedModel).toBeUndefined();
+  expect(after.roles.worker.resolvedModelSource).toBeUndefined();
+});

@@ -67,6 +67,8 @@ ADR 0183 already allows a reviewer CLI switch after a provider-safety refusal.
 5. **New session.** A successful worker CLI change clears the worker session and its conversation marks.
    The next worker turn starts a new session with the init task.
    The reviewer session, `stepsUsed`, turn history, and PR stay unchanged.
+   `keptTurnEndPids` stays in role state and in the next turn role object.
+   ADR 0240 decisions 6 and 8 need it there, and no adapter reads it.
 6. **Record and scope.** A CLI change appends `{role:"worker", from, to, at}` to `cliChanges` and returns `kind` and `previousKind`.
    A refused call writes no state.
    Worker and reviewer change flags in one call stay refused.
@@ -92,7 +94,20 @@ Andro Marces
 
 - [Issue #2524: Let the parent switch the worker CLI on the same run](https://github.com/andromarces/agent-loops/issues/2524)
 - [Pull request #2530: feat: allow worker CLI switch in set-model](https://github.com/andromarces/agent-loops/pull/2530)
+- [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md)
+- [ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md)
+- [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md)
 - [ADR 0183: Let the parent switch the reviewer CLI after a provider-safety refusal](0183-let-the-parent-switch-the-reviewer-cli-after-a-provider-safety-refusal.md)
+- [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md)
+- [ADR 0276: Classify a no-route worker failure and a go-active reply](0276-classify-a-no-route-and-a-go-active-worker-reply.md)
 - [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md)
-- Implementation: `src/role/index.mjs`, `src/role/args.mjs`, `src/help.mjs`, `docs/orchestrator/blockers-and-terminal-states.md`, `docs/reference/role.md`
+- [ADR 0240: Warn for a kept pid of an earlier turn end on POSIX](0240-warn-for-a-kept-pid-of-an-earlier-turn-end-on-posix.md)
+- [Implementation: set-model](../src/role/index.mjs)
+- [Implementation: role args](../src/role/args.mjs)
+- [Implementation: help](../src/help.mjs)
+- [Implementation: orchestrator blockers](../docs/orchestrator/blockers-and-terminal-states.md)
+- [Implementation: starting a run](../docs/orchestrator/starting-a-run.md)
+- [Implementation: role reference](../docs/reference/role.md)
+- [Test: set-model](../tests/role/index.set-model.test.mjs)
+- [Test: kept pid warning after dispatch](../tests/role/dispatch.kept-pids.test.mjs)
 - [ADR Index](README.md)

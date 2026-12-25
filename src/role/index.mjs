@@ -569,6 +569,8 @@ async function setModel(args, { agents = {} } = {}) {
         delete role.bodyEditRulesPending;
         delete role.taskSentTo;
         delete role.timeoutWorkerNotePending;
+        delete role.resolvedModel;
+        delete role.resolvedModelSource;
       }
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
