@@ -1225,7 +1225,8 @@ function canonicalJson(value) {
 function canonicalSync(target, p, platform) {
   let resolved = p.resolve(target);
   try {
-    resolved = realpathSync(resolved);
+    // Use realpathSync.native so Windows 8.3 short names (e.g. RUNNER~1) and symlinks match.
+    resolved = realpathSync.native(resolved);
   } catch {
     // Keep lexical path when absent or running with a synthetic platform path.
   }
