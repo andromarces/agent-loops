@@ -304,8 +304,8 @@ test("killLiveTrees ends a live child that ignores SIGTERM", async () => {
   const dir = await mkdtemp(join(tmpdir(), "exec-tree-force-"));
   const pidFile = join(dir, "child.pid");
   const script =
-    'require("fs").writeFileSync(process.argv[1], String(process.pid));' +
-    'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);';
+    'process.on("SIGTERM", () => {});' +
+    'require("fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);';
   const subprocess = killTreeOnExit(
     execa(process.execPath, ["-e", script, pidFile], {
       reject: false,
