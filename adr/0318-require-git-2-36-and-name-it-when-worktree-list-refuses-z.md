@@ -44,6 +44,7 @@ Andro Marces
 ## Links
 
 - [Issue #2545](https://github.com/andromarces/agent-loops/issues/2545)
+- [Pull request #2548](https://github.com/andromarces/agent-loops/pull/2548)
 - [ADR 0018](0018-copy-local-files-into-a-linked-run-work-tree.md)
 - [ADR 0073](0073-lock-the-work-tree-of-an-active-run.md)
 - Implementation: `readWorkTreeList` in `src/lib/git-read.mjs`, and its callers in `src/lib/work-tree-layout.mjs`, `src/batch/git.mjs`, and `src/batch/args.mjs`
