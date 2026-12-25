@@ -271,7 +271,9 @@ function spellings(path, platform, failures, related = () => false) {
  * `os.tmpdir()` with a private directory when the runtime creates one, so the temporary
  * directories that the turn inherited count too. On Windows, `%LOCALAPPDATA%\bun-temp` is an
  * optional bunx root only, which adds matches but no refusal. An unset, empty, or relative
- * `LOCALAPPDATA` adds no root.
+ * `LOCALAPPDATA` adds no root. On Windows, Bun reads `TMPDIR`, then `TMP`, then `TEMP`
+ * for its temporary directory (https://bun.com/docs/runtime/environment-variables). Each
+ * absolute value is an optional bunx root.
  */
 function temporaryRoots() {
   const { valid, paths } = readInheritedTmpdirs();
@@ -279,8 +281,14 @@ function temporaryRoots() {
   const localAppData = process.platform === "win32" ? process.env.LOCALAPPDATA : undefined;
   const bunTemp =
     localAppData && win32.isAbsolute(localAppData) ? win32.join(localAppData, "bun-temp") : null;
+  const bunWindowsTemps =
+    process.platform === "win32"
+      ? [process.env.TMPDIR, process.env.TMP, process.env.TEMP].filter(
+          (value) => typeof value === "string" && win32.isAbsolute(value),
+        )
+      : [];
   // An invalid list hides the ancestors, so `invalid` makes the check refuse every root.
-  return { yarn, bunx: [...yarn, "/tmp"], bunTemp, invalid: !valid };
+  return { yarn, bunx: [...yarn, "/tmp"], bunTemp, bunWindowsTemps, invalid: !valid };
 }
 
 /**
@@ -386,7 +394,7 @@ function optionalRootSpellings(root, platform) {
  * canonicalized (a realpath error other than a missing path) is refused.
  * @param {string} packageRoot
  * @param {NodeJS.Platform} [platform]
- * @param {{ bunx: string[], yarn: string[], bunTemp?: string | null, invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `bunTemp` only adds bunx matches. `invalid` refuses every root.
+ * @param {{ bunx: string[], yarn: string[], bunTemp?: string | null, bunWindowsTemps?: string[], invalid?: boolean }} [tempRoots] Temporary roots to compare against, for tests. `bunTemp` and `bunWindowsTemps` only add bunx matches. `invalid` refuses every root.
  */
 export function isEphemeralPackageRoot(
   packageRoot,
@@ -405,9 +413,6 @@ const EPHEMERAL = { kind: "ephemeral" };
 function packageRootRefusal(packageRoot, platform, tempRoots) {
   const failures = { unreadable: null };
   if (tempRoots.invalid === true) return EPHEMERAL;
-  // The optional root only adds matches. Its own failures are dropped, so it cannot refuse a
-  // package root or name a folder in another refusal.
-  const bunTemp = tempRoots.bunTemp ? optionalRootSpellings(tempRoots.bunTemp, platform) : [];
   // `isEphemeralPackageRoot` also looks at each prefix of the package root once, before the first
   // canonicalization. It refuses when a prefix that this look saw is missing at the second check.
   const seen = presentPrefixes(packageRoot, platform);
@@ -416,6 +421,12 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
   // first check. A second check must give the same spellings. A rename or delete that lands after
   // that first canonicalization has read the affected segment refuses the install.
   const initial = canonicalPath(packageRoot, platform, failures);
+  // The optional roots only add matches. Their own failures are dropped, so they cannot refuse a
+  // package root or name a folder in another refusal.
+  const bunTemp = tempRoots.bunTemp ? optionalRootSpellings(tempRoots.bunTemp, platform) : [];
+  const bunWindowsTemps = (tempRoots.bunWindowsTemps ?? []).flatMap((root) =>
+    optionalRootSpellings(root, platform),
+  );
   // A path that cannot be resolved is a runner cache only when a spelling of it shows the layout,
   // under a temporary root as given or as its realpath resolves it.
   const unresolved = () => {
@@ -424,7 +435,10 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
       ...roots,
       ...roots.map((root) => canonicalPath(root, platform, failures)),
     ];
-    const roots = { bunx: [...resolve(tempRoots.bunx), ...bunTemp], yarn: resolve(tempRoots.yarn) };
+    const roots = {
+      bunx: [...resolve(tempRoots.bunx), ...bunTemp, ...bunWindowsTemps],
+      yarn: resolve(tempRoots.yarn),
+    };
     roots.bunx = roots.bunx.filter(Boolean);
     roots.yarn = roots.yarn.filter(Boolean);
     const candidates = [
@@ -454,7 +468,7 @@ function packageRootRefusal(packageRoot, platform, tempRoots) {
   const rootSegments = [...bunx.flat(), ...yarn.flat()].map((root) =>
     splitPath(root.toLowerCase()),
   );
-  const matchedBunx = [...bunx.flat(), ...bunTemp];
+  const matchedBunx = [...bunx.flat(), ...bunTemp, ...bunWindowsTemps];
   const related = (dir) => {
     const segments = splitPath(dir.toLowerCase());
     return rootSegments.some((root) => startsWith(root, segments) || startsWith(segments, root));

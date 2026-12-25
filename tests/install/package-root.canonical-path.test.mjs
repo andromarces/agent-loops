@@ -609,6 +609,68 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
+// Usefulness: verifies #2513 review — a package link repointed during the first optional-root lookup is refused.
+test("a package link repointed during the first optional-root lookup is refused", async () => {
+  for (const key of ["bunTemp", "bunWindowsTemps"]) {
+    const base = await scratch();
+    const tempRoot = join(base, "temproot");
+    const optionalRoot = join(base, "optional-root");
+    await mkdir(join(tempRoot, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    await mkdir(optionalRoot, { recursive: true });
+    const packageLink = join(base, "package-link");
+    await symlink(join(tempRoot, ...BUNX_LAYOUT, "pkg"), packageLink, LINK_TYPE);
+    const stableLink = join(base, "stable-link");
+    await symlink(stable, stableLink, LINK_TYPE);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    roots[key] = key === "bunWindowsTemps" ? [optionalRoot] : optionalRoot;
+    expect(isEphemeralPackageRoot(packageLink, process.platform, roots), `${key} before`).toBe(
+      true,
+    );
+
+    let repointed = false;
+    realpathMock.fail = (path) => {
+      if (!repointed && path.startsWith(optionalRoot)) {
+        rmSync(packageLink);
+        renameSync(stableLink, packageLink);
+        repointed = true;
+      }
+      return false;
+    };
+    expect(isEphemeralPackageRoot(packageLink, process.platform, roots), `${key} during`).toBe(
+      true,
+    );
+    realpathMock.fail = null;
+  }
+});
+
+// Usefulness: verifies #2513 review — a package alias removed during the first optional-root lookup is refused.
+test("a package alias removed during the first optional-root lookup is refused", async () => {
+  const base = await scratch();
+  const tempRoot = join(base, "temproot");
+  const bunTemp = join(base, "bun-temp-root");
+  await mkdir(join(tempRoot, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+  await mkdir(bunTemp, { recursive: true });
+  const layoutLink = join(base, "linkedlayout");
+  await symlink(join(tempRoot, BUNX_LAYOUT[0]), layoutLink, LINK_TYPE);
+  const viaLink = join(layoutLink, ...BUNX_LAYOUT.slice(1), "pkg");
+  await mkdir(viaLink, { recursive: true });
+  const roots = { bunx: [tempRoot], yarn: [tempRoot], bunTemp };
+  expect(isEphemeralPackageRoot(viaLink, process.platform, roots), "before").toBe(true);
+
+  let removed = false;
+  realpathMock.fail = (path) => {
+    if (!removed && path.startsWith(bunTemp)) {
+      renameSync(layoutLink, join(base, "renamedlayout"));
+      removed = true;
+    }
+    return false;
+  };
+  expect(isEphemeralPackageRoot(viaLink, process.platform, roots), "during").toBe(true);
+  realpathMock.fail = null;
+});
+
 // Usefulness: verifies #1077 — a link spelling of a runner layout that is renamed away as the first canonicalization starts still refuses, because an earlier look saw the link, while a missing stable path stays accepted.
 test("a link spelling that vanishes before the first canonicalization is refused", async () => {
   const base = await scratch();
@@ -959,3 +1021,58 @@ test("windows accepts a case-different npx or dlx look-alike outside the cache l
     expect(isEphemeralPackageRoot(packageRoot, "win32", temp), packageRoot).toBe(false);
   }
 });
+
+// Usefulness: verifies #2513 — a bunx layout under a Windows Bun temporary root is refused and a stable root is not.
+test("a bunx layout under a Windows Bun temporary root is refused", () => {
+  const roots = {
+    TMPDIR: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-tmpdir",
+    TMP: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-tmp",
+    TEMP: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-temp",
+  };
+  for (const [name, root] of Object.entries(roots)) {
+    const temp = { bunx: [], yarn: [], bunWindowsTemps: [root] };
+    const packageRoot = [root, ...BUNX_LAYOUT, "pkg"].join("\\");
+    expect(isEphemeralPackageRoot(packageRoot, "win32", temp), name).toBe(true);
+    const stable = ["C:", "Projects", "stable", "pkg"].join("\\");
+    expect(isEphemeralPackageRoot(stable, "win32", temp), `${name} stable`).toBe(false);
+  }
+});
+
+// Usefulness: verifies #2513 — on Windows the environment read treats each absolute TMPDIR, TMP, and TEMP value as a bunx root.
+test.skipIf(process.platform !== "win32")(
+  "on Windows the environment read treats each absolute TMPDIR, TMP, and TEMP value as a bunx root",
+  async () => {
+    const base = await scratch();
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    const saved = {
+      TMPDIR: process.env.TMPDIR,
+      TMP: process.env.TMP,
+      TEMP: process.env.TEMP,
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+    };
+    try {
+      for (const name of ["TMPDIR", "TMP", "TEMP"]) {
+        const root = join(base, `bun-${name.toLowerCase()}`);
+        await mkdir(join(root, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+        process.env.TMPDIR = name === "TMPDIR" ? root : base;
+        process.env.TMP = name === "TMP" ? root : base;
+        process.env.TEMP = name === "TEMP" ? root : base;
+        delete process.env.LOCALAPPDATA;
+        const packageRoot = join(root, ...BUNX_LAYOUT, "pkg");
+        expect(installRefusal(packageRoot), name).toBe(EPHEMERAL_ROOT_MESSAGE);
+        expect(installRefusal(stable), `${name} stable`).toBe(null);
+      }
+      process.env.TMPDIR = "relative";
+      delete process.env.TMP;
+      process.env.TEMP = join(base, "missing-temp");
+      delete process.env.LOCALAPPDATA;
+      expect(installRefusal(stable), "relative or missing").toBe(null);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  },
+);
