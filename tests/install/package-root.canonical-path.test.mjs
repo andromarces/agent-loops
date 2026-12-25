@@ -609,6 +609,42 @@ test.skipIf(process.platform !== "win32")(
   },
 );
 
+// Usefulness: verifies #2513 review — a package link repointed during the first optional-root lookup is refused.
+test("a package link repointed during the first optional-root lookup is refused", async () => {
+  for (const key of ["bunTemp", "bunWindowsTemps"]) {
+    const base = await scratch();
+    const tempRoot = join(base, "temproot");
+    const optionalRoot = join(base, "optional-root");
+    await mkdir(join(tempRoot, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    await mkdir(optionalRoot, { recursive: true });
+    const packageLink = join(base, "package-link");
+    await symlink(join(tempRoot, ...BUNX_LAYOUT, "pkg"), packageLink, LINK_TYPE);
+    const stableLink = join(base, "stable-link");
+    await symlink(stable, stableLink, LINK_TYPE);
+    const roots = { bunx: [tempRoot], yarn: [tempRoot] };
+    roots[key] = key === "bunWindowsTemps" ? [optionalRoot] : optionalRoot;
+    expect(isEphemeralPackageRoot(packageLink, process.platform, roots), `${key} before`).toBe(
+      true,
+    );
+
+    let repointed = false;
+    realpathMock.fail = (path) => {
+      if (!repointed && path.startsWith(optionalRoot)) {
+        rmSync(packageLink);
+        renameSync(stableLink, packageLink);
+        repointed = true;
+      }
+      return false;
+    };
+    expect(isEphemeralPackageRoot(packageLink, process.platform, roots), `${key} during`).toBe(
+      true,
+    );
+    realpathMock.fail = null;
+  }
+});
+
 // Usefulness: verifies #2513 review — a package alias removed during the first optional-root lookup is refused.
 test("a package alias removed during the first optional-root lookup is refused", async () => {
   const base = await scratch();
