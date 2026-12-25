@@ -43,6 +43,7 @@ Andro Marces
 ## Links
 
 - [Issue #2540: Let the body-lock append form add a blank line before a new section](https://github.com/andromarces/agent-loops/issues/2540)
+- [Pull request #2547](https://github.com/andromarces/agent-loops/pull/2547)
 - [ADR 0271: Add a file input to the body-lock append form](0271-add-a-file-input-to-the-body-lock-append-form.md)
 - [ADR 0238: Add an append mode to body-lock](0238-add-an-append-mode-to-body-lock.md)
 - [ADR 0208: Hold a machine-wide lock for one issue or pull request body](0208-machine-wide-lock-for-one-issue-or-pull-request-body.md)
