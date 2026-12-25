@@ -766,7 +766,7 @@ const OVERLOAD_ERROR = {
 };
 
 // The plain rate limit and the quota that the same probe server answered, so a 429 with another
-// structured code or type stays unmarked (issue #1614).
+// structured code or type gets no `transient` (issue #1614).
 const PLAIN_RATE_LIMIT_ERROR = {
   type: "provider.rate-limit",
   message: "Too many requests, please slow down.",
@@ -795,8 +795,8 @@ test("opencode marks a provider overload rate limit transient", async () => {
   expect(caught.transient).toBe("capacity");
 });
 
-// Usefulness: verifies requirement "a provider.quota event stays unmarked" (issue #1614), because a
-// retry does not fix an exhausted quota.
+// Usefulness: verifies requirement "a provider.quota event gets no `transient`" (issue #1614),
+// because a retry does not fix an exhausted quota.
 test("opencode does not mark a provider quota failure transient", async () => {
   vi.mocked(exec).mockRejectedValueOnce(failedTurn(errorEvent(QUOTA_ERROR)));
 
@@ -822,9 +822,10 @@ const classesOf = ({ quotaExhausted, transient, refusal, refusedModel, errorKind
 // class, also when its message reads as a context limit or a reset.
 test.each([
   ["the recorded quota event", QUOTA_ERROR, {}],
+  // A 429 status alone rules out a context limit, so the context-limit cases carry no status.
   [
     "context-limit text",
-    { ...QUOTA_ERROR, message: "prompt is too long: 9 tokens > 1 maximum" },
+    { ...QUOTA_ERROR, status: undefined, message: "prompt is too long: 9 tokens > 1 maximum" },
     {},
   ],
   ["reset text", { ...QUOTA_ERROR, message: "read ECONNRESET" }, {}],
@@ -841,7 +842,7 @@ test.each([
   ["exit 143", QUOTA_ERROR, 143],
   [
     "exit 143 with context-limit text",
-    { ...QUOTA_ERROR, message: "prompt is too long: 9 tokens > 1 maximum" },
+    { ...QUOTA_ERROR, status: undefined, message: "prompt is too long: 9 tokens > 1 maximum" },
     143,
   ],
 ])("opencode sets no class for a quota event on %s", async (_name, error, exitCode) => {

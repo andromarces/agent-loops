@@ -18,7 +18,7 @@ Partially superseded by [ADR 0282: Order the main work tree owner stop before th
 
 Partially superseded by [ADR 0288: Switch the worker model after repeated worker timeouts](0288-switch-the-worker-model-after-repeated-worker-timeouts.md). The replaced rule is decision 7's sentence that only a loop's own final-aborted worker refusal, or its own final-aborted no-route turn, grants fallback to a loop with an earlier attempt. Its own two consecutive worker timeouts in the running child also switch that loop to the fallback model, with no abort. Every other rule stays in force.
 
-Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's rule on the worker turns that open and close the `set-model` exception, and the consequence that lists those classes, for a latest worker turn with `quotaExhausted`. The batch, headless, and `--continue-from` rules and every other decision, consequence, and alternative stay in force.
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's rule on the worker turns that open and close the `set-model` exception, the consequence that lists those classes, for a latest worker turn with `quotaExhausted`, and decision 5's rule that a reviewer result prompt keeps its former bytes, for a reviewer result with `quotaExhausted`. The batch, headless, and `--continue-from` rules and every other decision, consequence, and alternative stay in force.
 
 ## Superseded by
 

@@ -17,6 +17,7 @@ Every `agent-loop role` run keeps its own turn history.
   otherwise), the head the reviewer turn reviewed (`null` otherwise), and the
   turn time. A failed turn also holds the provider `refusal` class when it has
   one, so a later call can tell a provider-safety refusal from another failure.
+  A turn that a quota stop ended holds `quotaExhausted: true`.
   Report and response text stay out of the entries.
 - `status` is `ok`, `error`, or `interrupted`. An `interrupted` entry is a turn
   whose step was charged but whose outcome is unknown: no child result was ever

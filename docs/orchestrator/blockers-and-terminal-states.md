@@ -2,7 +2,7 @@
 
 Part of the [orchestrator instructions](../orchestrator-instructions.md). Read this when a run is blocked, interrupted, or halted; a step limit stops it; a CLI refuses a role model; `declare-pr` runs; a dispatch envelope has `status: "error"`, `transient`, or `refusal`; an `ok` worker turn left `workTree.head` unchanged and the work tree clean although the prompt asked for a change; or before you abort over a refused `--cwd`.
 
-- Blocker or `interrupted` lifecycle: call
+- Blocker other than a `quotaExhausted` stop, or `interrupted` lifecycle: call
   `agent-loop role abort --cwd "<work tree>" --reason "<explanation>"` and
   report the unresolved condition. Never repeat an uncertain turn without a
   maintainer decision.

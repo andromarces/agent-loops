@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's reset-text and reset-code rules, for a terminal `provider.quota` event. Every other error type and every other decision, consequence, and alternative stay in force.
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 3's reset-text and reset-code rules, and the statements in decisions 2, 3, and 4 and in the non-transport consequence that such a failure stays unmarked, for a terminal `provider.quota` event. A terminal `provider.quota` event still gets no `transient`. Such an event on a shutdown exit of 130 or 143, and a turn with a timeout, cancel, or signal, stay unmarked. Every other error type and every other decision, consequence, and alternative stay in force.
 
 ## Supersedes
 

@@ -2845,6 +2845,11 @@ test("the dispatch error replies state the parent action for a quota stop", asyn
     ?.split(/\r?\n\r?\n/)[0]
     .replace(/\s+/g, " ");
   expect(rule).toBeDefined();
+  const abort = text
+    .split(/\r?\n(?=- )/)
+    .find((bullet) => bullet.includes("agent-loop role abort --cwd"))
+    ?.replace(/\s+/g, " ");
+  expectRule(abort, /Blocker other than a `quotaExhausted` stop, or `interrupted` lifecycle: call/);
   expectRule(rule, /CLI account has no quota left/i);
   expectRule(rule, /Do not send the turn again/i);
   expectRule(rule, /`mainWorkTreeChanged` stop comes first/i);

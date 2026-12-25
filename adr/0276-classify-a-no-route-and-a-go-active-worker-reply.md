@@ -8,7 +8,7 @@ Partially superseded by [ADR 0313: Let the parent switch the worker model after 
 
 Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced parts are decision 4 and decision 6, only for the interactive path that allows a worker CLI change with `--worker-model`. Every other decision, consequence, and alternative stays in force.
 
-Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 2's rule that a `provider.quota` reply keeps its present class, decision 3's rule that other `turns` entries stay unchanged, and decision 4 as it limits the interactive `set-model` exception. A `provider.quota` reply still gets no `transient` and no `refusedModel`. Decision 4's `--continue-from` rules, the batch rules, and every other decision, consequence, and alternative stay in force.
+Partially superseded by [ADR 0322: Give a quota stop its own envelope field and parent rule](0322-give-a-quota-stop-its-own-envelope-field.md). The replaced part is decision 2's rule that a `provider.quota` reply keeps its present class, decision 3's rule that other `turns` entries stay unchanged, decision 4 as it limits the interactive `set-model` exception, and decision 5's rule that a reviewer result and every other result keep their exact bytes, for a result with `quotaExhausted`. A `provider.quota` reply still gets no `transient` and no `refusedModel`. Decision 4's `--continue-from` rules, the batch rules, and every other decision, consequence, and alternative stay in force.
 
 ## Supersedes
 
