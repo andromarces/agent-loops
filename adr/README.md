@@ -233,7 +233,7 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0297 — [Reclaim a dead batch claim whose owner store is gone](0297-reclaim-a-dead-batch-claim-whose-owner-store-is-gone.md) — accepted
 - 0299 — [Keep the edits of a refused worker turn](0299-keep-the-edits-of-a-refused-worker-turn.md) — accepted
 - 0301 — [Keep the pid-targeted Windows tree end and record bounded process-end evidence](0301-keep-the-pid-targeted-windows-tree-end-and-record-process-end-evidence.md) — accepted
-- 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — accepted
+- 0302 — [Report every instance of a finding class in one reviewer turn](0302-report-every-instance-of-a-finding-class-in-one-reviewer-turn.md) — partially-superseded — Partially superseded by [ADR 0315](0315-close-a-finding-class-at-the-first-valid-reject.md).
 - 0303 — [Flag a refused Copilot shell call from its denial event](0303-flag-a-refused-copilot-shell-call-from-its-denial-event.md) — partially-superseded — Partially superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md).
 - 0304 — [Accept one escaped report record opening line](0304-accept-one-escaped-report-record-opening-line.md) — accepted
 - 0305 — [Accept 8 or 32 hex characters in the pnpm probe file](0305-accept-8-or-32-hex-characters-in-the-pnpm-probe-file.md) — accepted
@@ -244,4 +244,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0311 — [Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md) — partially-superseded — Partially superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md).
 - 0312 — [Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md) — accepted
 - 0313 — [Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md) — accepted
+- 0315 — [Close a finding class at the first valid reject](0315-close-a-finding-class-at-the-first-valid-reject.md) — accepted
 - 0316 — [Give a Copilot worker full permissions by default](0316-give-a-copilot-worker-full-permissions-by-default.md) — accepted
