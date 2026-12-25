@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -757,11 +757,12 @@ test("hashes hook, mcp, lsp, and extension.json files by bytes without parsing",
   const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
   for (const rel of rawFiles) {
     const full = join(repo, rel);
+    const fullReal = await realpath(full);
     await writeFile(full, "{changed raw bytes", "utf8");
     const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
     expect(check.refused, rel).toBe(true);
     expect(
-      check.paths.some((p) => p === full),
+      check.paths.some((p) => p === fullReal),
       rel,
     ).toBe(true);
     await writeFile(full, "{not valid json", "utf8");
@@ -876,20 +877,23 @@ test("walks linked hook and extension directories per file by read path, keeps l
   await symlink(realHooks, rootHooksLink, "dir");
   await symlink(realExt, nestedExtLink, "dir");
 
+  const realRepo = await realpath(repo);
+  const canonHooksLink = join(realRepo, ".github", "hooks");
+  const canonExtLink = join(realRepo, ".github", "extensions", "pkg");
   const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
   const paths = Object.values(baseline.entries).map((e) => e.path);
-  expect(paths).toContain(rootHooksLink);
-  expect(paths).toContain(join(rootHooksLink, "h.json"));
-  expect(paths).toContain(nestedExtLink);
-  expect(paths).toContain(join(nestedExtLink, "extension.mjs"));
-  expect(paths).toContain(join(nestedExtLink, "node_modules"));
+  expect(paths).toContain(canonHooksLink);
+  expect(paths).toContain(join(canonHooksLink, "h.json"));
+  expect(paths).toContain(canonExtLink);
+  expect(paths).toContain(join(canonExtLink, "extension.mjs"));
+  expect(paths).toContain(join(canonExtLink, "node_modules"));
   expect(paths.some((p) => p.includes("real-hooks") || p.includes("real-ext"))).toBe(false);
 
   // Editing a file behind the linked extension directory reports the read path.
   await writeFile(join(realExt, "extension.mjs"), "export default 2;\n", "utf8");
   const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
   expect(check.refused).toBe(true);
-  expect(check.paths).toContain(join(nestedExtLink, "extension.mjs"));
+  expect(check.paths).toContain(join(canonExtLink, "extension.mjs"));
 });
 
 // Usefulness: verifies one strict parser rejects malformed configs whose keys are filtered or references followed, never falling back to raw bytes.
