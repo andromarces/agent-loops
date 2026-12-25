@@ -32,7 +32,12 @@ import {
   workTreeRoot,
 } from "../../src/lib/snapshot.mjs";
 import { removePath } from "../fs-helpers.mjs";
-import { createCleanRepoDir, createTempRepo, cleanRepoGit } from "../git-helpers.mjs";
+import {
+  createCleanRepoDir,
+  createTempRepo,
+  cleanRepoGit,
+  CLEAN_REPO_HEAD,
+} from "../git-helpers.mjs";
 import {
   ABORT_KILL_TEST_TIMEOUT_MS,
   BOUND_KILL_TEST_TIMEOUT_MS,
@@ -991,6 +996,113 @@ test("withMutationCheck throws SnapshotError with agent error as cause when post
       name: "SnapshotError",
       cause: agentError,
     });
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a HEAD read that exits with a code other than 0 and 1 gives a SnapshotError
+// and does not run the confirming read or report a <HEAD> mutation (issue #2533).
+test("withMutationCheck throws SnapshotError when a HEAD read exits with a code other than 0 and 1", async () => {
+  const repo = await createCleanRepoDir();
+  let headCalls = 0;
+  let confirmCalls = 0;
+  gitDouble.answer = (command, args, options) => {
+    const key = JSON.stringify(args);
+    if (key === '["rev-parse","--verify","-q","HEAD"]') {
+      headCalls += 1;
+      if (headCalls === 2) {
+        return { exitCode: 3221225794, stdout: "", stderr: "" };
+      }
+    }
+    if (key === '["status","--porcelain=v2","--branch","--untracked-files=no"]') {
+      confirmCalls += 1;
+      return {
+        exitCode: 0,
+        stdout: `# branch.oid ${CLEAN_REPO_HEAD}\n# branch.head main`,
+        stderr: "",
+      };
+    }
+    return cleanRepoGit(command, args, options);
+  };
+  try {
+    await expect(withMutationCheck(repo, "reviewer", async () => "ok")).rejects.toMatchObject({
+      name: "SnapshotError",
+      message: expect.stringMatching(/git rev-parse failed \(exit 3221225794\)/),
+    });
+    expect(confirmCalls).toBe(0);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a single exit 1 HEAD read in a repository with commits confirms the commit
+// id and reports no <HEAD> mutation, forwarding the caller's environment (issue #2533).
+test("withMutationCheck reports no <HEAD> mutation when a HEAD read exits 1 once in a committed repo", async () => {
+  const repo = await createCleanRepoDir();
+  const env = { AGENT_LOOP_PROBE_ENV: "1" };
+  let headCalls = 0;
+  let confirmEnv;
+  let confirmCalls = 0;
+  gitDouble.answer = (command, args, options) => {
+    const key = JSON.stringify(args);
+    if (key === '["rev-parse","--verify","-q","HEAD"]') {
+      headCalls += 1;
+      if (headCalls === 2) {
+        return { exitCode: 1, stdout: "", stderr: "" };
+      }
+    }
+    if (key === '["status","--porcelain=v2","--branch","--untracked-files=no"]') {
+      confirmCalls += 1;
+      confirmEnv = options.env;
+      return {
+        exitCode: 0,
+        stdout: `# branch.oid ${CLEAN_REPO_HEAD}\n# branch.head main`,
+        stderr: "",
+      };
+    }
+    return cleanRepoGit(command, args, options);
+  };
+  try {
+    await expect(withMutationCheck(repo, "reviewer", async () => "ok", { env })).resolves.toBe(
+      "ok",
+    );
+    expect(confirmCalls).toBe(1);
+    expect(confirmEnv).toMatchObject(env);
+  } finally {
+    await removePath(repo);
+  }
+});
+
+// Usefulness: verifies a failed confirming HEAD read or one without a valid branch.oid line throws
+// a SnapshotError instead of reporting unborn (issue #2533).
+test("snapshot throws SnapshotError when the confirming HEAD read fails or omits branch.oid", async () => {
+  const repo = await createCleanRepoDir();
+  let confirmAnswer;
+  gitDouble.answer = (command, args, options) => {
+    const key = JSON.stringify(args);
+    if (key === '["rev-parse","--verify","-q","HEAD"]') {
+      return { exitCode: 1, stdout: "", stderr: "" };
+    }
+    if (key === '["status","--porcelain=v2","--branch","--untracked-files=no"]') {
+      return confirmAnswer;
+    }
+    return cleanRepoGit(command, args, options);
+  };
+  try {
+    confirmAnswer = { exitCode: 128, stdout: "", stderr: "fatal: boom" };
+    await expect(snapshot(repo)).rejects.toMatchObject({
+      name: "SnapshotError",
+      message: expect.stringMatching(/git status failed \(exit 128\)/),
+    });
+    confirmAnswer = { exitCode: 0, stdout: "# branch.head main", stderr: "" };
+    await expect(snapshot(repo)).rejects.toThrow(SnapshotError);
+    confirmAnswer = {
+      exitCode: 0,
+      stdout: "# branch.oid not-a-commit\n# branch.head main",
+      stderr: "",
+    };
+    await expect(snapshot(repo)).rejects.toThrow(SnapshotError);
   } finally {
     await removePath(repo);
   }
