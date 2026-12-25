@@ -32,7 +32,16 @@ ADR 0051 let an interactive run record a verified PR-head compare on a repositor
 - A headless run for an existing PR on an unreadable-source repository records a matched head apart from an unreadable one.
 - The compare is not a pass on the checks. The prompt, the help, and the docs state that `verified` still carries what the checks showed.
 - The merge state is not evaluated, as in ADR 0051.
-- A PR that the worker opens on such a repository still ends with `unresolvedCompare`.
+- A PR that the worker opens on such a repository still ends with `unresolvedCompare`. Superseded: [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md) compares the head of that PR at finish.
+
+## Live probe (2026-12-25)
+
+Headless `--compare-head` runs (issue #710, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.1, gh 2.108.0, Claude Code 2.1.358, agent-loop 0.10.0, source `fb722f48`) on the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answered HTTP 403. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. The task text told the orchestrator to finish after the accept and, in the compare runs, to leave the compare to the runtime. Times are UTC. Transcript times come from the host clock, and push and close times from GitHub.
+
+- Matched head: PR 26, `reviewed.head` and PR head `d7ca5c0454b6df7fbe0474910ec88041c83e0678`, exit 0, a `head-compare` event, no `unresolved-compare` event.
+- Moved head: PR 27, `reviewed.head` `f25ddf4e6cd4a5c5f4ca86da49c68165be92dd9e`, PR head `492dcdf659ba60372f509b5fee417a4f2361364f`, exit 1, `Finish refused: the PR head differs from the reviewed commit.` Order: reviewer result 16:57:27.449, push 16:57:33, finish action 16:57:38.258, `refusal` event 16:57:39.331.
+- Closed PR: PR 28, `reviewed.head` and PR head `d1150ec6da8070867b67ef0bf1f03465b8e9dab2`, exit 1, `Finish refused: PR 28 is closed, not open.` Order: reviewer result 16:57:12.160, close 16:57:15, finish action 16:57:24.135, `refusal` event 16:57:25.070.
+- Control without `--compare-head`: PR 29, on a local branch with no PR, so the run resolved no worker-opened PR. `reviewed.head` `6e144492bc7735dcf17a5683704e35e5d28b89de`, PR head `16adb062fa8caa9da54f237ab5e4da599890cae2`, pushed at 16:57:47, before the finish action at 16:57:51.895. The finish was accepted with no `head-compare` and no `refusal` event. The run exited 4 with an `unresolved-compare` event. The control shows only the moved-head case.
 
 ## Alternatives
 
