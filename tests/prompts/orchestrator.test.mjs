@@ -1061,7 +1061,7 @@ test("only non-review-only prompts carry the accepted-note worker rule", () => {
 // it while every mode that can dispatch a worker keeps it (issue #2465).
 test("only non-review-only prompts tell the parent to close a finding class with the worker", () => {
   const sentence =
-    "After a first valid reject of one class, tell the worker to list every instance of the class and to close all of them in one turn.";
+    "After a first valid reject of one class, tell the worker to list every instance of the class from a repository search and to close all of them in one turn.";
   expect(initialPrompt({ task: "T", maxSteps: 10, mode: "review-only" })).not.toContain(sentence);
   for (const mode of ["work-first", "review-first", null]) {
     expect(initialPrompt({ task: "T", maxSteps: 10, mode }), String(mode)).toContain(sentence);

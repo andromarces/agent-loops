@@ -18,11 +18,10 @@ ADR 0302 told the parent to close a finding class after a second valid reject. T
 
 ## Decision
 
-1. **Move the parent rule to the first valid reject.** After a valid reject of one class, the parent tells the worker to list every instance of the class and to close all of them in one turn.
+1. **Move the parent rule to the first valid reject.** After a valid reject of one class, the parent tells the worker to list every instance of the class from a repository search and to close all of them in one turn.
 2. **Change the rule in the interactive instructions and the headless prompt.** The text changes in `docs/orchestrator-instructions.md` and `src/prompts/orchestrator.mjs`. The mode conditions stay the same.
-3. **Ask the worker to search for every instance.** The worker lists every instance from a repository search, such as `git grep` over `adr/` for a replaced rule.
-4. **Keep the blocker-bar restatement unchanged.** The rule to restate the blocker bar after two rejects in a row stays unchanged.
-5. **Keep the reviewer sentence unchanged.** The reviewer sentence of ADR 0302 decisions 1 to 3 stays in force and byte-identical. The reviewer delta is 0 bytes.
+3. **Keep the blocker-bar restatement unchanged.** The rule to restate the blocker bar after two rejects in a row stays unchanged.
+4. **Keep the reviewer sentence unchanged.** The reviewer sentence of ADR 0302 decisions 1 to 3 stays in force and byte-identical. The reviewer delta is 0 bytes.
 
 ## Consequences
 
