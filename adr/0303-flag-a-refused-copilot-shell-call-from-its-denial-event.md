@@ -12,7 +12,7 @@ This ADR partially supersedes
 [ADR 0035](0035-state-that-a-copilot-worker-cannot-run-shell-commands-and-flag-a-denied-call.md).
 The replaced part is decision 5's rule that the match is on the denial text alone, with its statement that a stream which records the denial in a tool event and repeats no assistant text is not flagged. The denial event of the shell call is now a source beside the text match. The text match stays as a second source, so a model that quotes the denial text with no real denial is still flagged, and the flag stays advisory. ~~Decision 2 and~~ Decisions 3 and 4 stay in force~~, and ADR 0141 keeps its replacement of decision 1~~. Partially superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): ADR 0035 decisions 1 and 2 and ADR 0141 decisions 1, 3, and 4 are replaced, while ADR 0035 decisions 3 and 4 and ADR 0141 decision 2 stay in force.
 
-The title of ADR 0035 claims more than the evidence shows. ~~A Copilot worker cannot rely on a shell command, but a shell call can run or be refused.~~ Superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker passes `--allow-all`, though a deny rule or managed policy can still refuse a call. The file keeps its number and title, because an ADR is not renamed.
+The title of ADR 0035 claims more than the evidence shows. ~~A Copilot worker cannot rely on a shell command,~~ but a shell call can run or be refused. (Partially superseded by [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md): an unattended Copilot worker passes `--allow-all`, though any deny rule, organization policy, or managed policy can still refuse a call.) The file keeps its number and title, because an ADR is not renamed.
 
 ## Date
 
@@ -22,7 +22,9 @@ The title of ADR 0035 claims more than the evidence shows. ~~A Copilot worker ca
 
 The Copilot adapter set `state.shellDenied` only when an assistant message held `Permission denied because no interactive user response was available` (`src/agents/copilot.mjs`). ADR 0035 decision 5 chose that text match because no recorded Copilot event stream showed how a denial is reported. Recorded streams now show it, in both the no-approval case and the rule case below.
 
-Issue #2469. In the ADR 0141 probe of 2026-12-22, turn 1 and turn 2 each held one refused shell call. `permission.completed` held `result.kind` `denied-no-approval-rule-and-could-not-request-from-user`, and `tool.execution_complete` held `error.code` `denied`. The turn 2 envelope carried no `shellDenied`, because no assistant text repeated the denial. In turn 2 a direct shell redirect ran and wrote a file, so a shell call under `--allow-tool write` can run (historical; [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md) replaces `--allow-tool write` with `--allow-all`), and the title of ADR 0035 says more than the evidence shows.
+Issue #2469. In the ADR 0141 probe of 2026-12-22, turn 1 and turn 2 each held one refused shell call. `permission.completed` held `result.kind` `denied-no-approval-rule-and-could-not-request-from-user`, and `tool.execution_complete` held `error.code` `denied`. The turn 2 envelope carried no `shellDenied`, because no assistant text repeated the denial. In turn 2 a direct shell redirect ran and wrote a file, so a shell call under `--allow-tool write` can run, and the title of ADR 0035 says more than the evidence shows.
+
+(Historical probe context: [ADR 0316](0316-give-a-copilot-worker-full-permissions-by-default.md) replaces `--allow-tool write` with `--allow-all` on non-read-only Copilot turns.)
 
 ## Decision
 

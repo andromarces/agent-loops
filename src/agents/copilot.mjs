@@ -177,8 +177,8 @@ export async function runCopilot(state, prompt, options = {}) {
   if (readOnly) {
     args.push("--deny-tool", "write");
   } else {
-    // An unattended Copilot worker runs with no approval (ADR 0316). Opt-in deny rules and
-    // managed policy still override `--allow-all`.
+    // An unattended Copilot worker runs with no approval (ADR 0316). Deny rules (opt-in or
+    // operator-configured), organization policy, and managed policy still override `--allow-all`.
     args.push("--allow-all");
   }
 

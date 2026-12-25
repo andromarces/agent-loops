@@ -30,7 +30,7 @@ Because `--allow-all` removes the unattended approval refusal that previously al
 
 1. **Full permissions on non-read-only Copilot turns.** In `src/agents/copilot.mjs`, a turn that is not read-only passes `--allow-all` in place of `--allow-tool write`, on both first and resumed turns. Role, headless, and batch workers share this adapter path. No operator flag is added.
 2. **Read-only turns stay unchanged.** Copilot reviewer and orchestrator turns (and any read-only probe of a worker model) keep `--deny-tool write` and receive no allow flag.
-3. **`shellDenied` stays unchanged.** A deny rule (such as `--worker-no-shell`) or a managed policy can still refuse a Copilot shell call, so `streamRefusedShell` and the denial-text fallback stay in force.
+3. **`shellDenied` stays unchanged.** Any deny rule (including `--worker-no-shell` or an operator-configured deny rule), organization policy, or managed policy can still refuse a Copilot shell call, so `streamRefusedShell` and the denial-text fallback stay in force.
 4. **Opt-in denials exclude extension, workflow, and Computer Use tools under `--allow-all`.**
    - `COPILOT_NO_SHELL_EXCLUDED_TOOLS` holds 6 names: `lsp`, `extensions_manage`, `extensions_reload`, `dynamic_workflows_manage`, `run_dynamic_workflow`, and `computer-use-exec_js`. `--worker-no-shell` passes `--deny-tool shell` and excludes all 6 names.
      - `computer-use-exec_js` runs JavaScript in a desktop-control sandbox that can open or drive applications of the model's choice, so it meets the ADR 0243 definition.
@@ -153,7 +153,7 @@ Each probe ran with `--role worker --worker copilot --worker-model auto --review
 
 ## Security effect
 
-- An unattended Copilot worker runs with no approval: any command, any path, and any URL. Only `--worker-no-shell`, `--worker-no-browser`, organization policy, or managed policy restricts it.
+- An unattended Copilot worker runs with no approval: any command, any path, and any URL. Any deny rule (including `--worker-no-shell`, `--worker-no-browser`, or an operator-configured deny rule), organization policy, or managed policy still overrides `--allow-all`.
 - Under `--worker-no-shell` or `--worker-no-browser`, `apply_patch` stays allowed because file edits stay allowed (ADR 0243, ADR 0244). A worker can write an extension file into `.github/extensions/`, though excluding `extensions_reload` stops the current turn from loading it. A later session in the same trusted folder without the exclusion would load that file.
 - Under `--worker-no-browser` alone, the shell stays allowed (ADR 0244), so a shell command such as `curl` can still fetch a URL.
 - An operator MCP server keeps its access under both flags, except any tool whose model-facing name equals one of the excluded built-in names (6 under `--worker-no-shell`, 14 under `--worker-no-browser`, 15 combined).
