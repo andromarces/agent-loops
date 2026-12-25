@@ -1901,3 +1901,129 @@ test("--continue-from resumed worker delta carries the pending body-edit rules",
     expect(continued.roles.worker.bodyEditRulesPending).toBeUndefined();
   });
 });
+
+const CARRIED_REPORT = { conclusion: "kept report", blockers: "none", deferred: "later" };
+
+/** An earlier run whose worker reported, then failed with a signal that allows another model. */
+function earlierWithWorkerReport(repo, report = CARRIED_REPORT) {
+  const role = (kind) => ({ kind, model: null, effort: null, sessionId: null });
+  const result = (fields) => ({ type: "result", role: "worker", stepsUsed: 1, result: fields });
+  return {
+    task: "long task",
+    cwd: repo,
+    options: { reportFormat: "json" },
+    roles: { orchestrator: role("codex"), worker: role("claude"), reviewer: role("agy") },
+    events: [
+      ...(report ? [result({ status: "ok", response: "worker", report })] : []),
+      result({ status: "error", error: "no route", transient: "no-route" }),
+    ],
+  };
+}
+
+const continueWith = (repo, from, to, ...extra) => [
+  ...CONTINUE_BASE,
+  "--cwd",
+  repo,
+  "--max-steps",
+  "4",
+  "--worker-model",
+  "model-2",
+  "--continue-from",
+  from,
+  "--transcript",
+  to,
+  ...extra,
+];
+
+/** Continues `from` with a replaced orchestrator conversation and returns the prompts it got. */
+async function replacedContinuation(repo, from) {
+  const prompts = [];
+  const agents = {
+    ...continueAgents([]),
+    codex: {
+      async run(state, prompt) {
+        prompts.push(prompt);
+        state.sessionId = `conversation-${prompts.length}`;
+        if (prompts.length === 1) state.conversationReplaced = true;
+        return FINISH;
+      },
+    },
+  };
+  // The session id of the earlier run makes the first prompt a resume.
+  const data = JSON.parse(await readFile(from, "utf8"));
+  data.roles.orchestrator.sessionId = "conversation-0";
+  delete data.roles.orchestrator.conversationReplaced;
+  await writeFile(from, JSON.stringify(data));
+  await main(continueWith(repo, from, from), agents);
+  expect(process.exitCode).toBe(0);
+  return prompts;
+}
+
+const carriedEvents = async (path) =>
+  JSON.parse(await readFile(path, "utf8")).events.filter((event) => event.type === "worker-report");
+
+// Usefulness: verifies the CLI carries the worker report past a model change to a later continuation.
+test.each([
+  ["in place", (path) => path],
+  ["to a separate transcript", (path) => `${path}.second.json`],
+])("a worker model change keeps the worker report %s", async (_name, target) => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await writeFile(transcriptPath, JSON.stringify(earlierWithWorkerReport(repo)));
+    const second = target(transcriptPath);
+    await main(continueWith(repo, transcriptPath, second), continueAgents([FINISH]));
+    expect(process.exitCode).toBe(0);
+    expect((await carriedEvents(second)).map((event) => event.report)).toEqual([CARRIED_REPORT]);
+
+    const prompts = await replacedContinuation(repo, second);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('"conclusion":"kept report"');
+  });
+});
+
+// Usefulness: verifies a timeout model switch in a continued run keeps the report for a later run.
+test("a timeout switch in a continued run keeps the worker report", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await writeFile(transcriptPath, JSON.stringify(earlierWithWorkerReport(repo)));
+    const second = `${transcriptPath}.second.json`;
+    const work = JSON.stringify({ action: "run_worker", prompt: "w" });
+    const agents = {
+      ...continueAgents([work, work, FINISH]),
+      claude: {
+        async run() {
+          throw Object.assign(new Error("timed out"), { timedOut: true });
+        },
+      },
+    };
+    await main(
+      continueWith(repo, transcriptPath, second, "--fallback-worker-model", "model-3"),
+      agents,
+    );
+    const data = JSON.parse(await readFile(second, "utf8"));
+    expect(data.roles.worker.model).toBe("model-3");
+    expect(data.roles.worker.lastReport).toBeUndefined();
+    expect((await carriedEvents(second)).map((event) => event.report)).toEqual([CARRIED_REPORT]);
+  });
+});
+
+// Usefulness: verifies a continuation that fails before its first turn still carries the report.
+test("a continuation that the loop refuses at its start carries the worker report", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await writeFile(transcriptPath, JSON.stringify(earlierWithWorkerReport(repo)));
+    const second = `${transcriptPath}.second.json`;
+    await main(continueWith(repo, transcriptPath, second, "--pr", "5"), continueAgents([FINISH]), {
+      gh: freePlanGh(CLEAN_REPO_HEAD),
+    });
+    expect(process.exitCode).toBe(1);
+    expect((await carriedEvents(second)).map((event) => event.report)).toEqual([CARRIED_REPORT]);
+  });
+});
+
+// Usefulness: verifies a run with no earlier worker report writes no carried event.
+test("a continuation with no earlier worker report writes no worker-report event", async () => {
+  await withContinueRepo(async (repo, transcriptPath) => {
+    await writeFile(transcriptPath, JSON.stringify(earlierWithWorkerReport(repo, null)));
+    await main(continueWith(repo, transcriptPath, transcriptPath), continueAgents([FINISH]));
+    expect(process.exitCode).toBe(0);
+    expect(await carriedEvents(transcriptPath)).toEqual([]);
+  });
+});

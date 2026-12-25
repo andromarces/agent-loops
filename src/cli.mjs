@@ -17,6 +17,7 @@ import {
   STOP_FLAG_WALK,
   TASK_SOURCE_CONFLICT,
 } from "./lib/args.mjs";
+import { checkpointReport } from "./lib/checkpoint.mjs";
 import { COMPARE_HEAD_INPUT_REFUSAL, reviewOnlyFlagRefusal } from "./lib/gate-refusal.mjs";
 import { isEntryPoint } from "./lib/entrypoint.mjs";
 import { readProp, redactedText } from "./lib/error-message.mjs";
@@ -388,6 +389,15 @@ async function loadContinuation({
     // event that keeps the earlier outcome the rewrite replaces.
     if (options.transcript && (await sameFile(options.transcript, options.continueFrom))) {
       carryEarlierEvents(events, earlier);
+    }
+    // A model change clears the role record and a separate transcript holds no earlier event, so
+    // the report is recorded before any step that can fail (ADR 0325).
+    if (options.transcript && earlierWorkerReport) {
+      events.push({
+        type: "worker-report",
+        report: checkpointReport(earlierWorkerReport),
+        at: new Date().toISOString(),
+      });
     }
     return {
       earlierGate,

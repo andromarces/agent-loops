@@ -13,8 +13,9 @@ vi.mock("execa", async (importOriginal) => {
   };
 });
 
-// `error` makes the checkpoint reader throw it. `warnings` collects every warning line.
-const control = vi.hoisted(() => ({ error: null, warnings: [] }));
+// `error` makes the checkpoint reader throw it. `warnings` collects every warning line. `dirty`
+// changes the index that the `git` double reports, so the next mutation check detects an edit.
+const control = vi.hoisted(() => ({ error: null, warnings: [], dirty: false }));
 vi.mock("../src/lib/checkpoint.mjs", async (importOriginal) => {
   const real = await importOriginal();
   return {
@@ -103,7 +104,10 @@ const newRoles = () => ({
 let repo;
 beforeAll(async () => {
   repo = await createCleanRepoDir();
-  gitDouble.answer = cleanRepoGit;
+  gitDouble.answer = (command, args, options) =>
+    control.dirty && args[0] === "ls-files" && args[1] === "--stage"
+      ? { exitCode: 0, stdout: "changed", stderr: "" }
+      : cleanRepoGit(command, args, options);
 });
 afterAll(async () => {
   gitDouble.answer = null;
@@ -112,6 +116,7 @@ afterAll(async () => {
 beforeEach(() => {
   control.error = null;
   control.warnings.length = 0;
+  control.dirty = false;
 });
 
 async function run({ replies, worker = [], reviewer = [], roles = newRoles(), ...options }) {
@@ -233,7 +238,7 @@ test("a replaced first prompt of a continued run is rerun with the checkpoint", 
   expect(prompts[1].startsWith(`${prompts[0]}\n\n${CHECKPOINT}`)).toBe(true);
   expect(prompts[1]).toContain(CAUSE);
   expect(prompts[1]).toContain('"conclusion":"earlier worker"');
-  expect(roles.orchestrator.sessionPromptBytes).toBe(bytes(...prompts));
+  expect(roles.orchestrator.sessionPromptBytes).toBe(bytes(prompts[1]));
 });
 
 // Usefulness: verifies a conversation known to be new gets the report with no extra turn.
@@ -350,4 +355,337 @@ test("the worker report survives a worker model switch", async () => {
   });
   expect(roles.worker.lastReport).toBeUndefined();
   expect(prompts[5]).toContain('"conclusion":"worker done"');
+});
+
+const LIMIT_CAUSE = "The previous session reached its context limit.";
+
+/** The form of one orchestrator prompt: a rerun or not, and which checkpoint it holds. */
+function form(prompt) {
+  const checkpoint = prompt.includes(CAUSE)
+    ? "+worker"
+    : prompt.includes(LIMIT_CAUSE)
+      ? "+limit"
+      : "";
+  return `${prompt.includes(RESTARTED) ? "rerun" : "prompt"}${checkpoint}`;
+}
+
+// Each entry is one orchestrator call. `abort` cancels the run of the row.
+const same = () => () => FINISH;
+const other =
+  (id = "b") =>
+  () =>
+    replaced(FINISH, id);
+const error = () => () => fails({});
+const errorNoId = () => () => (state) => {
+  state.sessionId = null;
+  return fails({})();
+};
+const limit = () => () => fails({ errorKind: "context-limit" });
+const cancelDuring = () => (abort) => () => {
+  abort();
+  return fails({ isCanceled: true })();
+};
+/** The reply returns, so the cancel or the edit lands in the post-turn snapshot. */
+const lateCancel =
+  (reply = same()) =>
+  (abort) =>
+  (state) => {
+    abort();
+    const answer = reply();
+    return typeof answer === "function" ? answer(state) : answer;
+  };
+const mutation =
+  (reply = same()) =>
+  () =>
+  (state) => {
+    control.dirty = true;
+    const answer = reply();
+    return typeof answer === "function" ? answer(state) : answer;
+  };
+/** The reply lands in another conversation, and the checkpoint read that follows fails. */
+const otherThenReadFails =
+  (props = {}) =>
+  () =>
+  (state) => {
+    control.error = Object.assign(new Error("reader broke"), props);
+    return replaced(FINISH, "b")(state);
+  };
+
+// Start states of a continued run with an earlier worker report.
+const ABSENT = { orchestrator: { sessionId: null } };
+const PRESENT = { orchestrator: {}, base: 5000 };
+const CARRIED = { orchestrator: { conversationReplaced: true }, base: 5000 };
+const FRESH = { orchestrator: { sessionId: null }, fresh: true };
+const NO_REPORT = { orchestrator: {}, base: 5000, earlierWorkerReport: null };
+const CARRIED_NO_REPORT = { ...CARRIED, earlierWorkerReport: null };
+// A later prompt of a fresh run: the calls before it, then the turn under test.
+const REPAIR = { ...FRESH, before: [RUN_WORKER, INVALID] };
+const RESULT = { ...FRESH, before: [RUN_WORKER] };
+
+// `sent` lists the forms of the prompts of the turn under test. `sum` lists the prompts, counted
+// from the first prompt of the run, that the stored byte sum holds; "base" adds the restored sum.
+// `mark` is the stored replaced mark, and `id` the stored session id.
+const ROWS = [
+  ["no id, same id", ABSENT, [same()], { sent: ["prompt+worker"], sum: [0] }],
+  ["no id, error with an id", ABSENT, [error()], { sent: ["prompt+worker"], sum: [0], mark: true }],
+  [
+    "no id, error with no id",
+    ABSENT,
+    [errorNoId()],
+    { sent: ["prompt+worker"], sum: [], id: null },
+  ],
+  [
+    "no id, cancel during",
+    ABSENT,
+    [cancelDuring()],
+    { sent: ["prompt+worker"], sum: [0], mark: true },
+  ],
+  ["no id, late cancel", ABSENT, [lateCancel()], { sent: ["prompt+worker"], sum: [0] }],
+  ["no id, mutation", ABSENT, [mutation()], { sent: ["prompt+worker"], sum: [0] }],
+  [
+    "no id, failed read, error",
+    { ...ABSENT, readError: {} },
+    [error()],
+    { sent: ["prompt"], sum: [0], mark: true },
+  ],
+  ["fresh run, error", FRESH, [error()], { sent: ["prompt"], sum: [0] }],
+  ["mark, same id", CARRIED, [same()], { sent: ["prompt+worker"], sum: ["base", 0] }],
+  ["mark, other id", CARRIED, [other()], { sent: ["prompt+worker"], sum: [0], id: "b" }],
+  [
+    "mark, other id, late cancel",
+    CARRIED,
+    [lateCancel(other())],
+    { sent: ["prompt+worker"], sum: [0], id: "b" },
+  ],
+  ["mark, error", CARRIED, [error()], { sent: ["prompt+worker"], sum: ["base", 0], mark: true }],
+  [
+    "mark, cancel during",
+    CARRIED,
+    [cancelDuring()],
+    { sent: ["prompt+worker"], sum: ["base", 0], mark: true },
+  ],
+  [
+    "mark, cancel of the read",
+    { ...CARRIED, readError: { isCanceled: true } },
+    [],
+    { sent: [], sum: ["base"], mark: true },
+  ],
+  [
+    "mark, context limit",
+    CARRIED,
+    [limit(), same()],
+    { sent: ["prompt+worker", "prompt+limit"], sum: [1] },
+  ],
+  [
+    "mark, no report, other id, late cancel",
+    CARRIED_NO_REPORT,
+    [lateCancel(other())],
+    { sent: ["prompt"], sum: [0], id: "b", mark: true },
+  ],
+  ["first, same id", PRESENT, [same()], { sent: ["prompt"], sum: ["base", 0] }],
+  [
+    "first, other id",
+    PRESENT,
+    [other(), same()],
+    { sent: ["prompt", "prompt+worker"], sum: [0, 1], id: "b" },
+  ],
+  [
+    "first, two other ids",
+    PRESENT,
+    [other(), other("c")],
+    { sent: ["prompt", "prompt+worker"], sum: [1], id: "c" },
+  ],
+  [
+    "first, rerun error",
+    PRESENT,
+    [other(), error()],
+    { sent: ["prompt", "prompt+worker"], sum: [0, 1], id: "b", mark: true },
+  ],
+  [
+    "first, rerun cancel",
+    PRESENT,
+    [other(), cancelDuring()],
+    { sent: ["prompt", "prompt+worker"], sum: [0, 1], id: "b", mark: true },
+  ],
+  [
+    "first, rerun late cancel",
+    PRESENT,
+    [other(), lateCancel()],
+    { sent: ["prompt", "prompt+worker"], sum: [0, 1], id: "b" },
+  ],
+  [
+    "first, rerun mutation",
+    PRESENT,
+    [other(), mutation()],
+    { sent: ["prompt", "prompt+worker"], sum: [0, 1], id: "b" },
+  ],
+  [
+    "first, rerun other id, late cancel",
+    PRESENT,
+    [other(), lateCancel(other("c"))],
+    { sent: ["prompt", "prompt+worker"], sum: [1], id: "c" },
+  ],
+  [
+    "first, other id, late cancel",
+    PRESENT,
+    [lateCancel(other())],
+    { sent: ["prompt"], sum: [0], id: "b", mark: true },
+  ],
+  [
+    "first, other id, mutation",
+    PRESENT,
+    [mutation(other())],
+    { sent: ["prompt"], sum: [0], id: "b", mark: true },
+  ],
+  [
+    "first, other id, cancel of the read",
+    PRESENT,
+    [otherThenReadFails({ isCanceled: true })],
+    { sent: ["prompt"], sum: [0], id: "b", mark: true },
+  ],
+  [
+    "first, other id, failed read",
+    PRESENT,
+    [otherThenReadFails()],
+    { sent: ["prompt"], sum: [0], id: "b" },
+  ],
+  ["first, error", PRESENT, [error()], { sent: ["prompt"], sum: ["base", 0] }],
+  ["first, cancel during", PRESENT, [cancelDuring()], { sent: ["prompt"], sum: ["base", 0] }],
+  ["first, mutation", PRESENT, [mutation()], { sent: ["prompt"], sum: ["base", 0] }],
+  [
+    "first, context limit",
+    PRESENT,
+    [limit(), same()],
+    { sent: ["prompt", "prompt+limit"], sum: [1] },
+  ],
+  [
+    "first, two context limits",
+    PRESENT,
+    [limit(), limit()],
+    { sent: ["prompt", "prompt+limit"], sum: [1], mark: true },
+  ],
+  [
+    "first, rerun, context limit",
+    PRESENT,
+    [other(), limit(), same()],
+    { sent: ["prompt", "prompt+worker", "prompt+limit"], sum: [2] },
+  ],
+  [
+    "first, rerun, two context limits",
+    PRESENT,
+    [other(), limit(), limit()],
+    { sent: ["prompt", "prompt+worker", "prompt+limit"], sum: [2], mark: true },
+  ],
+  ["first, no report, other id", NO_REPORT, [other()], { sent: ["prompt"], sum: [0], id: "b" }],
+  ["first, no report, error", NO_REPORT, [error()], { sent: ["prompt"], sum: ["base", 0] }],
+  ["repair, same id", REPAIR, [same()], { sent: ["prompt"], sum: [0, 1, 2] }],
+  [
+    "repair, other id",
+    REPAIR,
+    [other(), same()],
+    { sent: ["prompt", "rerun+worker"], sum: [2, 3], id: "b" },
+  ],
+  [
+    "repair, two other ids",
+    REPAIR,
+    [other(), other("c")],
+    { sent: ["prompt", "rerun+worker"], sum: [3], id: "c" },
+  ],
+  [
+    "repair, rerun error",
+    REPAIR,
+    [other(), error()],
+    { sent: ["prompt", "rerun+worker"], sum: [2, 3], id: "b", mark: true },
+  ],
+  [
+    "repair, rerun late cancel",
+    REPAIR,
+    [other(), lateCancel()],
+    { sent: ["prompt", "rerun+worker"], sum: [2, 3], id: "b" },
+  ],
+  [
+    "repair, rerun mutation",
+    REPAIR,
+    [other(), mutation()],
+    { sent: ["prompt", "rerun+worker"], sum: [2, 3], id: "b" },
+  ],
+  [
+    "repair, other id, late cancel",
+    REPAIR,
+    [lateCancel(other())],
+    { sent: ["prompt"], sum: [2], id: "b", mark: true },
+  ],
+  [
+    "repair, other id, failed read",
+    REPAIR,
+    [otherThenReadFails(), same()],
+    { sent: ["prompt", "rerun"], sum: [2, 3], id: "b" },
+  ],
+  ["repair, error", REPAIR, [error()], { sent: ["prompt"], sum: [0, 1, 2] }],
+  [
+    "repair, rerun, two context limits",
+    REPAIR,
+    [other(), limit(), limit()],
+    { sent: ["prompt", "rerun+worker", "rerun+limit"], sum: [4], mark: true },
+  ],
+  [
+    "result, other id",
+    RESULT,
+    [other(), same()],
+    { sent: ["prompt", "rerun"], sum: [1, 2], id: "b" },
+  ],
+  [
+    "result, two other ids",
+    RESULT,
+    [other(), other("c")],
+    { sent: ["prompt", "rerun"], sum: [2], id: "c" },
+  ],
+  [
+    "result, rerun error",
+    RESULT,
+    [other(), error()],
+    { sent: ["prompt", "rerun"], sum: [1, 2], id: "b", mark: true },
+  ],
+];
+
+// Usefulness: verifies the prompts, mark, session id, and byte sum of every turn exit that differs.
+test.each(ROWS)("turn exit: %s", async (_name, start, calls, expected) => {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const before = start.before ?? [];
+  if (start.readError) control.error = Object.assign(new Error("reader broke"), start.readError);
+  const roles = newRoles();
+  Object.assign(roles.orchestrator, { sessionId: "orch-1" }, start.orchestrator);
+  if (start.base) roles.orchestrator.sessionPromptBytes = start.base;
+  // A first context-limit call clears the session, so the retry takes the double's default id.
+  const replies = [...before, ...calls.map((entry) => entry(abort))];
+  const { prompts } = await run({
+    roles,
+    replies,
+    worker: [report("worker done")],
+    signal: controller.signal,
+    ...(start.fresh
+      ? {}
+      : {
+          continued: true,
+          earlierWorkerReport:
+            start.earlierWorkerReport === undefined ? EARLIER : start.earlierWorkerReport,
+        }),
+  });
+
+  const sum = expected.sum.reduce(
+    (total, part) => total + (part === "base" ? start.base : bytes(prompts[part])),
+    0,
+  );
+  expect({
+    sent: prompts.slice(before.length).map(form),
+    mark: roles.orchestrator.conversationReplaced ?? false,
+    id: roles.orchestrator.sessionId,
+    sum: roles.orchestrator.sessionPromptBytes,
+  }).toEqual({
+    sent: expected.sent,
+    mark: expected.mark ?? false,
+    id: expected.id === undefined ? "orch-1" : expected.id,
+    sum,
+  });
 });

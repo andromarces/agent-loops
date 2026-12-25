@@ -82,7 +82,16 @@ const TASK_ONLY_REVIEW =
  * Every CLI call goes through here. Emits one `invocation` event per call, carrying the
  * usage the adapter exposed on `state.usage`, and clears that field so it never lingers.
  */
-export async function invoke({ agents, state, roleName, prompt, opts, onEvent, stepsUsed }) {
+export async function invoke({
+  agents,
+  state,
+  roleName,
+  prompt,
+  opts,
+  onEvent,
+  stepsUsed,
+  onReturn,
+}) {
   delete state.usage;
   delete state.assistantMessages;
   delete state.shellDenied;
@@ -150,7 +159,7 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
   }
   let response;
   try {
-    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents);
+    response = await runAgent(state, prompt, { ...agentOpts, role: roleName }, agents, onReturn);
   } catch (err) {
     emit("error");
     throw err;

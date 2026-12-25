@@ -72,8 +72,8 @@ export const noShellAgents = new Set(["claude", "copilot", "opencode"]);
  */
 export const noBrowserAgents = new Set(["claude", "copilot", "opencode"]);
 
-/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. */
-export async function runAgent(state, prompt, options = {}, agents = defaultAgents) {
+/** Runs one turn on the adapter of `state.kind`, in a private temporary directory when the adapter asks for one and the runtime creates it. Throws an error with `isCanceled` when `options.signal` is aborted by the time the adapter returns. `onReturn` runs when the adapter has returned, before that check. */
+export async function runAgent(state, prompt, options = {}, agents = defaultAgents, onReturn) {
   const kind = normalizeAgent(state.kind);
   const adapter = agents[kind];
 
@@ -90,6 +90,8 @@ export async function runAgent(state, prompt, options = {}, agents = defaultAgen
         },
       )
     : await adapter.run(state, prompt, options);
+  // The adapter returned, so the conversation has the prompt, whatever follows.
+  onReturn?.();
   // A cancel can land after the child exits and before the adapter returns. The adapter then returns
   // a result, so one check here ends that turn as canceled for every adapter. The adapter has already
   // kept the id, the usage, and the replaced mark on `state`.

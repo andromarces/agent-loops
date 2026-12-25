@@ -85,6 +85,16 @@ function isReportObject(value) {
   return value && typeof value === "object" && !Array.isArray(value);
 }
 
+/** True for a report whose checkpoint fields are each absent, null, or a string. */
+function isCheckpointReport(report) {
+  return (
+    isReportObject(report) &&
+    ["conclusion", "blockers", "deferred"].every(
+      (key) => report[key] === undefined || report[key] === null || typeof report[key] === "string",
+    )
+  );
+}
+
 /**
  * Reads the latest child report for each role from transcript result events. The latest event
  * supplies the overall latest report (ADR 0255).
@@ -156,16 +166,30 @@ export function latestChildReportFromTranscript(transcript) {
 }
 
 /**
- * Returns the latest parsed worker report in the transcript, or null. The latest worker result
- * event wins, and the worker role record supplies a transcript with none (ADR 0325).
+ * Returns the latest parsed worker report in the transcript, or null. The later of a worker result
+ * event and a carried `worker-report` event wins, and the worker role record supplies a transcript
+ * with neither. An invalid report counts as no report (ADR 0325).
  * @param {{ events?: object[], roles?: object }} transcript
  * @returns {object | null}
  */
 export function latestWorkerReportFromTranscript(transcript) {
-  const report =
-    childReportsFromEvents(transcript?.events).byRole.worker?.report ??
-    transcript?.roles?.worker?.lastReport;
-  return isReportObject(report) ? report : null;
+  const events = Array.isArray(transcript?.events) ? transcript.events : [];
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    let report = null;
+    if (event?.type === "worker-report") {
+      report = event.report;
+    } else if (
+      event?.type === "result" &&
+      event.role === "worker" &&
+      event.result?.status === "ok"
+    ) {
+      report = event.result.report;
+    }
+    if (isCheckpointReport(report)) return report;
+  }
+  const record = transcript?.roles?.worker?.lastReport;
+  return isCheckpointReport(record) ? record : null;
 }
 
 /**
@@ -600,15 +624,7 @@ export function restoreSessions(roles, earlier, cwd) {
     const lastReport = eventReport?.report ?? earlier.roles[role].lastReport;
     const lastReportAt = eventReport?.at ?? earlier.roles[role].lastReportAt;
     const lastReportOrder = eventReport?.order ?? earlier.roles[role].lastReportOrder;
-    if (
-      isReportObject(lastReport) &&
-      ["conclusion", "blockers", "deferred"].every(
-        (key) =>
-          lastReport[key] === undefined ||
-          lastReport[key] === null ||
-          typeof lastReport[key] === "string",
-      )
-    ) {
+    if (isCheckpointReport(lastReport)) {
       roles[role].lastReport = lastReport;
       if (typeof lastReportAt === "string" && lastReportAt !== "") {
         roles[role].lastReportAt = lastReportAt;
