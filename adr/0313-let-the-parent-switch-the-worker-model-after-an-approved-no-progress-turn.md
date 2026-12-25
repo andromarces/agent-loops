@@ -8,15 +8,20 @@ accepted
 
 This ADR partially supersedes
 [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md).
-The replaced parts, for a worker with an `ok` turn and an approved change, are:
+The replaced parts for the approved worker `ok`-turn path are:
 
-- Decision 3's rule that the role has no `ok` entry in `turns`, for the approved worker path.
-- Decision 5's rule that the stored session id of the role stays, for that path.
-- Alternative 2's rejection of replacing the model of a role with an `ok` turn, for that path.
-- The consequence that a model rejected after an `ok` turn is not covered, for that worker path.
-- The consequence that the parent asks the user for the valid model on a first-turn refusal, when a same-CLI fallback worker model is named in the invocation.
+- Decision 3's rule that the role has no `ok` entry in `turns`.
+- Decision 5's rule that the stored session id of the role stays.
+- Alternative 2's rejection of replacing the model of a role with an `ok` turn.
+- The consequence that a model rejected after an `ok` turn is not covered.
+
+This ADR also replaces, with or without an earlier `ok` turn, the consequence that the parent asks the user for the valid model on a first-turn refusal when a same-CLI fallback worker model is named in the invocation. Where an existing exception already allows the model change, that named fallback answers the model choice and needs no `--user-approved` flag.
 
 Every other decision, consequence, and alternative of ADR 0070 stays in force.
+
+This ADR partially supersedes
+[ADR 0084: Charge no step for a first Codex turn that a model refusal ends](0084-charge-no-step-for-a-first-codex-turn-that-a-model-refusal-ends.md).
+The replaced part is alternative 3's rule that the parent must ask the user for a valid model after a refused model, when a same-CLI fallback worker model is named in the invocation. The refund rule and every other decision, consequence, and alternative of ADR 0084 stay in force.
 
 This ADR partially supersedes
 [ADR 0180: Let the parent switch the reviewer model after a provider-safety refusal](0180-let-the-parent-switch-the-reviewer-model-after-a-provider-safety-refusal.md).
