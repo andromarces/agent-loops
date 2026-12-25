@@ -279,26 +279,25 @@ Role operations:
                                 neither copied nor adopted, a missing or linked side,
                                 and a copy that a turn changed. Refuses a terminal run
                                 and a child role.
-  set-model                     Replace the model of one role that has completed no
-                                ok turn, the model or CLI of the reviewer whose
-                                latest turn is a provider-safety refusal, or the
-                                model of the worker whose latest turn failed with
-                                refusedModel after an earlier ok turn, or transient
-                                no-route with or without one, on an active run, with
-                                --worker-model or --reviewer-model (exactly one).
-                                --reviewer <cli> with --reviewer-model changes the
-                                reviewer CLI, and --reviewer-effort sets its effort; an
-                                omitted effort clears it. --user-approved with
-                                --worker-model allows a user-approved change after an
-                                ok worker turn. The new CLI
-                                must be supported, and its model and effort valid. A
-                                first turn that a recognized model refusal ends
-                                charges no step. A successful change on the reviewer
-                                path or a worker exception starts a new session with
-                                the init task. A run with no ok worker turn keeps its
-                                present rule for refusedModel. Needs the stored
-                                --parent-session id. Without --user-approved, a role
-                                with an ok turn is refused otherwise.
+  set-model                     Replace one role model, or the reviewer or worker CLI
+                                with a model, on an active run. Needs exactly one of
+                                --worker-model or --reviewer-model and the stored
+                                --parent-session id.
+                                --reviewer <cli> changes the reviewer CLI on a latest
+                                provider-safety refusal. --worker <cli> changes the
+                                worker CLI on a latest refusedModel or no-route turn,
+                                or with --user-approved.
+                                --worker requires --worker-model. A changed CLI needs
+                                a supported target and valid model and effort. A
+                                worker CLI target must keep stored worker restrictions.
+                                An omitted effort clears it. The same CLI is not a CLI
+                                change. A same-CLI model change keeps the session when the role
+                                has no ok turn, except a worker whose latest turn has
+                                transient no-route and a reviewer whose latest turn has
+                                refusal provider-safety. Every other allowed change
+                                starts a new session for the changed role.
+                                A recognized model refusal on the first turn of the
+                                role charges no step.
   wait-checks                   Wait for the required checks on --pr to settle, inside
                                 --timeout seconds, and print their states with a
                                 timedOut flag. The bound starts at command entry

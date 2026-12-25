@@ -139,3 +139,74 @@ test.skipIf(IS_WINDOWS)(
     }
   },
 );
+
+// Usefulness: #2524 — a worker CLI change keeps the kept-pid record, so the next dispatch warns.
+test.skipIf(IS_WINDOWS)(
+  "the next dispatch after a worker CLI change still warns for a kept pid",
+  async () => {
+    const repo = await newCleanRunRepo(gitDouble);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const init = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+        agents: {
+          fake1: recordingAdapter([]),
+          fake2: recordingAdapter([]),
+          fake3: recordingAdapter([]),
+        },
+        stdin: stdinPrompt,
+      });
+      expect(init.exitCode).toBe(0);
+      const paths = statePaths({ cwd: repo });
+      const state = await readRepoState(repo);
+      state.turns = [
+        { role: "worker", status: "error", transient: "no-route", at: new Date().toISOString() },
+      ];
+      state.roles.worker.keptTurnEndPids = [{ pid: child.pid, start }];
+      await writeState(paths.stateFile, state);
+
+      const changed = await executeRoleCommand(
+        withRepo(
+          [
+            "set-model",
+            "--cwd",
+            "<repo>",
+            "--parent-session",
+            "parent-sess-1",
+            "--worker",
+            "fake3",
+            "--worker-model",
+            "gpt-6.1-sol",
+          ],
+          repo,
+        ),
+        {
+          agents: {
+            fake1: recordingAdapter([]),
+            fake2: recordingAdapter([]),
+            fake3: recordingAdapter([]),
+          },
+        },
+      );
+      expect(changed.exitCode).toBe(0);
+      const afterChange = await readRepoState(repo);
+      expect(afterChange.roles.worker.keptTurnEndPids).toEqual([{ pid: child.pid, start }]);
+
+      warn.mockClear();
+      const result = await executeRoleCommand(withRepo(dispatchArgv(), repo), {
+        agents: {
+          fake1: recordingAdapter([]),
+          fake2: recordingAdapter([]),
+          fake3: recordingAdapter([]),
+        },
+        stdin: stdinPrompt,
+      });
+      expect(result.exitCode).toBe(0);
+      const logged = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(logged).toContain("pid " + child.pid);
+      const after = await readRepoState(repo);
+      expect(after.roles.worker.keptTurnEndPids).toEqual([{ pid: child.pid, start }]);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);

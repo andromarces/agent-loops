@@ -6,6 +6,8 @@ partially-superseded
 
 Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The replaced part is decision 6's rule that the parent asks the user to name a valid model after the no-route retries, when a same-CLI fallback worker model is named in the invocation. Every other decision, consequence, and alternative of ADR 0276 stays in force.
 
+Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced parts are decision 4 and decision 6, only for the interactive path that allows a worker CLI change with `--worker-model`. Every other decision, consequence, and alternative stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes

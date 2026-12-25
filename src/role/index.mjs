@@ -37,6 +37,8 @@ import {
   rejectMisplacedFlags,
   storedReviewerSandbox,
 } from "./args.mjs";
+import { workerNoBrowserRefusal } from "../lib/worker-no-browser.mjs";
+import { workerNoShellRefusal } from "../lib/worker-no-shell.mjs";
 import { dispatch, recordUncertainTurn } from "./dispatch.mjs";
 import { RoleError, printEnvelope, errorResult, writeAllSync } from "./envelope.mjs";
 import { finishRun } from "./finish.mjs";
@@ -360,6 +362,9 @@ async function refreshLocal(args, { signal } = {}) {
  */
 async function setModel(args, { agents = {} } = {}) {
   rejectMisplacedFlags(args, "set-model");
+  if (args.worker !== null && args.workerModel === null) {
+    throw new RoleError("set-model --worker requires --worker-model.");
+  }
   const named = CHILD_ROLE_KINDS.filter((name) => args[`${name}Model`] !== null);
   if (named.length !== 1) {
     throw new RoleError("set-model requires exactly one of --worker-model and --reviewer-model.");
@@ -367,6 +372,7 @@ async function setModel(args, { agents = {} } = {}) {
   const [roleName] = named;
   const model = args[`${roleName}Model`];
   const requestedReviewerKind = args.reviewer === null ? null : normalizeAgent(args.reviewer);
+  const requestedWorkerKind = args.worker === null ? null : normalizeAgent(args.worker);
 
   return withOpenRun(
     args,
@@ -381,13 +387,34 @@ async function setModel(args, { agents = {} } = {}) {
       if (!role) {
         throw new RoleError(`set-model is refused: the run has no ${roleName}.`);
       }
-      const cliChanged =
+      const cliChangedReviewer =
         roleName === "reviewer" &&
         requestedReviewerKind !== null &&
         requestedReviewerKind !== role.kind;
-      if (roleName !== "reviewer" && cliChangedReviewerFlag(args, state)) {
+      const cliChangedWorker =
+        roleName === "worker" && requestedWorkerKind !== null && requestedWorkerKind !== role.kind;
+      const cliChanged = cliChangedReviewer || cliChangedWorker;
+      if (
+        roleName !== "reviewer" &&
+        (cliChangedReviewerFlag(args, state) || args.reviewer !== null)
+      ) {
         throw new RoleError(
           "set-model is refused: a CLI change names only the reviewer, with --reviewer and --reviewer-model.",
+        );
+      }
+      if (roleName !== "worker" && args.worker !== null) {
+        throw new RoleError(
+          "set-model is refused: a CLI change names only the worker, with --worker and --worker-model.",
+        );
+      }
+      if (roleName === "worker" && args.reviewer !== null) {
+        throw new RoleError(
+          "set-model is refused: a reviewer flag cannot be combined with a worker change.",
+        );
+      }
+      if (roleName === "reviewer" && args.worker !== null) {
+        throw new RoleError(
+          "set-model is refused: a worker flag cannot be combined with a reviewer change.",
         );
       }
       const roleTurns = Array.isArray(state.turns)
@@ -426,6 +453,11 @@ async function setModel(args, { agents = {} } = {}) {
       // made no progress. The new session starts with the init task, like the other worker exception.
       const afterApprovedWorkerReset =
         roleName === "worker" && args.userApproved === true && workerHasOkTurn;
+      const workerCliSignal =
+        roleName === "worker" &&
+        latestTurn?.status === "error" &&
+        (latestTurn.transient === "no-route" ||
+          (typeof latestTurn.refusedModel === "string" && latestTurn.refusedModel !== ""));
       if (
         roleTurns === null ||
         (!afterProviderSafetyRefusal &&
@@ -437,19 +469,34 @@ async function setModel(args, { agents = {} } = {}) {
           `set-model is refused: the ${roleName} completed a turn, or the run kept no turn history, so its conversation may hold the earlier model.`,
         );
       }
-      if (cliChanged && !afterProviderSafetyRefusal) {
+      if (cliChangedReviewer && !afterProviderSafetyRefusal) {
         throw new RoleError(
           "set-model is refused: a CLI change needs a reviewer whose latest turn is a provider-safety refusal.",
         );
       }
-      const nextKind = cliChanged ? requestedReviewerKind : role.kind;
+      if (cliChangedWorker && !(workerCliSignal || args.userApproved === true)) {
+        throw new RoleError(
+          "set-model is refused: a worker CLI change needs a latest worker turn with refusedModel or transient no-route, or --user-approved.",
+        );
+      }
+      const nextKind = cliChangedReviewer
+        ? requestedReviewerKind
+        : cliChangedWorker
+          ? requestedWorkerKind
+          : role.kind;
       const previousKind = role.kind;
       // A CLI switch replaces the role's model and effort together, so an omitted effort clears it.
-      const nextEffort = cliChanged ? args.reviewerEffort : role.effort;
+      const nextEffort = cliChangedReviewer
+        ? args.reviewerEffort
+        : cliChangedWorker
+          ? args.workerEffort
+          : role.effort;
       if (cliChanged && !supportedAgents.has(nextKind) && !Object.hasOwn(agents ?? {}, nextKind)) {
-        throw new RoleError(`Unsupported reviewer CLI: ${args.reviewer}.`);
+        throw new RoleError(
+          `Unsupported ${roleName} CLI: ${roleName === "reviewer" ? args.reviewer : args.worker}.`,
+        );
       }
-      if (cliChanged) {
+      if (cliChangedReviewer) {
         // A stored Codex sandbox is a CLI-specific containment. A target that does not support it
         // must not drop it, and a target that does support it keeps its recorded mode. A run with
         // no stored sandbox and a target other than Codex carries no option to compare.
@@ -463,6 +510,16 @@ async function setModel(args, { agents = {} } = {}) {
           if (sandboxRefusal) {
             throw new RoleError(sandboxRefusal);
           }
+        }
+      }
+      if (cliChangedWorker) {
+        if (state.workerNoShell === true) {
+          const refusal = workerNoShellRefusal(args.worker);
+          if (refusal) throw new RoleError(refusal);
+        }
+        if (state.workerNoBrowser === true) {
+          const refusal = workerNoBrowserRefusal(args.worker);
+          if (refusal) throw new RoleError(refusal);
         }
       }
       // Apply the same model and effort rule that init applies for the next CLI. A model or effort
@@ -491,7 +548,7 @@ async function setModel(args, { agents = {} } = {}) {
       if (cliChanged) recordCliChange(state, roleName, previousKind, nextKind, at);
       // The new reviewer kind does not take the Codex sandbox option. A contained mode was refused
       // above, so only a `none` mode or an absent field remains.
-      if (cliChanged && nextKind !== "codex") {
+      if (cliChangedReviewer && nextKind !== "codex") {
         delete state.reviewerSandbox;
         delete state.reviewerWorkspaceWrite;
       }
@@ -499,12 +556,21 @@ async function setModel(args, { agents = {} } = {}) {
       // turn. A successful change on the provider-safety path or a worker exception path
       // starts a new session, so the old id, its unconfirmed mark, and a replaced-conversation mark
       // go. A CLI change reaches this path only, so the new CLI never resumes the old CLI's session.
-      if (afterProviderSafetyRefusal || afterWorkerException || afterApprovedWorkerReset) {
+      if (
+        afterProviderSafetyRefusal ||
+        afterWorkerException ||
+        afterApprovedWorkerReset ||
+        cliChangedWorker
+      ) {
         role.sessionId = null;
         delete role.sessionUnconfirmed;
         delete role.conversationReplaced;
         delete role.pendingFullRules;
         delete role.bodyEditRulesPending;
+        delete role.taskSentTo;
+        delete role.timeoutWorkerNotePending;
+        delete role.resolvedModel;
+        delete role.resolvedModelSource;
       }
       settleSessionPromptBytes(role, 0);
       role.kind = nextKind;
@@ -528,7 +594,7 @@ async function setModel(args, { agents = {} } = {}) {
         },
       };
     },
-    ["roleModel", "reviewerCli"],
+    ["roleModel", "reviewerCli", "workerCli"],
     "set-model",
   );
 }

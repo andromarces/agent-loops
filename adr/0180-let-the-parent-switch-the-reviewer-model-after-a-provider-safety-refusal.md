@@ -10,6 +10,8 @@ Partially superseded by [ADR 0274: Continue a batch with another worker model af
 
 Partially superseded by [ADR 0313: Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md). The replaced parts are decision 1's rule that every other role and turn keeps ADR 0070's no-`ok` precondition, for the approved worker `ok`-turn path, and the consequence that a provider refusal an adapter does not mark with `refusal: "provider-safety"` keeps the ADR 0070 rule for every role, for that same path. Every other decision, consequence, and alternative of ADR 0180 stays in force.
 
+Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced part is the consequence that names the ADR 0070 rule for other roles on this worker CLI path. Every other decision, consequence, and alternative stays in force.
+
 ## Supersedes
 
 This ADR partially supersedes
