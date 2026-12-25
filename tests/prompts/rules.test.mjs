@@ -361,7 +361,9 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   );
   expect(win).toContain("--append-file <path>");
   expect(win).not.toContain("--append <line>");
-  expect(win).toMatch(/Write UTF-8 lines, one per row, to <path> outside the repository/);
+  expect(win).toMatch(
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository/,
+  );
   expect(appendFormsOf(win)).toEqual([
     'PowerShell: & "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
     'bash or cmd: "C:/Users/RUNNER~1/AppData/Local/Temp/node.exe" "C:/a/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
@@ -376,7 +378,9 @@ test("the body-lock rule renders the Windows runner and macOS path forms", () =>
   );
   expect(mac).toContain("--append-file <path>");
   expect(mac).not.toContain("--append <line>");
-  expect(mac).toMatch(/Write UTF-8 lines, one per row, to <path> outside the repository/);
+  expect(mac).toMatch(
+    /Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository/,
+  );
   expect(appendFormsOf(mac)).toEqual([
     'sh: "/private/var/folders/x/node" "/private/var/folders/x/agent-loops/src/cli.mjs" body-lock --repo <owner>/<repo> --number <n> --append-file <path> [--kind issue|pr]',
   ]);

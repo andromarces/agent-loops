@@ -305,6 +305,12 @@ test("the body-lock help names the append form", async () => {
   expect(help).toMatch(/one final line ending adds no row/i);
   expect(help).toContain("--kind issue|pr");
   expect(help).toMatch(/append form/i);
+  // Issue #2540: the help states the separator rule and the remaining empty-row refusals.
+  expect(help).toMatch(/an empty row is a separator/i);
+  expect(help).toMatch(/written only with the next non-empty row/i);
+  expect(help).toMatch(/no second blank line/i);
+  expect(help).toMatch(/every non-empty row is already present it writes nothing/i);
+  expect(help).toMatch(/an empty row with no non-empty row directly after it/i);
   expect(help).toMatch(/takes no command after --/i);
   expect(help).toMatch(/cancel[^.]*130/i);
   expect(help).toMatch(/write that already ran can stay/i);
@@ -1012,6 +1018,80 @@ test("an all-present append-file makes no write", async () => {
   expect(editCalls()).toHaveLength(0);
 });
 
+const SECTION_FILE = "\n## From PR\n\n- [ ] New item.\n";
+
+// Usefulness: issue #2540 — a blank row becomes one blank line in the body's own line ending, with
+// and without a final line ending, and a second run with the same file writes nothing.
+test("append-file empty rows give the section layout once", async () => {
+  const ctx = await setup();
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, SECTION_FILE, "utf8");
+  for (const eol of ["\n", "\r\n"]) {
+    for (const end of ["", eol]) {
+      const label = JSON.stringify({ eol, end });
+      const { gh, body, editCalls } = fakeGh(["- [x] a", "- [x] b"].join(eol) + end);
+      expect(await runBodyLock(appendFileArgv(file), { gh }), label).toBe(0);
+      expect(body(), label).toBe(
+        ["- [x] a", "- [x] b", "", "## From PR", "", "- [ ] New item."].join(eol) + end,
+      );
+      expect(await runBodyLock(appendFileArgv(file), { gh }), label).toBe(0);
+      expect(editCalls(), label).toHaveLength(1);
+    }
+  }
+});
+
+// Usefulness: issue #2540 — a separator goes only with its own written row and never adds a second
+// blank line, so a partial retry and an already blank body end keep a clean layout.
+test("an append separator is written only with its row and after a non-blank line", async () => {
+  const cases = [
+    ["body ends blank", "x\n\n", ["", "new"], "x\n\nnew\n"],
+    ["body ends with spaces", "x\n  \n", ["", "new"], "x\n  \nnew\n"],
+    ["appended row is blank", "x\n", ["  ", "", "new"], "x\n  \nnew\n"],
+    ["heading present", "x\n## H\n", ["", "## H", "", "- item"], "x\n## H\n\n- item\n"],
+    ["item present", "x\n- item\n", ["", "## H", "", "- item"], "x\n- item\n\n## H\n"],
+    ["skipped row", "x\nold\n", ["", "old", "new"], "x\nold\nnew\n"],
+    ["duplicate row", "x\n", ["a", "", "a", "b"], "x\na\nb\n"],
+  ];
+  for (const [label, initial, lines, expected] of cases) {
+    const { gh, body } = fakeGh(initial);
+    expect((await appendSharedBody({ ...APPEND_OPTIONS, lines, gh })).ok, label).toBe(true);
+    expect(body(), label).toBe(expected);
+  }
+});
+
+// Usefulness: issue #2540 — the first empty row of a file separates it from the --append lines, so
+// a combined call keeps the blank line.
+test("a leading empty file row separates the file rows from the --append lines", async () => {
+  const ctx = await setup();
+  const file = join(ctx.cwd, "lines.txt");
+  await writeFile(file, "\nfile-one\n", "utf8");
+  const { gh, body } = fakeGh("kept\n");
+  expect(await runBodyLock(appendFileArgv(file, ["--append", "cli-one"]), { gh })).toBe(0);
+  expect(body()).toBe("kept\ncli-one\n\nfile-one\n");
+});
+
+// Usefulness: issue #2540 — the re-read check covers the non-empty rows and the first read, so a
+// lost row is restored and a lost separator alone causes no second write.
+test("the re-read check restores a lost non-empty line and ignores a lost separator", async () => {
+  const cases = [
+    ["lost row", (text) => text.replace("## H\n", ""), "kept\n\n## H\n", 2, ["## H"]],
+    ["lost separator", (text) => text.replace("\n\n", "\n"), "kept\n## H\n", 1, []],
+    ["lost first line", (text) => text.replace("kept\n", ""), "\n## H\nkept\n", 2, ["first read"]],
+  ];
+  for (const [label, change, expected, edits, reported] of cases) {
+    const { gh, body, editCalls } = fakeGh("kept\n", { edits: [change] });
+    const errors = captureErrors();
+    const result = await appendSharedBody({ ...APPEND_OPTIONS, lines: ["", "## H"], gh });
+    expect(result, label).toMatchObject({ ok: true, missing: ["## H"], restored: edits === 2 });
+    expect(body(), label).toBe(expected);
+    expect(editCalls(), label).toHaveLength(edits);
+    const log = errors.join(" ");
+    if (reported.length === 0) expect(log, label).not.toMatch(/re-read is missing/);
+    for (const text of reported) expect(log, label).toContain(text);
+    vi.restoreAllMocks();
+  }
+});
+
 // Usefulness: issue #2367 — each refused file is exit 64 before the lock and before any gh call,
 // so a bad file never writes a body and never holds the lock.
 test("each refused append-file is exit 64 with no gh call and no lock", async () => {
@@ -1027,10 +1107,20 @@ test("each refused append-file is exit 64 with no gh call and no lock", async ()
     ["empty", await write("empty.txt", "")],
     ["bom-only", await write("bom.txt", Buffer.from([0xef, 0xbb, 0xbf]))],
     ["invalid-utf8", await write("bad.txt", Buffer.from([0x61, 0xff, 0x0a]))],
-    ["empty-row", await write("empty-row.txt", "one\n\ntwo\n")],
+    ["two-empty-rows", await write("two-rows.txt", "one\n\n\ntwo\n")],
+    ["two-leading-empty-rows", await write("leading.txt", "\n\ntwo\n")],
+    ["trailing-empty-row", await write("trailing.txt", "one\n\n")],
+    ["only-empty-rows", await write("only-rows.txt", "\n\n")],
     ["only-line-ending", await write("eol.txt", "\n")],
     ["bare-cr", await write("cr.txt", "one\rtwo\n")],
   ];
+  const refusedRows = {
+    "two-empty-rows": 2,
+    "two-leading-empty-rows": 1,
+    "trailing-empty-row": 2,
+    "only-empty-rows": 1,
+    "only-line-ending": 1,
+  };
   for (const [label, file] of cases) {
     const { gh, calls } = fakeGh("kept\n");
     const errors = captureErrors();
@@ -1040,6 +1130,11 @@ test("each refused append-file is exit 64 with no gh call and no lock", async ()
     expect(existsSync(bodyLockFile("owner/repo", 7)), label).toBe(false);
     expect(existsSync(bodyLockLogFile(bodyLockFile("owner/repo", 7))), label).toBe(false);
     expect(errors.join(" "), label).not.toContain("one\rtwo");
+    if (refusedRows[label]) {
+      expect(errors.join(" "), label).toContain(
+        `"${file}" row ${refusedRows[label]} is empty with no non-empty row directly after it`,
+      );
+    }
   }
 });
 

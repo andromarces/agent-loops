@@ -270,7 +270,7 @@ export function bodyDiffCommandForms(options) {
 }
 
 /**
- * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260, ADR 0271). The whole edit runs inside
+ * The shared-body edit rule of a PR or issue-task worker turn (ADR 0208, ADR 0238, ADR 0260, ADR 0271, ADR 0321). The whole edit runs inside
  * one body-lock call, which holds a machine-wide exclusive lock for one repository and number. An
  * append-only edit uses the append form, which reads, appends only the missing lines, writes,
  * re-reads, verifies, and restores a missing line in the CLI. Any other edit runs its read to a
@@ -296,7 +296,7 @@ export function bodyLockRule(options) {
     .map(({ shell, command }) => `${shell}: ${command}`)
     .join(" ; ");
   const commands = forms.map(({ shell, command }) => `${shell}: ${command}`).join(" ; ");
-  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of the run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
+  return `${lead} ${append} ${script} The command names the Node binary and the CLI script of the run. For an append-only edit: ${appendCommands}. Write UTF-8 lines, one per row, with one empty row where a blank line goes, to <path> outside the repository with your file-edit tool or a quoted heredoc: a shell can expand an argument. --kind issue|pr names the body kind. For any other edit: ${commands}. One argument after -- is a shell string, and two or more form an argument vector that runs without a shell. ${limit}`;
 }
 
 // The targeted-run restatement sits beside the task text, where a task names its own test command

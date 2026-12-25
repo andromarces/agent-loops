@@ -764,6 +764,8 @@ function expectAppendRule(text) {
   expect(text).toContain("--append-file <path>");
   expect(text).not.toContain("--append <line>");
   expectRule(text, /UTF-8 lines/i, /one per row/i, /to <path> outside the repository/i);
+  // Issue #2540: the worker learns that it can write an empty row.
+  expectRule(text, /UTF-8 lines/i, /one empty row where a blank line goes/i);
   expectRule(text, /shell can expand an argument/i);
   expect(text).toContain(
     "For any other edit, pass one scratch script outside the repository as the command of the one body-lock call. The script holds the read to a file, the edit, the line compare, the write, and the re-read.",
