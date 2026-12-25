@@ -33,6 +33,15 @@ A shell string crosses two shells on Windows from Git Bash: the child's bash and
 - The rendered rule text is longer. It names both forms, and the vector form is the default for Git Bash on Windows.
 - The slot, wait, kill, nested, and exit-code behavior is one path for both forms, so a vector caller keeps every contract of the one-string caller.
 
+## Ctrl+C probe on Windows (2026-12-25)
+
+UTC date. Windows 11 Pro Insider Preview 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, PowerShell 7.6.11, Vite+ 1.12.0 with Vitest 5.1.2, product commit 140133d6 ([issue #709](https://github.com/andromarces/agent-loops/issues/709)). PowerShell ran `agent-loop test-slot -- node <vp> test run --root <temp> --globals` in a live console, and Ctrl+C was sent to that console. The one test of the suite starts three Node children, one of them detached.
+
+- 3 runs: the wrapper exited 130, logged the command exit `3221225786` (`0xC000013A`), and released the slot. Every Node process of the suite that shares the console ended. The detached child was alive 8 s after in 3 of 3, so no `taskkill /T` end of the whole tree was observed. Detached work is a limit of [ADR 0039](0039-machine-wide-test-slot.md).
+- A parent with no signal handler and no tree kill left the same survivor for the same suite.
+- With `node hold.cjs` in place of the suite, a command that stays alive through Ctrl+C and starts the same three children, every process ended, the detached child included. The same parent without a tree kill left the detached child alive.
+- Ctrl+Break on the wrapper running the suite, one run: the slot file stayed, and the detached child was alive.
+
 ## Alternatives
 
 1. **Render a ready-to-run example for the detected shell with the runner path filled in (issue option 2).** Not taken by the maintainer. It depends on the target repository's runner layout and still needs shell quoting.
