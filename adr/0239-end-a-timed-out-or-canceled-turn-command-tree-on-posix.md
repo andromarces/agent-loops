@@ -45,7 +45,7 @@ ADR 0071 added `treeEnd` for the Codex reviewer, but its walk runs only on a par
 
 Item "Nested isolation tree kill" of [issue #707](https://github.com/andromarces/agent-loops/issues/707), sources #602, #617, #612, and #513.
 
-- Host: Ubuntu 26.04.1 LTS on GitHub Actions `ubuntu-latest`, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`, Node `v24.24.0`, pnpm `12.21.0`, execa `10.2.1`, vite-plus `1.12.0`, vitest `5.1.2`, product commit `140133d6464de99512496a5ca3302cba3f6855f1`.
+- Host: Ubuntu 26.04.1 LTS on GitHub Actions `ubuntu-latest`, runner image `ubuntu26` version `20261214.36.1`, kernel `7.0.0-1024-azure`, Node `v24.24.0`, pnpm `12.21.0`, git `2.56.1`, execa `10.2.1`, vite-plus `1.12.0`, vitest `5.1.2`, product commit `140133d6464de99512496a5ca3302cba3f6855f1`.
 - Method: a Node parent ran `pnpm exec vp test run` on a hanging test with the options of `tests/setup-tmpdir.test.mjs` (60 s timeout, `forceKillAfterDelay: 1000`, `cleanup: true`, `killDescendants: true`, `killTreeOnExit`). The descendants were listed from `/proc` by pid and start time, and by a marker in the environment, before the end and 8 s after the parent exit. The control had `killDescendants: false` and no `killTreeOnExit`.
 - Alive 8 s after the parent exit, in [run 51847075204](https://github.com/andromarces/agent-loops/actions/runs/51847075204):
 
@@ -60,12 +60,12 @@ Item "Nested isolation tree kill" of [issue #707](https://github.com/andromarces
 | 7. Case 6 with parent `process.exit(0)` at 20 s                            | 2             | 0     | 1                    |
 
 - The one process alive in cases 2 and 3 was the detached grandchild.
-- Each timeout case recorded `timedOut=true`, `isTerminated=true`, `isForcefullyTerminated=false`, and signal `SIGTERM`, and settled 60052 ms to 60089 ms after the start.
-- With the mechanism on in cases 1 to 5, `pnpm`, its `sh` helper, and `vp` each had their own process group, and the vitest processes shared the group of `vp`. After a timeout or `process.exit`, the `sh`, `vp`, and vitest processes were gone in the run and in the control. The runs do not show which process ended them. Cases 6 and 7 show the effect of the group signal.
+- Each timeout case recorded, for the direct command, `timedOut=true`, `isTerminated=true`, `isForcefullyTerminated=false`, and signal `SIGTERM`, and settled 60052 ms to 60089 ms after the start.
+- With the mechanism on in cases 1 to 5, `pnpm`, its `sh` helper, and `vp` each had their own process group, and the vitest processes shared the group of `vp`. After a timeout or `process.exit`, the `sh`, `vp`, and vitest processes were gone in the run and in the control. The step that ended the rest of the `pnpm` subtree is not established. In cases 6 and 7, the run with `killDescendants` and `killTreeOnExit` left no process alive, and the control without both left one. The comparison changes both options together and does not separate them.
 - Real file: with a temporary hanging test in `tests/install/installer.lock.test.mjs`, `tests/setup-tmpdir.test.mjs` failed with `Command timed out after 60000 milliseconds`. 11 descendants were listed at 40 s, and none was alive 8 s after the run exit.
 - The survivors of cases 2, 3, and 5 match the limits of this ADR: a descendant in its own session survives the group signal, and a hard kill of the parent runs no handler ([ADR 0028](0028-end-the-windows-process-tree-when-the-runtime-exits.md)).
-- Runs: two, each one attempt with conclusion `success`. In the first, [run 51845804027](https://github.com/andromarces/agent-loops/actions/runs/51845804027), the probe script stopped in the control of case 5 with `kill ESRCH` while it ended survivors. Its cases 1 to 5 and the controls of cases 1 to 4 gave the same alive counts.
-- Limits: one run of each case in the quoted run, and a probe script stands in for the test runner in cases 1 to 7.
+- Runs: two, each one attempt. In the first, [run 51845804027](https://github.com/andromarces/agent-loops/actions/runs/51845804027), the probe script stopped in the control of case 5 with `kill ESRCH` while it ended survivors. Its cases 1 to 5 and the controls of cases 1 to 4 gave the same alive counts.
+- Limits: one run of each case in the quoted run, and a probe script stands in for the test runner in cases 1 to 7. In the real file case and cases 1 to 5, the hanging tests ran in the disposable checkout of the runner, because the probe needs the test suite of the product.
 
 ## Alternatives
 
