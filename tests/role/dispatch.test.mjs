@@ -46,6 +46,7 @@ import {
   stdinPrompt,
   withRepo,
   ACCEPT,
+  reviewerTurn,
 } from "./helpers.mjs";
 import { removePath } from "../fs-helpers.mjs";
 import { CLEAN_REPO_HEAD, createTempRepo, gitWhileDotGitExists } from "../git-helpers.mjs";
@@ -627,6 +628,34 @@ test("a first-turn no-route failure charges a step and keeps its class", async (
   expect(state.stepsUsed).toBe(1);
   expect(state.turns).toEqual([
     expect.objectContaining({ role: "worker", status: "error", transient: "no-route" }),
+  ]);
+});
+
+// Usefulness: verifies issue #2543: the worker and reviewer envelopes and turns entries keep
+// quotaExhausted, and a first turn of each role charges its step.
+test("a quota stop reaches the envelope and turns entry of each role and charges the step", async () => {
+  const repo = await newCleanRunRepo(gitDouble);
+  const adapter = recordingAdapter([]);
+  adapter.run = async () => {
+    throw Object.assign(new Error("quota"), { quotaExhausted: true });
+  };
+  const agents = { fake1: adapter, fake2: adapter };
+
+  const worker = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+    agents,
+    stdin: stdinPrompt,
+  });
+  const reviewer = await reviewerTurn(repo, agents);
+
+  for (const { payload } of [worker, reviewer]) {
+    expect(payload).toMatchObject({ status: "error", quotaExhausted: true });
+    expect(payload.transient).toBeUndefined();
+  }
+  const state = await readRepoState(repo);
+  expect(state.stepsUsed).toBe(2);
+  expect(state.turns).toEqual([
+    expect.objectContaining({ role: "worker", quotaExhausted: true }),
+    expect.objectContaining({ role: "reviewer", quotaExhausted: true }),
   ]);
 });
 

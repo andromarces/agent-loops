@@ -2842,3 +2842,127 @@ test("instructions state that a failed or canceled worker turn carries workTree"
     "A failed worker turn carries `pr` too; a canceled worker turn carries none.",
   );
 });
+
+// Usefulness: verifies issue #2543: the interactive parent rule for a quota stop stands alone in the
+// dispatch error reply section.
+test("the dispatch error replies state the parent action for a quota stop", async () => {
+  const text = await readFile(
+    join(referenceSectionsDir, "blockers-and-terminal-states.md"),
+    "utf8",
+  );
+  const rule = text
+    .split(/\r?\n(?=- )/)
+    .find((bullet) => bullet.startsWith('- `"quotaExhausted": true`'))
+    ?.split(/\r?\n\r?\n/)[0]
+    .replace(/\s+/g, " ");
+  expect(rule).toBeDefined();
+  const abort = text
+    .split(/\r?\n(?=- )/)
+    .find((bullet) => bullet.includes("agent-loop role abort --cwd"))
+    ?.replace(/\s+/g, " ");
+  expectRule(abort, /Blocker other than a `quotaExhausted` stop, or `interrupted` lifecycle: call/);
+  expectRule(rule, /CLI account has no quota left/i);
+  expectRule(rule, /Do not send the turn again/i);
+  expectRule(rule, /`mainWorkTreeChanged` stop comes first/i);
+  expectRule(rule, /keep the run active/i, /edits in place/i);
+  expectRule(
+    rule,
+    /worker/i,
+    /`set-model`/,
+    /fallback worker that the invocation names/i,
+    /ask the user/i,
+  );
+  expectRule(rule, /reviewer/i, /stop and ask the user/i);
+  expectRule(rule, /after a switch/i, /uncommitted edits/i, /next worker prompt says so/i);
+});
+
+// Usefulness: verifies issue #2543: each copy of the set-model signal list, the turn entry fields,
+// and the error envelope field names quotaExhausted on its own, so a revert of one copy fails here.
+test.each([
+  [
+    "the same-CLI command",
+    "docs/orchestrator/blockers-and-terminal-states.md",
+    "- Worker on the same CLI:",
+    /latest worker turn with[^.]*`quotaExhausted`/,
+  ],
+  [
+    "the other-CLI command",
+    "docs/orchestrator/blockers-and-terminal-states.md",
+    "- Worker on another CLI:",
+    /latest worker turn[^.]*`quotaExhausted`/,
+  ],
+  [
+    "the model change summary",
+    "docs/orchestrator/starting-a-run.md",
+    "- A model change covers",
+    /worker after[^.]*`quotaExhausted`/,
+  ],
+  [
+    "the CLI change sentence",
+    "docs/reference/role.md",
+    "- `set-model (",
+    /changes the worker CLI when[^.]*`quotaExhausted: true`/,
+  ],
+  [
+    "the ok-turn sentence",
+    "docs/reference/role.md",
+    "- `set-model (",
+    /worker whose latest turn failed with[^.]*`quotaExhausted`/,
+  ],
+  [
+    "the session sentence",
+    "docs/reference/role.md",
+    "- A model change on the same CLI",
+    /latest turn has[^.]*`quotaExhausted`/,
+  ],
+  [
+    "the run history entry sentence",
+    "docs/orchestrator/run-history.md",
+    "A turn that a quota stop ended",
+    /holds `quotaExhausted: true`/,
+  ],
+  [
+    "the turn entry field list",
+    "docs/reference/role.md",
+    "- Every run keeps a turn history",
+    /each with[^.]*`quotaExhausted: true` after a quota stop/,
+  ],
+  [
+    "the error envelope paragraph",
+    "docs/reference/role.md",
+    "An agy or OpenCode error envelope",
+    /can carry `quotaExhausted: true`, when the CLI account has no quota left/,
+  ],
+])("%s names quotaExhausted", async (_name, path, start, rule) => {
+  const line = (await readRepoFile(path))
+    .split(/\r?\n/)
+    .find((entry) => entry.trim().startsWith(start));
+  expect(line).toMatch(rule);
+});
+
+// Usefulness: verifies issue #2543: both help sentences on the worker signals name quotaExhausted.
+test.each([
+  ["the CLI signal", /worker CLI on a latest[^.]*quotaExhausted[^.]*turn/],
+  ["the session", /except a worker whose latest turn has[^.]*quotaExhausted/],
+])("the help text names quotaExhausted for %s", async (_name, rule) => {
+  expect((await readHelpText()).replace(/\s+/g, " ")).toMatch(rule);
+});
+
+// Usefulness: verifies issue #2543: the architecture reference names the two covered signals, the
+// known gaps, that an absent field proves nothing, and which marks a quota event and another error
+// do not get.
+test("the architecture reference states the quota signals and gaps", async () => {
+  const text = (await readRepoFile("docs/reference/architecture.md")).replace(/\s+/g, " ");
+  expectRule(text, /agy/, /RESOURCE_EXHAUSTED/, /`retryable`/, /`quotaExhausted`/);
+  expectRule(text, /OpenCode/, /provider\.quota/, /`quotaExhausted`/);
+  expectRule(text, /Codex, Claude Code, and Copilot/, /known gap/i);
+  expectRule(text, /absent `quotaExhausted`/i, /proves nothing/i);
+  expectRule(text, /`provider\.quota` event/, /plain rate limit get no `transient`/);
+  expectRule(text, /Any other error gets no `"connection"` mark/);
+});
+
+// Usefulness: verifies issue #2543: the usage reference states the headless quota line.
+test("the usage reference states the headless quota line", async () => {
+  const text = (await readRepoFile("docs/reference/usage.md")).replace(/\s+/g, " ");
+  expectRule(text, /`quotaExhausted`/, /do not send the turn again/i, /abort/i);
+});

@@ -19,6 +19,7 @@ import {
   markContextLimit,
   markModelRefusal,
   markNoRouteFailure,
+  markQuotaExhausted,
   recordResolvedModel,
   reportText,
   setResolvedModel,
@@ -41,7 +42,8 @@ const UNKNOWN_ERROR = "unknown error";
 // unavailability, so both are marked as capacity whatever the message says.
 // v0.0.0-dev-973 streams a provider overload as a `provider.rate-limit` error with `status` 429
 // and the provider error code `overloaded` in the structured response body. A plain rate limit
-// carries another code, and a quota is a `provider.quota` event, so neither is marked.
+// carries another code, so it gets no transient class. A quota is a `provider.quota` event, which
+// sets `quotaExhausted` instead.
 const OVERLOAD_STATUS = 429;
 const OVERLOAD_CODE = "overloaded";
 // A 503 states a temporary unavailability. CAPACITY_STATUS is shared with the other adapters, so
@@ -314,9 +316,15 @@ function firstSessionId(events) {
   return events.map((event) => event?.sessionID).find(Boolean);
 }
 
+// OpenCode handles a shutdown signal itself and then exits with one of these codes, so such a turn
+// ended on a signal.
+const SHUTDOWN_EXIT_CODES = new Set([130, 143]);
+
 /**
- * Marks a failed turn by the class of its terminal failure: a context limit, a provider overload,
- * a dropped provider connection, a go-active free-limit reply, a missing route, or a retired model.
+ * Marks a failed turn by the class of its terminal failure: an exhausted quota, a context limit, a
+ * provider overload, a dropped provider connection, a go-active free-limit reply, a missing route,
+ * or a retired model. A `provider.quota` event decides by its type alone and comes first, because
+ * the later classes can match its message or body. On a shutdown exit it sets no class.
  * The terminal failure is the last `error` event of the stream, so an earlier mark followed by
  * another error never applies. A truncated final line is dropped by the line reader, so an earlier
  * event stays decisive. A connection, no-route, or retirement mark also needs exit code 1, the exit
@@ -331,7 +339,11 @@ function firstSessionId(events) {
 function flagTerminalFailure(err, events, configuredModel) {
   const terminal = events.findLast((event) => event?.type === "error");
   const error = terminal?.error;
-  if (isContextLimitError(error)) {
+  if (isJsonObject(error) && error.type === "provider.quota") {
+    if (!SHUTDOWN_EXIT_CODES.has(err?.exitCode)) {
+      markQuotaExhausted(err);
+    }
+  } else if (isContextLimitError(error)) {
     markContextLimit(err);
   } else if (isCapacityError(error)) {
     markCapacityFailure(err);

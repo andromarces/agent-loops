@@ -236,6 +236,19 @@ export function markNoRouteFailure(err) {
 }
 
 /**
+ * Marks a failed turn whose CLI account has no quota left. The mark is never `transient`, because
+ * a retry cannot clear it. A turn that timed out, was canceled, or ended on a signal fails for
+ * another reason, so it is never marked. The caller names the terminal event that decides.
+ * @param {unknown} err the error `exec` threw
+ */
+export function markQuotaExhausted(err) {
+  if (failedForAnotherReason(err)) {
+    return;
+  }
+  err.quotaExhausted = true;
+}
+
+/**
  * Marks a failed turn whose CLI refused a model, so a parent can replace the model without reading
  * the error text. A turn that timed out, was canceled, or ended on a signal fails for another
  * reason, so it is never marked. The value must be a model id.

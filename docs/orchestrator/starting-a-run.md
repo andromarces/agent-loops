@@ -54,7 +54,7 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
 - Repeating any other init flag with its current value is accepted. Changing
   one is rejected, so omit changed flags and never invent new values.
   - The step budget changes only through `role extend`. The model or CLI changes only through `role set-model`.
-    - A model change covers a role with no completed turn, a reviewer after `"refusal": "provider-safety"`, and a worker after `refusedModel`, `transient: "no-route"`, or approved no-progress.
+    - A model change covers a role with no completed turn, a reviewer after `"refusal": "provider-safety"`, and a worker after `refusedModel`, `transient: "no-route"`, `quotaExhausted`, or approved no-progress.
     - A CLI change needs a model and one signal. A missing `ok` turn alone allows a model change, not a CLI change.
     - See [Dispatch error replies](blockers-and-terminal-states.md#dispatch-error-replies).
 

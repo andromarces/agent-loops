@@ -406,6 +406,77 @@ test("agy does not mark a capacity line that only the model output holds", async
   expect(caught.transient).toBeUndefined();
 });
 
+// The quota line that issue #2543 recorded on agy 1.6.4.
+const quotaLine = (extra = {}) =>
+  agyErrorLine("RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).", {
+    status: "RESOURCE_EXHAUSTED",
+    error_code: 429,
+    code_kind: "http",
+    ...extra,
+  });
+
+const agyRejection = async (stderr, overrides) => {
+  vi.mocked(exec).mockRejectedValueOnce(agyFailedTurn({ stderr, ...overrides }));
+  return runAgy(agyState(), "p", { cwd: "/dir" }).catch((e) => e);
+};
+
+// Usefulness: verifies issue #2543: the recorded quota line sets quotaExhausted and no transient,
+// so a parent does not send the turn again.
+test("agy marks the recorded quota line as quota exhausted", async () => {
+  const caught = await agyRejection(`${quotaLine()}\n`);
+
+  expect(caught.quotaExhausted).toBe(true);
+  expect(caught.transient).toBeUndefined();
+});
+
+// Usefulness: verifies issue #2543: only RESOURCE_EXHAUSTED with a boolean false retryable counts,
+// so a retryable or unknown reply is never a quota stop.
+test.each([
+  ["a retryable 429", quotaLine({ retryable: true })],
+  ["no retryable field", quotaLine({ retryable: undefined })],
+  ["a string retryable", quotaLine({ retryable: "false" })],
+  ["another status", quotaLine({ status: "UNAVAILABLE" })],
+])("agy does not mark quota exhausted for %s", async (_name, line) => {
+  const caught = await agyRejection(`${line}\n`);
+
+  expect(caught.quotaExhausted).toBeUndefined();
+});
+
+// Usefulness: verifies issue #2543: only the terminal AGY_ERROR line decides a quota stop.
+test("agy does not mark a quota line that a later error replaces", async () => {
+  const caught = await agyRejection(`${quotaLine()}\n${agyErrorLine("x (code 401): bad key")}\n`);
+
+  expect(caught.quotaExhausted).toBeUndefined();
+});
+
+// Usefulness: verifies issue #2543: a truncated last line keeps the earlier quota line decisive.
+test("agy keeps the quota mark when the final line is truncated", async () => {
+  const caught = await agyRejection(`${quotaLine()}\nAGY_ERROR: {"status":"RESOURCE`);
+
+  expect(caught.quotaExhausted).toBe(true);
+});
+
+// Usefulness: verifies issue #2543: one turn never gets the quota and the capacity mark together.
+test("agy marks a quota line with a 529 short_error as quota only", async () => {
+  const caught = await agyRejection(
+    `${agyErrorLine("RESOURCE_EXHAUSTED (code 529): x", { status: "RESOURCE_EXHAUSTED" })}\n`,
+  );
+
+  expect(caught.quotaExhausted).toBe(true);
+  expect(caught.transient).toBeUndefined();
+});
+
+// Usefulness: verifies issue #2543: a timeout, cancel, or signal turn is never marked.
+test.each([
+  ["a timeout", { timedOut: true }],
+  ["a cancel", { isCanceled: true }],
+  ["a signal", { isTerminated: true }],
+])("agy does not mark a quota line on %s", async (_name, overrides) => {
+  const caught = await agyRejection(`${quotaLine()}\n`, overrides);
+
+  expect(caught.quotaExhausted).toBeUndefined();
+});
+
 // Usefulness: verifies agy leaves contextTokens unset because result usage aggregates the turn.
 test("agy leaves contextTokens unset from result usage", async () => {
   vi.mocked(exec).mockResolvedValueOnce({

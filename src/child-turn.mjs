@@ -256,7 +256,7 @@ export function knownRunPr({
  *     shellDenied?: true, multiPartUnidentified?: true, reviewed?: object, workTree?: object, prChecks?: object } &
  *   TurnEvidence |
  *   { role: string, status: "error", error: string, timedOut?: true, transient?: string,
- *     refusal?: string, refusedModel?: string, errorKind?: "context-limit",
+ *     refusal?: string, refusedModel?: string, errorKind?: "context-limit", quotaExhausted?: true,
  *     workTree?: { head: string, clean: boolean } } & TurnEvidence
  * >}
  */
@@ -996,6 +996,8 @@ export async function runChild(options) {
     // with `role set-model`.
     const refusedModel = readProp(err, "refusedModel");
     const errorKind = readProp(err, "errorKind");
+    // An adapter marks an account with no quota left, which a retry cannot clear.
+    const quotaExhausted = readProp(err, "quotaExhausted") === true;
     if (role.pendingFullRules === true && carriedReplaced) role.conversationReplaced = true;
     else delete role.conversationReplaced;
     return {
@@ -1007,6 +1009,7 @@ export async function runChild(options) {
       ...(typeof refusal === "string" ? { refusal } : {}),
       ...(typeof refusedModel === "string" ? { refusedModel } : {}),
       ...(errorKind === "context-limit" ? { errorKind } : {}),
+      ...(quotaExhausted ? { quotaExhausted } : {}),
       ...pickTurnEvidence({ ...failedEvidence, testRun }),
     };
   } finally {

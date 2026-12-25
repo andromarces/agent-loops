@@ -3004,6 +3004,23 @@ test("a worker no-route result with a main work tree change keeps the stop rule 
   expect(prompt).not.toContain("no-route failure in the reason");
 });
 
+// Usefulness: verifies issue #2543: a worker or reviewer quota result carries the field and one
+// line not to send the turn again, and a main work tree stop or an unmarked result gets no line.
+test("the headless result prompt states the quota stop action", () => {
+  const promptFor = (result) => resultPrompt({ result, stepsUsed: 1, maxSteps: 3 });
+  const quota = { status: "error", error: "failed.", quotaExhausted: true };
+  for (const role of ["worker", "reviewer"]) {
+    const prompt = promptFor({ ...quota, role });
+    expect(prompt).toContain('"quotaExhausted":true');
+    expectRule(prompt, /quota stop/i, /do not send the turn again/i, /abort/i, /in the reason/i);
+    const stopped = promptFor({ ...quota, role, mainWorkTreeChanged: [".mcp.json"] });
+    expect(stopped).toContain("stop the run");
+    expect(stopped).not.toContain("quota stop");
+    const plain = promptFor({ ...quota, role, quotaExhausted: undefined });
+    expect(plain).not.toContain("quota");
+  }
+});
+
 // Usefulness: verifies a worker transient result with a dirty work tree gets one line that tells the
 // retry prompt to keep the uncommitted edits, so a retry does not discard them (issue #2421).
 test("the headless result prompt tells the retry to keep a dirty worker turn's edits", () => {
