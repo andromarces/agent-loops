@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DEFAULT_BATCH_SIZE, mapInBatches } from "./map-in-batches.mjs";
 import { readableErrorText, readProp } from "./error-message.mjs";
 import { GIT_READ_TIMEOUT_MS, gitRead, readTopLevel, SnapshotError } from "./git-read.mjs";
+import { isFullSha } from "./git-sha.mjs";
 import { sha256 } from "./hash.mjs";
 import { logDebug, logError } from "./log.mjs";
 import { beginEvidenceRead, forceCancelSignal } from "./sigint.mjs";
@@ -150,6 +151,25 @@ export async function sha256File(path, options) {
 
 const gitIn = (cwd, args, bound) => gitRead(cwd, args, { ...bound, allowExit: [0] });
 
+const BRANCH_OID_PREFIX = "# branch.oid ";
+
+async function confirmHead(root, bound) {
+  const result = await gitIn(
+    root,
+    ["status", "--porcelain=v2", "--branch", "--untracked-files=no"],
+    bound,
+  );
+  const oidLine = result.stdout.split(/\r?\n/).find((line) => line.startsWith(BRANCH_OID_PREFIX));
+  const oid = oidLine?.slice(BRANCH_OID_PREFIX.length).trim();
+  if (oid === "(initial)") {
+    return "unborn";
+  }
+  if (isFullSha(oid)) {
+    return oid;
+  }
+  throw new SnapshotError("git status failed to confirm HEAD: missing or invalid branch.oid");
+}
+
 /**
  * The Git work tree root that `snapshot` covers for `cwd`. `bound` takes `signal` and `timeoutMs`.
  * `fresh` reads the root again, so a root that changed during a turn is seen.
@@ -240,8 +260,11 @@ export async function snapshot(cwd, bound) {
   const status = gitIn(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], scoped);
   // Index records (whole repository, not just cwd), by path.
   const indexRead = gitIn(root, ["ls-files", "--stage", "-z"], scoped);
-  // HEAD; exit 1 here means a repository without commits, so "unborn" is correct.
-  const headRead = gitRead(root, ["rev-parse", "--verify", "-q", "HEAD"], scoped);
+  // HEAD; exit 1 means a repository without commits or a transient failure, confirmed below.
+  const headRead = gitRead(root, ["rev-parse", "--verify", "-q", "HEAD"], {
+    ...scoped,
+    allowExit: [0, 1],
+  });
   const hashes = status.then((result) => hashEntries(root, statusEntries(result.stdout), signal));
   const reads = [status, hashes, indexRead, headRead];
   for (const read of reads) {
@@ -253,11 +276,13 @@ export async function snapshot(cwd, bound) {
     entries.sort((a, b) => a.path.localeCompare(b.path));
     const indexText = (await indexRead).stdout;
     const headResult = await headRead;
+    const head =
+      headResult.exitCode === 0 ? headResult.stdout.trim() : await confirmHead(root, scoped);
     return {
       workTree: entries,
       index: indexEntries(indexText),
       indexHash: sha256(indexText),
-      head: headResult.exitCode === 0 ? headResult.stdout.trim() : "unborn",
+      head,
     };
   } catch (err) {
     group.abort();
