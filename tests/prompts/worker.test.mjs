@@ -587,9 +587,13 @@ test("first worker turn names /tmp as the literal system temporary path", () => 
   expect(prompt).not.toContain("%TEMP%");
 });
 
+// The local probe definition of the PR body scope (issue #2539), as literal text.
+const LOCAL_PROBE_DEFINITION =
+  "A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.";
+
 // The full PR body rule of a first worker turn, shared by the two tests below.
 const FULL_PR_BODY_RULE =
-  "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head. A fix turn adds to or corrects that description, and never replaces it with the fix. Use no words that refer to an earlier head, such as `now` or `back to`. Add no revision log to the body or to a comment. The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
+  "After each push, if the branch has an open pull request, update the pull request body and the pull request title in place. Both describe the whole change of the pushed head against the base branch, for a reader who saw no earlier head. A fix turn adds to or corrects that description, and never replaces it with the fix. Use no words that refer to an earlier head, such as `now` or `back to`. Add no revision log to the body or to a comment. The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path. A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.";
 
 // Usefulness: verifies requirement "a worker updates the PR body after a push to a branch with an open
 // pull request" (issue #1002): without it the body describes the first head, not the head the reviewer
@@ -599,15 +603,18 @@ test("first worker turn tells the worker to update the PR body after a push", ()
   expect(prompt).toContain(FULL_PR_BODY_RULE);
 });
 
-// Usefulness: verifies requirement "the PR body holds no local-only detail" (issue #1115) on the first turn and its absence from the resumed delta.
+// Usefulness: verifies requirements "the PR body holds no local-only detail" (issue #1115) and "the rule defines a local probe" (issue #2539) on the first turn, and their absence from the resumed delta with and without a PR.
 test("the first worker turn bars local-only details from the PR body", () => {
   const rule =
     "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
   const first = workerPrompt("do the task", true).replace(/\s+/g, " ");
-  expect(first).toContain(rule);
-  const resumed = workerPrompt("do the task", false).replace(/\s+/g, " ");
-  expect(resumed).not.toContain(rule);
-  expect(resumed).toContain("The first-turn rules still hold.");
+  expect(first).toContain(`${rule} ${LOCAL_PROBE_DEFINITION}`);
+  for (const run of [{}, { pr: 42 }]) {
+    const resumed = workerPrompt("do the task", false, null, {}, null, run).replace(/\s+/g, " ");
+    expect(resumed).not.toContain(rule);
+    expect(resumed).not.toContain(LOCAL_PROBE_DEFINITION);
+    expect(resumed).toContain("The first-turn rules still hold.");
+  }
 });
 
 // Usefulness: verifies requirement "the first worker turn carries the PR body update rule" (issue #1002) and that the delta omits the full rule with the gate closed and open.

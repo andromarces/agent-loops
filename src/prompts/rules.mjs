@@ -478,9 +478,9 @@ const probeCopyText = {
 export const probeCopyRule = (place, { platform = process.platform } = {}) =>
   probeCopyText[place](platform);
 
-/** What a pull request body describes. The worker and orchestrator prompts share it. */
+/** What a pull request body describes. The worker, reviewer, and orchestrator prompts share it. */
 export const PR_BODY_SCOPE =
-  "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path.";
+  "The body describes only the committed or published repository state and names no untracked file, local-only change, local probe, or machine-specific path. A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.";
 
 /** The whole-change duty of a pull request body and title. The worker and orchestrator prompts share it. */
 export const PR_BODY_WHOLE_CHANGE =

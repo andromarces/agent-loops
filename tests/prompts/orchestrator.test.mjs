@@ -1199,6 +1199,10 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
   expect(prLead(reviewOnly)).not.toContain(
     "The body describes only the committed or published repository state",
   );
+  // Issue #2539: the PR body lead defines a local probe, and review-only has no such lead.
+  const probeDefinition =
+    "A local probe is a throwaway script, repository, or input that is not committed. The body may list the result of a documented project command, such as the test, format, or lint command, that ran on the pushed head.";
+  expect(reviewOnly).not.toContain(probeDefinition);
   for (const prompt of others) {
     expect(prLead(prompt)).toContain("After each push");
 
@@ -1209,6 +1213,7 @@ test("a review-only prompt holds none of the worker-only rules and keeps the rew
     expect(prLead(prompt)).toContain(
       "The body describes only the committed or published repository state",
     );
+    expect(prLead(prompt)).toContain(probeDefinition);
   }
 
   // Parent rules kept in review-only: compare, clean, accept without checks, unresolved head, marker.
