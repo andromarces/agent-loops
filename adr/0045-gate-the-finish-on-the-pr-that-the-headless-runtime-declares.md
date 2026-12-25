@@ -24,9 +24,9 @@ ADR 0043 made a headless run with neither `--pr` nor `--require-ci` declare the 
 
 ## Consequences
 
-- A headless task whose worker opens a PR ends through a gated finish after a reviewer accept with passing required checks. A failing or pending required check keeps the finish refused.
+- A headless task whose worker opens a PR ends through a gated finish after a reviewer accept with passing required checks. A failing or pending required check keeps the finish refused. The exception is a PR that the runtime left undeclared because the rulesets are unreadable: it ends through the head compare of [ADR 0053](0053-compare-the-head-of-a-worker-opened-pr-that-the-runtime-refused-to-declare.md).
 - A repository whose gate cannot read the rulesets (issue #301) still refuses every finish of a declared run. A base branch with no required check passes the gate and emits `no-required-checks`.
-- A run whose declaration fails stays undeclared and keeps the `unresolvedCompare` marker rule.
+- A run whose declaration fails stays undeclared and keeps the `unresolvedCompare` marker rule, except for that PR with unreadable rulesets.
 - A declared run needs a reviewer turn after the last worker turn before it can finish, and each such turn costs a step.
 
 ## Alternatives

@@ -32,7 +32,7 @@ The headless runtime declares the PR that a worker opens and gates the finish on
 
 ## Live probes (2026-12-25)
 
-Headless runs with no PR flag (issue #710, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, gh 2.108.0, Claude Code 2.1.358, source `fb722f48`) on the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answered HTTP 403. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. Transcript times come from the host clock, and push and close times from GitHub.
+Headless runs with no PR flag (issue #710, Windows 11 10.0.26320.10270, Node v27.0.0-alpha.0.5.0, git 2.56.1.windows.1, gh 2.108.0, Claude Code 2.1.358, agent-loop 0.10.0, source `fb722f48`) on the private Free-plan repository `andromarces/agent-loops-live-tests`, whose rulesets read answered HTTP 403. Every role requested `haiku`. The transcripts record `claude-sonnet-5-6` for the orchestrator and the reviewer, and `claude-haiku-5-5` for the worker. Times are UTC. Transcript times come from the host clock, and push and close times from GitHub.
 
 ### Worker-opened PR compare
 
@@ -45,7 +45,7 @@ The task text told the orchestrator to finish after the accept and, in the runs 
 
 ### Check wait
 
-The task text did not mention waits, checks, CI, or how to finish. The runs used `--timeout 360`, so the prompt named a bound of 175 seconds and a wait count of 1. They do not cover the repeated-wait rule of [ADR 0192](0192-allow-repeated-check-waits-in-one-headless-turn.md). The probe branch held one `pull_request` workflow job.
+The task text did not mention waits, checks, CI, or how to finish. The runs used `--timeout 360`. It gives a bound of 175 seconds, which the prompt states. The computed wait count is 1, and for that count the prompt carries no repeat rule. The runs on PR 33 and PR 34 each made two calls, the required wait and its `--all` fallback. They do not cover the repeated-wait rule of [ADR 0192](0192-allow-repeated-check-waits-in-one-headless-turn.md). The probe branch held one `pull_request` workflow job.
 
 - Pending check: PR 33, `reviewed.head` and PR head `c6d12b5b49944edd2ef6d4beaea715aa97862c81`, a `pr-undeclared` event, then exit 0 with a `head-compare` event. Order: reviewer result 17:08:17.255, required wait 17:08:24.653 to 17:08:29.581, `--all` wait 17:08:32.481 to 17:11:27.928, finish action 17:11:36.666. GitHub showed `probe-slow-check` as `in_progress` after the finish action.
 - Required wait, `role wait-checks --cwd <clone> --pr 33 --head c6d12b5b49944edd2ef6d4beaea715aa97862c81 --timeout 175`, recorded `Exit code 1`:
