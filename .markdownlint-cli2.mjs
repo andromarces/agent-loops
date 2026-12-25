@@ -16,6 +16,7 @@ if (markdownFiles.length === 0) {
 }
 
 export default {
+  noProgress: true,
   // Literal paths pass Git's file list to markdownlint-cli2 without glob matching.
   globs: markdownFiles.map((file) => `:${file}`),
   config: {
