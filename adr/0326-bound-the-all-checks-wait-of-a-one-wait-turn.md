@@ -45,6 +45,7 @@ Andro Marces
 ## Links
 
 - [Issue #2563: Keep two check waits inside the orchestrator turn when the wait count is 1](https://github.com/andromarces/agent-loops/issues/2563)
+- [PR #2571](https://github.com/andromarces/agent-loops/pull/2571)
 - Implementation: `headlessWaitBounds` in `src/prompts/orchestrator.mjs`
 - Documented in [Waiting for required checks](../docs/orchestrator/waiting-for-checks.md#waiting-for-required-checks)
 - Test: `tests/prompts/orchestrator.wait-command.test.mjs`
