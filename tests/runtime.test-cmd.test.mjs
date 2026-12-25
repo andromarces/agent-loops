@@ -532,14 +532,19 @@ test.each([
   }
 });
 
-// Keeps only the entries named in `own` in the inherited-tmpdir events of `events`, and drops an
-// event that then holds none. Another process can create an entry of any name in a literal system
-// temporary directory inside a turn window (ADR 0108).
-function withOwnEntries(events, own) {
+const LITERAL_PREFIX = "literal-tmp/";
+
+// Drops each `literal-tmp/<name>` entry whose `<name>` is not in `own` from the inherited-tmpdir
+// events of `events`, and an event whose entries were all dropped. Another process can create an
+// entry of any name in a literal system temporary directory inside a turn window (ADR 0108). Every
+// other entry stays, because the inherited directory of a case is private to the case or this file.
+function withoutForeignLiteralEntries(events, own) {
   return events.flatMap((event) => {
     if (event.type !== "inherited-tmpdir") return [event];
-    const entries = event.entries.filter((name) => own.includes(name));
-    return entries.length === 0 ? [] : [{ ...event, entries }];
+    const entries = event.entries.filter(
+      (name) => !name.startsWith(LITERAL_PREFIX) || own.includes(name.slice(LITERAL_PREFIX.length)),
+    );
+    return entries.length === 0 && event.entries.length > 0 ? [] : [{ ...event, entries }];
   });
 }
 
@@ -574,7 +579,9 @@ test("a fatal reviewer error emits the inherited temporary directory entries", a
       onEvent: (event) => events.push(event),
     }).catch((err) => err);
     expect(error).toBe(fatal);
-    expect(withOwnEntries(events, [own]).find((e) => e.type === "inherited-tmpdir")).toMatchObject({
+    expect(
+      withoutForeignLiteralEntries(events, [own]).find((e) => e.type === "inherited-tmpdir"),
+    ).toMatchObject({
       role: "reviewer",
       entries: [own],
       fatal: true,
@@ -612,8 +619,8 @@ test.skipIf(process.platform === "win32")(
           rev: scripted([
             async () => {
               own = basename(await mkdtemp(join(temp, "entry-")));
-              // "!" sorts before the usual first characters of a name, so the 20-entry cap keeps
-              // this entry among other literal entries.
+              // "!" sorts before the usual first characters of a name, so the 20-entry cap drops
+              // this entry only when 19 or more other new literal names sort before it.
               foreign = await mkdtemp(join("/tmp", "!com.example."));
               throw fatal;
             },
@@ -628,7 +635,7 @@ test.skipIf(process.platform === "win32")(
         events.some((e) => e.type === "inherited-tmpdir" && e.entries.includes(foreignName)),
       ).toBe(true);
       expect(
-        withOwnEntries(events, [own]).find((e) => e.type === "inherited-tmpdir"),
+        withoutForeignLiteralEntries(events, [own]).find((e) => e.type === "inherited-tmpdir"),
       ).toMatchObject({
         role: "reviewer",
         entries: [own],
@@ -743,7 +750,7 @@ test("a fatal worker error emits the shared Git, lockfile, and temporary directo
     expect(events.find((e) => e.type === "inherited-tmpdir")?.entries).toContain(
       `literal-tmp/${foreign}`,
     );
-    expect(withOwnEntries(events, [own]).filter((e) => e.fatal === true)).toEqual([
+    expect(withoutForeignLiteralEntries(events, [own]).filter((e) => e.fatal === true)).toEqual([
       { type: "shared-git", role: "worker", items: ["remote.origin"], fatal: true, stepsUsed: 1 },
       { type: "lockfile", role: "worker", paths: ["pnpm-lock.yaml"], fatal: true, stepsUsed: 1 },
       { type: "inherited-tmpdir", role: "worker", entries: [own], fatal: true, stepsUsed: 1 },
