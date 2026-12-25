@@ -53,7 +53,10 @@ printf '%s' "<first child prompt>" | agent-loop role dispatch \
   `--task` only when its value differs from the stored task.
 - Repeating any other init flag with its current value is accepted. Changing
   one is rejected, so omit changed flags and never invent new values.
-  - The step budget changes only through `role extend`. The model or CLI changes only through `role set-model`. That covers a role with no completed turn, a reviewer after `"refusal": "provider-safety"`, and a worker after `refusedModel`, `transient: "no-route"`, or approved no-progress. See [Dispatch error replies](blockers-and-terminal-states.md#dispatch-error-replies).
+  - The step budget changes only through `role extend`. The model or CLI changes only through `role set-model`.
+    - A model change covers a role with no completed turn, a reviewer after `"refusal": "provider-safety"`, and a worker after `refusedModel`, `transient: "no-route"`, or approved no-progress.
+    - A CLI change needs a model and one signal. A missing `ok` turn alone allows a model change, not a CLI change.
+    - See [Dispatch error replies](blockers-and-terminal-states.md#dispatch-error-replies).
 
 A run that set `--reviewer-sandbox`, `--worker-no-shell`, or `--worker-no-browser`
 at init needs no flag on a later dispatch. The state file holds the mode and

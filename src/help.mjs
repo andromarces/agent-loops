@@ -291,8 +291,11 @@ Role operations:
                                 a supported target and valid model and effort. A
                                 worker CLI target must keep stored worker restrictions.
                                 An omitted effort clears it. The same CLI is not a CLI
-                                change. A successful change starts a new session for
-                                the changed role and keeps the other role session.
+                                change. A same-CLI worker model change after a first-turn
+                                refusedModel with no ok turn keeps the session. Other
+                                allowed worker model changes, worker CLI changes, and
+                                reviewer provider-safety changes start a new session for
+                                the changed role and keep the other role session.
                                 A recognized model refusal on the first turn of the
                                 role charges no step.
   wait-checks                   Wait for the required checks on --pr to settle, inside

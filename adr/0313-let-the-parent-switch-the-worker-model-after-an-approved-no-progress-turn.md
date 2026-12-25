@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced parts are decision 5's rule that `set-model` cannot change the worker CLI and that a fallback on another CLI needs `abort` and a new run, decision 5's rule that only a same-CLI fallback worker model counts as approval, and the consequence that names the no-progress stop condition for the worker CLI fallback path. Every other part stays in force.
+Partially superseded by [ADR 0314: Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md). The replaced parts are decision 5's rule that `set-model` cannot change the worker CLI and that a fallback on another CLI needs `abort` and a new run, and decision 5's rule that only a same-CLI fallback worker model counts as approval. Every other part stays in force.
 
 ## Supersedes
 

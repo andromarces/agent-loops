@@ -12,13 +12,13 @@ The replaced parts are:
 
 - Decision 5's rule that `set-model` cannot change the worker CLI and that a fallback on another CLI needs `abort` and a new run.
 - Decision 5's rule that only a same-CLI fallback worker model counts as approval.
-- The consequence that the unchanged-head rule gives the parent a stop condition before more no-progress turns, only for the path that named a worker CLI fallback.
 
 Every other decision, consequence, and alternative of ADR 0313 stays in force.
 
 This ADR partially supersedes
 [ADR 0070: Replace the model of a role that has completed no turn](0070-replace-the-model-of-a-role-that-has-completed-no-turn.md).
-The replaced parts are decision 3's precondition, as it applies to a worker CLI change on an allowed interactive exception, and the consequence that a model refused after an `ok` turn is not covered for that same worker CLI path.
+The replaced parts are decision 3's precondition, decision 5's rule that the stored session id stays, and the consequence that a model refused after an `ok` turn is not covered, each as it applies to a worker CLI change on an allowed interactive exception.
+The consequence that the parent asks the user for the valid model on a first-turn refusal also yields for a fallback whose CLI and model are named in the invocation.
 Every other decision, consequence, and alternative of ADR 0070 stays in force.
 
 This ADR partially supersedes
@@ -33,7 +33,8 @@ Every other decision, consequence, and alternative of ADR 0180 stays in force.
 
 This ADR partially supersedes
 [ADR 0274: Continue a batch with another worker model after a provider retires the model](0274-continue-a-batch-with-another-worker-model-after-a-model-refusal.md).
-The replaced part is the interactive consequence that names `set-model` as a worker model change only.
+The replaced part is the interactive consequence at line 81 that names `set-model` as a worker model change only.
+Its rule that a first-turn `refusedModel` keeps the stored session stays in force for a model change on the same CLI only.
 Batch and headless behavior stay unchanged.
 Every other decision, consequence, and alternative of ADR 0274 stays in force.
 
@@ -73,7 +74,8 @@ ADR 0183 already allows a reviewer CLI switch after a provider-safety refusal.
    A refused call writes no state.
    Worker and reviewer change flags in one call stay refused.
    The change applies to interactive `role` runs only.
-7. **Parent rule.** A fallback worker CLI named in the invocation counts as approval, as a same-CLI fallback model does now.
+7. **Parent rule.** A fallback worker CLI named in the invocation counts as approval only when the invocation names both CLI and model.
+   With no model named, the parent asks for it.
 
 ## Consequences
 
