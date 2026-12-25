@@ -809,13 +809,17 @@ test("continuation without a policy flag makes no git top-level read for the sta
   }
 });
 
-// Usefulness: acceptance matrix verifying added, changed, and removed project and user-level extension and hook files refuse turn 2 naming the file, starting no child, and charging no step.
-test("role dispatch refuses turn 2 and names the exact file for added, changed, and removed hook and extension files", async () => {
+// Usefulness: acceptance matrix verifying added, changed, and removed project and user-level extension (.mjs/.cjs/.js) and hook files refuse turn 2 naming the full path, starting no child, and charging no step.
+test("role dispatch refuses turn 2 and names the full path for added, changed, and removed hook and extension files", async () => {
   const cases = [];
+  const extNames = ["extension.mjs", "extension.cjs", "extension.js"];
+  let idx = 0;
   for (const flag of ["--worker-no-shell", "--worker-no-browser"]) {
     for (const scope of ["project", "user"]) {
       for (const op of ["add", "change", "remove"]) {
-        cases.push({ kind: "ext", scope, op, flag, file: `${scope}-${op}.mjs` });
+        const file = extNames[idx % extNames.length];
+        idx += 1;
+        cases.push({ kind: "ext", scope, op, flag, file });
       }
     }
   }
@@ -873,9 +877,10 @@ test("role dispatch refuses turn 2 and names the exact file for added, changed, 
     expect(worker.calls).toBe(1);
 
     const t2 = await executeRoleCommand(call(repo, [], "worker"), deps);
-    expect(t2.exitCode, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
-    expect(worker.calls, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
-    expect((await readRepoState(repo)).stepsUsed, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
-    expect(t2.payload.error, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toContain(c.file);
+    const label = `${c.kind}/${c.scope}/${c.op}/${c.flag}/${c.file}`;
+    expect(t2.exitCode, label).toBe(1);
+    expect(worker.calls, label).toBe(1);
+    expect((await readRepoState(repo)).stepsUsed, label).toBe(1);
+    expect(t2.payload.error, label).toContain(targetFile);
   }
 });

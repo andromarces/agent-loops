@@ -158,6 +158,7 @@ test("fails closed when a startup file or directory cannot be read or listed", a
       root: repo,
       env,
       deps: {
+        realpathFn: async (p) => p,
         lstatFn: async (p) => {
           if (String(p).endsWith(".mcp.json")) throw eacces;
           throw Object.assign(new Error("missing"), { code: "ENOENT" });
@@ -172,6 +173,7 @@ test("fails closed when a startup file or directory cannot be read or listed", a
       root: repo,
       env,
       deps: {
+        realpathFn: async (p) => p,
         lstatFn: async (p) => {
           if (String(p).endsWith("hooks")) {
             return { isSymbolicLink: () => false, isDirectory: () => true };
@@ -716,12 +718,185 @@ test("resolves OpenCode {env:...} references in plugin and provider paths", asyn
   }
 });
 
-// Usefulness: verifies one strict parser rejects malformed project configs, hook files, and marketplace records instead of falling back to raw bytes.
-test("fails closed with path name on malformed project config, hook, and marketplace JSON files", async () => {
+// Usefulness: verifies parseStrictJson accepts BOM, comments, trailing commas, and blank files while separating tokens at comments and rejecting {,}, [,], and malformed JSONC.
+test("parses JSONC strictly with comment token separation, blank files, and invalid comma rejection", () => {
+  expect(parseStrictJson("", { label: "blank" })).toEqual({});
+  expect(parseStrictJson("   \n\t ", { label: "ws" })).toEqual({});
+  expect(parseStrictJson('\uFEFF{"a":1,/*c*/"b":[2,],}', { label: "ok" })).toEqual({
+    a: 1,
+    b: [2],
+  });
+  for (const bad of [
+    '{"a":1/*c*/2}',
+    "{,}",
+    "[,]",
+    '{"a":[,]}',
+    "/* unterminated",
+    '{"a":"unterminated',
+    '{"a":1} trailing',
+  ]) {
+    expect(() => parseStrictJson(bad, { label: "bad.json" }), bad).toThrow(StartupFileGuardError);
+  }
+});
+
+// Usefulness: verifies files that neither filter keys nor follow references are hashed as raw bytes with no parse.
+test("hashes hook, mcp, lsp, and extension.json files by bytes without parsing", async () => {
+  const { repo, env } = await makeTempEnv();
+  const rawFiles = [
+    join(".github", "hooks", "raw.json"),
+    ".mcp.json",
+    join(".github", "mcp.json"),
+    join(".github", "lsp.json"),
+    join(".github", "extensions", "pkg", "extension.json"),
+  ];
+  for (const rel of rawFiles) {
+    const full = join(repo, rel);
+    await mkdir(join(full, ".."), { recursive: true });
+    await writeFile(full, "{not valid json", "utf8");
+  }
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  for (const rel of rawFiles) {
+    const full = join(repo, rel);
+    await writeFile(full, "{changed raw bytes", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused, rel).toBe(true);
+    expect(
+      check.paths.some((p) => p === full),
+      rel,
+    ).toBe(true);
+    await writeFile(full, "{not valid json", "utf8");
+  }
+});
+
+// Usefulness: verifies Copilot local marketplaces registered in config.json, Copilot settings, and compatible project .claude settings follow catalog files and enabled plugin directories.
+test("follows Copilot local marketplaces across config.json, Copilot settings, and project .claude settings", async () => {
+  const cases = [
+    { scope: "copilot-config", rel: "config.json", key: "marketplaces" },
+    { scope: "copilot-settings", rel: "settings.json", key: "extraKnownMarketplaces" },
+    {
+      scope: "project",
+      rel: join(".github", "copilot", "settings.json"),
+      key: "extraKnownMarketplaces",
+    },
+    {
+      scope: "project",
+      rel: join(".github", "copilot", "settings.local.json"),
+      key: "extraKnownMarketplaces",
+    },
+    { scope: "project", rel: join(".claude", "settings.json"), key: "extraKnownMarketplaces" },
+    {
+      scope: "project",
+      rel: join(".claude", "settings.local.json"),
+      key: "extraKnownMarketplaces",
+    },
+  ];
+  for (const c of cases) {
+    const { base, repo, copilotHome, env } = await makeTempEnv();
+    const mktDir = join(base, `mkt-${c.scope}`);
+    const catalog = join(mktDir, ".github", "plugin", "marketplace.json");
+    const pluginDir = join(mktDir, "plugins", "p1");
+    await mkdir(join(mktDir, ".github", "plugin"), { recursive: true });
+    await mkdir(pluginDir, { recursive: true });
+    await writeFile(join(pluginDir, "index.js"), "v1\n", "utf8");
+    await writeFile(
+      catalog,
+      JSON.stringify({
+        name: "local-mkt",
+        plugins: [{ name: "p1", source: "./plugins/p1" }],
+      }),
+      "utf8",
+    );
+    const cfgPath = c.scope === "project" ? join(repo, c.rel) : join(copilotHome, c.rel);
+    await mkdir(join(cfgPath, ".."), { recursive: true });
+    await writeFile(
+      cfgPath,
+      JSON.stringify({
+        [c.key]: { "local-mkt": { source: { source: "directory", path: mktDir } } },
+        enabledPlugins: { "p1@local-mkt": true },
+      }),
+      "utf8",
+    );
+
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    // Modifying catalog file refuses.
+    await writeFile(
+      catalog,
+      JSON.stringify({
+        name: "local-mkt",
+        plugins: [
+          { name: "p1", source: "./plugins/p1" },
+          { name: "p2", source: "./plugins/p2" },
+        ],
+      }),
+      "utf8",
+    );
+    expect(
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
+      `${c.rel} catalog`,
+    ).toBe(true);
+    await writeFile(
+      catalog,
+      JSON.stringify({
+        name: "local-mkt",
+        plugins: [{ name: "p1", source: "./plugins/p1" }],
+      }),
+      "utf8",
+    );
+    // Modifying enabled plugin source directory refuses.
+    await writeFile(join(pluginDir, "index.js"), "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused, `${c.rel} plugin`).toBe(true);
+    expect(
+      check.paths.some((p) => p.includes("p1")),
+      `${c.rel} path`,
+    ).toBe(true);
+  }
+});
+
+// Usefulness: verifies symlinked hook and extension directories emit per-file entries keyed by read path, one entry for the link itself, stop at cycles, and keep extension node_modules as one digest.
+test("walks linked hook and extension directories per file by read path, keeps link entry, and stops at cycles", async () => {
+  const { base, repo, env } = await makeTempEnv();
+  const realHooks = join(base, "real-hooks");
+  const realExt = join(base, "real-ext");
+  await mkdir(realHooks, { recursive: true });
+  await mkdir(join(realExt, "node_modules", "dep"), { recursive: true });
+  await writeFile(join(realHooks, "h.json"), '{"hooks":{}}', "utf8");
+  await writeFile(join(realExt, "extension.mjs"), "export default 1;\n", "utf8");
+  await writeFile(
+    join(realExt, "node_modules", "dep", "index.js"),
+    "module.exports = {};\n",
+    "utf8",
+  );
+  // Self-cycle inside linked extension directory.
+  await symlink(realExt, join(realExt, "loop"), "dir");
+
+  const rootHooksLink = join(repo, ".github", "hooks");
+  const nestedExtLink = join(repo, ".github", "extensions", "pkg");
+  await mkdir(join(repo, ".github", "extensions"), { recursive: true });
+  await symlink(realHooks, rootHooksLink, "dir");
+  await symlink(realExt, nestedExtLink, "dir");
+
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  const paths = Object.values(baseline.entries).map((e) => e.path);
+  expect(paths).toContain(rootHooksLink);
+  expect(paths).toContain(join(rootHooksLink, "h.json"));
+  expect(paths).toContain(nestedExtLink);
+  expect(paths).toContain(join(nestedExtLink, "extension.mjs"));
+  expect(paths).toContain(join(nestedExtLink, "node_modules"));
+  expect(paths.some((p) => p.includes("real-hooks") || p.includes("real-ext"))).toBe(false);
+
+  // Editing a file behind the linked extension directory reports the read path.
+  await writeFile(join(realExt, "extension.mjs"), "export default 2;\n", "utf8");
+  const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+  expect(check.refused).toBe(true);
+  expect(check.paths).toContain(join(nestedExtLink, "extension.mjs"));
+});
+
+// Usefulness: verifies one strict parser rejects malformed configs whose keys are filtered or references followed, never falling back to raw bytes.
+test("fails closed with path name on malformed configs that filter keys or read references", async () => {
   const cases = [
     { rel: "opencode.json", bad: "{bad json" },
     { rel: join(".claude", "settings.json"), bad: '{"hooks":' },
-    { rel: join(".github", "hooks", "broken.json"), bad: "{not valid" },
   ];
   for (const { rel, bad } of cases) {
     const { repo, env } = await makeTempEnv();

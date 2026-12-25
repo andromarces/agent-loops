@@ -134,14 +134,6 @@ const CLAUDE_PROJECT_EXEC_KEYS = [
   "mcpServers",
 ];
 
-const JSONC_PROFILES = new Set([
-  "copilot-settings",
-  "copilot-config",
-  "copilot-mcp",
-  "copilot-lsp",
-  "opencode-config",
-]);
-
 const CLAUDE_SYNCED_SKIP_NAMES = new Set([".last-complete-round", ".marketplaces.json"]);
 
 // Single data table of documented startup locations across Copilot, Claude Code, and OpenCode.
@@ -183,7 +175,7 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".github/copilot/settings.json",
     kind: "file",
-    jsonFormat: "jsonc",
+    marketplaces: true,
     source: "copilot help config",
   },
   {
@@ -191,7 +183,7 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".github/copilot/settings.local.json",
     kind: "file",
-    jsonFormat: "jsonc",
+    marketplaces: true,
     source: "copilot help config",
   },
   {
@@ -199,7 +191,7 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".claude/settings.json",
     kind: "file",
-    jsonFormat: "json",
+    marketplaces: true,
     source: "copilot help hooks",
   },
   {
@@ -207,23 +199,15 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".claude/settings.local.json",
     kind: "file",
-    jsonFormat: "json",
+    marketplaces: true,
     source: "copilot help config",
   },
-  {
-    cli: "copilot",
-    scope: "project",
-    rel: ".mcp.json",
-    kind: "file",
-    jsonFormat: "json",
-    source: "copilot help mcp",
-  },
+  { cli: "copilot", scope: "project", rel: ".mcp.json", kind: "file", source: "copilot help mcp" },
   {
     cli: "copilot",
     scope: "project",
     rel: ".github/mcp.json",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "copilot help mcp",
   },
   {
@@ -231,7 +215,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".github/lsp.json",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "copilot help lsp",
   },
   // GitHub Copilot CLI — user ($COPILOT_HOME or ~/.copilot)
@@ -266,6 +249,7 @@ export const STARTUP_PATH_SPECS = [
     rel: "settings.json",
     kind: "file",
     profile: "copilot-settings",
+    marketplaces: true,
     source: "copilot help config",
   },
   {
@@ -274,6 +258,7 @@ export const STARTUP_PATH_SPECS = [
     rel: "config.json",
     kind: "file",
     profile: "copilot-config",
+    marketplaces: true,
     source: "copilot help config",
   },
   {
@@ -298,7 +283,7 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".claude/settings.json",
     kind: "file",
-    jsonFormat: "json",
+    marketplaces: true,
     source: "Claude Code settings docs",
   },
   {
@@ -306,7 +291,7 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".claude/settings.local.json",
     kind: "file",
-    jsonFormat: "json",
+    marketplaces: true,
     source: "Claude Code settings docs",
   },
   {
@@ -314,7 +299,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "project",
     rel: ".mcp.json",
     kind: "file",
-    jsonFormat: "json",
     source: "Claude Code MCP docs",
   },
   {
@@ -345,6 +329,7 @@ export const STARTUP_PATH_SPECS = [
     rel: "settings.json",
     kind: "file",
     profile: "claude-settings",
+    marketplaces: true,
     source: "Claude Code settings docs",
   },
   {
@@ -353,6 +338,7 @@ export const STARTUP_PATH_SPECS = [
     rel: "settings.local.json",
     kind: "file",
     profile: "claude-settings",
+    marketplaces: true,
     source: "Claude Code settings docs",
   },
   {
@@ -378,7 +364,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "ancestors",
     rel: "opencode.json",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "OpenCode config docs",
   },
   {
@@ -386,7 +371,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "ancestors",
     rel: "opencode.jsonc",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "OpenCode config docs",
   },
   {
@@ -394,7 +378,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "ancestors",
     rel: ".opencode/opencode.json",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "OpenCode config docs",
   },
   {
@@ -402,7 +385,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "ancestors",
     rel: ".opencode/opencode.jsonc",
     kind: "file",
-    jsonFormat: "jsonc",
     source: "OpenCode config docs",
   },
   {
@@ -554,20 +536,13 @@ function pushUnique(list, seen, entry, platform) {
 }
 
 /**
- * Parses JSON strictly, optionally allowing JSONC comments and trailing commas.
- * Rejects unterminated block comments, unterminated strings, and trailing tokens.
+ * Parses JSONC strictly (accepts BOM, `//` and block comments, trailing commas after values, and
+ * blank files as `{}`). Comments separate tokens like whitespace, `{,}` and `[,]` are rejected,
+ * and unterminated comments/strings or trailing tokens throw `StartupFileGuardError`.
  */
-export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
+export function parseStrictJson(raw, { label = "config" } = {}) {
   const text = String(raw).replace(/^\uFEFF/, "");
-  if (!jsonc) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new StartupFileGuardError(
-        `Startup file guard could not parse JSON config file: ${label}.`,
-      );
-    }
-  }
+  if (text.trim() === "") return {};
   let stripped = "";
   let inString = false;
   let escaped = false;
@@ -589,7 +564,7 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
     if (ch === "/" && next === "/") {
       i += 2;
       while (i < text.length && text[i] !== "\n") i += 1;
-      if (i < text.length) stripped += "\n";
+      stripped += i < text.length ? "\n" : " ";
       continue;
     }
     if (ch === "/" && next === "*") {
@@ -608,6 +583,8 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
           `Startup file guard could not parse JSONC config file (unterminated comment): ${label}.`,
         );
       }
+      // Replace comment with a space so split tokens never join.
+      stripped += " ";
       continue;
     }
     stripped += ch;
@@ -617,7 +594,9 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
       `Startup file guard could not parse JSONC config file (unterminated string): ${label}.`,
     );
   }
+  if (stripped.trim() === "") return {};
   let cleaned = "";
+  let lastNonWs = "";
   inString = false;
   escaped = false;
   for (let i = 0; i < stripped.length; i += 1) {
@@ -626,7 +605,10 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
       cleaned += ch;
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
+      else if (ch === '"') {
+        inString = false;
+        lastNonWs = '"';
+      }
       continue;
     }
     if (ch === '"') {
@@ -637,9 +619,14 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
     if (ch === ",") {
       let j = i + 1;
       while (j < stripped.length && /\s/.test(stripped[j])) j += 1;
-      if (stripped[j] === "}" || stripped[j] === "]") continue;
+      const followsValue =
+        lastNonWs !== "" && lastNonWs !== "{" && lastNonWs !== "[" && lastNonWs !== ",";
+      if (followsValue && (stripped[j] === "}" || stripped[j] === "]")) {
+        continue;
+      }
     }
     cleaned += ch;
+    if (!/\s/.test(ch)) lastNonWs = ch;
   }
   try {
     return JSON.parse(cleaned);
@@ -650,7 +637,7 @@ export function parseStrictJson(raw, { jsonc = false, label = "config" } = {}) {
   }
 }
 
-function readJsonStrictIfPresent(filePath, { jsonc = false } = {}) {
+function readJsonStrictIfPresent(filePath) {
   let raw;
   try {
     raw = readFileSync(filePath, "utf8");
@@ -661,7 +648,7 @@ function readJsonStrictIfPresent(filePath, { jsonc = false } = {}) {
       { cause: err },
     );
   }
-  const parsed = parseStrictJson(raw, { jsonc, label: filePath });
+  const parsed = parseStrictJson(raw, { label: filePath });
   if (!isJsonObject(parsed)) {
     throw new StartupFileGuardError(
       `Startup file guard expected a JSON object in config file: ${filePath}.`,
@@ -736,7 +723,7 @@ function collectAndExpandOpenCodeRefs(value, baseDir, home, env, addFile, p) {
 }
 
 function addOpenCodeConfigRefs(configFile, addPath, addFile, home, env, p) {
-  const parsed = readJsonStrictIfPresent(configFile, { jsonc: true });
+  const parsed = readJsonStrictIfPresent(configFile);
   if (!parsed) return;
   const baseDir = p.dirname(configFile);
   // Collect all `{file:...}` entries across the entire config so edits to referenced files refuse.
@@ -791,14 +778,32 @@ function marketplaceRootForCatalog(catalogPath, p) {
   return p.basename(dir) === ".claude-plugin" ? p.dirname(dir) : dir;
 }
 
-function addLocalMarketplacePluginDirs(mktRoot, catalogPath, addDir, p) {
-  const catalog = readJsonStrictIfPresent(catalogPath, { jsonc: false });
-  if (!catalog || !Array.isArray(catalog.plugins)) return;
+function addLocalMarketplacePluginDirs(
+  mktRoot,
+  catalogPath,
+  mktName,
+  enabledPlugins,
+  addDir,
+  addFile,
+  p,
+) {
+  const catalog = readJsonStrictIfPresent(catalogPath);
+  if (!catalog) return;
+  addFile(catalogPath);
+  if (!Array.isArray(catalog.plugins)) return;
   const pluginRoot =
     typeof catalog.metadata?.pluginRoot === "string" && catalog.metadata.pluginRoot.trim() !== ""
       ? p.resolve(mktRoot, catalog.metadata.pluginRoot)
       : null;
   for (const plugin of catalog.plugins) {
+    if (
+      enabledPlugins &&
+      mktName &&
+      typeof plugin?.name === "string" &&
+      enabledPlugins[`${plugin.name}@${mktName}`] === false
+    ) {
+      continue;
+    }
     const src = plugin?.source;
     if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
     if (src.startsWith("./")) {
@@ -811,42 +816,70 @@ function addLocalMarketplacePluginDirs(mktRoot, catalogPath, addDir, p) {
   }
 }
 
+function addMarketplaceCatalogsForDir(mktDir, mktName, enabledPlugins, addDir, addFile, p) {
+  addDir(mktDir);
+  for (const rel of [
+    ".github/plugin/marketplace.json",
+    ".claude-plugin/marketplace.json",
+    "marketplace.json",
+  ]) {
+    addLocalMarketplacePluginDirs(
+      mktDir,
+      p.join(mktDir, rel),
+      mktName,
+      enabledPlugins,
+      addDir,
+      addFile,
+      p,
+    );
+  }
+}
+
 function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, addFile, p) {
-  const parsed = readJsonStrictIfPresent(filePath, { jsonc: !isKnownMarketplaces });
+  const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   const baseDir = p.dirname(filePath);
-  const sources = [];
+  const enabledPlugins = isJsonObject(parsed.enabledPlugins) ? parsed.enabledPlugins : null;
+  const named = [];
   if (isJsonObject(parsed.extraKnownMarketplaces)) {
-    sources.push(...Object.values(parsed.extraKnownMarketplaces));
+    named.push(...Object.entries(parsed.extraKnownMarketplaces));
   }
-  if (isKnownMarketplaces) sources.push(...Object.values(parsed));
-  for (const entry of sources) {
+  if (isJsonObject(parsed.marketplaces)) {
+    named.push(...Object.entries(parsed.marketplaces));
+  }
+  if (isKnownMarketplaces) {
+    named.push(...Object.entries(parsed));
+  }
+  for (const [mktName, entry] of named) {
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
-      const mktDir = p.resolve(baseDir, src.path);
-      addDir(mktDir);
-      addLocalMarketplacePluginDirs(
-        mktDir,
-        p.join(mktDir, ".claude-plugin", "marketplace.json"),
+      addMarketplaceCatalogsForDir(
+        p.resolve(baseDir, src.path),
+        mktName,
+        enabledPlugins,
         addDir,
+        addFile,
         p,
       );
     } else if (src?.source === "file" && typeof src.path === "string") {
       const catalogPath = p.resolve(baseDir, src.path);
-      addFile(catalogPath, { jsonFormat: "json" });
       addLocalMarketplacePluginDirs(
         marketplaceRootForCatalog(catalogPath, p),
         catalogPath,
+        mktName,
+        enabledPlugins,
         addDir,
+        addFile,
         p,
       );
     }
     if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
-      addDir(entry.installLocation);
-      addLocalMarketplacePluginDirs(
+      addMarketplaceCatalogsForDir(
         entry.installLocation,
-        p.join(entry.installLocation, ".claude-plugin", "marketplace.json"),
+        mktName,
+        enabledPlugins,
         addDir,
+        addFile,
         p,
       );
     }
@@ -890,15 +923,14 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   for (const spec of STARTUP_PATH_SPECS) {
     if (spec.scope === "project") {
       for (const dir of projDirs) {
-        addEntry(p.join(dir, spec.rel), spec.kind, {
-          ...(spec.perFile ? { perFile: spec.perFile } : {}),
-          ...(spec.jsonFormat ? { jsonFormat: spec.jsonFormat } : {}),
-        });
+        const full = p.join(dir, spec.rel);
+        addEntry(full, spec.kind, spec.perFile ? { perFile: spec.perFile } : {});
+        if (spec.marketplaces) addLocalMarketplacesFromJson(full, false, addDir, addFile, p);
       }
     } else if (spec.scope === "ancestors") {
       for (const dir of ancestorDirs) {
         const full = p.join(dir, spec.rel);
-        addEntry(full, spec.kind, spec.jsonFormat ? { jsonFormat: spec.jsonFormat } : {});
+        addEntry(full, spec.kind);
         if (spec.cli === "opencode" && spec.kind === "file") {
           addOpenCodeConfigRefs(full, addAuto, addFile, home, env, p);
         }
@@ -913,17 +945,11 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
           ...(spec.profile ? { profile: spec.profile, baseWorkTree: resolvedRoot } : {}),
           ...(spec.activeCache ? { activeCache: spec.activeCache } : {}),
           ...(spec.perFile ? { perFile: spec.perFile } : {}),
-          ...(spec.jsonFormat ? { jsonFormat: spec.jsonFormat } : {}),
         });
         if (spec.cli === "opencode" && spec.kind === "file") {
           addOpenCodeConfigRefs(full, addAuto, addFile, home, env, p);
         }
-        if (
-          spec.cli === "claude" &&
-          (spec.rel === "settings.json" || spec.rel === "settings.local.json")
-        ) {
-          addLocalMarketplacesFromJson(full, false, addDir, addFile, p);
-        }
+        if (spec.marketplaces) addLocalMarketplacesFromJson(full, false, addDir, addFile, p);
       }
     }
   }
@@ -939,7 +965,6 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         ...(pspec.activeCache ? { activeCache: pspec.activeCache } : {}),
         ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
-        ...(pspec.rel.endsWith(".json") ? { jsonFormat: "json" } : {}),
       });
       if (pspec.marketplaces) addLocalMarketplacesFromJson(full, true, addDir, addFile, p);
     }
@@ -950,7 +975,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   for (const seed of splitEnvPathList(env.CLAUDE_CODE_PLUGIN_SEED_DIR, base, platform, p))
     addDir(seed);
   for (const mdir of machineDirsFor("claude", env, platform, p)) {
-    addFile(p.join(mdir, "managed-settings.json"), { jsonFormat: "json" });
+    addFile(p.join(mdir, "managed-settings.json"));
     addDir(p.join(mdir, "managed-settings.d"));
   }
   const openCodeFile = envPath(env.OPENCODE_CONFIG, base, p);
@@ -1054,7 +1079,7 @@ function coversWorkTree(entry, baseWorkTree, platform) {
 
 function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
   const raw = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
-  const parsed = parseStrictJson(raw, { jsonc: JSONC_PROFILES.has(profile), label });
+  const parsed = parseStrictJson(raw, { label });
   if (!isJsonObject(parsed)) {
     throw new StartupFileGuardError(
       `Startup file guard expected a JSON object in config file: ${label}.`,
@@ -1098,7 +1123,6 @@ function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
 async function readEntryDigest(entryPath, deps, meta = {}) {
   const {
     profile,
-    jsonFormat,
     baseWorkTree,
     label = entryPath,
     skipSyncedMeta = false,
@@ -1211,15 +1235,6 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
   if (profile) {
     return hashJsonProfile(bytes, label, profile, { baseWorkTree, platform: deps.platform });
   }
-  if (jsonFormat) {
-    const raw = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
-    const parsed = parseStrictJson(raw, { jsonc: jsonFormat === "jsonc", label });
-    if (!isJsonObject(parsed)) {
-      throw new StartupFileGuardError(
-        `Startup file guard expected a JSON object in config file: ${label}.`,
-      );
-    }
-  }
   return sha256(bytes);
 }
 
@@ -1238,7 +1253,7 @@ async function activePluginDirs(kind, cacheDir, deps) {
         { cause: err },
       );
     }
-    const parsed = parseStrictJson(raw, { jsonc: false, label: manifestPath });
+    const parsed = parseStrictJson(raw, { label: manifestPath });
     if (isJsonObject(parsed?.plugins)) {
       for (const entries of Object.values(parsed.plugins)) {
         if (!Array.isArray(entries)) continue;
@@ -1263,7 +1278,7 @@ async function activePluginDirs(kind, cacheDir, deps) {
         { cause: err },
       );
     }
-    const parsed = parseStrictJson(raw, { jsonc: true, label: configPath });
+    const parsed = parseStrictJson(raw, { label: configPath });
     const records = Array.isArray(parsed?.installedPlugins)
       ? parsed.installedPlugins
       : isJsonObject(parsed?.installedPlugins)
@@ -1282,56 +1297,98 @@ async function fingerprintAll({ cwd, root, env, deps }) {
   const p = pathApi(deps.platform);
   const specs = startupFilePaths({ cwd, root, env, platform: deps.platform });
   const entries = {};
-  const record = async (targetPath, meta = {}) => {
-    const canon = await readPathCanonical(targetPath, deps);
+  const record = async (targetPath, meta = {}, { preservePath = false } = {}) => {
+    const canon = preservePath ? targetPath : await readPathCanonical(targetPath, deps);
     const key = pathKey(canon, deps.platform);
     if (Object.hasOwn(entries, key)) return;
     const hash = await readEntryDigest(targetPath, deps, { ...meta, label: canon });
     if (hash !== MISSING) entries[key] = { path: canon, hash };
   };
-  const recordPerFileDir = async (dirPath, perFileKind) => {
+  const recordPerFileDir = async (readPath, perFileKind, seenRealDirs = new Set()) => {
     let stat;
     try {
-      stat = await deps.lstatFn(dirPath);
+      stat = await deps.lstatFn(readPath);
     } catch (err) {
       if (isAbsentError(err)) return;
       throw new StartupFileGuardError(
-        `Startup file guard could not stat path (${err?.code ?? "error"}): ${dirPath}.`,
+        `Startup file guard could not stat path (${err?.code ?? "error"}): ${readPath}.`,
         { cause: err },
       );
     }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      await record(dirPath);
+    let nextSeen = seenRealDirs;
+    if (stat.isSymbolicLink()) {
+      // Record the link itself (link text + target digest), then walk linked dirs by read path.
+      await record(readPath, {}, { preservePath: true });
+      let realTarget;
+      try {
+        realTarget = await deps.realpathFn(readPath);
+      } catch (err) {
+        if (isAbsentError(err)) return;
+        throw new StartupFileGuardError(
+          `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
+          { cause: err },
+        );
+      }
+      const realKey = pathKey(realTarget, deps.platform);
+      if (seenRealDirs.has(realKey)) return;
+      let targetStat;
+      try {
+        targetStat = await deps.lstatFn(realTarget);
+      } catch (err) {
+        if (isAbsentError(err)) return;
+        throw new StartupFileGuardError(
+          `Startup file guard could not stat path (${err?.code ?? "error"}): ${readPath}.`,
+          { cause: err },
+        );
+      }
+      if (!targetStat.isDirectory()) return;
+      nextSeen = new Set(seenRealDirs);
+      nextSeen.add(realKey);
+    } else if (!stat.isDirectory()) {
+      await record(readPath, {}, { preservePath: true });
       return;
+    } else {
+      let realDir;
+      try {
+        realDir = await deps.realpathFn(readPath);
+      } catch (err) {
+        if (isAbsentError(err)) return;
+        throw new StartupFileGuardError(
+          `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
+          { cause: err },
+        );
+      }
+      const realKey = pathKey(realDir, deps.platform);
+      if (seenRealDirs.has(realKey)) return;
+      nextSeen = new Set(seenRealDirs);
+      nextSeen.add(realKey);
     }
     let children;
     try {
-      children = await deps.readdirFn(dirPath, { withFileTypes: true });
+      children = await deps.readdirFn(readPath, { withFileTypes: true });
     } catch (err) {
       if (isAbsentError(err)) return;
       throw new StartupFileGuardError(
-        `Startup file guard could not list directory (${err?.code ?? "error"}): ${dirPath}.`,
+        `Startup file guard could not list directory (${err?.code ?? "error"}): ${readPath}.`,
         { cause: err },
       );
     }
     await mapInBatches(children, HASH_BATCH_SIZE, async (entry) => {
-      const childPath = p.join(dirPath, entry.name);
+      const childPath = p.join(readPath, entry.name);
       if (entry.isSymbolicLink()) {
-        await record(childPath);
+        if (perFileKind === "extensions" && entry.name === "node_modules") {
+          await record(childPath, {}, { preservePath: true });
+        } else {
+          await recordPerFileDir(childPath, perFileKind, nextSeen);
+        }
       } else if (entry.isDirectory()) {
         if (perFileKind === "extensions" && entry.name === "node_modules") {
-          await record(childPath);
+          await record(childPath, {}, { preservePath: true });
         } else {
-          await recordPerFileDir(childPath, perFileKind);
+          await recordPerFileDir(childPath, perFileKind, nextSeen);
         }
       } else {
-        const jsonFormat =
-          perFileKind === "hooks" && entry.name.endsWith(".json")
-            ? "json"
-            : perFileKind === "hooks" && entry.name.endsWith(".jsonc")
-              ? "jsonc"
-              : undefined;
-        await record(childPath, { jsonFormat });
+        await record(childPath, {}, { preservePath: true });
       }
     });
   };
@@ -1344,12 +1401,12 @@ async function fingerprintAll({ cwd, root, env, deps }) {
       continue;
     }
     if (item.perFile) {
-      await recordPerFileDir(item.path, item.perFile);
+      const canonRoot = await readPathCanonical(item.path, deps);
+      await recordPerFileDir(canonRoot, item.perFile);
       continue;
     }
     await record(item.path, {
       profile: item.profile,
-      jsonFormat: item.jsonFormat,
       baseWorkTree: item.baseWorkTree,
       skipSyncedMeta: item.skipSyncedMeta === true,
       skipInUseDepth: item.skipInUseDepth,
