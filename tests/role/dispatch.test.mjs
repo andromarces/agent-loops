@@ -1210,11 +1210,16 @@ test("the recorded turn child holds the writer stamp", async () => {
     },
   ]);
 
-  const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
-    agents: { fake1: worker, fake2: recordingAdapter([]) },
-    stdin: stdinPrompt,
-  });
+  try {
+    const result = await executeRoleCommand(withRepo(dispatchArgv(INIT_OVERRIDES), repo), {
+      agents: { fake1: worker, fake2: recordingAdapter([]) },
+      stdin: stdinPrompt,
+    });
 
-  expect(result.exitCode).toBe(0);
-  expect(child).toEqual({ pid: process.pid, startTime: "linux-pidns:4026531836" });
+    expect(result.exitCode).toBe(0);
+    expect(child).toEqual({ pid: process.pid, startTime: "linux-pidns:4026531836" });
+  } finally {
+    // Restores the pass-through, also when the queued value was not read.
+    vi.mocked(recordedStartTime).mockReset();
+  }
 });

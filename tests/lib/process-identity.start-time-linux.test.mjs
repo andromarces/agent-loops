@@ -14,6 +14,7 @@ const BOOT_ID = "0b6f3b86-6f1c-4c2e-9d57-3c1f0a5d2e10";
 const NAMESPACE = "4026531836";
 let proc = {};
 let namespaceLink = `pid:[${NAMESPACE}]`;
+let failingNamespaceReads = 0;
 
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -24,7 +25,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
     if (file !== "/proc/self/ns/pid") {
       return await realFs.readlink(file, ...rest);
     }
-    if (namespaceLink === null) {
+    if (namespaceLink === null || failingNamespaceReads-- > 0) {
       throw Object.assign(new Error("ENOENT /proc/self/ns/pid"), { code: "ENOENT" });
     }
     return namespaceLink;
@@ -67,6 +68,7 @@ function statusFile(nspid = String(process.pid)) {
 
 function setProc(ticks, bootId = BOOT_ID) {
   namespaceLink = `pid:[${NAMESPACE}]`;
+  failingNamespaceReads = 0;
   proc = {
     "/proc/self/status": statusFile(),
     [`/proc/${process.pid}/stat`]: statLine(ticks),
@@ -476,10 +478,13 @@ test("a namespace-only owner that goes away during the start-time read reads as 
       throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
     });
 
-  await expect(ownerAlive({ pid: 4242, startTime: `linux-pidns:${NAMESPACE}` })).resolves.toBe(
-    false,
-  );
-  kill.mockRestore();
+  try {
+    await expect(ownerAlive({ pid: 4242, startTime: `linux-pidns:${NAMESPACE}` })).resolves.toBe(
+      false,
+    );
+  } finally {
+    kill.mockRestore();
+  }
 });
 
 // Usefulness: verifies a lock without a stamp keeps the pid-only check for a live pid.
@@ -507,16 +512,16 @@ test.each([
   await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
 });
 
-// Usefulness: verifies the loop child that a batch spawns carries the namespace, so a supervisor of
-// another namespace does not read a running child as dead.
-test("a batch loop child under an ancestor /proc view records the PID namespace", async () => {
+// Usefulness: verifies the loop child record holds no namespace-only stamp, which would keep a loop
+// slot with no end after the container of the child is gone.
+test("a batch loop child under an ancestor /proc view records no start stamp", async () => {
   setAncestorProc();
   const { spawnHeadless } = await import("../../src/batch/worker.mjs");
   const dir = await trackedTempDir("child-linux-", dirs);
 
   const child = await spawnHeadless({ args: [], cwd: dir, logPath: join(dir, "log") });
 
-  expect(child.startTime).toBe(`linux-pidns:${NAMESPACE}`);
+  expect(child.startTime).toBeNull();
 });
 
 // Usefulness: verifies the batch claim, which another batch reads to decide whether its owner runs,
@@ -547,22 +552,39 @@ test("a batch claim under an ancestor /proc view records the PID namespace", asy
   expect(claim.startTime).toBe(`linux-pidns:${NAMESPACE}`);
 });
 
-// Usefulness: verifies the body-lock event log names the same holder stamp as the lock content.
-test("a body-lock event under an ancestor /proc view records the PID namespace", async () => {
-  setAncestorProc();
-  const { holdBodyLock } = await import("../../src/lib/body-lock.mjs");
-  vi.stubEnv("AGENT_LOOP_BODY_LOCKS_ROOT", await trackedTempDir("body-linux-", dirs));
-  const holders = [];
+// Usefulness: verifies the body-lock event log names the same holder stamp as the lock content, also
+// when the first namespace read of the process fails and a later one would succeed.
+test.each([
+  ["a readable namespace", 0, `linux-pidns:${NAMESPACE}`],
+  ["a namespace read that fails once", 1, null],
+])(
+  "body-lock events hold the stamp of the lock content with %s",
+  async (_name, failures, stamp) => {
+    setAncestorProc();
+    failingNamespaceReads = failures;
+    const { bodyLockFile, holdBodyLock } = await import("../../src/lib/body-lock.mjs");
+    vi.stubEnv("AGENT_LOOP_BODY_LOCKS_ROOT", await trackedTempDir("body-linux-", dirs));
+    const holders = [];
+    try {
+      const lock = await holdBodyLock({
+        repo: "owner/repo",
+        number: 1,
+        waitSeconds: 10,
+        signal: new AbortController().signal,
+        recordEvent: (_event, holder) => holders.push(holder),
+      });
+      let content;
+      try {
+        content = JSON.parse(await realFs.readFile(bodyLockFile("owner/repo", 1), "utf8"));
+      } finally {
+        await lock.release();
+      }
 
-  const lock = await holdBodyLock({
-    repo: "owner/repo",
-    number: 1,
-    waitSeconds: 10,
-    signal: new AbortController().signal,
-    recordEvent: (_event, holder) => holders.push(holder),
-  });
-  await lock.release();
-  vi.unstubAllEnvs();
-
-  expect(holders[0]?.startTime).toBe(`linux-pidns:${NAMESPACE}`);
-});
+      expect(content.startTime ?? null).toBe(stamp);
+      expect(holders.length).toBeGreaterThan(0);
+      expect(holders.map((holder) => holder.startTime)).toEqual(holders.map(() => stamp));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);

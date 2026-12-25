@@ -212,15 +212,10 @@ async function pidNamespaceStamp() {
  * The stamp that a lock or record stores for `pid`: its start-time stamp, else on Linux the
  * `linux-pidns` stamp, which names the PID namespace of the writer. `pid` must be this process or
  * a child of it in the same namespace. Null when neither can be read. A `linux-pidns` stamp is
- * never a start-time read (see `namesStartTime`).
+ * never a start-time read.
  */
 export async function recordedStartTime(pid) {
   return (await processStartTime(pid)) ?? (await pidNamespaceStamp());
-}
-
-/** False for a missing stamp and for a namespace-only one: neither names a start time. */
-export function namesStartTime(stamp) {
-  return stamp != null && parseStamp(stamp)?.kind !== "linux-pidns";
 }
 
 let ownStartTimeQuery;
@@ -238,9 +233,17 @@ export function ownStartTime() {
   return ownStartTimeQuery;
 }
 
-/** `recordedStartTime` of this process, over the memoized `ownStartTime`. */
-export async function ownRecordedStartTime() {
-  return (await ownStartTime()) ?? (await pidNamespaceStamp()) ?? undefined;
+let ownRecordedStartTimeQuery;
+
+/**
+ * `recordedStartTime` of this process, over `ownStartTime`, or undefined. The first result is kept,
+ * so every record of this process that takes it holds the same value.
+ */
+export function ownRecordedStartTime() {
+  ownRecordedStartTimeQuery ??= ownStartTime().then(
+    async (stamp) => stamp ?? (await pidNamespaceStamp()) ?? undefined,
+  );
+  return ownRecordedStartTimeQuery;
 }
 
 // Longest time one cached start-time stamp is used before a fresh probe. It bounds the

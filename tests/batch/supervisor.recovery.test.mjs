@@ -24,6 +24,7 @@ import { endSubprocessTree } from "../../src/lib/exec-tree.mjs";
 import { pidAlive } from "../../src/lib/process-identity.mjs";
 import { tryStateLock } from "../../src/lib/state-lock.mjs";
 import { removePath } from "../fs-helpers.mjs";
+import { deadPid } from "../process-helpers.mjs";
 import { pollUntil, within } from "../wait-helpers.mjs";
 import {
   BODY,
@@ -637,12 +638,66 @@ test("two simultaneous resumes launch a loop once", async () => {
   }
 });
 
-// Usefulness: a live recorded PID with no start stamp is never restarted, and a namespace-only
-// stamp counts as none, so the resume does not wait on an owner that it cannot verify.
-test.each([
-  ["no start stamp", null],
-  ["a namespace-only stamp", "linux-pidns:1"],
-])("a live recorded process with %s is not restarted", async (_name, startTime) => {
+// Usefulness: the loop's resume lock, not its child record, excludes a live loop of another PID
+// namespace, and a loop that the resume skips holds no slot. Not redundant: the other resume-lock
+// cases use an owner of this host and give every loop its own slot.
+test("a loop with a resume lock of another PID namespace is skipped and its sibling launches", async () => {
+  const prepared = await waitPrepared([1, 2], { loops: 1 });
+  const runsRoot = join(prepared.workTreeRoot, "runs");
+  const child = childDouble({ hold: true });
+  const controller = new AbortController();
+  const resumeController = new AbortController();
+  const resumeChild = childDouble();
+  const deps = { ...fakeGitDeps, notifier: noNotify, installSignal: false };
+  try {
+    const run = runBatch({
+      prepared,
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...deps, spawn: child.spawn, signal: controller.signal },
+    });
+    await waitForLaunch(child);
+    controller.abort();
+    await run;
+    // A container owner: its pid is absent here, and the child record holds no stamp.
+    const absent = await deadPid();
+    await updateLoop(runsRoot, prepared.id, 1, (loop) => ({
+      ...loop,
+      status: "running",
+      pid: absent,
+      startTime: null,
+    }));
+    // A host reads any namespace-only stamp as alive here: namespace 1 is not its own, and a
+    // platform with no PID namespace cannot compare one.
+    const lockFile = join(runsRoot, "batches", prepared.id, "loops", "issue-1.resume.lock");
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: absent, startedAt: "old", startTime: "linux-pidns:1" }),
+    );
+
+    const resumed = await runBatch({
+      prepared: { ...prepared, resume: true },
+      runsRoot,
+      gh: fakeGh(),
+      deps: { ...deps, spawn: resumeChild.spawn, signal: resumeController.signal },
+    });
+
+    expect(resumeChild.calls.map((call) => call.cwd)).toEqual([
+      join(prepared.workTreeRoot, "issue-2"),
+    ]);
+    expect(await readLoop(runsRoot, prepared.id, 1)).toMatchObject({
+      status: "running",
+      pid: absent,
+    });
+    expect(resumed.summary.loops[0].status).toBe("running");
+  } finally {
+    controller.abort();
+    resumeController.abort();
+  }
+});
+
+// Usefulness: a live recorded PID with no start stamp is never restarted.
+test("a live recorded process with no start stamp is not restarted", async () => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -668,7 +723,7 @@ test.each([
       ...loop,
       status: "running",
       pid: process.pid,
-      startTime,
+      startTime: null,
     }));
     const resumeChild = childDouble();
     const resumeController = new AbortController();

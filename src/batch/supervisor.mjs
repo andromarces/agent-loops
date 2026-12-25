@@ -14,7 +14,6 @@ import {
   pidAlive,
   processStartTime,
   ownerAlive,
-  namesStartTime,
   startTimeCache,
 } from "../lib/process-identity.mjs";
 import { logError, logWarn } from "../lib/log.mjs";
@@ -2599,12 +2598,7 @@ async function runBatchWithListeners({ prepared, runsRoot, gh, deps = {} }, run)
       // A recorded live PID is never restarted. Without a readable identity the loop needs its
       // owner instead of waiting forever (adr/0106-foreground-batch-scheduling.md decision 10).
       const current = await probeStartTime(loop.pid);
-      // A namespace-only stamp names no start time. An owner of another namespace reads as alive
-      // with a pid that is absent here, so it must not reach the wait below.
-      const unverified = namesStartTime(loop.startTime)
-        ? pidAlive(loop.pid) && current === null
-        : await ownerStillLive(loop);
-      if (unverified) {
+      if (pidAlive(loop.pid) && (loop.startTime == null || current === null)) {
         // Keep the recorded PID and stamp: a later resume must re-check it before any launch.
         await markNeedsOwner(issue, "unverified-process-identity", {
           evidence: "the process start stamp cannot be read",

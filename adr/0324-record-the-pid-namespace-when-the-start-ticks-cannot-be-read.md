@@ -14,7 +14,7 @@ This ADR partially supersedes [ADR 0020: Remove orphan claim files with a writer
 
 ## Context
 
-When `/proc` in a container is a view of the host PID namespace, the `NSpid` check of ADR 0020 decision 7 refuses the `/proc` stamp, so the owner wrote a lock with no `startTime`. A host contender then used the pid-only check, found no process at the container pid, and took over the lock of a running owner ([issue #2558](https://github.com/andromarces/agent-loops/issues/2558), [run 51815562121](https://github.com/andromarces/agent-loops/actions/runs/51815562121)).
+When `/proc` in a container is a view of the host PID namespace, the `NSpid` check of ADR 0020 decision 7 refuses the `/proc` stamp, so the owner wrote a lock with no `startTime`. A host contender then used the pid-only check, found no process at the container pid, and took over a copy of the lock while the owner still ran ([issue #2558](https://github.com/andromarces/agent-loops/issues/2558), [run 51815562121](https://github.com/andromarces/agent-loops/actions/runs/51815562121)).
 
 `/proc/self/ns/pid` is a separate read from the start ticks. One probe on 2026-12-25 checked that it names the namespace of the caller in this configuration: [run 51838817615](https://github.com/andromarces/agent-loops/actions/runs/51838817615), attempt 1, success. It was the only run of the probe branch, and no run stopped or failed.
 
@@ -25,23 +25,27 @@ When `/proc` in a container is a view of the host PID namespace, the `NSpid` che
 
 ## Decision
 
-1. **A namespace-only stamp.** When the start ticks of the owner cannot be read but `/proc/self/ns/pid` can, a Linux writer records `linux-pidns:<digits>`, the namespace of the writer. Every writer of a recorded pid uses it: locks and claims, batch claims, supervisor leases, batch loop children, and the turn child. Each recorded pid is the writer or a child that it spawned in its own namespace. The `linux-proc` form does not change. With neither read, the record has no stamp.
+1. **A namespace-only stamp.** When the start ticks of the owner cannot be read but `/proc/self/ns/pid` can, a Linux writer records `linux-pidns:<digits>`, the namespace of the writer. These writers use it: locks and stale-removal claims, batch claims, supervisor leases, and the turn child of a role dispatch. Each recorded pid is the writer or a child that it spawned in its own namespace. The `linux-proc` form does not change. With neither read, the record has no stamp.
 2. **Namespace rule.** The namespace rule of decision 7 applies to both Linux kinds. A stamp of another namespace reads as alive before the pid probe, and so does a valid stamp while the reader namespace cannot be read.
 3. **No proof of reuse.** In the same namespace, a dead pid frees the lock and a live pid keeps it. The new kind is never a current start-time read, so the second pid probe of ADR 0252 still frees a pid that goes away during the read.
-4. **Not a start time.** A reader that tests for a readable process identity treats the new kind as no start stamp. In the batch recovery of [ADR 0106](0106-foreground-batch-scheduling.md) decision 10, a loop with such a stamp whose owner reads as alive is `needs-owner` with reason `unverified-process-identity`, so the resume does not wait on it.
+4. **No stamp in a batch loop child record.** That record holds no `linux-pidns` stamp. A resume skips a loop while its resume lock of [ADR 0106](0106-foreground-batch-scheduling.md) reads as held, and that lock carries the stamp. The stamp in the record would keep a loop slot with no end after the container of the loop is removed.
 5. **Older versions.** A version with no `linux-pidns` form reads it as no valid stamp and keeps its pid-only result.
 
 ## Consequences
 
 - A host contender keeps the lock of a running container owner whose `/proc` is a view of the host PID namespace.
-- known-limit: the lock of a crashed owner that recorded `linux-pidns` in another namespace is never taken over, and a person removes it by hand, with any `.reap.<digest>` claim beside it, as for `linux-proc`. This includes the lock that a removed container leaves behind. The same holds while the reader cannot read its own namespace, and for a reader on Windows or macOS that shares the runs root.
+- known-limit: a record that holds `linux-pidns` of another namespace reads as alive with no end, also after its container is removed, as for `linux-proc`. The same holds while the reader cannot read its own namespace, and for a reader on Windows or macOS that shares the runs root. A person removes the record by hand:
+  - A lock is never taken over. Remove the lock file and any `.reap.<digest>` claim beside it.
+  - A batch claim keeps its issue from another batch, and `batch remove` refuses its batch. The owning batch still resumes with its own claim. Remove `batches/claims/<repo key>/<issue>.json` under the runs root.
+  - With a supervisor lease, `batch stop` and `batch set-task` leave a request for a later resume, and `batch stop --release-claim` and `batch remove` refuse. Remove `batches/<id>/supervisors/<pid>.<uuid>.json` under the runs root.
+  - With a turn child record, `role remove-state` keeps the state directory, and the turn temporary directory is kept with a warning. Remove the state directory.
 - A reused pid of the same namespace keeps the lock until that process exits, as with no stamp.
 - A contender of an older version keeps the pid-only check, so it can still take over the lock of such an owner.
 - The live repeat of the container check is in [ADR 0020, Linux container lock check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md#linux-container-lock-check-2026-12-25).
 
 ## Alternatives
 
-1. **Name the case as an accepted known limit.** Rejected. The namespace read is available in this configuration, and the limit let two runs hold one lock.
+1. **Name the case as an accepted known limit.** Rejected. The namespace read is available in this configuration, and the limit leaves the lock of a running owner open to a host contender.
 2. **Add the namespace as a separate record field.** Rejected. Every writer and reader of a record would change, and an older version already reads an unknown stamp form as no valid stamp.
 3. **Return the new stamp from `processStartTime`.** Rejected. The function is also the current read of `ownerAlive`, where the new kind would replace a failed read and skip the second pid probe of ADR 0252, and would be cached.
 
@@ -53,7 +57,6 @@ When `/proc` in a container is a view of the host PID namespace, the `NSpid` che
 - [ADR 0252: Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md)
 - [ADR 0106: Foreground batch scheduling](0106-foreground-batch-scheduling.md)
 - [Implementation: owner liveness](../src/lib/process-identity.mjs)
-- [Implementation: batch recovery](../src/batch/supervisor.mjs)
 - [Tests: Linux start stamp](../tests/lib/process-identity.start-time-linux.test.mjs)
 - [Tests: batch recovery](../tests/batch/supervisor.recovery.test.mjs)
 - [ADR Index](README.md)
