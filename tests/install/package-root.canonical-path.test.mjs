@@ -959,3 +959,58 @@ test("windows accepts a case-different npx or dlx look-alike outside the cache l
     expect(isEphemeralPackageRoot(packageRoot, "win32", temp), packageRoot).toBe(false);
   }
 });
+
+// Usefulness: verifies #2513 — a bunx layout under a Windows Bun temporary root is refused and a stable root is not.
+test("a bunx layout under a Windows Bun temporary root is refused", () => {
+  const roots = {
+    TMPDIR: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-tmpdir",
+    TMP: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-tmp",
+    TEMP: "C:\\Users\\Dev\\AppData\\Local\\Temp\\bun-temp",
+  };
+  for (const [name, root] of Object.entries(roots)) {
+    const temp = { bunx: [], yarn: [], bunWindowsTemps: [root] };
+    const packageRoot = [root, ...BUNX_LAYOUT, "pkg"].join("\\");
+    expect(isEphemeralPackageRoot(packageRoot, "win32", temp), name).toBe(true);
+    const stable = ["C:", "Projects", "stable", "pkg"].join("\\");
+    expect(isEphemeralPackageRoot(stable, "win32", temp), `${name} stable`).toBe(false);
+  }
+});
+
+// Usefulness: verifies #2513 — on Windows the environment read treats each absolute TMPDIR, TMP, and TEMP value as a bunx root.
+test.skipIf(process.platform !== "win32")(
+  "on Windows the environment read treats each absolute TMPDIR, TMP, and TEMP value as a bunx root",
+  async () => {
+    const base = await scratch();
+    const stable = join(base, "stable", "pkg");
+    await mkdir(stable, { recursive: true });
+    const saved = {
+      TMPDIR: process.env.TMPDIR,
+      TMP: process.env.TMP,
+      TEMP: process.env.TEMP,
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+    };
+    try {
+      for (const name of ["TMPDIR", "TMP", "TEMP"]) {
+        const root = join(base, `bun-${name.toLowerCase()}`);
+        await mkdir(join(root, ...BUNX_LAYOUT, "pkg"), { recursive: true });
+        process.env.TMPDIR = name === "TMPDIR" ? root : base;
+        process.env.TMP = name === "TMP" ? root : base;
+        process.env.TEMP = name === "TEMP" ? root : base;
+        delete process.env.LOCALAPPDATA;
+        const packageRoot = join(root, ...BUNX_LAYOUT, "pkg");
+        expect(installRefusal(packageRoot), name).toBe(EPHEMERAL_ROOT_MESSAGE);
+        expect(installRefusal(stable), `${name} stable`).toBe(null);
+      }
+      process.env.TMPDIR = "relative";
+      delete process.env.TMP;
+      process.env.TEMP = join(base, "missing-temp");
+      delete process.env.LOCALAPPDATA;
+      expect(installRefusal(stable), "relative or missing").toBe(null);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  },
+);
