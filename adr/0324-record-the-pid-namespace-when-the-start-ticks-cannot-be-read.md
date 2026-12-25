@@ -48,6 +48,7 @@ When `/proc` in a container is a view of the host PID namespace, the `NSpid` che
 ## Links
 
 - [Issue #2558: Keep the lock of a live container owner whose /proc shows the host PID namespace](https://github.com/andromarces/agent-loops/issues/2558)
+- [PR #2569: Keep the lock of a live container owner whose /proc shows the host PID namespace](https://github.com/andromarces/agent-loops/pull/2569)
 - [ADR 0020: Remove orphan claim files with a writer liveness check](0020-remove-orphan-claim-files-with-a-writer-liveness-check.md)
 - [ADR 0252: Free a lock whose owner pid is gone after a failed start-time read](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md)
 - [ADR 0106: Foreground batch scheduling](0106-foreground-batch-scheduling.md)
