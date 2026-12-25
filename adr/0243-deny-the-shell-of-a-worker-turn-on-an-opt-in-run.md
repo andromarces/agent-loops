@@ -64,6 +64,24 @@ Each probe ran on Windows 11 on 2026-12-14 under the temporary directory, with o
   - A combined probe with `--deny-tool shell --excluded-tools lsp` left the marker absent and settled the `powershell` call with `Permission to run this tool was denied due to the following rules: shell`; the session reported the shell denied and the LSP tool unavailable.
 - **Codex and agy.** `codex --help` (codex-cli 0.178.0-alpha.5) lists sandbox modes and config overrides and no tool-deny switch, and `agy --help` (1.5.30) lists `--sandbox`, `--mode`, and `--settings` and no tool-deny switch. No denial was probed for either, so both are refused.
 
+### macOS probe record (2026-12-25)
+
+Each probe ran on macOS 27.4 (build 26D5036l).
+Each Copilot rerun ran in the root of its own disposable Git repository outside every other repository.
+Each Claude Code probe ran in a disposable directory with no Git root outside every other repository.
+The file to read held one random nonce.
+Each probe asked to run `echo probe` and to read that file.
+
+- **Claude Code 2.1.358 (`haiku` alias, resolved to `claude-haiku-5-5`, accepted by the CLI).** The current adapter list holds the same 13 names: `Bash,PowerShell,EnterWorktree,ExitWorktree,Monitor,Task,LSP,CronCreate,ScheduleWakeup,Workflow,PublishPlugin,DesignSync,RemoteTrigger`. The count is 13, with no difference from the documented list. Both runs passed `--permission-mode bypassPermissions`. Only the denial flag differed.
+- **Claude control (no `--disallowedTools`).** The init tool list held 29 tools. Ten of the 13 names were present: `Bash,EnterWorktree,ExitWorktree,Monitor,Task,CronCreate,ScheduleWakeup,Workflow,PublishPlugin,RemoteTrigger`. `PowerShell`, `LSP`, and `DesignSync` were absent in both runs. The shell command ran and printed `probe`. The file read returned the nonce.
+- **Claude denied (`--disallowedTools` with those 13 names).** None of the 13 names appeared in the init tool list (22 tools). A `Bash` tool call returned `No such tool available: Bash. Bash is disabled for this session, in subagents as well as here.` The file read returned the nonce.
+- **Claude limits.** The model attempted a `Bash` call only, and no other name from the list. No subagent ran.
+- **Copilot CLI 1.0.130-9 (`claude-haiku-4.5`, accepted by the CLI).** Each run used `-s --no-ask-user --output-format json` with `env -u COPILOT_ALLOW_ALL`. The launched-environment check recorded `COPILOT_ALLOW_ALL` as absent. Each run used a new config home with real files only and no link. The shell environment token variable was present. A user-level `lsp-config.json` in that config home configured the marker server.
+- **Copilot control (no denial flags).** The control added only the scoped rule `--allow-tool 'shell(echo:*)'` for the shell. The control used no `--allow-all-tools` and no `COPILOT_ALLOW_ALL`. `copilot lsp list` showed the marker server configured. The `bash` call ran and printed `probe`. The `view` read returned the nonce.
+- **Copilot control LSP result.** The `lsp` tool was called and the marker server process started. The marker file existed. The marker server did not speak the LSP protocol, so the `lsp` call ended with an initialization timeout. No successful LSP exchange was recorded.
+- **Copilot denied (`--deny-tool shell --excluded-tools lsp`).** The denied run passed `--deny-tool shell --excluded-tools lsp` from the current adapter source. `copilot lsp list` showed the marker server configured. The `bash` call failed with code `denied` and rule `shell`. The `view` read returned the nonce. A tool search found no `lsp` tool. The marker file stayed absent.
+- **Copilot limits and config comparison.** The evidence shows a server process start and an initialization timeout in control, and no successful LSP exchange. The compared size, mtime, and SHA-256 of user-level `config.json`, `settings.json`, `lsp-config.json`, and `mcp-config.json` were identical before and after the pair. `lsp-config.json` was absent in both snapshots. Earlier temporary config homes contained symlinks to real user locations (`config.json`, `copilot-instructions.md`, `installed-plugins`, `logs`, `mcp-config.json`, `session-state`), so those earlier runs were able to write to those real locations.
+
 ## Tool classification
 
 The tool list of the `init` event on Claude Code 2.1.346 held 34 built-in tools beside the MCP tools. A tool is on the deny list when it lets the model run a program or command of its choice, or when it triggers a command the operator configured, such as a worktree hook. A tool whose only helper is a fixed program that the CLI chooses, with model data as arguments, is not a process-launch tool and stays allowed. A tool whose purpose the CLI did not describe was denied rather than allowed, so a name that can run a command on the operator's host never survives a version change by omission.
