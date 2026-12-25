@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
   captureStartupBaseline,
@@ -935,109 +935,455 @@ test("covers local marketplace sources regardless of install record and filters 
     await writeFile(join(cloneRoot, "plugins", "cp", "index.js"), "v2\n", "utf8");
     expect(await isRefused(), `${cli} allow: refreshed clone edit`).toBe(false);
   }
+});
 
-  // Point 2: catalog display fields ignored at documented positions; loading fields, plugin version, and unknown fields refuse.
-  {
-    const { base, repo, claudeHome, env } = await makeTempEnv();
-    const mktDir = join(base, "display-mkt");
-    const catPath = join(mktDir, ".claude-plugin", "marketplace.json");
-    await mkdir(join(mktDir, ".claude-plugin"), { recursive: true });
+// Usefulness: verifies marketplace catalog display-only fields match each CLI's documented table per position (top, metadata, plugin) using literal test lists, while loading fields, undocumented positions, unknown fields, and shared-catalog intersections refuse.
+test("filters catalog display fields per CLI documented tables", async () => {
+  // Point 2: literal documented catalog field tables for both CLIs (not derived from code).
+  const fieldMutations = {
+    $schema: "https://example.com/v2.json",
+    name: "renamed-mkt",
+    displayName: "Display V2",
+    description: "desc v2",
+    version: "2.0.0",
+    owner: { name: "Owner B" },
+    author: { name: "Author B" },
+    homepage: "https://b.example.com",
+    repository: "https://github.com/org/repo-b",
+    license: "Apache-2.0",
+    keywords: ["k2"],
+    category: "cat-b",
+    tags: ["t2"],
+    pluginRoot: "./alt-plugins",
+    source: "./alt-p1",
+    strict: false,
+    relevance: { globs: ["**/*.ts"] },
+    dependencies: ["other-p"],
+    engines: { "claude-code": ">=2.1.400" },
+    defaultEnabled: false,
+    headers: { "X-Test": "2" },
+    headersHelper: "echo {}",
+    commands: "./cmd2",
+    agents: "./agt2",
+    skills: "./sk2",
+    hooks: "./hk2.json",
+    mcpServers: "./mcp2.json",
+    lspServers: "./lsp2.json",
+    outputStyles: "./styles2",
+    userConfig: { token: { type: "string" } },
+    network: { hosts: ["example.com"] },
+    metadata: { custom: "v2" },
+    forceRemoveDeletedPlugins: true,
+    allowCrossMarketplaceDependenciesOn: ["other-mkt"],
+    renames: { old: "p1" },
+    unknownTop: "x",
+    unknownMeta: "x",
+    unknownPlugin: "x",
+  };
+  const catalogFieldSpecs = {
+    claude: {
+      catalogRel: join(".claude-plugin", "marketplace.json"),
+      top: {
+        display: ["$schema", "description", "owner", "version"],
+        covered: [
+          "name",
+          "forceRemoveDeletedPlugins",
+          "allowCrossMarketplaceDependenciesOn",
+          "renames",
+          "category",
+          "homepage",
+          "keywords",
+          "tags",
+          "repository",
+          "license",
+          "displayName",
+          "author",
+          "unknownTop",
+        ],
+      },
+      metadata: {
+        display: ["description", "version"],
+        covered: [
+          "pluginRoot",
+          "category",
+          "homepage",
+          "keywords",
+          "tags",
+          "owner",
+          "$schema",
+          "repository",
+          "license",
+          "displayName",
+          "author",
+          "unknownMeta",
+        ],
+      },
+      plugin: {
+        display: [
+          "author",
+          "category",
+          "description",
+          "displayName",
+          "homepage",
+          "keywords",
+          "license",
+          "repository",
+          "tags",
+        ],
+        covered: [
+          "name",
+          "source",
+          "version",
+          "strict",
+          "relevance",
+          "dependencies",
+          "engines",
+          "defaultEnabled",
+          "headers",
+          "headersHelper",
+          "commands",
+          "agents",
+          "skills",
+          "hooks",
+          "mcpServers",
+          "lspServers",
+          "outputStyles",
+          "userConfig",
+          "network",
+          "metadata",
+          "owner",
+          "unknownPlugin",
+        ],
+      },
+    },
+    copilot: {
+      catalogRel: join(".github", "plugin", "marketplace.json"),
+      top: {
+        display: ["owner"],
+        covered: [
+          "name",
+          "$schema",
+          "description",
+          "version",
+          "category",
+          "homepage",
+          "keywords",
+          "tags",
+          "repository",
+          "license",
+          "displayName",
+          "author",
+          "unknownTop",
+        ],
+      },
+      metadata: {
+        display: ["description", "version"],
+        covered: [
+          "pluginRoot",
+          "category",
+          "homepage",
+          "keywords",
+          "tags",
+          "owner",
+          "$schema",
+          "repository",
+          "license",
+          "displayName",
+          "author",
+          "unknownMeta",
+        ],
+      },
+      plugin: {
+        display: [
+          "author",
+          "category",
+          "description",
+          "homepage",
+          "keywords",
+          "license",
+          "repository",
+          "tags",
+        ],
+        covered: [
+          "name",
+          "source",
+          "version",
+          "commands",
+          "agents",
+          "skills",
+          "hooks",
+          "mcpServers",
+          "lspServers",
+          "strict",
+          "owner",
+          "displayName",
+          "$schema",
+          "metadata",
+          "unknownPlugin",
+        ],
+      },
+    },
+  };
+  for (const [cli, spec] of Object.entries(catalogFieldSpecs)) {
+    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const mktDir = join(base, `display-mkt-${cli}`);
+    const catPath = join(mktDir, spec.catalogRel);
+    await mkdir(dirname(catPath), { recursive: true });
     await mkdir(join(mktDir, "plugins", "p1"), { recursive: true });
     await writeFile(join(mktDir, "plugins", "p1", "index.js"), "v1\n", "utf8");
     const baseCat = () => ({
-      $schema: "https://example.com/v1.json",
       name: "disp-mkt",
-      version: "1.0.0",
-      description: "v1 desc",
       owner: { name: "Owner A" },
-      homepage: "https://a.example.com",
-      keywords: ["a"],
-      tags: ["t1"],
-      category: "cat-a",
-      metadata: {
-        pluginRoot: "./plugins",
-        description: "meta v1",
-        version: "1.0.0",
-        homepage: "https://meta-a.example.com",
-        keywords: ["ma"],
-        tags: ["mt1"],
-        category: "mcat-a",
-      },
-      plugins: [
-        {
-          name: "p1",
-          source: "p1",
-          version: "1.0.0",
-          description: "p desc v1",
-          author: { name: "Auth A" },
-          owner: { name: "POwner A" },
-          homepage: "https://p-a.example.com",
-          keywords: ["pa"],
-          tags: ["pt1"],
-          category: "pcat-a",
-        },
-      ],
+      metadata: { pluginRoot: "./plugins", description: "meta v1", version: "1.0.0" },
+      plugins: [{ name: "p1", source: "p1", version: "1.0.0", description: "p desc v1" }],
+    });
+    const writeCat = (obj) => writeFile(catPath, JSON.stringify(obj), "utf8");
+    await writeCat(baseCat());
+    if (cli === "claude") {
+      await mkdir(join(claudeHome, "plugins"), { recursive: true });
+      await writeFile(
+        join(claudeHome, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+        "utf8",
+      );
+      await writeFile(
+        join(claudeHome, "plugins", "known_marketplaces.json"),
+        JSON.stringify({ "disp-mkt": { source: { source: "directory", path: mktDir } } }),
+        "utf8",
+      );
+    } else {
+      await mkdir(copilotHome, { recursive: true });
+      await writeFile(
+        join(copilotHome, "settings.json"),
+        JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+        "utf8",
+      );
+      await writeFile(
+        join(copilotHome, "config.json"),
+        JSON.stringify({
+          marketplaces: { "disp-mkt": { source: { source: "directory", path: mktDir } } },
+        }),
+        "utf8",
+      );
+    }
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    const isRefused = async () =>
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
+
+    for (const [position, getter] of [
+      ["top", (c) => c],
+      ["metadata", (c) => c.metadata],
+      ["plugin", (c) => c.plugins[0]],
+    ]) {
+      for (const field of spec[position].display) {
+        const next = baseCat();
+        getter(next)[field] = fieldMutations[field];
+        await writeCat(next);
+        expect(await isRefused(), `${cli} ${position}.${field} display ignored`).toBe(false);
+      }
+      for (const field of spec[position].covered) {
+        const next = baseCat();
+        getter(next)[field] = fieldMutations[field];
+        await writeCat(next);
+        expect(await isRefused(), `${cli} ${position}.${field} covered refuses`).toBe(true);
+      }
+    }
+  }
+
+  // Shared catalog referenced by both CLIs intersects display-only keys (keeps fields covered unless display-only in both).
+  {
+    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const mktDir = join(base, "shared-mkt");
+    const catPath = join(mktDir, ".claude-plugin", "marketplace.json");
+    await mkdir(dirname(catPath), { recursive: true });
+    await mkdir(join(mktDir, "plugins", "p1"), { recursive: true });
+    await writeFile(join(mktDir, "plugins", "p1", "index.js"), "v1\n", "utf8");
+    const baseCat = () => ({
+      name: "shared-mkt",
+      owner: { name: "Owner A" },
+      metadata: { pluginRoot: "./plugins", description: "meta v1" },
+      plugins: [{ name: "p1", source: "p1", description: "p v1" }],
     });
     const writeCat = (obj) => writeFile(catPath, JSON.stringify(obj), "utf8");
     await writeCat(baseCat());
     await mkdir(join(claudeHome, "plugins"), { recursive: true });
+    await mkdir(copilotHome, { recursive: true });
     await writeFile(
       join(claudeHome, "settings.json"),
-      JSON.stringify({ enabledPlugins: { "p1@disp-mkt": true } }),
+      JSON.stringify({ enabledPlugins: { "p1@shared-mkt": true } }),
       "utf8",
     );
     await writeFile(
       join(claudeHome, "plugins", "known_marketplaces.json"),
-      JSON.stringify({ "disp-mkt": { source: { source: "directory", path: mktDir } } }),
+      JSON.stringify({ "shared-mkt": { source: { source: "directory", path: mktDir } } }),
+      "utf8",
+    );
+    await writeFile(
+      join(copilotHome, "settings.json"),
+      JSON.stringify({ enabledPlugins: { "p1@shared-mkt": true } }),
+      "utf8",
+    );
+    await writeFile(
+      join(copilotHome, "config.json"),
+      JSON.stringify({
+        marketplaces: { "shared-mkt": { source: { source: "directory", path: mktDir } } },
+      }),
       "utf8",
     );
     const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
     const isRefused = async () =>
       (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
 
-    const displayMutations = [
-      ["top $schema", (c) => (c.$schema = "https://example.com/v2.json")],
-      ["top version", (c) => (c.version = "2.0.0")],
-      ["top description", (c) => (c.description = "v2 desc")],
-      ["top owner", (c) => (c.owner = { name: "Owner B" })],
-      ["top homepage", (c) => (c.homepage = "https://b.example.com")],
-      ["top keywords", (c) => (c.keywords = ["b"])],
-      ["top tags", (c) => (c.tags = ["t2"])],
-      ["top category", (c) => (c.category = "cat-b")],
-      ["metadata description", (c) => (c.metadata.description = "meta v2")],
-      ["metadata version", (c) => (c.metadata.version = "2.0.0")],
-      ["metadata homepage", (c) => (c.metadata.homepage = "https://meta-b.example.com")],
-      ["metadata keywords", (c) => (c.metadata.keywords = ["mb"])],
-      ["metadata tags", (c) => (c.metadata.tags = ["mt2"])],
-      ["metadata category", (c) => (c.metadata.category = "mcat-b")],
-      ["plugin description", (c) => (c.plugins[0].description = "p desc v2")],
-      ["plugin author", (c) => (c.plugins[0].author = { name: "Auth B" })],
-      ["plugin owner", (c) => (c.plugins[0].owner = { name: "POwner B" })],
-      ["plugin homepage", (c) => (c.plugins[0].homepage = "https://p-b.example.com")],
-      ["plugin keywords", (c) => (c.plugins[0].keywords = ["pb"])],
-      ["plugin tags", (c) => (c.plugins[0].tags = ["pt2"])],
-      ["plugin category", (c) => (c.plugins[0].category = "pcat-b")],
-    ];
-    for (const [label, fn] of displayMutations) {
+    for (const [label, fn, expected] of [
+      ["shared top.owner ignored", (c) => (c.owner = { name: "Owner B" }), false],
+      ["shared metadata.description ignored", (c) => (c.metadata.description = "meta v2"), false],
+      ["shared plugin.description ignored", (c) => (c.plugins[0].description = "p v2"), false],
+      ["shared top.$schema refuses", (c) => (c.$schema = "https://x.test/s.json"), true],
+      ["shared top.description refuses", (c) => (c.description = "d2"), true],
+      ["shared top.version refuses", (c) => (c.version = "2.0.0"), true],
+      ["shared plugin.displayName refuses", (c) => (c.plugins[0].displayName = "Disp"), true],
+    ]) {
       const next = baseCat();
       fn(next);
       await writeCat(next);
-      expect(await isRefused(), `display field ignored: ${label}`).toBe(false);
+      expect(await isRefused(), label).toBe(expected);
     }
+  }
+});
 
-    const loadingMutations = [
-      ["metadata.pluginRoot", (c) => (c.metadata.pluginRoot = "./other-plugins")],
-      ["plugin source", (c) => (c.plugins[0].source = "./other-p1")],
-      ["plugin version", (c) => (c.plugins[0].version = "1.0.1")],
-      ["unknown top field", (c) => (c.customExec = "cmd")],
-      ["unknown plugin field", (c) => (c.plugins[0].customExec = "cmd")],
-    ];
-    for (const [label, fn] of loadingMutations) {
-      const next = baseCat();
-      fn(next);
-      await writeCat(next);
-      expect(await isRefused(), `loading/unknown field refuses: ${label}`).toBe(true);
+// Usefulness: verifies marketplace plugin source paths follow each CLI's documented rule (bare name under metadata.pluginRoot, ./ from marketplace root, separator without ./ resolved from marketplace root on Copilot and rejected on Claude Code, and Windows backslashes handled).
+test("resolves marketplace plugin source paths per CLI rules including separators and backslashes", async () => {
+  for (const cli of ["claude", "copilot"]) {
+    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const mktDir = join(base, "src-mkt");
+    const catSub = cli === "claude" ? ".claude-plugin" : ".github/plugin";
+    const bareDir = join(mktDir, "root-plugins", "bare-p");
+    const slashDir = join(mktDir, "plugins", "slash-p");
+    const dotSlashDir = join(mktDir, "plugins", "dotslash-p");
+    const decoyDir = join(mktDir, "root-plugins", "plugins", "slash-p");
+    for (const d of [join(mktDir, catSub), bareDir, slashDir, dotSlashDir, decoyDir]) {
+      await mkdir(d, { recursive: true });
+      if (d !== join(mktDir, catSub)) await writeFile(join(d, "index.js"), "v1\n", "utf8");
     }
+    await writeFile(
+      join(mktDir, catSub, "marketplace.json"),
+      JSON.stringify({
+        name: "src-mkt",
+        metadata: { pluginRoot: "./root-plugins" },
+        plugins: [
+          { name: "bare-p", source: "bare-p" },
+          { name: "slash-p", source: "plugins/slash-p" },
+          { name: "dotslash-p", source: "./plugins/dotslash-p" },
+        ],
+      }),
+      "utf8",
+    );
+    const enabledPlugins = {
+      "bare-p@src-mkt": true,
+      "slash-p@src-mkt": true,
+      "dotslash-p@src-mkt": true,
+    };
+    if (cli === "claude") {
+      await mkdir(join(claudeHome, "plugins"), { recursive: true });
+      await writeFile(
+        join(claudeHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(claudeHome, "plugins", "known_marketplaces.json"),
+        JSON.stringify({ "src-mkt": { source: { source: "directory", path: mktDir } } }),
+        "utf8",
+      );
+    } else {
+      await mkdir(copilotHome, { recursive: true });
+      await writeFile(
+        join(copilotHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(copilotHome, "config.json"),
+        JSON.stringify({
+          marketplaces: { "src-mkt": { source: { source: "directory", path: mktDir } } },
+        }),
+        "utf8",
+      );
+    }
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+    const isRefused = async () =>
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
+
+    for (const [label, file, expected] of [
+      ["bare name under pluginRoot", join(bareDir, "index.js"), true],
+      ["./ path from marketplace root", join(dotSlashDir, "index.js"), true],
+      ["separator without ./", join(slashDir, "index.js"), cli === "copilot"],
+      ["decoy under pluginRoot", join(decoyDir, "index.js"), false],
+    ]) {
+      await writeFile(file, "v2\n", "utf8");
+      expect(await isRefused(), `${cli}: ${label}`).toBe(expected);
+      await writeFile(file, "v1\n", "utf8");
+    }
+  }
+
+  // Windows backslash separator handling in marketplace source paths.
+  for (const cli of ["claude", "copilot"]) {
+    const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+    const mktDir = join(base, "win-mkt");
+    const catSub = cli === "claude" ? ".claude-plugin" : ".github/plugin";
+    await mkdir(join(mktDir, catSub), { recursive: true });
+    await writeFile(
+      join(mktDir, catSub, "marketplace.json"),
+      JSON.stringify({
+        name: "win-mkt",
+        metadata: { pluginRoot: "./root-plugins" },
+        plugins: [{ name: "bslash-p", source: "plugins\\bslash-p" }],
+      }),
+      "utf8",
+    );
+    const enabledPlugins = { "bslash-p@win-mkt": true };
+    if (cli === "claude") {
+      await mkdir(join(claudeHome, "plugins"), { recursive: true });
+      await writeFile(
+        join(claudeHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(claudeHome, "plugins", "known_marketplaces.json"),
+        JSON.stringify({ "win-mkt": { source: { source: "directory", path: mktDir } } }),
+        "utf8",
+      );
+    } else {
+      await mkdir(copilotHome, { recursive: true });
+      await writeFile(
+        join(copilotHome, "settings.json"),
+        JSON.stringify({ enabledPlugins }),
+        "utf8",
+      );
+      await writeFile(
+        join(copilotHome, "config.json"),
+        JSON.stringify({
+          marketplaces: { "win-mkt": { source: { source: "directory", path: mktDir } } },
+        }),
+        "utf8",
+      );
+    }
+    const paths = startupFilePaths({ cwd: repo, root: repo, env, platform: "win32" }).map((e) =>
+      e.path.toLowerCase(),
+    );
+    const expectedRoot = join(mktDir, "plugins", "bslash-p").replaceAll("/", "\\").toLowerCase();
+    const decoyPath = join(mktDir, "root-plugins", "plugins", "bslash-p")
+      .replaceAll("/", "\\")
+      .toLowerCase();
+    expect(
+      paths.some((p) => p.endsWith(expectedRoot.slice(expectedRoot.indexOf("win-mkt")))),
+      `${cli} win32 backslash source at marketplace root`,
+    ).toBe(cli === "copilot");
+    expect(
+      paths.some((p) => p.endsWith(decoyPath.slice(decoyPath.indexOf("win-mkt")))),
+      `${cli} win32 backslash decoy absent`,
+    ).toBe(false);
   }
 });
 

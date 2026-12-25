@@ -109,37 +109,88 @@ export const NON_EXEC_KEYS = {
   },
 };
 
-// Documented display-only catalog fields, stripped only at their documented position so loading
-// fields (such as metadata.pluginRoot, plugin source, plugin version) and unknown fields stay covered.
-const CATALOG_DISPLAY_KEYS = {
-  $schema: "editor schema URL",
-  category: "marketplace display category",
-  description: "marketplace description text",
-  homepage: "marketplace homepage URL",
-  keywords: "marketplace search keywords",
-  owner: "marketplace owner display metadata",
-  tags: "marketplace display tags",
-  version: "catalog release version",
+// Documented display-only marketplace catalog fields per CLI and position (ADR 0317).
+// Every other field (loading fields, undocumented positions, and unknown fields) stays covered.
+// Sources: Claude Code marketplace-reference & manifest-reference; GitHub Copilot cli-plugin-reference.
+export const MARKETPLACE_CATALOG_DISPLAY_KEYS = {
+  claude: {
+    top: {
+      $schema: "JSON Schema URL for editor autocomplete, ignored at load time",
+      description: "marketplace description shown to users",
+      owner: "maintainer contact metadata",
+      version: "marketplace manifest version",
+    },
+    metadata: {
+      description: "alternate marketplace description",
+      version: "alternate marketplace version",
+    },
+    plugin: {
+      author: "plugin author display metadata",
+      category: "free-form catalog category",
+      description: "plugin listing description",
+      displayName: "human-readable UI name",
+      homepage: "plugin documentation URL",
+      keywords: "discovery keywords",
+      license: "SPDX license identifier",
+      repository: "source repository URL",
+      tags: "free-form search tags",
+    },
+  },
+  copilot: {
+    top: {
+      owner: "marketplace owner contact metadata",
+    },
+    metadata: {
+      description: "marketplace description",
+      version: "marketplace catalog version",
+    },
+    plugin: {
+      author: "plugin author display metadata",
+      category: "plugin category",
+      description: "plugin description",
+      homepage: "plugin homepage URL",
+      keywords: "search keywords",
+      license: "license identifier",
+      repository: "source repository URL",
+      tags: "additional tags",
+    },
+  },
 };
 
-const CATALOG_METADATA_DISPLAY_KEYS = {
-  category: "marketplace display category",
-  description: "marketplace description text",
-  homepage: "marketplace homepage URL",
-  keywords: "marketplace search keywords",
-  tags: "marketplace display tags",
-  version: "catalog release version",
-};
+function intersectDisplayMap(a, b) {
+  const out = {};
+  for (const [key, reason] of Object.entries(a)) {
+    if (Object.hasOwn(b, key)) out[key] = reason;
+  }
+  return out;
+}
 
-const CATALOG_PLUGIN_DISPLAY_KEYS = {
-  author: "plugin author display metadata",
-  category: "plugin display category",
-  description: "plugin description text",
-  homepage: "plugin homepage URL",
-  keywords: "plugin search keywords",
-  owner: "plugin owner display metadata",
-  tags: "plugin display tags",
-};
+function catalogDisplayKeysFor(profile) {
+  if (profile === "claude-marketplace-catalog") return MARKETPLACE_CATALOG_DISPLAY_KEYS.claude;
+  if (profile === "copilot-marketplace-catalog") return MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot;
+  return {
+    top: intersectDisplayMap(
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.top,
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.top,
+    ),
+    metadata: intersectDisplayMap(
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.metadata,
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.metadata,
+    ),
+    plugin: intersectDisplayMap(
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.claude.plugin,
+      MARKETPLACE_CATALOG_DISPLAY_KEYS.copilot.plugin,
+    ),
+  };
+}
+
+function isCatalogProfile(profile) {
+  return (
+    profile === "claude-marketplace-catalog" ||
+    profile === "copilot-marketplace-catalog" ||
+    profile === "shared-marketplace-catalog"
+  );
+}
 
 // `~/.claude.json` stores extensive per-session state rewritten on every turn, so it is the one
 // exception that fingerprints only executable keys.
@@ -975,15 +1026,45 @@ function collectInstallRecordPlugins(cli, filePath, targetSet, addPluginDir, ext
   }
 }
 
+function resolveMarketplacePluginDir(mktRoot, pluginRoot, src, cli, p, platform) {
+  if (typeof src !== "string" || src.trim() === "" || src.includes("://")) return null;
+  if (
+    src.startsWith("/") ||
+    src.startsWith("\\") ||
+    /^[A-Za-z]:[\\/]/.test(src) ||
+    src.includes("..")
+  ) {
+    return null;
+  }
+  if (src === ".") return p.resolve(mktRoot);
+  if (src.startsWith("./") || (platform === "win32" && src.startsWith(".\\"))) {
+    // Claude Code refuses backslashes after `./` on macOS and Linux.
+    if (cli === "claude" && platform !== "win32" && src.includes("\\")) return null;
+    // `./` resolves from the marketplace root without metadata.pluginRoot.
+    return p.resolve(mktRoot, src);
+  }
+  if (src.includes("/") || src.includes("\\")) {
+    // Copilot resolves relative paths with separators from the marketplace root; Claude Code
+    // requires a leading `./` for non-bare paths.
+    return cli === "copilot" ? p.resolve(mktRoot, src) : null;
+  }
+  // Bare plugin name resolves under metadata.pluginRoot (Claude Code requires pluginRoot; Copilot
+  // falls back to the marketplace root).
+  if (cli === "claude") return pluginRoot ? p.resolve(pluginRoot, src) : null;
+  return p.resolve(pluginRoot ?? mktRoot, src);
+}
+
 function addLocalMarketplacePluginDirs(
   mktRoot,
   catalogPath,
   mktName,
+  cli,
   selectedSet,
   coverSource,
   addPluginDir,
   addCatalogFile,
   p,
+  platform,
 ) {
   const catalog = readJsonStrictIfPresent(catalogPath);
   if (!catalog) return false;
@@ -1003,21 +1084,19 @@ function addLocalMarketplacePluginDirs(
       // Marketplace kind decides source coverage: local sources are always covered (with the
       // work-tree check); sources inside a CLI-refreshed clone directory are skipped.
       if (!coverSource) continue;
-      const src = plugin?.source;
-      if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
-      let pluginDir = null;
-      if (src === "." || src.startsWith("./")) {
-        // `./` resolves from the marketplace root without metadata.pluginRoot.
-        pluginDir = p.resolve(mktRoot, src);
-      } else if (!src.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(src) && !src.includes("..")) {
-        // Bare plugin name resolves under metadata.pluginRoot (or marketplace root if unset).
-        pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
-      }
+      const pluginDir = resolveMarketplacePluginDir(
+        mktRoot,
+        pluginRoot,
+        plugin?.source,
+        cli,
+        p,
+        platform,
+      );
       if (!pluginDir) continue;
       addPluginDir(pluginDir, { name: pluginId });
     }
   }
-  addCatalogFile(catalogPath, selectedNames);
+  addCatalogFile(catalogPath, selectedNames, cli);
   return true;
 }
 
@@ -1069,16 +1148,17 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const addFile = (path, extra = {}) => addEntry(path, "file", extra);
   const addAuto = (path) => addEntry(path, "auto");
   const catalogEntries = new Map();
-  const addCatalogFile = (catalogPath, selectedNames) => {
+  const addCatalogFile = (catalogPath, selectedNames, cli) => {
     const resolved = p.resolve(catalogPath);
     const key = pathKey(resolved, platform);
     const existing = catalogEntries.get(key);
     if (existing) {
-      for (const name of selectedNames) existing.add(name);
+      for (const name of selectedNames) existing.names.add(name);
+      existing.clis.add(cli);
       return;
     }
-    catalogEntries.set(key, new Set(selectedNames));
-    addFile(resolved, { profile: "marketplace-catalog", selectedNames: [] });
+    catalogEntries.set(key, { names: new Set(selectedNames), clis: new Set([cli]) });
+    addFile(resolved, { profile: `${cli}-marketplace-catalog`, selectedNames: [] });
   };
   // Single entry function for every non-container plugin directory: checks work tree containment
   // before adding the digest with `.git` skipped.
@@ -1227,20 +1307,22 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     cloneRoots.some((cloneDir) => coversWorkTree(cloneDir, target, platform));
 
   // Resolve registered marketplaces after collecting the union of enabled settings and install records.
-  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet, coverSource) =>
+  const scanCatalog = (mktRoot, catalogPath, mktName, cli, selectedSet, coverSource) =>
     addLocalMarketplacePluginDirs(
       mktRoot,
       catalogPath,
       mktName,
+      cli,
       selectedSet,
       coverSource,
       addPluginDir,
       addCatalogFile,
       p,
+      platform,
     );
   const scanDir = (mktDir, mktName, cli, selectedSet, coverSource) => {
     for (const rel of MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude) {
-      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet, coverSource)) break;
+      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, cli, selectedSet, coverSource)) break;
     }
   };
   for (const { mktName, entry, baseDir, cli } of pendingMarketplaces) {
@@ -1254,6 +1336,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         marketplaceRootForCatalog(catalogPath, p),
         catalogPath,
         mktName,
+        cli,
         selectedSet,
         true,
       );
@@ -1269,9 +1352,10 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
     }
   }
   for (const entry of list) {
-    if (entry.profile === "marketplace-catalog") {
-      const names = catalogEntries.get(pathKey(entry.path, platform));
-      entry.selectedNames = names ? [...names].sort() : [];
+    if (isCatalogProfile(entry.profile)) {
+      const info = catalogEntries.get(pathKey(entry.path, platform));
+      entry.selectedNames = info ? [...info.names].sort() : [];
+      if (info && info.clis.size > 1) entry.profile = "shared-marketplace-catalog";
     }
   }
 
@@ -1453,19 +1537,20 @@ function hashJsonProfile(bytes, label, profile, { baseWorkTree, selectedNames, p
         projected[key] = value;
       }
     }
-  } else if (profile === "marketplace-catalog") {
+  } else if (isCatalogProfile(profile)) {
     const allowed = new Set(selectedNames ?? []);
+    const display = catalogDisplayKeysFor(profile);
     for (const [key, value] of Object.entries(parsed)) {
-      if (Object.hasOwn(CATALOG_DISPLAY_KEYS, key)) continue;
+      if (Object.hasOwn(display.top, key)) continue;
       if (key === "metadata" && isJsonObject(value)) {
-        const meta = stripKeys(value, CATALOG_METADATA_DISPLAY_KEYS);
+        const meta = stripKeys(value, display.metadata);
         if (Object.keys(meta).length > 0) projected.metadata = meta;
         continue;
       }
       if (key === "plugins" && Array.isArray(value)) {
         projected.plugins = value
           .filter((item) => typeof item?.name === "string" && allowed.has(item.name))
-          .map((item) => stripKeys(item, CATALOG_PLUGIN_DISPLAY_KEYS));
+          .map((item) => stripKeys(item, display.plugin));
       } else {
         projected[key] = value;
       }
