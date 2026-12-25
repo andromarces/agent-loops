@@ -1092,6 +1092,70 @@ test("the re-read check restores a lost non-empty line and ignores a lost separa
   }
 });
 
+// Usefulness: issue #2540 — an appended separator never stands in for a lost blank line of the
+// first read, and a lost separator alone causes no second write.
+test("the first-read check leaves out the appended separators", async () => {
+  const head = ["Intro", "", "## Earlier", "- last"];
+  const section = ["", "## New"];
+  const dropIntroBlank = (eol) => (text) => text.replace(`Intro${eol}${eol}`, `Intro${eol}`);
+  const dropBlankBeforeNew = (eol) => (text) => text.replace(`${eol}${eol}## New`, `${eol}## New`);
+  const cases = [
+    {
+      label: "original blank lost",
+      initial: [...head, ""],
+      lines: section,
+      change: dropIntroBlank,
+      expected: ["Intro", "## Earlier", "- last", "", "## New", "", ""],
+      lost: 2,
+    },
+    {
+      label: "separator lost",
+      initial: [...head, ""],
+      lines: section,
+      change: dropBlankBeforeNew,
+      expected: [...head, "## New", ""],
+    },
+    {
+      label: "nothing lost",
+      initial: [...head, ""],
+      lines: section,
+      change: () => (text) => text,
+      expected: [...head, "", "## New", ""],
+    },
+    {
+      label: "separator left out, original blank lost",
+      initial: [...head, "", ""],
+      lines: section,
+      change: dropBlankBeforeNew,
+      expected: [...head, "## New", "", ""],
+      lost: 5,
+    },
+    {
+      label: "no separator, original blank lost",
+      initial: [...head, ""],
+      lines: ["## New"],
+      change: dropIntroBlank,
+      expected: ["Intro", "## Earlier", "- last", "## New", "", ""],
+      lost: 2,
+    },
+  ];
+  for (const eol of ["\n", "\r\n"]) {
+    for (const { label, initial, lines, change, expected, lost } of cases) {
+      const name = `${label} ${JSON.stringify(eol)}`;
+      const { gh, body, editCalls } = fakeGh(initial.join(eol), { edits: [change(eol)] });
+      const errors = captureErrors();
+      const result = await appendSharedBody({ ...APPEND_OPTIONS, lines, gh });
+      expect(result, name).toMatchObject({ ok: true, restored: Boolean(lost) });
+      expect(body(), name).toBe(expected.join(eol));
+      expect(editCalls(), name).toHaveLength(lost ? 2 : 1);
+      const log = errors.join(" ");
+      if (lost) expect(log, name).toContain(`missing line ${lost} of the first read`);
+      else expect(log, name).not.toMatch(/re-read is missing/);
+      vi.restoreAllMocks();
+    }
+  }
+});
+
 // Usefulness: issue #2367 — each refused file is exit 64 before the lock and before any gh call,
 // so a bad file never writes a body and never holds the lock.
 test("each refused append-file is exit 64 with no gh call and no lock", async () => {

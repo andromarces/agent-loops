@@ -398,8 +398,9 @@ async function writeAppendBody({ repo, number, kind, body, gh, signal, cwd }) {
  * append only the lines that the body does not already hold, write with `--body-file`, re-read,
  * verify every line, and restore only the missing lines from a valid re-read. An empty entry is a
  * separator of the next non-empty entry: it is written only with that entry, and not after a blank
- * line. The re-read check, a restore, and `missing` cover non-empty entries only. A no-op when
- * every non-empty line is present writes nothing. A failed, empty, or unparseable first read writes nothing; a
+ * line. The re-read check, a restore, and `missing` cover non-empty appended entries only, and the
+ * count of the first-read lines leaves out the appended separators. A no-op when every non-empty
+ * line is present writes nothing. A failed, empty, or unparseable first read writes nothing; a
  * failed or empty re-read restores nothing and writes nothing more. The body's own line ending is
  * kept, and a log line never holds a body byte beyond the caller's own line text.
  * @returns {Promise<{ ok: boolean, missing: string[], restored: boolean }>}
@@ -429,6 +430,8 @@ export async function appendSharedBody({
   const present = new Set(bodyLines);
   const missing = [];
   const added = [];
+  // Appended rows that were written with a separator before them.
+  const spaced = new Set();
   let separator = false;
   for (const line of lines) {
     if (line === "") {
@@ -438,7 +441,10 @@ export async function appendSharedBody({
     const separated = separator;
     separator = false;
     if (present.has(line) || missing.includes(line)) continue;
-    if (separated && (added.at(-1) ?? bodyLines.at(-1)).trim() !== "") added.push("");
+    if (separated && (added.at(-1) ?? bodyLines.at(-1)).trim() !== "") {
+      added.push("");
+      spaced.add(line);
+    }
     added.push(line);
     missing.push(line);
   }
@@ -479,9 +485,11 @@ export async function appendSharedBody({
   }
 
   const rereadCounts = new Map();
-  for (const line of splitBodyLines(second.body)) {
+  splitBodyLines(second.body).forEach((line, index, reread) => {
+    // An appended separator never stands in for a lost empty line of the first read.
+    if (line === "" && spaced.delete(reread[index + 1])) return;
     rereadCounts.set(line, (rereadCounts.get(line) ?? 0) + 1);
-  }
+  });
   const firstSeen = new Map();
   const lostFirst = [];
   splitBodyLines(body).forEach((line, index) => {

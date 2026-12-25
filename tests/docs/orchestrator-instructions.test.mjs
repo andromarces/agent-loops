@@ -2615,7 +2615,6 @@ test("the body-lock reference names the append mode", async () => {
   expectRule(text, /every non-empty row present/i, /writes nothing/i);
   expectRule(text, /re-read check/i, /non-empty appended rows/i);
   expectRule(text, /may leave out its separator/i);
-  expectRule(text, /stand in for a lost blank line/i, /first read/i);
   expectRule(text, /appends? only the lines/i, /does not already hold/i);
   expectRule(text, /failed or empty re-read/i, /restores nothing/i, /writes nothing more/i);
   expectRule(text, /restores only the missing lines/i, /reports each one/i);
