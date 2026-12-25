@@ -334,6 +334,12 @@ async function loadContinuation({
       );
     }
     let repoRoot = options.cwd;
+    const getCopilotSessionIds = () =>
+      Object.values(roles ?? {})
+        .filter(
+          (r) => r?.kind === "copilot" && typeof r.sessionId === "string" && r.sessionId !== "",
+        )
+        .map((r) => r.sessionId);
     if (loadedStartupFileGuard) {
       const top = await readTopLevel(options.cwd, { signal });
       repoRoot = top.exitCode === 0 && top.stdout ? top.stdout : options.cwd;
@@ -342,6 +348,7 @@ async function loadContinuation({
         cwd: options.cwd,
         root: repoRoot,
         roleName: "probe",
+        copilotSessionIds: getCopilotSessionIds(),
       });
       if (startupCheck.refused) {
         throw new Error(startupCheck.error);
@@ -363,7 +370,12 @@ async function loadContinuation({
           workerNoShell: options.workerNoShell,
           workerNoBrowser: options.workerNoBrowser,
           startupGuard: loadedStartupFileGuard
-            ? { baseline: loadedStartupFileGuard, cwd: options.cwd, root: repoRoot }
+            ? {
+                baseline: loadedStartupFileGuard,
+                cwd: options.cwd,
+                root: repoRoot,
+                getCopilotSessionIds,
+              }
             : null,
         }),
     });

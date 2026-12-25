@@ -294,6 +294,10 @@ export async function runLoop(options) {
 
   // Capture the immutable startup-file baseline after copying ignored local files and before the
   // first agent process, outside every mutation check (ADR 0317).
+  const getCopilotSessionIds = () =>
+    [orchestrator, worker, reviewer]
+      .filter((r) => r?.kind === "copilot" && typeof r.sessionId === "string" && r.sessionId !== "")
+      .map((r) => r.sessionId);
   if (guardPolicyActive) {
     const top = await readTopLevel(cwd, { signal });
     const root = top.exitCode === 0 && top.stdout ? top.stdout : cwd;
@@ -301,7 +305,7 @@ export async function runLoop(options) {
     if (!startupFileGuard) {
       await onStartupFileGuardInit?.(baseline);
     }
-    startupGuard = { baseline, cwd, root };
+    startupGuard = { baseline, cwd, root, getCopilotSessionIds };
   }
 
   function stopLoop(exitCode, detail) {
@@ -529,6 +533,7 @@ export async function runLoop(options) {
           cwd: startupGuard.cwd,
           root: startupGuard.root,
           roleName,
+          copilotSessionIds: startupGuard.getCopilotSessionIds(),
         });
       } catch (err) {
         const reason = errorLine(err);

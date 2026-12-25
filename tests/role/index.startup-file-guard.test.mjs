@@ -897,3 +897,37 @@ test("role dispatch refuses turn 2 and names the full path for added, changed, a
     expect(t2.payload.error, label).toContain(expectedPath);
   }
 });
+
+// Usefulness: verifies role dispatch refuses turn 2 when a Copilot worker writes inside its own session-state/<id>/extensions/ directory, naming the exact file.
+test("role dispatch refuses turn 2 when a Copilot worker writes a session-state extension", async () => {
+  const { repo } = await setupIsolatedRepo();
+  const sid = "sess-cp-own-1";
+  const extFile = join(
+    process.env.COPILOT_HOME,
+    "session-state",
+    sid,
+    "extensions",
+    "probe",
+    "extension.mjs",
+  );
+  const worker = {
+    calls: 0,
+    async run(state) {
+      this.calls += 1;
+      state.sessionId = sid;
+      await mkdir(join(extFile, ".."), { recursive: true });
+      await writeFile(extFile, "export default {};\n", "utf8");
+      return REPORT;
+    },
+  };
+  const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+  const t1 = await executeRoleCommand(call(repo, [...INIT_COPILOT, "--worker-no-shell"]), deps);
+  expect(t1.exitCode).toBe(0);
+
+  const t2 = await executeRoleCommand(call(repo, [], "worker"), deps);
+  const realExtFile = await realpath(extFile);
+  expect(t2.exitCode).toBe(1);
+  expect(worker.calls).toBe(1);
+  expect((await readRepoState(repo)).stepsUsed).toBe(1);
+  expect(t2.payload.error).toContain(realExtFile);
+});

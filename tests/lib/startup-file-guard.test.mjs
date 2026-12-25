@@ -1,12 +1,14 @@
-import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
   captureStartupBaseline,
   checkStartupFilesAgainstBaseline,
+  NON_EXEC_KEYS,
   parseStrictJson,
   StartupFileGuardError,
+  STARTUP_PATH_SPECS,
   startupFilePaths,
   startupGuardActive,
   validateStartupFileGuard,
@@ -548,7 +550,177 @@ test("skips .in_use only directly in active plugin version dir and only for PID 
   ).toBe(true);
 });
 
-// Usefulness: verifies validateStartupFileGuard accepts a valid baseline and rejects malformed values.
+// Usefulness: verifies session-scoped Copilot extensions are checked only for this run's session IDs and expected empty, ignoring other sessions.
+test("refuses files in this run's Copilot session-state extensions dir while ignoring other sessions", async () => {
+  const { repo, copilotHome, env } = await makeTempEnv();
+  const realCopilotHome = await realpath(copilotHome);
+  const ownExt = join(
+    copilotHome,
+    "session-state",
+    "sess-own",
+    "extensions",
+    "probe",
+    "extension.mjs",
+  );
+  const otherExt = join(
+    copilotHome,
+    "session-state",
+    "sess-other",
+    "extensions",
+    "probe",
+    "extension.mjs",
+  );
+  await mkdir(join(otherExt, ".."), { recursive: true });
+  await writeFile(otherExt, "export default {};\n", "utf8");
+
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  // Another session's extension does not refuse this run.
+  expect(
+    (
+      await checkStartupFilesAgainstBaseline({
+        baseline,
+        cwd: repo,
+        root: repo,
+        env,
+        copilotSessionIds: ["sess-own"],
+      })
+    ).refused,
+  ).toBe(false);
+
+  // This run's own session extension refuses and names the exact file.
+  await mkdir(join(ownExt, ".."), { recursive: true });
+  await writeFile(ownExt, "export default {};\n", "utf8");
+  const check = await checkStartupFilesAgainstBaseline({
+    baseline,
+    cwd: repo,
+    root: repo,
+    env,
+    copilotSessionIds: ["sess-own"],
+  });
+  expect(check.refused).toBe(true);
+  expect(check.paths).toContain(
+    join(realCopilotHome, "session-state", "sess-own", "extensions", "probe", "extension.mjs"),
+  );
+  expect(check.paths.some((p) => p.includes("sess-other"))).toBe(false);
+});
+
+// Usefulness: verifies a work tree registered as a local marketplace allows ordinary edits/transcripts while refusing catalog, manifest, and hook edits for both Copilot and Claude Code.
+test("scopes plugin entries when a work tree is a registered local marketplace for Copilot and Claude Code", async () => {
+  const cases = [
+    {
+      name: "copilot-marketplace",
+      configRel: join(".github", "copilot", "settings.json"),
+      catalogRel: join(".plugin", "marketplace.json"),
+      manifestRel: join(".github", "plugin", "plugin.json"),
+      hookRel: join("hooks", "hooks.json"),
+    },
+    {
+      name: "claude-marketplace",
+      configRel: join(".claude", "settings.json"),
+      catalogRel: join(".claude-plugin", "marketplace.json"),
+      manifestRel: join(".claude-plugin", "plugin.json"),
+      hookRel: join("hooks", "hooks.json"),
+    },
+  ];
+  for (const c of cases) {
+    const { repo, env } = await makeTempEnv();
+    const realRepo = await realpath(repo);
+    const cfg = join(repo, c.configRel);
+    const catalog = join(repo, c.catalogRel);
+    const manifest = join(repo, c.manifestRel);
+    const hook = join(repo, c.hookRel);
+    await Promise.all([
+      mkdir(join(cfg, ".."), { recursive: true }),
+      mkdir(join(catalog, ".."), { recursive: true }),
+      mkdir(join(manifest, ".."), { recursive: true }),
+      mkdir(join(hook, ".."), { recursive: true }),
+    ]);
+    await writeFile(join(repo, "README.md"), "v1\n", "utf8");
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        extraKnownMarketplaces: {
+          local: { source: { source: "directory", path: realRepo } },
+        },
+        enabledPlugins: { "wt-plugin@local": true },
+      }),
+      "utf8",
+    );
+    await writeFile(
+      catalog,
+      JSON.stringify({
+        name: "local",
+        plugins: [{ name: "wt-plugin", source: "./" }],
+      }),
+      "utf8",
+    );
+    await writeFile(manifest, JSON.stringify({ name: "wt-plugin", version: "1.0.0" }), "utf8");
+    await writeFile(hook, JSON.stringify({ hooks: {} }), "utf8");
+
+    const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+
+    // Ordinary README edit, new source file, and in-tree transcript do NOT refuse.
+    await writeFile(join(repo, "README.md"), "v2\n", "utf8");
+    await mkdir(join(repo, "src"), { recursive: true });
+    await writeFile(join(repo, "src", "new.js"), "export const x = 1;\n", "utf8");
+    await writeFile(join(repo, "transcript.json"), '{"events":[]}', "utf8");
+    expect(
+      (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
+      `${c.name} ordinary edits`,
+    ).toBe(false);
+
+    // Catalog, manifest, and hook edits DO refuse.
+    for (const [label, target, next] of [
+      [
+        "catalog",
+        catalog,
+        JSON.stringify({
+          name: "local",
+          plugins: [
+            { name: "wt-plugin", source: "./" },
+            { name: "x", source: "./x" },
+          ],
+        }),
+      ],
+      ["manifest", manifest, JSON.stringify({ name: "wt-plugin", version: "1.0.1" })],
+      ["hook", hook, JSON.stringify({ hooks: { sessionStart: [] } })],
+    ]) {
+      const prev = await readFile(target, "utf8");
+      await writeFile(target, next, "utf8");
+      expect(
+        (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused,
+        `${c.name} ${label}`,
+      ).toBe(true);
+      await writeFile(target, prev, "utf8");
+    }
+  }
+});
+
+// Usefulness: verifies no STARTUP_PATH_SPECS entry uses a parse profile with an empty key filter and no reference reader, and mcp-config.json / lsp-config.json hash by bytes.
+test("hashes mcp-config.json and lsp-config.json by bytes and forbids empty-filter parse profiles", async () => {
+  for (const spec of STARTUP_PATH_SPECS) {
+    if (!spec.profile || spec.profile === "claude-json") continue;
+    const keys = Object.keys(NON_EXEC_KEYS[spec.profile] ?? {});
+    const readsRefs = spec.marketplaces === true || spec.cli === "opencode";
+    expect(keys.length > 0 || readsRefs, `${spec.cli}:${spec.rel} (${spec.profile})`).toBe(true);
+  }
+
+  const { repo, copilotHome, env } = await makeTempEnv();
+  const realCopilotHome = await realpath(copilotHome);
+  for (const name of ["mcp-config.json", "lsp-config.json"]) {
+    await writeFile(join(copilotHome, name), "{raw not json", "utf8");
+  }
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  for (const name of ["mcp-config.json", "lsp-config.json"]) {
+    await writeFile(join(copilotHome, name), "{raw changed", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused, name).toBe(true);
+    expect(check.paths).toContain(join(realCopilotHome, name));
+    await writeFile(join(copilotHome, name), "{raw not json", "utf8");
+  }
+});
+
+// Usefulness: verifies validates persisted startupFileGuard baseline for --continue-from.
 test("validates persisted startupFileGuard baseline for --continue-from", () => {
   const hash = "a".repeat(64);
   expect(validateStartupFileGuard(null, "test")).toBeNull();

@@ -351,6 +351,10 @@ async function dispatchLocked(
 
   let localFiles = null;
   let localFilesDiffer = [];
+  const getCopilotSessionIds = () =>
+    Object.values(state.roles ?? {})
+      .filter((r) => r?.kind === "copilot" && typeof r.sessionId === "string" && r.sessionId !== "")
+      .map((r) => r.sessionId);
   if (init) {
     ({ localFiles, localFilesDiffer } = await applyInitSideEffects(state, existing, args, {
       paths,
@@ -371,7 +375,12 @@ async function dispatchLocked(
         : null,
     }));
     if (state.startupFileGuard) {
-      startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root: startupRoot };
+      startupGuard = {
+        baseline: state.startupFileGuard,
+        cwd: args.cwd,
+        root: startupRoot,
+        getCopilotSessionIds,
+      };
     }
   } else {
     localFilesDiffer = await differingLocalFiles(state, args.cwd, signal);
@@ -383,6 +392,7 @@ async function dispatchLocked(
           cwd: args.cwd,
           root: startupRoot,
           roleName,
+          copilotSessionIds: getCopilotSessionIds(),
         });
       } catch (err) {
         throw new RoleError(readableErrorMessage(err));
@@ -390,7 +400,12 @@ async function dispatchLocked(
       if (startupCheck.refused) {
         throw new RoleError(startupCheck.error);
       }
-      startupGuard = { baseline: state.startupFileGuard, cwd: args.cwd, root: startupRoot };
+      startupGuard = {
+        baseline: state.startupFileGuard,
+        cwd: args.cwd,
+        root: startupRoot,
+        getCopilotSessionIds,
+      };
     }
   }
   // Read after the init side effects, before the first child turn, and never change the setting.

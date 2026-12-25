@@ -115,6 +115,14 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
   };
   const { startupGuard, ...agentOpts } = opts ?? {};
   if (startupGuard?.baseline) {
+    const getCopilotSessionIds = () => [
+      ...(typeof startupGuard.getCopilotSessionIds === "function"
+        ? startupGuard.getCopilotSessionIds()
+        : []),
+      ...(state?.kind === "copilot" && typeof state.sessionId === "string" && state.sessionId !== ""
+        ? [state.sessionId]
+        : []),
+    ];
     // Compare the current startup files against the immutable run baseline directly before
     // every agent CLI spawn (ADR 0317).
     const check = await checkStartupFilesAgainstBaseline({
@@ -123,6 +131,7 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
       root: startupGuard.root,
       env: startupGuard.env,
       roleName,
+      copilotSessionIds: getCopilotSessionIds(),
       deps: startupGuard.deps,
     });
     if (check.refused) {
@@ -135,6 +144,7 @@ export async function invoke({ agents, state, roleName, prompt, opts, onEvent, s
         root: startupGuard.root,
         env: startupGuard.env,
         roleName: "opencode-export",
+        copilotSessionIds: getCopilotSessionIds(),
         deps: startupGuard.deps,
       });
   }

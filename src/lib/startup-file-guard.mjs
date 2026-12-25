@@ -1,7 +1,7 @@
 // Fingerprints CLI startup files that can run code or start programs once at run start for
 // `--worker-no-shell` and `--worker-no-browser` runs, then compares before every spawn (ADR 0317).
 // Content is compared by SHA-256 and never returned, logged, or stored.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
@@ -24,7 +24,7 @@ export class StartupFileGuardError extends Error {
 
 // Non-executable keys each CLI rewrites in normal use (with reason per key).
 // Every other key in these user-level JSON/JSONC files is fingerprinted so unknown keys fail closed.
-const NON_EXEC_KEYS = {
+export const NON_EXEC_KEYS = {
   "copilot-settings": {
     askUser: "UI prompt preference",
     autoUpdate: "CLI update preference",
@@ -86,8 +86,6 @@ const NON_EXEC_KEYS = {
     recentModelIds: "recent model history",
     staff: "account flag",
   },
-  "copilot-mcp": {},
-  "copilot-lsp": {},
   "claude-settings": {
     autoUpdatesChannel: "update channel preference",
     effortLevel: "reasoning effort level",
@@ -266,7 +264,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "user",
     rel: "mcp-config.json",
     kind: "file",
-    profile: "copilot-mcp",
     source: "copilot help mcp",
   },
   {
@@ -274,7 +271,6 @@ export const STARTUP_PATH_SPECS = [
     scope: "user",
     rel: "lsp-config.json",
     kind: "file",
-    profile: "copilot-lsp",
     source: "copilot help lsp",
   },
   // Claude Code — project (cwd up to repo root)
@@ -773,9 +769,82 @@ function addOpenCodeConfigRefs(configFile, addPath, addFile, home, env, p) {
   }
 }
 
+function copilotHomeDir(cwd, env = process.env, platform = process.platform) {
+  const p = pathApi(platform);
+  return envPath(env.COPILOT_HOME, p.resolve(cwd), p) ?? p.join(homeDir(env), ".copilot");
+}
+
+function validSessionId(id) {
+  return (
+    typeof id === "string" &&
+    id !== "" &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("/") &&
+    !id.includes("\\")
+  );
+}
+
+const MARKETPLACE_CATALOG_PATHS = {
+  copilot: [
+    "marketplace.json",
+    ".plugin/marketplace.json",
+    ".github/plugin/marketplace.json",
+    ".claude-plugin/marketplace.json",
+  ],
+  claude: [".claude-plugin/marketplace.json", "marketplace.json"],
+};
+
+const PLUGIN_MANIFEST_PATHS = [
+  ".claude-plugin/plugin.json",
+  ".github/plugin/plugin.json",
+  ".plugin/plugin.json",
+  "plugin.json",
+];
+
 function marketplaceRootForCatalog(catalogPath, p) {
   const dir = p.dirname(catalogPath);
-  return p.basename(dir) === ".claude-plugin" ? p.dirname(dir) : dir;
+  const base = p.basename(dir);
+  if (base === ".claude-plugin" || base === ".plugin") return p.dirname(dir);
+  if (base === "plugin" && p.basename(p.dirname(dir)) === ".github") {
+    return p.dirname(p.dirname(dir));
+  }
+  return dir;
+}
+
+function addManifestRelativePaths(value, pluginDir, addFn, p) {
+  const items = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  for (const item of items) {
+    if (typeof item !== "string" || item.trim() === "" || item.includes("://")) continue;
+    addFn(p.resolve(pluginDir, item));
+  }
+}
+
+function addScopedPluginPaths(pluginDir, addEntry, addFile, p) {
+  addEntry(p.join(pluginDir, "hooks"), "dir", { perFile: "hooks" });
+  addEntry(p.join(pluginDir, "extensions"), "dir", { perFile: "extensions" });
+  addFile(p.join(pluginDir, ".mcp.json"));
+  addFile(p.join(pluginDir, ".lsp.json"));
+  for (const rel of PLUGIN_MANIFEST_PATHS) {
+    const manifestPath = p.join(pluginDir, rel);
+    addFile(manifestPath);
+    const manifest = readJsonStrictIfPresent(manifestPath);
+    if (!manifest) continue;
+    addManifestRelativePaths(
+      manifest.hooks,
+      pluginDir,
+      (target) => addEntry(target, "auto", { perFile: "hooks" }),
+      p,
+    );
+    addManifestRelativePaths(
+      manifest.extensions,
+      pluginDir,
+      (target) => addEntry(target, "auto", { perFile: "extensions" }),
+      p,
+    );
+    addManifestRelativePaths(manifest.mcpServers, pluginDir, addFile, p);
+    addManifestRelativePaths(manifest.lspServers, pluginDir, addFile, p);
+  }
 }
 
 function addLocalMarketplacePluginDirs(
@@ -783,14 +852,17 @@ function addLocalMarketplacePluginDirs(
   catalogPath,
   mktName,
   enabledPlugins,
+  resolvedRoot,
+  platform,
+  addEntry,
   addDir,
   addFile,
   p,
 ) {
   const catalog = readJsonStrictIfPresent(catalogPath);
-  if (!catalog) return;
+  if (!catalog) return false;
   addFile(catalogPath);
-  if (!Array.isArray(catalog.plugins)) return;
+  if (!Array.isArray(catalog.plugins)) return true;
   const pluginRoot =
     typeof catalog.metadata?.pluginRoot === "string" && catalog.metadata.pluginRoot.trim() !== ""
       ? p.resolve(mktRoot, catalog.metadata.pluginRoot)
@@ -806,36 +878,70 @@ function addLocalMarketplacePluginDirs(
     }
     const src = plugin?.source;
     if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
-    if (src.startsWith("./")) {
+    let pluginDir = null;
+    if (src === "." || src.startsWith("./")) {
       // `./` resolves from the marketplace root without metadata.pluginRoot.
-      addDir(p.resolve(mktRoot, src));
+      pluginDir = p.resolve(mktRoot, src);
     } else if (!src.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(src) && !src.includes("..")) {
       // Bare plugin name resolves under metadata.pluginRoot (or marketplace root if unset).
-      addDir(p.resolve(pluginRoot ?? mktRoot, src));
+      pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
+    }
+    if (!pluginDir) continue;
+    // When a plugin source directory is the work tree or contains it, cover only plugin code and
+    // command-naming files so ordinary repository edits and in-tree transcripts do not refuse.
+    if (coversWorkTree(pluginDir, resolvedRoot, platform)) {
+      addScopedPluginPaths(pluginDir, addEntry, addFile, p);
+    } else {
+      addDir(pluginDir);
+    }
+  }
+  return true;
+}
+
+function addMarketplaceCatalogsForDir(
+  mktDir,
+  mktName,
+  enabledPlugins,
+  cli,
+  resolvedRoot,
+  platform,
+  addEntry,
+  addDir,
+  addFile,
+  p,
+) {
+  const lookup = MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude;
+  for (const rel of lookup) {
+    if (
+      addLocalMarketplacePluginDirs(
+        mktDir,
+        p.join(mktDir, rel),
+        mktName,
+        enabledPlugins,
+        resolvedRoot,
+        platform,
+        addEntry,
+        addDir,
+        addFile,
+        p,
+      )
+    ) {
+      break;
     }
   }
 }
 
-function addMarketplaceCatalogsForDir(mktDir, mktName, enabledPlugins, addDir, addFile, p) {
-  addDir(mktDir);
-  for (const rel of [
-    ".github/plugin/marketplace.json",
-    ".claude-plugin/marketplace.json",
-    "marketplace.json",
-  ]) {
-    addLocalMarketplacePluginDirs(
-      mktDir,
-      p.join(mktDir, rel),
-      mktName,
-      enabledPlugins,
-      addDir,
-      addFile,
-      p,
-    );
-  }
-}
-
-function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, addFile, p) {
+function addLocalMarketplacesFromJson(
+  filePath,
+  isKnownMarketplaces,
+  cli,
+  resolvedRoot,
+  platform,
+  addEntry,
+  addDir,
+  addFile,
+  p,
+) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   const baseDir = p.dirname(filePath);
@@ -857,6 +963,10 @@ function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, add
         p.resolve(baseDir, src.path),
         mktName,
         enabledPlugins,
+        cli,
+        resolvedRoot,
+        platform,
+        addEntry,
         addDir,
         addFile,
         p,
@@ -868,6 +978,9 @@ function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, add
         catalogPath,
         mktName,
         enabledPlugins,
+        resolvedRoot,
+        platform,
+        addEntry,
         addDir,
         addFile,
         p,
@@ -878,6 +991,10 @@ function addLocalMarketplacesFromJson(filePath, isKnownMarketplaces, addDir, add
         entry.installLocation,
         mktName,
         enabledPlugins,
+        cli,
+        resolvedRoot,
+        platform,
+        addEntry,
         addDir,
         addFile,
         p,
@@ -906,7 +1023,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const addFile = (path, extra = {}) => addEntry(path, "file", extra);
   const addAuto = (path) => addEntry(path, "auto");
 
-  const copilotHome = envPath(env.COPILOT_HOME, base, p) ?? p.join(home, ".copilot");
+  const copilotHome = copilotHomeDir(cwd, env, platform);
   const claudeDir = envPath(env.CLAUDE_CONFIG_DIR, base, p);
   const claudeHome = claudeDir ?? p.join(home, ".claude");
   const xdgConfigHome = envPath(env.XDG_CONFIG_HOME, base, p) ?? p.join(home, ".config");
@@ -925,7 +1042,19 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       for (const dir of projDirs) {
         const full = p.join(dir, spec.rel);
         addEntry(full, spec.kind, spec.perFile ? { perFile: spec.perFile } : {});
-        if (spec.marketplaces) addLocalMarketplacesFromJson(full, false, addDir, addFile, p);
+        if (spec.marketplaces) {
+          addLocalMarketplacesFromJson(
+            full,
+            false,
+            spec.cli,
+            resolvedRoot,
+            platform,
+            addEntry,
+            addDir,
+            addFile,
+            p,
+          );
+        }
       }
     } else if (spec.scope === "ancestors") {
       for (const dir of ancestorDirs) {
@@ -949,7 +1078,19 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         if (spec.cli === "opencode" && spec.kind === "file") {
           addOpenCodeConfigRefs(full, addAuto, addFile, home, env, p);
         }
-        if (spec.marketplaces) addLocalMarketplacesFromJson(full, false, addDir, addFile, p);
+        if (spec.marketplaces) {
+          addLocalMarketplacesFromJson(
+            full,
+            false,
+            spec.cli,
+            resolvedRoot,
+            platform,
+            addEntry,
+            addDir,
+            addFile,
+            p,
+          );
+        }
       }
     }
   }
@@ -966,7 +1107,19 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
         ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
       });
-      if (pspec.marketplaces) addLocalMarketplacesFromJson(full, true, addDir, addFile, p);
+      if (pspec.marketplaces) {
+        addLocalMarketplacesFromJson(
+          full,
+          true,
+          "claude",
+          resolvedRoot,
+          platform,
+          addEntry,
+          addDir,
+          addFile,
+          p,
+        );
+      }
     }
   }
 
@@ -1069,11 +1222,23 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+function canonicalSync(target, p, platform) {
+  let resolved = p.resolve(target);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // Keep lexical path when absent or running with a synthetic platform path.
+  }
+  return platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 function coversWorkTree(entry, baseWorkTree, platform) {
   if (typeof entry !== "string" || !baseWorkTree) return false;
   const p = pathApi(platform);
-  const norm = (s) => (platform === "win32" ? p.resolve(s).toLowerCase() : p.resolve(s));
-  const rel = p.relative(norm(entry), norm(baseWorkTree));
+  const rel = p.relative(
+    canonicalSync(entry, p, platform),
+    canonicalSync(baseWorkTree, p, platform),
+  );
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
 }
 
@@ -1293,21 +1458,37 @@ async function activePluginDirs(kind, cacheDir, deps) {
   return dirs;
 }
 
-async function fingerprintAll({ cwd, root, env, deps }) {
+async function recordPerFileDir(readPath, perFileKind, record, deps, seenRealDirs = new Set()) {
   const p = pathApi(deps.platform);
-  const specs = startupFilePaths({ cwd, root, env, platform: deps.platform });
-  const entries = {};
-  const record = async (targetPath, meta = {}, { preservePath = false } = {}) => {
-    const canon = preservePath ? targetPath : await readPathCanonical(targetPath, deps);
-    const key = pathKey(canon, deps.platform);
-    if (Object.hasOwn(entries, key)) return;
-    const hash = await readEntryDigest(targetPath, deps, { ...meta, label: canon });
-    if (hash !== MISSING) entries[key] = { path: canon, hash };
-  };
-  const recordPerFileDir = async (readPath, perFileKind, seenRealDirs = new Set()) => {
-    let stat;
+  let stat;
+  try {
+    stat = await deps.lstatFn(readPath);
+  } catch (err) {
+    if (isAbsentError(err)) return;
+    throw new StartupFileGuardError(
+      `Startup file guard could not stat path (${err?.code ?? "error"}): ${readPath}.`,
+      { cause: err },
+    );
+  }
+  let nextSeen = seenRealDirs;
+  if (stat.isSymbolicLink()) {
+    // Record the link itself (link text + target digest), then walk linked dirs by read path.
+    await record(readPath, {}, { preservePath: true });
+    let realTarget;
     try {
-      stat = await deps.lstatFn(readPath);
+      realTarget = await deps.realpathFn(readPath);
+    } catch (err) {
+      if (isAbsentError(err)) return;
+      throw new StartupFileGuardError(
+        `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
+        { cause: err },
+      );
+    }
+    const realKey = pathKey(realTarget, deps.platform);
+    if (seenRealDirs.has(realKey)) return;
+    let targetStat;
+    try {
+      targetStat = await deps.lstatFn(realTarget);
     } catch (err) {
       if (isAbsentError(err)) return;
       throw new StartupFileGuardError(
@@ -1315,83 +1496,66 @@ async function fingerprintAll({ cwd, root, env, deps }) {
         { cause: err },
       );
     }
-    let nextSeen = seenRealDirs;
-    if (stat.isSymbolicLink()) {
-      // Record the link itself (link text + target digest), then walk linked dirs by read path.
-      await record(readPath, {}, { preservePath: true });
-      let realTarget;
-      try {
-        realTarget = await deps.realpathFn(readPath);
-      } catch (err) {
-        if (isAbsentError(err)) return;
-        throw new StartupFileGuardError(
-          `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
-          { cause: err },
-        );
-      }
-      const realKey = pathKey(realTarget, deps.platform);
-      if (seenRealDirs.has(realKey)) return;
-      let targetStat;
-      try {
-        targetStat = await deps.lstatFn(realTarget);
-      } catch (err) {
-        if (isAbsentError(err)) return;
-        throw new StartupFileGuardError(
-          `Startup file guard could not stat path (${err?.code ?? "error"}): ${readPath}.`,
-          { cause: err },
-        );
-      }
-      if (!targetStat.isDirectory()) return;
-      nextSeen = new Set(seenRealDirs);
-      nextSeen.add(realKey);
-    } else if (!stat.isDirectory()) {
-      await record(readPath, {}, { preservePath: true });
-      return;
-    } else {
-      let realDir;
-      try {
-        realDir = await deps.realpathFn(readPath);
-      } catch (err) {
-        if (isAbsentError(err)) return;
-        throw new StartupFileGuardError(
-          `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
-          { cause: err },
-        );
-      }
-      const realKey = pathKey(realDir, deps.platform);
-      if (seenRealDirs.has(realKey)) return;
-      nextSeen = new Set(seenRealDirs);
-      nextSeen.add(realKey);
-    }
-    let children;
+    if (!targetStat.isDirectory()) return;
+    nextSeen = new Set(seenRealDirs);
+    nextSeen.add(realKey);
+  } else if (!stat.isDirectory()) {
+    await record(readPath, {}, { preservePath: true });
+    return;
+  } else {
+    let realDir;
     try {
-      children = await deps.readdirFn(readPath, { withFileTypes: true });
+      realDir = await deps.realpathFn(readPath);
     } catch (err) {
       if (isAbsentError(err)) return;
       throw new StartupFileGuardError(
-        `Startup file guard could not list directory (${err?.code ?? "error"}): ${readPath}.`,
+        `Startup file guard could not resolve path (${err?.code ?? "error"}): ${readPath}.`,
         { cause: err },
       );
     }
-    await mapInBatches(children, HASH_BATCH_SIZE, async (entry) => {
-      const childPath = p.join(readPath, entry.name);
-      if (entry.isSymbolicLink()) {
-        if (perFileKind === "extensions" && entry.name === "node_modules") {
-          await record(childPath, {}, { preservePath: true });
-        } else {
-          await recordPerFileDir(childPath, perFileKind, nextSeen);
-        }
-      } else if (entry.isDirectory()) {
-        if (perFileKind === "extensions" && entry.name === "node_modules") {
-          await record(childPath, {}, { preservePath: true });
-        } else {
-          await recordPerFileDir(childPath, perFileKind, nextSeen);
-        }
-      } else {
+    const realKey = pathKey(realDir, deps.platform);
+    if (seenRealDirs.has(realKey)) return;
+    nextSeen = new Set(seenRealDirs);
+    nextSeen.add(realKey);
+  }
+  let children;
+  try {
+    children = await deps.readdirFn(readPath, { withFileTypes: true });
+  } catch (err) {
+    if (isAbsentError(err)) return;
+    throw new StartupFileGuardError(
+      `Startup file guard could not list directory (${err?.code ?? "error"}): ${readPath}.`,
+      { cause: err },
+    );
+  }
+  await mapInBatches(children, HASH_BATCH_SIZE, async (entry) => {
+    const childPath = p.join(readPath, entry.name);
+    if (entry.isSymbolicLink() || entry.isDirectory()) {
+      if (perFileKind === "extensions" && entry.name === "node_modules") {
         await record(childPath, {}, { preservePath: true });
+      } else {
+        await recordPerFileDir(childPath, perFileKind, record, deps, nextSeen);
       }
-    });
+    } else {
+      await record(childPath, {}, { preservePath: true });
+    }
+  });
+}
+
+function makeRecorder(entries, deps) {
+  return async (targetPath, meta = {}, { preservePath = false } = {}) => {
+    const canon = preservePath ? targetPath : await readPathCanonical(targetPath, deps);
+    const key = pathKey(canon, deps.platform);
+    if (Object.hasOwn(entries, key)) return;
+    const hash = await readEntryDigest(targetPath, deps, { ...meta, label: canon });
+    if (hash !== MISSING) entries[key] = { path: canon, hash };
   };
+}
+
+async function fingerprintAll({ cwd, root, env, deps }) {
+  const specs = startupFilePaths({ cwd, root, env, platform: deps.platform });
+  const entries = {};
+  const record = makeRecorder(entries, deps);
   for (const item of specs) {
     if (item.activeCache) {
       const activeDirs = await activePluginDirs(item.activeCache, item.path, deps);
@@ -1402,7 +1566,7 @@ async function fingerprintAll({ cwd, root, env, deps }) {
     }
     if (item.perFile) {
       const canonRoot = await readPathCanonical(item.path, deps);
-      await recordPerFileDir(canonRoot, item.perFile);
+      await recordPerFileDir(canonRoot, item.perFile, record, deps);
       continue;
     }
     await record(item.path, {
@@ -1413,6 +1577,21 @@ async function fingerprintAll({ cwd, root, env, deps }) {
     });
   }
   return entries;
+}
+
+async function scanCopilotSessionExtensions(copilotSessionIds, cwd, env, deps) {
+  const unique = [...new Set((copilotSessionIds ?? []).filter(validSessionId))];
+  if (unique.length === 0) return [];
+  const p = pathApi(deps.platform);
+  const cpHome = copilotHomeDir(cwd, env, deps.platform);
+  const entries = {};
+  const record = makeRecorder(entries, deps);
+  for (const sid of unique) {
+    const extDir = p.join(cpHome, "session-state", sid, "extensions");
+    const canonExtDir = await readPathCanonical(extDir, deps);
+    await recordPerFileDir(canonExtDir, "extensions", record, deps);
+  }
+  return Object.values(entries).map((entry) => entry.path);
 }
 
 function refusalMessage(roleName, paths) {
@@ -1438,6 +1617,7 @@ export async function checkStartupFilesAgainstBaseline({
   root,
   env = process.env,
   roleName = "child",
+  copilotSessionIds = [],
   deps: rawDeps,
 }) {
   if (!baseline) return { refused: false, paths: [], error: null };
@@ -1451,7 +1631,12 @@ export async function checkStartupFilesAgainstBaseline({
       changed.push(current[key]?.path ?? expected[key]?.path ?? key);
     }
   }
+  const sessionExts = await scanCopilotSessionExtensions(copilotSessionIds, cwd, env, deps);
+  for (const extPath of sessionExts) {
+    if (!changed.includes(extPath)) changed.push(extPath);
+  }
   if (changed.length > 0) {
+    changed.sort();
     return { refused: true, paths: changed, error: refusalMessage(roleName, changed) };
   }
   return { refused: false, paths: [], error: null };
