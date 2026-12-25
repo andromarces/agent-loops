@@ -26,6 +26,8 @@ vi.mock("../../src/batch/git.mjs", async (importOriginal) => {
         : real.findRegisteredWorkTrees(...args),
     removeWorkTree: async (...args) => {
       remoteRead.removals += 1;
+      // A stubbed registration keeps the fixture work tree for the later cases.
+      if (remoteRead.registered) return { removed: false, reason: "removal stub" };
       return real.removeWorkTree(...args);
     },
     git: async (args, cwd, options) => {
@@ -100,7 +102,7 @@ function runCleanup(options = {}) {
       branch: "batch/b1/remote-read",
     },
     runsRoot,
-    gh: null,
+    gh: options.gh ?? null,
   });
 }
 
@@ -339,7 +341,9 @@ test("a remote read error masks a nested scheme inside a fragment", async () => 
 });
 
 const BRANCH_ARGS = ["rev-parse", "--abbrev-ref", "HEAD"];
+const HEAD_ARGS = ["rev-parse", "HEAD"];
 const STATUS_ARGS = ["status", "--porcelain"];
+const PRINTED_ID = "a".repeat(40);
 const CONFIRM_ARGS = ["status", "--porcelain=v2", "--branch", "--untracked-files=no"];
 
 const ended = (exitCode, { stdout = "", stderr = "", timedOut = false } = {}) => ({
@@ -357,18 +361,26 @@ function stateRunner(answers) {
     const key = args.join(" ");
     if (table.has(key)) return table.get(key);
     if (key === BRANCH_ARGS.join(" ")) return ended(0, { stdout: recorded.branch });
-    if (key === "rev-parse HEAD") return ended(0, { stdout: "a".repeat(40) });
+    if (key === HEAD_ARGS.join(" ")) return ended(0, { stdout: PRINTED_ID });
     if (key === STATUS_ARGS.join(" ")) return ended(0);
-    return ended(0, { stdout: `# branch.oid ${"a".repeat(40)}` });
+    return ended(0, { stdout: `# branch.oid ${PRINTED_ID}` });
   };
 }
 
 const failureOf = (args) => `the work tree read failed: git ${args.join(" ")}`;
 const NOT_CHECKED_OUT = "the recorded branch is not checked out";
 
-// Usefulness: verifies a failed or timed-out branch or status read names itself, a real difference
-// keeps its reason, and the work tree stays with no removal (#2542). One test keeps the cleanup to
-// one registration read stub and no Git process.
+// An open pull request at the printed commit id, which proves the push for that id (ADR 0210).
+const openPullAtPrintedId = async () => ({
+  status: 0,
+  stdout: JSON.stringify({ state: "OPEN", headRefOid: PRINTED_ID, mergeCommit: null }),
+  stderr: "",
+});
+
+// Usefulness: verifies a failed or timed-out branch, HEAD, or status read names itself, a printed
+// commit id of such a read removes nothing, a real difference keeps its reason, and the work tree
+// stays with no removal (#2542, #2559). One test keeps the cleanup to one registration read stub
+// and no Git process for the state reads.
 test("the cleanup state reads name a failed read and keep the work tree", async () => {
   const cases = [
     [[[BRANCH_ARGS, ended(1)]], `${failureOf(BRANCH_ARGS)} exit 1`],
@@ -401,12 +413,43 @@ test("the cleanup state reads name a failed read and keep the work tree", async 
     ],
     [[[STATUS_ARGS, ended(0, { timedOut: true })]], `${failureOf(STATUS_ARGS)} timed out`],
     [[[STATUS_ARGS, ended(0, { stdout: "?? a" })]], "the work tree is not clean"],
+    // Usefulness: a failed HEAD read with no output names the read, not unpushed work.
+    [[[HEAD_ARGS, ended(128)]], `${failureOf(HEAD_ARGS)} exit 128`],
+    [[[HEAD_ARGS, ended(3221225794)]], `${failureOf(HEAD_ARGS)} exit 3221225794`],
+    // Usefulness: a commit id printed by a failed HEAD read never proves a push.
+    [
+      [[HEAD_ARGS, ended(128, { stdout: PRINTED_ID })]],
+      `${failureOf(HEAD_ARGS)} exit 128`,
+      openPullAtPrintedId,
+    ],
+    // Usefulness: a timed-out HEAD read with exit code 0 and a commit id never proves a push.
+    [
+      [[HEAD_ARGS, ended(0, { stdout: PRINTED_ID, timedOut: true })]],
+      `${failureOf(HEAD_ARGS)} timed out`,
+      openPullAtPrintedId,
+    ],
+    // Usefulness: the HEAD read reason keeps no credential of a remote URL.
+    [
+      [[HEAD_ARGS, ended(128, { stderr: `fatal: 'https://${SECRET}@host/o/r.git' failed` })]],
+      `${failureOf(HEAD_ARGS)} exit 128: fatal: '<remote>' failed`,
+    ],
+    // Usefulness: a work tree that is not clean keeps its reason when the HEAD read also failed.
+    [
+      [
+        [HEAD_ARGS, ended(128)],
+        [STATUS_ARGS, ended(0, { stdout: "?? a" })],
+      ],
+      "the work tree is not clean",
+    ],
+    // Usefulness: a good HEAD read continues to the push proof.
+    [[], "the remote read failed: fatal: remote down"],
   ];
+  remoteRead.stderr = "fatal: remote down";
   remoteRead.registered = true;
   remoteRead.removals = 0;
   try {
-    for (const [answers, reason] of cases) {
-      expect(await runCleanup({ runner: stateRunner(answers) })).toEqual({
+    for (const [answers, reason, gh] of cases) {
+      expect(await runCleanup({ runner: stateRunner(answers), gh })).toEqual({
         removed: false,
         reason,
       });
