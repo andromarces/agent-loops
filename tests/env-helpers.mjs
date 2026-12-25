@@ -34,9 +34,12 @@ export function isolateCliHomesEnv(baseDir) {
   };
 }
 
+let activeCliHomesSaved = null;
+
 /**
- * Points `process.env` at isolated CLI user-profile subdirectories under `baseDir` and returns a
- * snapshot for `restoreCliHomes`.
+ * Points `process.env` at isolated CLI user-profile subdirectories under `baseDir` and returns the
+ * first captured snapshot for `restoreCliHomes`. Repeated calls without an intervening restore keep
+ * that original snapshot so callers cannot overwrite it.
  */
 export async function isolateCliHomes(baseDir) {
   const env = isolateCliHomesEnv(baseDir);
@@ -45,22 +48,27 @@ export async function isolateCliHomes(baseDir) {
       .filter((v) => typeof v === "string")
       .map((dir) => mkdir(dir, { recursive: true })),
   );
-  const saved = {};
+  if (activeCliHomesSaved === null) {
+    const saved = {};
+    for (const key of CLI_HOME_VARS) saved[key] = process.env[key];
+    activeCliHomesSaved = saved;
+  }
   for (const key of CLI_HOME_VARS) {
-    saved[key] = process.env[key];
     if (env[key] === undefined) delete process.env[key];
     else process.env[key] = env[key];
   }
-  return { env, saved };
+  return { env, saved: activeCliHomesSaved };
 }
 
 /** Restores the CLI user-profile variables captured by `isolateCliHomes`. */
 export function restoreCliHomes(saved) {
-  if (!saved) return;
+  const target = saved ?? activeCliHomesSaved;
+  if (!target) return;
   for (const key of CLI_HOME_VARS) {
-    if (saved[key] === undefined) delete process.env[key];
-    else process.env[key] = saved[key];
+    if (target[key] === undefined) delete process.env[key];
+    else process.env[key] = target[key];
   }
+  if (target === activeCliHomesSaved) activeCliHomesSaved = null;
 }
 
 /**

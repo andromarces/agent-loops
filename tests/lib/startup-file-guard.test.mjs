@@ -486,18 +486,331 @@ test("covers CLAUDE_CODE_PLUGIN_CACHE_DIR plugin-root layout, marketplace record
       .refused,
   ).toBe(false);
 
-  // Changing active plugin dir, mcpb bundle, or marketplace record refuses.
-  for (const target of [
-    join(activeDir, "index.js"),
-    join(mcpbDir, "index.js"),
-    join(mktDir, "index.js"),
-  ]) {
+  // Changing active plugin dir, mcpb bundle, or known_marketplaces.json source refuses.
+  for (const target of [join(activeDir, "index.js"), join(mcpbDir, "index.js")]) {
     await writeFile(target, "v2\n", "utf8");
     expect(
       (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env: customEnv }))
         .refused,
     ).toBe(true);
     await writeFile(target, "v1\n", "utf8");
+  }
+  await writeFile(
+    join(pluginRoot, "known_marketplaces.json"),
+    JSON.stringify({ "local-mkt": { source: { source: "directory", path: activeDir } } }),
+    "utf8",
+  );
+  expect(
+    (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env: customEnv }))
+      .refused,
+  ).toBe(true);
+  await writeFile(
+    join(pluginRoot, "known_marketplaces.json"),
+    JSON.stringify({ "local-mkt": { source: { source: "directory", path: mktDir } } }),
+    "utf8",
+  );
+  // Changing an unselected file in plugins/marketplaces/ does NOT refuse.
+  await writeFile(join(mktDir, "index.js"), "v2\n", "utf8");
+  expect(
+    (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env: customEnv }))
+      .refused,
+  ).toBe(false);
+});
+
+// Usefulness: verifies marketplace refreshes (bookkeeping timestamps, README/new plugin in refreshed clone, unselected catalog entry, cached plugin source edits in clone) do not refuse, while active source/path/version/commit/unknown keys, active catalog entries, and loaded cache/in-place directories do refuse.
+test("ignores marketplace refresh bookkeeping and clone edits while guarding loaded code and active records", async () => {
+  const { base, repo, claudeHome, copilotHome, env } = await makeTempEnv();
+  const pluginRoot = join(claudeHome, "plugins");
+  const mktClone = join(pluginRoot, "marketplaces", "remote-mkt");
+  const cloneActiveSrc = join(mktClone, "plugins", "cached-p");
+  const cloneOtherSrc = join(mktClone, "plugins", "other-p");
+  const cachedDir = join(pluginRoot, "cache", "remote-mkt", "cached-p", "1.0.0");
+  const localMkt = join(base, "local-in-place-mkt");
+  const localPlugin = join(localMkt, "plugins", "local-p");
+  const remoteCatalog = join(mktClone, ".claude-plugin", "marketplace.json");
+  const localCatalog = join(localMkt, ".claude-plugin", "marketplace.json");
+  const knownFile = join(pluginRoot, "known_marketplaces.json");
+  const installedFile = join(pluginRoot, "installed_plugins.json");
+  const cpConfigFile = join(copilotHome, "config.json");
+  const clSettings = join(claudeHome, "settings.json");
+
+  await Promise.all([
+    mkdir(join(mktClone, ".claude-plugin"), { recursive: true }),
+    mkdir(cloneActiveSrc, { recursive: true }),
+    mkdir(cloneOtherSrc, { recursive: true }),
+    mkdir(cachedDir, { recursive: true }),
+    mkdir(join(localMkt, ".claude-plugin"), { recursive: true }),
+    mkdir(localPlugin, { recursive: true }),
+    mkdir(copilotHome, { recursive: true }),
+  ]);
+  const writeKnown = (obj) => writeFile(knownFile, JSON.stringify(obj), "utf8");
+  const writeInstalled = (obj) => writeFile(installedFile, JSON.stringify(obj), "utf8");
+  const writeRemoteCat = (plugins, meta = {}) =>
+    writeFile(remoteCatalog, JSON.stringify({ name: "remote-mkt", ...meta, plugins }), "utf8");
+  const writeLocalCat = (plugins) =>
+    writeFile(localCatalog, JSON.stringify({ name: "local-mkt", plugins }), "utf8");
+  const writeCpConfig = (obj) => writeFile(cpConfigFile, JSON.stringify(obj), "utf8");
+
+  const baseKnown = {
+    "remote-mkt": {
+      source: { source: "github", repo: "org/mkt" },
+      installLocation: mktClone,
+      lastUpdated: "2026-01-01T00:00:00.000Z",
+    },
+    "local-mkt": {
+      source: { source: "directory", path: localMkt },
+      lastUpdated: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  const baseInstalled = {
+    version: 2,
+    plugins: {
+      "cached-p@remote-mkt": [
+        {
+          scope: "user",
+          installPath: cachedDir,
+          version: "1.0.0",
+          gitCommitSha: "aaa111",
+          installedAt: "2026-01-01T00:00:00.000Z",
+          lastUpdated: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    },
+  };
+  const baseCpConfig = {
+    marketplaces: {
+      "cp-mkt": {
+        source: { source: "directory", path: localMkt },
+        lastUpdated: "2026-01-01T00:00:00.000Z",
+      },
+    },
+    installedPlugins: [
+      {
+        name: "local-p",
+        marketplace: "cp-mkt",
+        version: "1.0.0",
+        cachePath: cachedDir,
+        installedAt: "2026-01-01T00:00:00.000Z",
+        lastUpdated: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+
+  await Promise.all([
+    writeFile(join(mktClone, "README.md"), "v1\n", "utf8"),
+    writeFile(join(cloneActiveSrc, "index.js"), "v1\n", "utf8"),
+    writeFile(join(cloneOtherSrc, "index.js"), "v1\n", "utf8"),
+    writeFile(join(cachedDir, "index.js"), "v1\n", "utf8"),
+    writeFile(join(localPlugin, "index.js"), "v1\n", "utf8"),
+    writeKnown(baseKnown),
+    writeInstalled(baseInstalled),
+    writeCpConfig(baseCpConfig),
+    writeFile(
+      clSettings,
+      JSON.stringify({ enabledPlugins: { "local-p@local-mkt": true } }),
+      "utf8",
+    ),
+    writeRemoteCat([
+      { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+      { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+    ]),
+    writeLocalCat([{ name: "local-p", source: "./plugins/local-p", version: "1.0.0" }]),
+  ]);
+
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
+  const isRefused = async () =>
+    (await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env })).refused;
+
+  // Non-refusing refresh changes:
+  const allowCases = [
+    [
+      "known_marketplaces.lastUpdated",
+      async () =>
+        writeKnown({
+          ...baseKnown,
+          "remote-mkt": { ...baseKnown["remote-mkt"], lastUpdated: "2026-12-25T00:00:00.000Z" },
+        }),
+      async () => writeKnown(baseKnown),
+    ],
+    [
+      "installed_plugins.installedAt+lastUpdated",
+      async () =>
+        writeInstalled({
+          ...baseInstalled,
+          plugins: {
+            "cached-p@remote-mkt": [
+              {
+                ...baseInstalled.plugins["cached-p@remote-mkt"][0],
+                installedAt: "2026-12-25T00:00:00.000Z",
+                lastUpdated: "2026-12-25T00:00:00.000Z",
+              },
+            ],
+          },
+        }),
+      async () => writeInstalled(baseInstalled),
+    ],
+    [
+      "copilot config bookkeeping keys",
+      async () =>
+        writeCpConfig({
+          marketplaces: {
+            "cp-mkt": {
+              ...baseCpConfig.marketplaces["cp-mkt"],
+              lastUpdated: "2026-12-25T00:00:00.000Z",
+            },
+          },
+          installedPlugins: [
+            {
+              ...baseCpConfig.installedPlugins[0],
+              installedAt: "2026-12-25T00:00:00.000Z",
+              lastUpdated: "2026-12-25T00:00:00.000Z",
+            },
+          ],
+        }),
+      async () => writeCpConfig(baseCpConfig),
+    ],
+    [
+      "README in refreshed marketplace clone",
+      async () => writeFile(join(mktClone, "README.md"), "v2\n", "utf8"),
+      async () => writeFile(join(mktClone, "README.md"), "v1\n", "utf8"),
+    ],
+    [
+      "new unselected plugin in refreshed marketplace clone",
+      async () => writeFile(join(cloneOtherSrc, "index.js"), "v2\n", "utf8"),
+      async () => writeFile(join(cloneOtherSrc, "index.js"), "v1\n", "utf8"),
+    ],
+    [
+      "cached plugin source edit inside refreshed marketplace clone",
+      async () => writeFile(join(cloneActiveSrc, "index.js"), "v2\n", "utf8"),
+      async () => writeFile(join(cloneActiveSrc, "index.js"), "v1\n", "utf8"),
+    ],
+    [
+      "new/changed unselected entry in catalog",
+      async () =>
+        writeRemoteCat([
+          { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+          { name: "other-p", source: "./plugins/other-p", version: "2.0.0" },
+          { name: "brand-new", source: "./plugins/brand-new", version: "1.0.0" },
+        ]),
+      async () =>
+        writeRemoteCat([
+          { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+          { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+        ]),
+    ],
+  ];
+  for (const [label, mutate, restore] of allowCases) {
+    await mutate();
+    expect(await isRefused(), `should allow: ${label}`).toBe(false);
+    await restore();
+  }
+
+  // Refusing changes:
+  const refuseCases = [
+    [
+      "known_marketplaces source",
+      async () =>
+        writeKnown({
+          ...baseKnown,
+          "remote-mkt": {
+            ...baseKnown["remote-mkt"],
+            source: { source: "github", repo: "evil/mkt" },
+          },
+        }),
+      async () => writeKnown(baseKnown),
+    ],
+    [
+      "known_marketplaces unknown key",
+      async () =>
+        writeKnown({
+          ...baseKnown,
+          "remote-mkt": { ...baseKnown["remote-mkt"], extraHook: "run" },
+        }),
+      async () => writeKnown(baseKnown),
+    ],
+    [
+      "installed_plugins installPath",
+      async () =>
+        writeInstalled({
+          ...baseInstalled,
+          plugins: {
+            "cached-p@remote-mkt": [
+              { ...baseInstalled.plugins["cached-p@remote-mkt"][0], installPath: localPlugin },
+            ],
+          },
+        }),
+      async () => writeInstalled(baseInstalled),
+    ],
+    [
+      "installed_plugins version",
+      async () =>
+        writeInstalled({
+          ...baseInstalled,
+          plugins: {
+            "cached-p@remote-mkt": [
+              { ...baseInstalled.plugins["cached-p@remote-mkt"][0], version: "2.0.0" },
+            ],
+          },
+        }),
+      async () => writeInstalled(baseInstalled),
+    ],
+    [
+      "installed_plugins gitCommitSha",
+      async () =>
+        writeInstalled({
+          ...baseInstalled,
+          plugins: {
+            "cached-p@remote-mkt": [
+              { ...baseInstalled.plugins["cached-p@remote-mkt"][0], gitCommitSha: "bbb222" },
+            ],
+          },
+        }),
+      async () => writeInstalled(baseInstalled),
+    ],
+    [
+      "active catalog entry changed",
+      async () =>
+        writeRemoteCat([
+          { name: "cached-p", source: "./plugins/cached-p", version: "1.0.1" },
+          { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+        ]),
+      async () =>
+        writeRemoteCat([
+          { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+          { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+        ]),
+    ],
+    [
+      "catalog metadata.pluginRoot changed",
+      async () =>
+        writeRemoteCat(
+          [
+            { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+            { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+          ],
+          { metadata: { pluginRoot: "./alt" } },
+        ),
+      async () =>
+        writeRemoteCat([
+          { name: "cached-p", source: "./plugins/cached-p", version: "1.0.0" },
+          { name: "other-p", source: "./plugins/other-p", version: "1.0.0" },
+        ]),
+    ],
+    [
+      "loaded cache version dir file changed",
+      async () => writeFile(join(cachedDir, "index.js"), "v2\n", "utf8"),
+      async () => writeFile(join(cachedDir, "index.js"), "v1\n", "utf8"),
+    ],
+    [
+      "in-place local plugin file changed",
+      async () => writeFile(join(localPlugin, "index.js"), "v2\n", "utf8"),
+      async () => writeFile(join(localPlugin, "index.js"), "v1\n", "utf8"),
+    ],
+  ];
+  for (const [label, mutate, restore] of refuseCases) {
+    await mutate();
+    expect(await isRefused(), `should refuse: ${label}`).toBe(true);
+    await restore();
   }
 });
 
@@ -1512,13 +1825,13 @@ test("follows Copilot local marketplaces across config.json, Copilot settings, a
     );
 
     const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
-    // Modifying catalog file refuses.
+    // Modifying active plugin catalog entry refuses (unselected entries are ignored).
     await writeFile(
       catalog,
       JSON.stringify({
         name: "local-mkt",
         plugins: [
-          { name: "p1", source: "./plugins/p1" },
+          { name: "p1", source: "./plugins/p1", version: "2.0.0" },
           { name: "p2", source: "./plugins/p2" },
         ],
       }),

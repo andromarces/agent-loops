@@ -945,3 +945,26 @@ test("role dispatch refuses init when an enabled plugin loads from the work tree
   expect(t1.payload.error).toMatch(/uninstall the plugin and remove each setting/i);
   expect(t1.payload.error).toMatch(/work tree outside/i);
 });
+
+// Usefulness: verifies repeated isolateCliHomes calls in one test preserve the original host environment so restoreCliHomes restores every variable exactly.
+test("isolateCliHomes preserves the original environment across repeated setupIsolatedRepo calls", async () => {
+  const keys = [
+    "HOME",
+    "USERPROFILE",
+    "COPILOT_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "OPENCODE_CONFIG",
+    "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+    "CLAUDE_CODE_PLUGIN_DIRS",
+    "CLAUDE_CODE_PLUGIN_SEED_DIR",
+  ];
+  const before = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  await setupIsolatedRepo();
+  await setupIsolatedRepo();
+  restoreCliHomes(savedHomes);
+  savedHomes = null;
+  const after = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  expect(after).toEqual(before);
+});

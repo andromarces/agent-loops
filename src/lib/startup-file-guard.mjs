@@ -100,6 +100,13 @@ export const NON_EXEC_KEYS = {
     theme: "UI color theme",
     update: "auto-update mode",
   },
+  "known-marketplaces": {
+    lastUpdated: "marketplace refresh timestamp",
+  },
+  "installed-plugins": {
+    installedAt: "initial install timestamp",
+    lastUpdated: "plugin update or refresh timestamp",
+  },
 };
 
 // `~/.claude.json` stores extensive per-session state rewritten on every turn, so it is the one
@@ -435,13 +442,18 @@ export const STARTUP_PATH_SPECS = [
 ];
 
 // Plugin-root entries shared by ~/.claude/plugins and $CLAUDE_CODE_PLUGIN_CACHE_DIR.
+// `marketplaces/` and `repos/` are refreshed clone containers, not loaded directly; loaded code
+// is covered via `installed_plugins.json` cache version dirs, local in-place sources, and `synced/`.
 const CLAUDE_PLUGIN_ROOT_SPECS = [
-  { rel: "installed_plugins.json", kind: "file" },
-  { rel: "known_marketplaces.json", kind: "file", marketplaces: true },
+  { rel: "installed_plugins.json", kind: "file", profile: "installed-plugins" },
+  {
+    rel: "known_marketplaces.json",
+    kind: "file",
+    profile: "known-marketplaces",
+    marketplaces: true,
+  },
   { rel: "config.json", kind: "file" },
   { rel: "cache", kind: "dir", activeCache: "claude", skipInUseDepth: 0 },
-  { rel: "marketplaces", kind: "dir" },
-  { rel: "repos", kind: "dir" },
   { rel: "synced", kind: "dir", skipSyncedMeta: true, skipInUseDepth: 2 },
   { rel: "mcpb", kind: "dir" },
 ];
@@ -903,12 +915,22 @@ function extractInstallRecords(cli, parsed) {
   return out;
 }
 
-function collectInstallRecordPlugins(cli, filePath, targetSet, addPluginDir, extra = {}) {
+function collectInstallRecordPlugins(
+  cli,
+  filePath,
+  targetSet,
+  cachedSet,
+  addPluginDir,
+  extra = {},
+) {
   const parsed = readJsonStrictIfPresent(filePath);
   if (!parsed) return;
   for (const { id, dir } of extractInstallRecords(cli, parsed)) {
     if (id) targetSet.add(id);
-    if (dir) addPluginDir(dir, { name: id || dir, extra });
+    if (dir) {
+      if (id) cachedSet.add(id);
+      addPluginDir(dir, { name: id || dir, extra });
+    }
   }
 }
 
@@ -917,37 +939,44 @@ function addLocalMarketplacePluginDirs(
   catalogPath,
   mktName,
   selectedSet,
+  cachedSet,
   addPluginDir,
-  addFile,
+  addCatalogFile,
   p,
 ) {
   const catalog = readJsonStrictIfPresent(catalogPath);
   if (!catalog) return false;
-  addFile(catalogPath);
-  if (!Array.isArray(catalog.plugins)) return true;
+  const selectedNames = [];
   const pluginRoot =
     typeof catalog.metadata?.pluginRoot === "string" && catalog.metadata.pluginRoot.trim() !== ""
       ? p.resolve(mktRoot, catalog.metadata.pluginRoot)
       : null;
-  for (const plugin of catalog.plugins) {
-    const pluginName = typeof plugin?.name === "string" ? plugin.name : null;
-    if (!pluginName || !mktName) continue;
-    const pluginId = `${pluginName}@${mktName}`;
-    // Union of enabled settings layers and install records; unselected plugins do not count.
-    if (!selectedSet.has(pluginId)) continue;
-    const src = plugin?.source;
-    if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
-    let pluginDir = null;
-    if (src === "." || src.startsWith("./")) {
-      // `./` resolves from the marketplace root without metadata.pluginRoot.
-      pluginDir = p.resolve(mktRoot, src);
-    } else if (!src.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(src) && !src.includes("..")) {
-      // Bare plugin name resolves under metadata.pluginRoot (or marketplace root if unset).
-      pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
+  if (Array.isArray(catalog.plugins)) {
+    for (const plugin of catalog.plugins) {
+      const pluginName = typeof plugin?.name === "string" ? plugin.name : null;
+      if (!pluginName || !mktName) continue;
+      const pluginId = `${pluginName}@${mktName}`;
+      // Union of enabled settings layers and install records; unselected plugins do not count.
+      if (!selectedSet.has(pluginId)) continue;
+      selectedNames.push(pluginName);
+      // When the CLI copies the plugin to its cache, the cache version dir is already covered
+      // by collectInstallRecordPlugins; skip the refreshed marketplace source directory.
+      if (cachedSet.has(pluginId)) continue;
+      const src = plugin?.source;
+      if (typeof src !== "string" || src.trim() === "" || src.includes("://")) continue;
+      let pluginDir = null;
+      if (src === "." || src.startsWith("./")) {
+        // `./` resolves from the marketplace root without metadata.pluginRoot.
+        pluginDir = p.resolve(mktRoot, src);
+      } else if (!src.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(src) && !src.includes("..")) {
+        // Bare plugin name resolves under metadata.pluginRoot (or marketplace root if unset).
+        pluginDir = p.resolve(pluginRoot ?? mktRoot, src);
+      }
+      if (!pluginDir) continue;
+      addPluginDir(pluginDir, { name: pluginId });
     }
-    if (!pluginDir) continue;
-    addPluginDir(pluginDir, { name: pluginId });
   }
+  addCatalogFile(catalogPath, selectedNames);
   return true;
 }
 
@@ -998,6 +1027,18 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   const addDir = (path, extra = {}) => addEntry(path, "dir", extra);
   const addFile = (path, extra = {}) => addEntry(path, "file", extra);
   const addAuto = (path) => addEntry(path, "auto");
+  const catalogEntries = new Map();
+  const addCatalogFile = (catalogPath, selectedNames) => {
+    const resolved = p.resolve(catalogPath);
+    const key = pathKey(resolved, platform);
+    const existing = catalogEntries.get(key);
+    if (existing) {
+      for (const name of selectedNames) existing.add(name);
+      return;
+    }
+    catalogEntries.set(key, new Set(selectedNames));
+    addFile(resolved, { profile: "marketplace-catalog", selectedNames: [] });
+  };
   // Single entry function for every non-container plugin directory: checks work tree containment
   // before adding the digest with `.git` skipped.
   const addPluginDir = (
@@ -1026,11 +1067,13 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   };
 
   const selectedPlugins = { copilot: new Set(), claude: new Set() };
+  const cachedPlugins = { copilot: new Set(), claude: new Set() };
   const pendingMarketplaces = [];
   collectInstallRecordPlugins(
     "copilot",
     p.join(copilotHome, "config.json"),
     selectedPlugins.copilot,
+    cachedPlugins.copilot,
     addPluginDir,
   );
 
@@ -1109,6 +1152,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       "claude",
       p.join(proot, "installed_plugins.json"),
       selectedPlugins.claude,
+      cachedPlugins.claude,
       addPluginDir,
       { skipInUseDepth: 0 },
     );
@@ -1116,6 +1160,7 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
       if (pspec.activeCache) continue;
       const full = p.join(proot, pspec.rel);
       addEntry(full, pspec.kind, {
+        ...(pspec.profile ? { profile: pspec.profile } : {}),
         ...(pspec.skipSyncedMeta ? { skipSyncedMeta: true } : {}),
         ...(pspec.skipInUseDepth !== undefined ? { skipInUseDepth: pspec.skipInUseDepth } : {}),
         ...(pspec.kind === "dir" && pspec.rel !== "mcpb" ? { skipGit: true } : {}),
@@ -1134,32 +1179,52 @@ export function startupFilePaths({ cwd, root, env = process.env, platform = proc
   }
 
   // Resolve registered marketplaces after collecting the union of enabled settings and install records.
-  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet) =>
+  const scanCatalog = (mktRoot, catalogPath, mktName, selectedSet, cachedSet) =>
     addLocalMarketplacePluginDirs(
       mktRoot,
       catalogPath,
       mktName,
       selectedSet,
+      cachedSet,
       addPluginDir,
-      addFile,
+      addCatalogFile,
       p,
     );
-  const scanDir = (mktDir, mktName, cli, selectedSet) => {
+  const scanDir = (mktDir, mktName, cli, selectedSet, cachedSet) => {
     for (const rel of MARKETPLACE_CATALOG_PATHS[cli] ?? MARKETPLACE_CATALOG_PATHS.claude) {
-      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet)) break;
+      if (scanCatalog(mktDir, p.join(mktDir, rel), mktName, selectedSet, cachedSet)) break;
     }
   };
   for (const { mktName, entry, baseDir, cli } of pendingMarketplaces) {
     const selectedSet = selectedPlugins[cli];
+    const cachedSet = cachedPlugins[cli];
     const src = isJsonObject(entry?.source) ? entry.source : null;
     if (src?.source === "directory" && typeof src.path === "string") {
-      scanDir(p.resolve(baseDir, expandHome(src.path, home, p)), mktName, cli, selectedSet);
+      scanDir(
+        p.resolve(baseDir, expandHome(src.path, home, p)),
+        mktName,
+        cli,
+        selectedSet,
+        cachedSet,
+      );
     } else if (src?.source === "file" && typeof src.path === "string") {
       const catalogPath = p.resolve(baseDir, expandHome(src.path, home, p));
-      scanCatalog(marketplaceRootForCatalog(catalogPath, p), catalogPath, mktName, selectedSet);
+      scanCatalog(
+        marketplaceRootForCatalog(catalogPath, p),
+        catalogPath,
+        mktName,
+        selectedSet,
+        cachedSet,
+      );
     }
     if (typeof entry?.installLocation === "string" && p.isAbsolute(entry.installLocation)) {
-      scanDir(entry.installLocation, mktName, cli, selectedSet);
+      scanDir(entry.installLocation, mktName, cli, selectedSet, cachedSet);
+    }
+  }
+  for (const entry of list) {
+    if (entry.profile === "marketplace-catalog") {
+      const names = catalogEntries.get(pathKey(entry.path, platform));
+      entry.selectedNames = names ? [...names].sort() : [];
     }
   }
 
@@ -1289,7 +1354,16 @@ function coversWorkTree(entry, baseWorkTree, platform) {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
 }
 
-function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
+function stripKeys(obj, ignored) {
+  if (!isJsonObject(obj)) return obj;
+  const out = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (!Object.hasOwn(ignored, key)) out[key] = value;
+  }
+  return out;
+}
+
+function hashJsonProfile(bytes, label, profile, { baseWorkTree, selectedNames, platform }) {
   const raw = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
   const parsed = parseStrictJson(raw, { label });
   if (!isJsonObject(parsed)) {
@@ -1314,6 +1388,35 @@ function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
       }
       if (Object.keys(projects).length > 0) projected.projects = projects;
     }
+  } else if (profile === "known-marketplaces") {
+    const ignored = NON_EXEC_KEYS["known-marketplaces"];
+    for (const [key, value] of Object.entries(parsed)) {
+      projected[key] = stripKeys(value, ignored);
+    }
+  } else if (profile === "installed-plugins") {
+    const ignored = NON_EXEC_KEYS["installed-plugins"];
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === "plugins" && isJsonObject(value)) {
+        const plugins = {};
+        for (const [id, arr] of Object.entries(value)) {
+          plugins[id] = Array.isArray(arr) ? arr.map((item) => stripKeys(item, ignored)) : arr;
+        }
+        projected.plugins = plugins;
+      } else {
+        projected[key] = value;
+      }
+    }
+  } else if (profile === "marketplace-catalog") {
+    const allowed = new Set(selectedNames ?? []);
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === "plugins" && Array.isArray(value)) {
+        projected.plugins = value.filter(
+          (item) => typeof item?.name === "string" && allowed.has(item.name),
+        );
+      } else {
+        projected[key] = value;
+      }
+    }
   } else {
     const ignored = NON_EXEC_KEYS[profile] ?? {};
     for (const [key, value] of Object.entries(parsed)) {
@@ -1321,6 +1424,30 @@ function hashJsonProfile(bytes, label, profile, { baseWorkTree, platform }) {
       if (profile === "copilot-config" && key === "trustedFolders" && Array.isArray(value)) {
         const matching = value.filter((item) => coversWorkTree(item, baseWorkTree, platform));
         if (matching.length > 0) projected.trustedFolders = matching.sort();
+        continue;
+      }
+      if (profile === "copilot-config" && key === "marketplaces" && isJsonObject(value)) {
+        const mktIgnore = NON_EXEC_KEYS["known-marketplaces"];
+        const mkts = {};
+        for (const [mktName, mktVal] of Object.entries(value)) {
+          mkts[mktName] = stripKeys(mktVal, mktIgnore);
+        }
+        projected.marketplaces = mkts;
+        continue;
+      }
+      if (profile === "copilot-config" && key === "installedPlugins") {
+        const ipIgnore = NON_EXEC_KEYS["installed-plugins"];
+        if (Array.isArray(value)) {
+          projected.installedPlugins = value.map((item) => stripKeys(item, ipIgnore));
+        } else if (isJsonObject(value)) {
+          const ips = {};
+          for (const [id, ipVal] of Object.entries(value)) {
+            ips[id] = stripKeys(ipVal, ipIgnore);
+          }
+          projected.installedPlugins = ips;
+        } else {
+          projected.installedPlugins = value;
+        }
         continue;
       }
       projected[key] = value;
@@ -1336,6 +1463,7 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
   const {
     profile,
     baseWorkTree,
+    selectedNames,
     label = entryPath,
     skipSyncedMeta = false,
     skipGit = false,
@@ -1450,7 +1578,11 @@ async function readEntryDigest(entryPath, deps, meta = {}) {
     );
   }
   if (profile) {
-    return hashJsonProfile(bytes, label, profile, { baseWorkTree, platform: deps.platform });
+    return hashJsonProfile(bytes, label, profile, {
+      baseWorkTree,
+      selectedNames,
+      platform: deps.platform,
+    });
   }
   return sha256(bytes);
 }
@@ -1562,6 +1694,7 @@ async function fingerprintAll({ cwd, root, env, deps }) {
     await record(item.path, {
       profile: item.profile,
       baseWorkTree: item.baseWorkTree,
+      selectedNames: item.selectedNames,
       skipSyncedMeta: item.skipSyncedMeta === true,
       skipGit: item.skipGit === true,
       skipInUseDepth: item.skipInUseDepth,
