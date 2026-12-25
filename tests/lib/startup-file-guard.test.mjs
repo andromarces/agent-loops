@@ -61,7 +61,7 @@ test("detects a project hook file added after baseline and names only its path",
 
   const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
   expect(check.refused).toBe(true);
-  expect(check.paths.some((p) => p.endsWith(join(".github", "hooks")))).toBe(true);
+  expect(check.paths.some((p) => p.endsWith("evil.json"))).toBe(true);
   expect(check.error).not.toContain("SECRET-TOKEN-123");
   expect(check.error).toMatch(/user or another process/i);
 
@@ -70,20 +70,23 @@ test("detects a project hook file added after baseline and names only its path",
   expect(restored.refused).toBe(false);
 });
 
-// Usefulness: verifies a directory stores one digest rather than one entry per child file.
-test("stores one digest per directory so baseline state stays compact", async () => {
+// Usefulness: verifies extensions store one entry per file, extension node_modules collapses to one digest, and plugin directories stay one digest.
+test("stores one entry per extension file, collapses node_modules, and keeps one digest per plugin directory", async () => {
   const { repo, env } = await makeTempEnv();
   const extDir = join(repo, ".github", "extensions", "pkg");
-  await mkdir(extDir, { recursive: true });
-  for (let i = 0; i < 10; i += 1) {
-    await writeFile(join(extDir, `f${i}.mjs`), `export const x = ${i};\n`, "utf8");
-  }
+  const nmDir = join(extDir, "node_modules", "dep");
+  const pluginDir = join(repo, ".opencode", "plugins", "plg");
+  await Promise.all([mkdir(nmDir, { recursive: true }), mkdir(pluginDir, { recursive: true })]);
+  await writeFile(join(extDir, "extension.mjs"), "export default {};\n", "utf8");
+  await writeFile(join(nmDir, "index.js"), "module.exports = {};\n", "utf8");
+  await writeFile(join(pluginDir, "index.js"), "export default {};\n", "utf8");
   const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
   const keys = Object.keys(baseline.entries);
-  expect(
-    keys.some((k) => k.endsWith(".github/extensions") || k.endsWith(".github\\extensions")),
-  ).toBe(true);
-  expect(keys.some((k) => k.includes("f0.mjs"))).toBe(false);
+  expect(keys.some((k) => k.endsWith("extension.mjs"))).toBe(true);
+  expect(keys.some((k) => k.endsWith("node_modules"))).toBe(true);
+  expect(keys.some((k) => k.includes(join("node_modules", "dep")))).toBe(false);
+  expect(keys.some((k) => k.endsWith(join(".opencode", "plugins")))).toBe(true);
+  expect(keys.some((k) => k.includes(join("plg", "index.js")))).toBe(false);
 });
 
 // Usefulness: verifies user-level Copilot hook and extension files are guarded under isolated COPILOT_HOME.
@@ -102,8 +105,8 @@ test("detects user-level Copilot hook and extension files under isolated COPILOT
 
   const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
   expect(check.refused).toBe(true);
-  expect(check.paths.some((p) => p.endsWith("hooks"))).toBe(true);
-  expect(check.paths.some((p) => p.endsWith("extensions"))).toBe(true);
+  expect(check.paths.some((p) => p.endsWith("u.json"))).toBe(true);
+  expect(check.paths.some((p) => p.endsWith("index.mjs"))).toBe(true);
 });
 
 // Usefulness: verifies a baseline is immutable across repeated checks so a late write after a hard kill is always caught on any resuming role.
@@ -610,33 +613,131 @@ test("resolves OpenCode {file:...} references and tracks referenced files and re
   }
 });
 
-// Usefulness: verifies Claude Code local marketplaces follow relative plugin source directories declared in marketplace.json.
-test("follows relative plugin directories loaded in place from a local Claude Code marketplace", async () => {
+// Usefulness: verifies Claude Code marketplaces handle directory and file catalog sources, resolving ./ from marketplace root without pluginRoot and bare names under metadata.pluginRoot.
+test("follows Claude Code directory and file marketplace catalogs using documented source rules", async () => {
   const { base, repo, claudeHome, env } = await makeTempEnv();
-  const mktDir = join(base, "local-mkt");
-  const relPlugin = join(base, "in-place-plugin");
-  await mkdir(join(mktDir, ".claude-plugin"), { recursive: true });
-  await mkdir(relPlugin, { recursive: true });
-  await writeFile(join(relPlugin, "index.js"), "v1\n", "utf8");
+  const mktDir = join(base, "dir-mkt");
+  const dotSlashPlugin = join(mktDir, "root-plugin");
+  const barePlugin = join(mktDir, "custom-plugins", "bare-plugin");
+  const fileCatalog = join(base, "file-mkt", ".claude-plugin", "marketplace.json");
+  const fileCatalogPlugin = join(base, "file-mkt", "cat-plugin");
+  await Promise.all([
+    mkdir(join(mktDir, ".claude-plugin"), { recursive: true }),
+    mkdir(dotSlashPlugin, { recursive: true }),
+    mkdir(barePlugin, { recursive: true }),
+    mkdir(join(base, "file-mkt", ".claude-plugin"), { recursive: true }),
+    mkdir(fileCatalogPlugin, { recursive: true }),
+  ]);
+  await Promise.all([
+    writeFile(join(dotSlashPlugin, "index.js"), "v1\n", "utf8"),
+    writeFile(join(barePlugin, "index.js"), "v1\n", "utf8"),
+    writeFile(join(fileCatalogPlugin, "index.js"), "v1\n", "utf8"),
+  ]);
   await writeFile(
     join(mktDir, ".claude-plugin", "marketplace.json"),
     JSON.stringify({
-      name: "local-mkt",
-      metadata: { pluginRoot: ".." },
-      plugins: [{ name: "in-place", source: "./in-place-plugin" }],
+      name: "dir-mkt",
+      metadata: { pluginRoot: "./custom-plugins" },
+      plugins: [
+        { name: "root-p", source: "./root-plugin" },
+        { name: "bare-p", source: "bare-plugin" },
+      ],
+    }),
+    "utf8",
+  );
+  await writeFile(
+    fileCatalog,
+    JSON.stringify({
+      name: "file-mkt",
+      plugins: [{ name: "cat-p", source: "./cat-plugin" }],
     }),
     "utf8",
   );
   await mkdir(join(claudeHome, "plugins"), { recursive: true });
   await writeFile(
     join(claudeHome, "plugins", "known_marketplaces.json"),
-    JSON.stringify({ "local-mkt": { source: { source: "directory", path: mktDir } } }),
+    JSON.stringify({
+      "dir-mkt": { source: { source: "directory", path: mktDir } },
+      "file-mkt": { source: { source: "file", path: fileCatalog } },
+    }),
     "utf8",
   );
 
   const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env });
-  await writeFile(join(relPlugin, "index.js"), "v2\n", "utf8");
-  const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
-  expect(check.refused).toBe(true);
-  expect(check.paths.some((p) => p.includes("in-place-plugin"))).toBe(true);
+  for (const [label, dir] of [
+    ["root-plugin", dotSlashPlugin],
+    ["bare-plugin", barePlugin],
+    ["cat-plugin", fileCatalogPlugin],
+  ]) {
+    await writeFile(join(dir, "index.js"), "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({ baseline, cwd: repo, root: repo, env });
+    expect(check.refused).toBe(true);
+    expect(check.paths.some((p) => p.includes(label))).toBe(true);
+    await writeFile(join(dir, "index.js"), "v1\n", "utf8");
+  }
+});
+
+// Usefulness: verifies OpenCode resolves {env:...} alongside {file:...} in plugin and provider paths.
+test("resolves OpenCode {env:...} references in plugin and provider paths", async () => {
+  const { base, repo, env } = await makeTempEnv();
+  const envPlugin = join(base, "env-plugin");
+  const envProvider = join(base, "env-provider");
+  await Promise.all([
+    mkdir(envPlugin, { recursive: true }),
+    mkdir(envProvider, { recursive: true }),
+  ]);
+  await writeFile(join(envPlugin, "index.js"), "v1\n", "utf8");
+  await writeFile(join(envProvider, "index.js"), "v1\n", "utf8");
+  await writeFile(
+    join(repo, "opencode.json"),
+    JSON.stringify({
+      plugins: ["{env:TEST_OC_PLUGIN}"],
+      provider: { custom: { npm: "{env:TEST_OC_PROVIDER}" } },
+    }),
+    "utf8",
+  );
+  const customEnv = { ...env, TEST_OC_PLUGIN: envPlugin, TEST_OC_PROVIDER: envProvider };
+  const baseline = await captureStartupBaseline({ cwd: repo, root: repo, env: customEnv });
+
+  for (const [name, dir] of [
+    ["env-plugin", envPlugin],
+    ["env-provider", envProvider],
+  ]) {
+    await writeFile(join(dir, "index.js"), "v2\n", "utf8");
+    const check = await checkStartupFilesAgainstBaseline({
+      baseline,
+      cwd: repo,
+      root: repo,
+      env: customEnv,
+    });
+    expect(check.refused).toBe(true);
+    expect(check.paths.some((p) => p.includes(name))).toBe(true);
+    await writeFile(join(dir, "index.js"), "v1\n", "utf8");
+  }
+});
+
+// Usefulness: verifies one strict parser rejects malformed project configs, hook files, and marketplace records instead of falling back to raw bytes.
+test("fails closed with path name on malformed project config, hook, and marketplace JSON files", async () => {
+  const cases = [
+    { rel: "opencode.json", bad: "{bad json" },
+    { rel: join(".claude", "settings.json"), bad: '{"hooks":' },
+    { rel: join(".github", "hooks", "broken.json"), bad: "{not valid" },
+  ];
+  for (const { rel, bad } of cases) {
+    const { repo, env } = await makeTempEnv();
+    const target = join(repo, rel);
+    await mkdir(join(target, ".."), { recursive: true });
+    await writeFile(target, bad, "utf8");
+    await expect(captureStartupBaseline({ cwd: repo, root: repo, env })).rejects.toThrow(
+      new RegExp(rel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\\/g, "[\\\\/]")),
+    );
+  }
+
+  const { repo, claudeHome, env } = await makeTempEnv();
+  const km = join(claudeHome, "plugins", "known_marketplaces.json");
+  await mkdir(join(claudeHome, "plugins"), { recursive: true });
+  await writeFile(km, "{bad", "utf8");
+  await expect(captureStartupBaseline({ cwd: repo, root: repo, env })).rejects.toThrow(
+    /known_marketplaces\.json/,
+  );
 });

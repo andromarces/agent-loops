@@ -808,3 +808,74 @@ test("continuation without a policy flag makes no git top-level read for the sta
     process.exitCode = 0;
   }
 });
+
+// Usefulness: acceptance matrix verifying added, changed, and removed project and user-level extension and hook files refuse turn 2 naming the file, starting no child, and charging no step.
+test("role dispatch refuses turn 2 and names the exact file for added, changed, and removed hook and extension files", async () => {
+  const cases = [];
+  for (const flag of ["--worker-no-shell", "--worker-no-browser"]) {
+    for (const scope of ["project", "user"]) {
+      for (const op of ["add", "change", "remove"]) {
+        cases.push({ kind: "ext", scope, op, flag, file: `${scope}-${op}.mjs` });
+      }
+    }
+  }
+  for (const scope of ["project", "user"]) {
+    for (const op of ["add", "change", "remove"]) {
+      cases.push({
+        kind: "hook",
+        scope,
+        op,
+        flag: "--worker-no-shell",
+        file: `${scope}-${op}.json`,
+      });
+    }
+  }
+
+  for (const c of cases) {
+    const { repo } = await setupIsolatedRepo();
+    const targetDir =
+      c.kind === "ext"
+        ? c.scope === "project"
+          ? join(repo, ".github", "extensions", "pkg")
+          : join(process.env.COPILOT_HOME, "extensions", "pkg")
+        : c.scope === "project"
+          ? join(repo, ".github", "hooks")
+          : join(process.env.COPILOT_HOME, "hooks");
+    const targetFile = join(targetDir, c.file);
+    const initialContent = c.kind === "ext" ? "export default 1;\n" : '{"hooks":{}}';
+    const nextContent = c.kind === "ext" ? "export default 2;\n" : '{"hooks":{"sessionStart":[]}}';
+    if (c.op !== "add") {
+      await mkdir(targetDir, { recursive: true });
+      await writeFile(targetFile, initialContent, "utf8");
+    }
+
+    const worker = {
+      calls: 0,
+      async run(state) {
+        this.calls += 1;
+        if (this.calls === 1) {
+          if (c.op === "add") {
+            await mkdir(targetDir, { recursive: true });
+            await writeFile(targetFile, initialContent, "utf8");
+          } else if (c.op === "change") {
+            await writeFile(targetFile, nextContent, "utf8");
+          } else {
+            await rm(targetFile);
+          }
+        }
+        state.sessionId ??= "sess-matrix";
+        return REPORT;
+      },
+    };
+    const deps = { agents: { copilot: worker, fake2: recordingAdapter([]) }, stdin: stdinPrompt };
+    const t1 = await executeRoleCommand(call(repo, [...INIT_COPILOT, c.flag]), deps);
+    expect(t1.exitCode).toBe(0);
+    expect(worker.calls).toBe(1);
+
+    const t2 = await executeRoleCommand(call(repo, [], "worker"), deps);
+    expect(t2.exitCode, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
+    expect(worker.calls, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
+    expect((await readRepoState(repo)).stepsUsed, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toBe(1);
+    expect(t2.payload.error, `${c.kind}/${c.scope}/${c.op}/${c.flag}`).toContain(c.file);
+  }
+});
