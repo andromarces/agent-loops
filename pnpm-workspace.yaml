@@ -11,5 +11,5 @@ trustPolicy: no-downgrade
 overrides:
   # GHSA-238p-pmpm-9mq7: pin katex for micromark-extension-math. Remove when upstream accepts >=0.18.2.
   "micromark-extension-math>katex": 0.18.2
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vitest: 5.1.2
