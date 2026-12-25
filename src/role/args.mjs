@@ -252,6 +252,9 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
   const reviewerKindChange =
     args.reviewer !== null &&
     normalizeAgent(args.reviewer) !== (state.roles?.reviewer?.kind ?? null);
+  // A worker CLI change follows the same rule. A changed CLI clears an omitted effort.
+  const workerKindChange =
+    args.worker !== null && normalizeAgent(args.worker) !== (state.roles?.worker?.kind ?? null);
   for (const roleName of CHILD_ROLE_KINDS) {
     for (const [flag, path] of [
       [roleName, "kind"],
@@ -266,6 +269,13 @@ export function rejectInitFlagChanges(args, state, allowed = []) {
         roleName === "reviewer" &&
         allowed.includes("reviewerCli") &&
         ((path === "kind" && args.reviewer !== null) || (path === "effort" && reviewerKindChange))
+      ) {
+        continue;
+      }
+      if (
+        roleName === "worker" &&
+        allowed.includes("workerCli") &&
+        ((path === "kind" && args.worker !== null) || (path === "effort" && workerKindChange))
       ) {
         continue;
       }

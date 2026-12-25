@@ -243,4 +243,5 @@ Numbers 0054 to 0057, 0059 to 0062, 0064 to 0067, 0077, 0083, 0087, 0089 to 0092
 - 0310 — [Format and lint every supported file in the Git hooks](0310-format-and-lint-every-supported-file-in-the-git-hooks.md) — partially-superseded — Partially superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md).
 - 0311 — [Fail lint on a warning in every entry point](0311-fail-lint-on-a-warning-in-every-entry-point.md) — partially-superseded — Partially superseded by [ADR 0312](0312-lint-markdown-with-markdownlint-cli2.md).
 - 0312 — [Lint Markdown with markdownlint-cli2](0312-lint-markdown-with-markdownlint-cli2.md) — accepted
-- 0313 — [Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md) — accepted
+- 0313 — [Let the parent switch the worker model after an approved no-progress turn](0313-let-the-parent-switch-the-worker-model-after-an-approved-no-progress-turn.md) — partially-superseded — Partially superseded by [ADR 0314](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md).
+- 0314 — [Let the parent switch the worker CLI on the same run](0314-let-the-parent-switch-the-worker-cli-on-the-same-run.md) — accepted
