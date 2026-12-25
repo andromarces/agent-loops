@@ -162,8 +162,8 @@ async function readHead(cwd, result, signal) {
 
 /**
  * Reads the Git state for the PR match: the branch, the branch remote, the remote repository
- * identity, and the settled `HEAD` read. The remote host resolves through `ssh`. The resolver reads
- * this state before and after the `gh` read and compares the two.
+ * identity, and the settled `HEAD` read. An SSH remote host resolves through `ssh`. The resolver
+ * reads this state before and after the `gh` read and compares the two.
  *
  * A cancel or a timeout of a branch, config, or URL read throws ahead of the `HEAD` read, and so
  * does a failed branch read. A detached head returns a null `branch`. A failed branch read and a
@@ -220,11 +220,11 @@ const isListEntry = (entry) =>
 
 /**
  * Finds the one open PR of the checked-out branch whose head is `head`, the work tree head after
- * the worker turn. Its base repository must be the branch remote's repository, and the head,
- * branch, and remote must not change during the `gh` read.
- * The branch remote is `branch.<branch>.remote`, or `origin` when none is set. `GH_REPO` never
- * decides the check, because the PR URL host, owner, and repo must match the remote URL, and the
- * function never throws.
+ * the worker turn. Its base repository must be the branch remote's repository, and the head, the
+ * branch, and the repository identity of the branch remote must not change during the `gh` read.
+ * The branch remote is `branch.<branch>.remote`, or `origin` when that value is unset, empty, or
+ * `.`. `GH_REPO` never decides the check, because the PR URL host, owner, and repo must match the
+ * repository identity of the remote URL, and the function never throws.
  * An SSH remote host, in the scp and `ssh:` forms, resolves through `ssh -G`, and a failed read
  * keeps the literal host.
  * A detached branch, a remote that names no repository, a failed or timed-out Git read, a failed or
