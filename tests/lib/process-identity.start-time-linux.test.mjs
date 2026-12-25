@@ -74,11 +74,15 @@ beforeAll(() => {
 let processStartTime;
 let ownerAlive;
 let withStateLock;
+let recordedStartTime;
+let createSupervisorLease;
 beforeEach(async () => {
   vi.resetModules();
   vi.mocked(readFile).mockClear();
   vi.mocked(readlink).mockClear();
-  ({ processStartTime, ownerAlive } = await import("../../src/lib/process-identity.mjs"));
+  ({ processStartTime, ownerAlive, recordedStartTime } =
+    await import("../../src/lib/process-identity.mjs"));
+  ({ createSupervisorLease } = await import("../../src/batch/controls.mjs"));
   ({ withStateLock } = await import("../../src/lib/state-lock.mjs"));
 });
 
@@ -353,6 +357,144 @@ test.each([
 
   setProc(987_654);
   proc = good;
+
+  await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
+});
+
+// /proc as a view of an ancestor PID namespace: the NSpid line has two entries, so no start ticks
+// can be read, while /proc/self/ns/pid still names the namespace of the caller.
+function setAncestorProc() {
+  setProc(987_654);
+  proc["/proc/self/status"] = statusFile(`${process.pid}\t77`);
+}
+
+// The lock content that a writer records while it holds `lockFile`.
+async function heldOwner() {
+  const dir = await trackedTempDir("runstate-linux-", dirs);
+  const lockFile = join(dir, "state.lock");
+  return withStateLock(lockFile, async () => JSON.parse(await realFs.readFile(lockFile, "utf8")));
+}
+
+// Usefulness: verifies a lock writer and a record writer with no readable ticks name their PID
+// namespace, the only fact that lets a reader of another namespace keep the lock, while the
+// start-time read itself stays null.
+test("a writer under an ancestor /proc view records its PID namespace alone", async () => {
+  setAncestorProc();
+
+  await expect(heldOwner()).resolves.toHaveProperty("startTime", `linux-pidns:${NAMESPACE}`);
+  await expect(recordedStartTime(process.pid)).resolves.toBe(`linux-pidns:${NAMESPACE}`);
+  await expect(processStartTime(process.pid)).resolves.toBeNull();
+});
+
+// Usefulness: verifies the supervisor lease, a record writer outside the lock code, names the
+// namespace too, so a supervisor of another namespace does not read as dead.
+test("a supervisor lease under an ancestor /proc view records the PID namespace", async () => {
+  setAncestorProc();
+  const root = await trackedTempDir("lease-linux-", dirs);
+  const paths = { supervisors: () => root };
+
+  const file = await createSupervisorLease({ paths, batchId: "b" });
+
+  expect(JSON.parse(await realFs.readFile(file, "utf8")).startTime).toBe(
+    `linux-pidns:${NAMESPACE}`,
+  );
+});
+
+// Usefulness: verifies the full stamp stays the recorded form when the ticks can be read, so the
+// namespace-only form never replaces it.
+test("a writer with readable ticks records the linux-proc stamp", async () => {
+  setProc(987_654);
+
+  await expect(recordedStartTime(process.pid)).resolves.toBe(
+    `linux-proc:${NAMESPACE}:${BOOT_ID}:987654`,
+  );
+});
+
+// Usefulness: verifies a writer that can read neither the ticks nor the namespace records no
+// stamp, so no namespace is invented for it.
+test("a writer with an unreadable PID namespace records no stamp", async () => {
+  setAncestorProc();
+  namespaceLink = null;
+
+  await expect(heldOwner()).resolves.not.toHaveProperty("startTime");
+  await expect(recordedStartTime(process.pid)).resolves.toBeNull();
+});
+
+// Usefulness: verifies the namespace rule covers the namespace-only stamp: a container owner whose
+// pid is absent here keeps its lock, also while the reader cannot read its own namespace.
+test.each([
+  ["another PID namespace", "4026532999", `pid:[${NAMESPACE}]`],
+  ["an unreadable reader namespace", NAMESPACE, null],
+])(
+  "a namespace-only lock with %s and a pid absent here is kept",
+  async (_name, namespace, link) => {
+    setProc(987_654);
+    namespaceLink = link;
+    const lockFile = await lockWith(`linux-pidns:${namespace}`, await deadPid());
+
+    await expect(withStateLock(lockFile, async () => "ran")).rejects.toThrow(
+      /locked by a live process/,
+    );
+  },
+);
+
+// Usefulness: verifies a dead owner of the reader namespace still frees a namespace-only lock.
+test("a namespace-only lock of this namespace with a dead pid is taken over", async () => {
+  setProc(987_654);
+  const lockFile = await lockWith(`linux-pidns:${NAMESPACE}`, await deadPid());
+
+  await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
+});
+
+// Usefulness: verifies a namespace-only stamp never proves a pid reuse, even when the current
+// start-time read of the live pid succeeds.
+test("a namespace-only lock of this namespace with a live pid is kept", async () => {
+  setProc(987_654);
+  const lockFile = await lockWith(`linux-pidns:${NAMESPACE}`);
+
+  await expect(withStateLock(lockFile, async () => "ran")).rejects.toThrow(
+    /locked by a live process/,
+  );
+});
+
+// Usefulness: verifies the second pid probe after a null current read (ADR 0252) still frees a pid
+// that goes away when the recorded stamp is namespace-only.
+test("a namespace-only owner that goes away during the start-time read reads as dead", async () => {
+  setProc(987_654);
+  const kill = vi
+    .spyOn(process, "kill")
+    .mockImplementationOnce(() => true)
+    .mockImplementationOnce(() => {
+      throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    });
+
+  await expect(ownerAlive({ pid: 4242, startTime: `linux-pidns:${NAMESPACE}` })).resolves.toBe(
+    false,
+  );
+  kill.mockRestore();
+});
+
+// Usefulness: verifies a lock without a stamp keeps the pid-only check for a live pid.
+test("a lock without a stamp and with a live pid is kept", async () => {
+  setProc(987_654);
+  const lockFile = await lockWith(undefined);
+
+  await expect(withStateLock(lockFile, async () => "ran")).rejects.toThrow(
+    /locked by a live process/,
+  );
+});
+
+// Usefulness: verifies a malformed namespace-only value is no stamp, so it never takes the
+// namespace step and a dead pid frees the lock.
+test.each([
+  "linux-pidns:",
+  "linux-pidns:abc",
+  "linux-pidns:-1",
+  "linux-pidns:4026532999:extra",
+  `linux-pidns:${"1".repeat(21)}`,
+])("a dead-pid lock with the malformed stamp %j is taken over", async (recorded) => {
+  setProc(987_654);
+  const lockFile = await lockWith(recorded, await deadPid());
 
   await expect(withStateLock(lockFile, async () => "ran")).resolves.toBe("ran");
 });

@@ -637,8 +637,12 @@ test("two simultaneous resumes launch a loop once", async () => {
   }
 });
 
-// Usefulness: a live recorded PID with no start stamp is never restarted.
-test("a live recorded process with no start stamp is not restarted", async () => {
+// Usefulness: a live recorded PID with no start stamp is never restarted, and a namespace-only
+// stamp counts as none, so the resume does not wait on an owner that it cannot verify.
+test.each([
+  ["no start stamp", null],
+  ["a namespace-only stamp", "linux-pidns:1"],
+])("a live recorded process with %s is not restarted", async (_name, startTime) => {
   const repo = await batchRepo();
   const prepared = await preparedFor(repo, [1]);
   const runsRoot = join(prepared.workTreeRoot, "runs");
@@ -664,7 +668,7 @@ test("a live recorded process with no start stamp is not restarted", async () =>
       ...loop,
       status: "running",
       pid: process.pid,
-      startTime: null,
+      startTime,
     }));
     const resumeChild = childDouble();
     const resumeController = new AbortController();

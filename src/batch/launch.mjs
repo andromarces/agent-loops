@@ -5,7 +5,7 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { logError, logWarn } from "../lib/log.mjs";
-import { processStartTime } from "../lib/process-identity.mjs";
+import { recordedStartTime } from "../lib/process-identity.mjs";
 import { checkItemEligibility, readOpenPrClosures } from "./eligibility.mjs";
 import { loopSegment } from "./items.mjs";
 import { progress, workerModelLabel } from "./loop-records.mjs";
@@ -37,7 +37,7 @@ export const PR_BRANCH_REFUSALS = new Set([
 
 let ownStamp;
 function ownStartTimeOnce() {
-  ownStamp ??= processStartTime(process.pid);
+  ownStamp ??= recordedStartTime(process.pid);
   return ownStamp;
 }
 

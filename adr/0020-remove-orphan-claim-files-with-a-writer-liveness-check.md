@@ -4,7 +4,7 @@
 
 partially-superseded
 
-Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md); and decision 7's Windows source item, `Process.StartTime` as the only Windows source, replaced by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule, the stamp forms, the 5 s timeout, the 2 s tolerance, the Linux and macOS sources, and every other clause of decision 7.
+Superseded by: decision 7's fail-closed rule for a current start-time read that fails, times out, is empty, or does not parse, replaced by [ADR 0252](0252-free-a-lock-whose-owner-pid-is-gone-after-a-failed-start-time-read.md); and decision 7's Windows source item, `Process.StartTime` as the only Windows source, replaced by [ADR 0272](0272-fall-back-to-cim-creation-date-for-windows-start-time.md); and decision 7's rule that a Linux owner whose start ticks cannot be read records no stamp, with the namespace rule limited to `linux-proc` stamps, replaced by [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md). In force: decisions 1 to 6, the pid-only rule, the namespace rule and the stamp forms as ADR 0324 extends them, the 5 s timeout, the 2 s tolerance, the Linux and macOS sources, and every other clause of decision 7.
 
 ## Date
 
@@ -51,7 +51,8 @@ running process. It also asks to check a reported PID-reuse window.
    dead (`ownerAlive`: its pid is dead, or its pid is alive but now belongs to another
    process, a reused pid, decision 7; a valid `linux-proc` stamp of another PID
    namespace, or any valid `linux-proc` stamp while the reader namespace cannot be
-   read, keeps the owner alive instead), or when it is unparseable, readable, and
+   read, keeps the owner alive instead; [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) applies the same rule to a
+   `linux-pidns` stamp), or when it is unparseable, readable, and
    `ownerless`. A file that cannot be read, or that is missing, is kept and the
    contender exits as busy.
 4. **Check under the claim.** Under the guard claim, `stillStale` re-reads the file.
@@ -101,7 +102,10 @@ running process. It also asks to check a reported PID-reuse window.
        `process.pid` there by coincidence). The check proves only that the mounter
        namespace is the caller namespace. A missing `NSpid` line (a kernel older than
        4.1), an unreadable status, a malformed line, or any other value gives no
-       stamp, on the writer and on the reader.
+       stamp, on the writer and on the reader. Superseded in part by
+       [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md):
+       with no start ticks, a writer records `linux-pidns:<PID namespace>` when it can
+       read the namespace.
      - macOS, `darwin-lstart`: epoch seconds of `ps -o lstart=` under `TZ=UTC` and
        `LC_ALL=C`, with a 5 s timeout. The line must name a date that exists.
      - Windows, `win32-creation`: epoch seconds of the process creation time from
@@ -125,7 +129,8 @@ running process. It also asks to check a reported PID-reuse window.
    - Validity. A stamp is valid only in exactly the forms above: digits for the
      namespace and the ticks, a UUID for the boot id, and 1 to 15 digits for epoch
      seconds (no sign, fraction, exponent, or non-finite value). Both the recorded and
-     the fresh stamp must be valid.
+     the fresh stamp must be valid. [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md) adds the recorded form
+     `linux-pidns:<digits>`, which is never a fresh stamp.
    - For a live pid, every other case reads as alive, so an unknown stamp never frees
      a lock: no recorded stamp (a lock of an older version, or the number of an
      earlier revision), an invalid stamp, a kind mismatch, an unknown kind, a `/proc`
@@ -133,7 +138,11 @@ running process. It also asks to check a reported PID-reuse window.
      empty, or does not parse. A dead pid reads as dead in these cases: the pid-only
      check decides a lock without a valid stamp, or with a stamp of another kind.
      The exception is the namespace rule below, which decides before the pid probe.
-     The decision stays fail-closed.
+     The decision stays fail-closed. Superseded in part by
+     [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md):
+     a writer under a `/proc` view that fails the `NSpid` check records a
+     `linux-pidns` stamp when it can read its namespace, and the namespace rule below
+     applies to it.
    - PID namespaces. Before the pid probe, a valid `linux-proc` stamp whose PID
      namespace differs from the reader namespace, or any valid `linux-proc` stamp while
      the reader namespace cannot be read, reads the owner as alive, whether its pid is
@@ -148,10 +157,13 @@ running process. It also asks to check a reported PID-reuse window.
      namespace, and the lock of a crashed owner of the same namespace when the reader
      cannot read its own PID namespace. To free such a lock, check that the owner is
      gone, then remove the lock file (and any `.reap.<digest>` claim beside it) by
-     hand (#512).
+     hand (#512). Superseded in part by
+     [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md):
+     the rule and the limit above cover a `linux-pidns` stamp too.
    - Cost. A contender queries a pid only for a parsed owner with a live pid and a
      recorded stamp (a `linux-proc` owner costs one `readlink` of the reader
-     namespace first). A process reads its own stamp once, on its first lock creation:
+     namespace first, and so does a `linux-pidns` owner, [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md)).
+     A process reads its own stamp once, on its first lock creation:
      no spawn on Linux, one `ps` on macOS, and one `powershell.exe` startup on
      Windows. The Windows latency measured a median of 804 ms (range 763 to 1207 ms,
      15 fresh processes, Windows PowerShell 5.1, a loaded 16-CPU host, 2026-10-23,
@@ -167,7 +179,8 @@ running process. It also asks to check a reported PID-reuse window.
      clock-step behavior on Windows, the Windows startup cost, and the
      lock with a valid `linux-proc` stamp of a crashed owner of another PID namespace,
      or of this one while the reader cannot read its own namespace, that is never
-     taken over.
+     taken over. The last limit covers a `linux-pidns` stamp too
+     ([ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md)).
 
 ## Consequences
 
@@ -175,7 +188,8 @@ running process. It also asks to check a reported PID-reuse window.
   file does. When, by kind of orphan:
   - A parsed claim whose pid is dead, or alive but reused: at the next acquisition, unless it holds a
     valid `linux-proc` stamp of another PID namespace, or any valid `linux-proc`
-    stamp while the reader cannot read its own PID namespace (see the next item).
+    stamp while the reader cannot read its own PID namespace (see the next item). A
+    `linux-pidns` stamp is treated the same way ([ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md)).
   - An unparseable claim with no live marker (its writer crashed inside the
     exclusive-create window, or an older version wrote it): at the first
     acquisition after the file is older than the 60 s grace window. A fresh one
@@ -189,7 +203,10 @@ running process. It also asks to check a reported PID-reuse window.
     even when its pid is dead here. A claim without a valid stamp, or with a stamp of
     another kind, is removed when its pid is dead. A live pid of it follows the stamp
     comparison, and a claim whose current stamp cannot be read keeps the pid-only
-    check, so a reused pid keeps it until that process exits.
+    check, so a reused pid keeps it until that process exits. Superseded in part by
+    [ADR 0324](0324-record-the-pid-namespace-when-the-start-ticks-cannot-be-read.md):
+    the namespace rule covers a `linux-pidns` stamp too, and that stamp proves no
+    reuse, so a reused pid keeps the claim until that process exits.
   - A claim that cannot be read: never, until it can be read.
 - A foreign or corrupt unparseable lock with no live marker is stale after the 60 s
   grace window. A lock that cannot be read stays busy until it can be read.

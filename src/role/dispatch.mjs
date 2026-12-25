@@ -18,7 +18,7 @@ import {
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
 import { copyLocalFiles, locateLocalFiles } from "../lib/local-files.mjs";
 import { logInfo, logWarn, logWarnFull } from "../lib/log.mjs";
-import { processStartTime } from "../lib/process-identity.mjs";
+import { recordedStartTime } from "../lib/process-identity.mjs";
 import { redactAndClean, redactJsonReplacer } from "../lib/redact.mjs";
 
 import {
@@ -493,7 +493,7 @@ async function dispatchLocked(
       onTurnChild: async (pid) => {
         const turnTmpdir = state.lastDispatch.turnTmpdir;
         if (!turnTmpdir) return;
-        turnTmpdir.child = { pid, startTime: (await processStartTime(pid)) ?? undefined };
+        turnTmpdir.child = { pid, startTime: (await recordedStartTime(pid)) ?? undefined };
         await writeState(paths.stateFile, state);
       },
       ...(onMainWatch ? { onMainWatch } : {}),

@@ -197,6 +197,31 @@ export async function processStartTime(pid, { timeoutMs = START_TIME_QUERY_MS } 
   return null;
 }
 
+// The namespace-only stamp `linux-pidns:<namespace>` of this process, or null off Linux and when
+// the namespace cannot be read.
+async function pidNamespaceStamp() {
+  if (process.platform !== "linux") {
+    return null;
+  }
+  const namespace = await readerPidNamespace();
+  return namespace === undefined ? null : `linux-pidns:${namespace}`;
+}
+
+/**
+ * The stamp that a lock or record stores for `pid`: its start-time stamp, else on Linux the
+ * `linux-pidns` stamp, which names the PID namespace of the writer. `pid` must be this process or
+ * a child of it in the same namespace. Null when neither can be read. A `linux-pidns` stamp is
+ * never a start-time read (see `namesStartTime`).
+ */
+export async function recordedStartTime(pid) {
+  return (await processStartTime(pid)) ?? (await pidNamespaceStamp());
+}
+
+/** False for a missing stamp and for a namespace-only one: neither names a start time. */
+export function namesStartTime(stamp) {
+  return stamp != null && parseStamp(stamp)?.kind !== "linux-pidns";
+}
+
 let ownStartTimeQuery;
 
 /**
@@ -210,6 +235,11 @@ let ownStartTimeQuery;
 export function ownStartTime() {
   ownStartTimeQuery ??= processStartTime(process.pid).then((stamp) => stamp ?? undefined);
   return ownStartTimeQuery;
+}
+
+/** `recordedStartTime` of this process, over the memoized `ownStartTime`. */
+export async function ownRecordedStartTime() {
+  return (await ownStartTime()) ?? (await pidNamespaceStamp()) ?? undefined;
 }
 
 // Longest time one cached start-time stamp is used before a fresh probe. It bounds the
@@ -264,12 +294,13 @@ const EPOCH_STAMP = {
   "win32-creation": /^win32-creation:(\d{1,15})$/,
 };
 const BOOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PIDNS_STAMP = /^linux-pidns:(\d{1,20})$/;
 const LINUX_STAMP =
   /^linux-proc:(\d{1,20}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{1,20})$/i;
 
 // The structure of a stamp, or null when it is not exactly one of the known forms:
-// `linux-proc:<namespace>:<boot id>:<ticks>`, or `<darwin-lstart|win32-creation>:
-// <epoch seconds>` with plain digits, so a value that is empty, signed, fractional,
+// `linux-proc:<namespace>:<boot id>:<ticks>`, `linux-pidns:<namespace>`, or
+// `<darwin-lstart|win32-creation>:<epoch seconds>` with plain digits, so a value that is empty, signed, fractional,
 // exponential, or not finite never parses.
 function parseStamp(text) {
   if (typeof text !== "string") {
@@ -283,6 +314,10 @@ function parseStamp(text) {
       boot: linux[2].toLowerCase(),
       ticks: linux[3],
     };
+  }
+  const pidns = PIDNS_STAMP.exec(text);
+  if (pidns !== null) {
+    return { kind: "linux-pidns", namespace: pidns[1] };
   }
   for (const [kind, pattern] of Object.entries(EPOCH_STAMP)) {
     const match = pattern.exec(text);
@@ -312,17 +347,18 @@ function startTimesDiffer(recorded, current) {
 
 /**
  * True when the owner of a lock or claim still runs, checked in three steps.
- * A `linux-proc` stamp whose PID namespace differs from the reader reads as alive before the pid
- * probe. So does any valid `linux-proc` stamp when the reader cannot read its own namespace.
+ * A `linux-proc` or `linux-pidns` stamp whose PID namespace differs from the reader reads as alive
+ * before the pid probe. So does any such valid stamp when the reader cannot read its own namespace.
  * A dead pid reads as dead, and a live pid reads as dead only on a valid stamp pair of one kind
  * that differs. Every other live pid reads as alive, with no recorded stamp, an invalid stamp, or a
- * kind mismatch. A null current read reads as alive only while the pid is still alive on a second
+ * kind mismatch. A `linux-pidns` stamp never names another process. A null current read reads as alive only while the pid is still alive on a second
  * pid probe: a pid that is gone then reads dead, so a reused pid that ends during the stamp read
  * frees the lock. known-limit: step 1 never takes a lock over, even when its owner is dead.
  */
 export async function ownerAlive(owner, cache) {
   const recorded = parseStamp(owner.startTime);
-  if (recorded?.kind === "linux-proc" && recorded.namespace !== (await readerPidNamespace())) {
+  // Only the two Linux kinds carry a namespace.
+  if (recorded?.namespace !== undefined && recorded.namespace !== (await readerPidNamespace())) {
     // A differing namespace means the recorded pid belongs to another namespace, such as a container
     // that shares the runs root.
     // `pidAlive` cannot say whether that owner runs, so the read stays alive.

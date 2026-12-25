@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { isJsonObject } from "../lib/json.mjs";
 import { logWarn } from "../lib/log.mjs";
 import { declaredPrFromTranscript, undeclaredPrFromTranscript } from "../lib/gate.mjs";
-import { ownerAlive, processStartTime } from "../lib/process-identity.mjs";
+import { ownerAlive, recordedStartTime } from "../lib/process-identity.mjs";
 import { tryStateLock } from "../lib/state-lock.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { writeFileAtomic } from "../lib/atomic-write.mjs";
@@ -107,7 +107,7 @@ export async function withControlGate(
  * dead. Returns the lease path.
  */
 export async function createSupervisorLease({ paths, batchId, pid = process.pid }) {
-  const startTime = await processStartTime(pid);
+  const startTime = await recordedStartTime(pid);
   const file = join(paths.supervisors(batchId), `${pid}.${randomUUID()}.json`);
   await mkdir(paths.supervisors(batchId), { recursive: true });
   await writeFileAtomic(

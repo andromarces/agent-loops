@@ -8,7 +8,7 @@ import { normalizeAgent, sameModel } from "../lib/agent-kinds.mjs";
 import { appendAdrRule } from "./adr-numbers.mjs";
 import { renderTask, DEFAULT_TASK_TEMPLATE, DEFAULT_PR_TASK_TEMPLATE } from "./args.mjs";
 import { endSubprocessTree, killTreeOnExit } from "../lib/exec-tree.mjs";
-import { processStartTime } from "../lib/process-identity.mjs";
+import { recordedStartTime } from "../lib/process-identity.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { RULESETS_UNREADABLE_CODE, unreadableGateReason } from "../lib/checks/ci-gate.mjs";
 import { logWarn } from "../lib/log.mjs";
@@ -345,7 +345,7 @@ export async function spawnHeadless({
   };
   return startedChild({
     pid,
-    startTime: pid === null ? null : await processStartTime(pid),
+    startTime: pid === null ? null : await recordedStartTime(pid),
     done,
     kill: cancel,
     cancel,
