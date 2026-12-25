@@ -7,10 +7,12 @@ import {
   branchCheckedOutElsewhere,
   createPrWorkTree,
   fetchRemoteBranch,
+  findRegisteredWorkTrees,
   git,
   identityEqual,
   pathIdentity,
   planPrWorkTree,
+  readRegisteredWorkTrees,
   removeDirectoryTree,
   removeDirectoryWithoutLinks,
 } from "../../src/batch/git.mjs";
@@ -581,4 +583,52 @@ test("another work tree checkout stays foreign under a macOS canonical path", as
   ];
   const canonical = async (path) => (path.startsWith("/var/") ? "/private" + path : path);
   expect(await branchCheckedOutElsewhere(entries, "feature", own, { canonical })).toBe(true);
+});
+
+const OLD_GIT =
+  "git worktree list -z needs Git 2.36.0 or later, and the installed version is 2.25.1";
+
+/** An `execBounded` double: the list read exits with `exitCode`, and `git version` gives `version`. */
+function listRunner(exitCode, version) {
+  const calls = [];
+  const runner = async (_file, args, options) => {
+    calls.push({ args: args[0], cwd: options.cwd, timeoutMs: options.timeoutMs });
+    return args[0] === "version"
+      ? { exitCode: 0, stdout: `git version ${version}\n`, stderr: "" }
+      : { exitCode, stdout: "", stderr: "fatal: simulated failure\n" };
+  };
+  return { runner, calls };
+}
+
+// Usefulness: verifies the registered work tree read names an old Git after a refused `-z`
+// (#2545). Not redundant: it is the batch reader, not the layout reader.
+test("a refused work tree list on an old Git names the version", async () => {
+  const { runner, calls } = listRunner(129, "2.25.1");
+
+  await expect(readRegisteredWorkTrees("/repo", { runner })).rejects.toHaveProperty(
+    "message",
+    OLD_GIT,
+  );
+  expect(calls).toEqual([
+    { args: "worktree", cwd: "/repo", timeoutMs: 120_000 },
+    { args: "version", cwd: "/repo", timeoutMs: 120_000 },
+  ]);
+});
+
+// Usefulness: verifies every other list failure keeps its full message and wrapper text (#2545).
+// Not redundant: the case above covers only the old Git.
+test.each([
+  [128, "2.25.1", 1],
+  [129, "2.36.0", 2],
+])("a work tree list exit %i on Git %s keeps the message", async (exitCode, version, count) => {
+  const { runner, calls } = listRunner(exitCode, version);
+
+  const found = await findRegisteredWorkTrees("/repo", null, {
+    readRegistrations: (repo) => readRegisteredWorkTrees(repo, { runner }),
+  });
+
+  expect(found.reason).toBe(
+    "the work tree list read failed: git worktree failed: fatal: simulated failure",
+  );
+  expect(calls).toHaveLength(count);
 });

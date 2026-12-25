@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { lstat as lstatRaw, mkdir, readdir, rmdir, stat, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { canonicalPath } from "../lib/canonical-path.mjs";
-import { parseWorkTreeList } from "../lib/git-read.mjs";
+import { parseWorkTreeList, readWorkTreeList } from "../lib/git-read.mjs";
 import { execBounded } from "../lib/exec.mjs";
 import { logWarn } from "../lib/log.mjs";
 
@@ -50,18 +50,26 @@ export async function git(
   };
 }
 
-/** Runs one Git command and throws on any nonzero exit. */
-export async function gitOrThrow(args, cwd, { signal = null } = {}) {
-  const result = await git(args, cwd, { signal });
+/** Runs one Git command and throws on any nonzero exit, with the `exitCode` on the error. */
+export async function gitOrThrow(args, cwd, { signal = null, runner } = {}) {
+  const result = await git(args, cwd, { signal, runner });
   if (result.exitCode !== 0) {
-    throw new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`);
+    throw Object.assign(
+      new Error(`git ${args[0]} failed: ${result.stderr || `exit ${result.exitCode}`}`),
+      { exitCode: result.exitCode },
+    );
   }
   return result.stdout;
 }
 
-/** The registered work trees of the repository at `repo`. */
-export async function readRegisteredWorkTrees(repo) {
-  return parseWorkTreeList(await gitOrThrow(["worktree", "list", "--porcelain", "-z"], repo));
+/** The registered work trees of the repository at `repo`. `runner` is a test seam. */
+export async function readRegisteredWorkTrees(repo, { runner } = {}) {
+  const read = (args) => gitOrThrow(args, repo, { runner });
+  const stdout = await readWorkTreeList(
+    () => read(["worktree", "list", "--porcelain", "-z"]),
+    () => read(["version"]),
+  );
+  return parseWorkTreeList(stdout);
 }
 
 /**

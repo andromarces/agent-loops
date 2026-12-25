@@ -3,6 +3,7 @@ import {
   readBranch,
   readHeadBranch,
   readTopLevel,
+  readWorkTreeList,
   SnapshotError,
   stripLf,
   withGitIdentityReads,
@@ -88,4 +89,71 @@ test("a canceled identity read is not shared with a later caller", async () => {
     await expect(second).resolves.toMatchObject({ stdout: "/work/repo" });
   });
   expect(calls).toBe(2);
+});
+
+/** A list read that Git refuses with `exitCode`, as a failed `-z` read does. */
+const refusedList = (exitCode) => async () => {
+  throw Object.assign(new Error("list failed"), { exitCode });
+};
+
+// Usefulness: verifies a Git below 2.36.0 is named with the minimum and the feature, for each vendor
+// version form (#2545). Not redundant: the caller tests use one plain version.
+test("a refused list names each Git version below 2.36.0", async () => {
+  const versions = ["2.25.1", "2.35.1.windows.2", "2.24.3 (Apple Git-128)", "2.9.0", "1.99.0"];
+  for (const version of versions) {
+    const read = readWorkTreeList(refusedList(129), async () => `git version ${version}\r\n`);
+    await expect(read).rejects.toMatchObject({
+      message: `git worktree list -z needs Git 2.36.0 or later, and the installed version is ${version}`,
+      exitCode: 129,
+    });
+  }
+});
+
+// Usefulness: verifies the list error stays when the version read fails, times out, does not parse,
+// or gives 2.36.0 or later (#2545). Not redundant: the case above covers only the older versions.
+test("a refused list keeps its error without an older Git version", async () => {
+  const readers = [
+    async () => "git version 2.36.0\n",
+    async () => "git version 2.56.1.windows.1\n",
+    async () => "git version 3.0.0\n",
+    async () => "",
+    async () => "git version unknown\n",
+    async () => {
+      throw new Error("git version failed (exit 1)");
+    },
+    async () => {
+      throw new SnapshotError("git version timed out after 60000 ms");
+    },
+  ];
+  for (const readVersion of readers) {
+    await expect(readWorkTreeList(refusedList(129), readVersion)).rejects.toThrow(/^list failed$/);
+  }
+});
+
+// Usefulness: verifies only the usage exit code starts a version read (#2545). Not redundant: the
+// cases above all use exit code 129.
+test("a successful or otherwise failed list reads no Git version", async () => {
+  let reads = 0;
+  const readVersion = async () => {
+    reads += 1;
+    return "git version 2.25.1\n";
+  };
+
+  await expect(readWorkTreeList(async () => "listed", readVersion)).resolves.toBe("listed");
+  for (const exitCode of [1, 128, undefined]) {
+    await expect(readWorkTreeList(refusedList(exitCode), readVersion)).rejects.toThrow(
+      /^list failed$/,
+    );
+  }
+  expect(reads).toBe(0);
+});
+
+// Usefulness: verifies a canceled version read rejects with its cancel error, not the list error
+// (#2545). Not redundant: the failed reads above keep the list error.
+test("a canceled version read rejects as a cancel", async () => {
+  const read = readWorkTreeList(refusedList(129), async () => {
+    throw new SnapshotError("git version was canceled", { isCanceled: true });
+  });
+
+  await expect(read).rejects.toMatchObject({ isCanceled: true });
 });

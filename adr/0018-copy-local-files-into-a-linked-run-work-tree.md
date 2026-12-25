@@ -8,6 +8,8 @@ Superseded by [ADR 0050: Let an operator add ignored paths to the local-file cop
 
 Partially superseded by [ADR 0277: Adopt an existing local copy into the comparison](0277-adopt-an-existing-local-copy-into-the-comparison.md). ADR 0277 replaces decision 4's rule that an existing file is reported as skipped with a separate `existing` list, and decision 13's report shape. Decision 5, no overwrite, and every other decision remain in force.
 
+Partially superseded by [ADR 0318: Require Git 2.36.0 and name it when the work tree list refuses -z](0318-require-git-2-36-and-name-it-when-worktree-list-refuses-z.md). ADR 0318 replaces the paragraph "Minimum Git version" of decision 10. In force: decision 15, so the failed command fails the init, no fallback to the plain format, and every part that ADR 0050 and ADR 0277 do not replace.
+
 ## Date
 
 2026-10-04

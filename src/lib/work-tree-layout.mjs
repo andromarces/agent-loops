@@ -10,6 +10,7 @@ import {
   parseWorkTreeList,
   readCommonDir,
   readTopLevel,
+  readWorkTreeList,
   WORK_TREE_READ_TIMEOUT_MS,
 } from "./git-read.mjs";
 import { logInfo } from "./log.mjs";
@@ -31,19 +32,29 @@ export async function lstatOrNull(path, options) {
 export const hasControlCharacter = (path) => /[\u0000-\u001f\u007f]/.test(path);
 
 /**
- * Reads `git worktree list --porcelain -z` into entries, in Git's order. A Git that rejects `-z`
- * fails the command, which fails the init.
+ * Reads `git worktree list --porcelain -z` into entries, in Git's order. A failed list read throws.
+ * A Git below 2.36.0 refuses `-z`, and the error then names the installed and the minimum version.
  */
 export async function readWorkTrees(root, read, { signal } = {}) {
-  const result = await read(root, ["worktree", "list", "--porcelain", "-z"], {
+  const options = {
     timeoutMs: WORK_TREE_READ_TIMEOUT_MS,
     stripFinalNewline: false,
     ...(signal === undefined ? {} : { signal }),
-  });
-  if (result.exitCode !== 0) {
-    throw Object.assign(new Error("git worktree failed"), { exitCode: result.exitCode });
-  }
-  return parseWorkTreeList(result.stdout);
+  };
+  const stdout = await readWorkTreeList(
+    async () => {
+      const result = await read(root, ["worktree", "list", "--porcelain", "-z"], options);
+      if (result.exitCode !== 0) {
+        throw Object.assign(new Error("git worktree failed"), { exitCode: result.exitCode });
+      }
+      return result.stdout;
+    },
+    async () => {
+      const result = await read(root, ["version"], options);
+      return result.exitCode === 0 ? result.stdout : "";
+    },
+  );
+  return parseWorkTreeList(stdout);
 }
 
 /**
@@ -150,14 +161,16 @@ export async function readWorkTreeLayout(cwd, read, { signal } = {}) {
   return { root, rootReal, entries, own };
 }
 
-// Uses the `local files` message and a plain error class.
-const localReadError = (reason, context) =>
-  gitReadError(reason, context, {
+// Uses the `local files` message and a plain error class. A failed exit keeps its `exitCode`.
+const localReadError = (reason, context) => {
+  const error = gitReadError(reason, context, {
     errorClass: Error,
     prefix: "local files: ",
     detail: (result) => `: ${(result.stderr || result.code || "").trim()}`,
     exit: (result) => result.exitCode ?? "none",
   });
+  return reason === "exit" ? Object.assign(error, { exitCode: context.result.exitCode }) : error;
+};
 
 export function readWorkTree(cwd, args, { signal, allowExit = [], ...options } = {}) {
   return gitRead(cwd, args, {

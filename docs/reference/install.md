@@ -3,7 +3,8 @@
 ## Requirements
 
 - Node.js `^24.11.0 || >=26.0.0` (24.11.0 or later on the 24 line, or 26.0.0 or later)
-- Git (the target `--cwd` must be inside a Git work tree)
+- Git 2.36.0 or later, the first release with `git worktree list -z` (the target `--cwd`
+  must be inside a Git work tree)
 - GitHub CLI (`gh`), installed and authenticated. The PR gate, `--require-ci`, and the
   `batch` commands that read or write GitHub (`batch start`, `batch resume`,
   `batch audit start`, `batch audit resume`, and `batch audit approve`) call it.
